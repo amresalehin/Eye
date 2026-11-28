@@ -193,7 +193,7 @@ class SearchEngineTest {
         )
 
         val results = searchEngine.searchMedia(
-            query = "coastal",
+            query = "coastal shoreline",
             media = listOf(item),
             filter = SearchFilterState(),
             sortMode = SearchSortMode.RELEVANCE,

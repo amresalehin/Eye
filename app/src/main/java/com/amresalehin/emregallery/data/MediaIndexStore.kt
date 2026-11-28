@@ -104,6 +104,17 @@ internal class MediaIndexStore(context: Context) :
         if (oldVersion < 4) {
             createEnrichmentSearchIndex(db)
         }
+        if (oldVersion < 5) {
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(media_enrichment_state)", null).use { cursor ->
+                while (cursor.moveToNext()) columns.add(cursor.getString(1))
+            }
+            if ("content_fingerprint" !in columns) {
+                db.execSQL(
+                    "ALTER TABLE media_enrichment_state ADD COLUMN content_fingerprint TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
     }
 
     private fun createMediaSearchIndex(db: SQLiteDatabase) {
@@ -150,7 +161,8 @@ internal class MediaIndexStore(context: Context) :
                 """
                 CREATE TABLE IF NOT EXISTS media_enrichment_state (
                     id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
-                    is_ready INTEGER NOT NULL DEFAULT 0
+                    is_ready INTEGER NOT NULL DEFAULT 0,
+                    content_fingerprint TEXT NOT NULL DEFAULT ''
                 )
                 """.trimIndent()
             )
@@ -169,6 +181,32 @@ internal class MediaIndexStore(context: Context) :
             .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
             .joinToString(" ")
 
+    private fun customMetadataFingerprint(
+        customTagsMap: Map<String, Set<String>>,
+        customPeopleMap: Map<String, Set<String>>
+    ): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun add(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            val length = java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array()
+            digest.update(length)
+            digest.update(bytes)
+        }
+        customTagsMap.toSortedMap().forEach { (uri, tags) ->
+            add("T")
+            add(uri)
+            tags.sorted().forEach(::add)
+        }
+        customPeopleMap.toSortedMap().forEach { (uri, people) ->
+            add("P")
+            add(uri)
+            people.sorted().forEach(::add)
+        }
+        return digest.digest().joinToString("") { byte ->
+            "%02x".format(byte.toInt() and 0xff)
+        }
+    }
+
     /**
      * Replaces the secondary FTS document set when user-defined tags or people labels change.
      * This runs off the UI thread and is independent of the MediaStore synchronization tables.
@@ -179,6 +217,15 @@ internal class MediaIndexStore(context: Context) :
     ): Boolean {
         val db = writableDatabase
         if (!hasEnrichmentSearchIndex(db)) return false
+
+        val fingerprint = customMetadataFingerprint(customTagsMap, customPeopleMap)
+        val currentFingerprint = db.rawQuery(
+            "SELECT content_fingerprint FROM media_enrichment_state WHERE id = 1",
+            null
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else null
+        }
+        if (currentFingerprint == fingerprint) return true
 
         db.beginTransaction()
         try {
@@ -208,6 +255,7 @@ internal class MediaIndexStore(context: Context) :
                 ContentValues().apply {
                     put("id", 1)
                     put("is_ready", 1)
+                    put("content_fingerprint", fingerprint)
                 },
                 SQLiteDatabase.CONFLICT_REPLACE
             )
@@ -803,7 +851,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

@@ -91,10 +91,125 @@ internal class MediaIndexStore(context: Context) :
             )
             """.trimIndent()
         )
+        createMediaSearchIndex(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future schema changes must migrate the metadata index without discarding it.
+        if (oldVersion < 2) {
+            createMediaSearchIndex(db)
+            rebuildAllMediaSearchDocuments(db)
+        }
+    }
+
+    private fun createMediaSearchIndex(db: SQLiteDatabase) {
+        runCatching {
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS media_search_fts USING fts4(
+                    uri,
+                    volume_name,
+                    sync_token,
+                    name,
+                    relative_path,
+                    mime_type,
+                    name_grams,
+                    notindexed=uri,
+                    notindexed=volume_name,
+                    notindexed=sync_token,
+                    tokenize=unicode61 "remove_diacritics=2",
+                    prefix='1,2,3,4,5'
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    private fun hasMediaSearchIndex(db: SQLiteDatabase): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_search_fts' LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
+    private fun rebuildAllMediaSearchDocuments(db: SQLiteDatabase) {
+        if (!hasMediaSearchIndex(db)) return
+        db.delete("media_search_fts", null, null)
+        db.rawQuery(
+            "SELECT uri, volume_name, name, relative_path, mime_type FROM media_index",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                insertMediaSearchDocument(
+                    db = db,
+                    uri = cursor.getString(0),
+                    volumeName = cursor.getString(1),
+                    syncToken = "",
+                    name = cursor.getString(2),
+                    relativePath = cursor.getString(3),
+                    mimeType = if (cursor.isNull(4)) "" else cursor.getString(4)
+                )
+            }
+        }
+        db.rawQuery(
+            "SELECT sync_token, uri, volume_name, name, relative_path, mime_type FROM media_index_staging",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                insertMediaSearchDocument(
+                    db = db,
+                    uri = cursor.getString(1),
+                    volumeName = cursor.getString(2),
+                    syncToken = cursor.getString(0),
+                    name = cursor.getString(3),
+                    relativePath = cursor.getString(4),
+                    mimeType = if (cursor.isNull(5)) "" else cursor.getString(5)
+                )
+            }
+        }
+    }
+
+    private fun insertMediaSearchDocument(
+        db: SQLiteDatabase,
+        uri: String,
+        volumeName: String,
+        syncToken: String,
+        name: String,
+        relativePath: String,
+        mimeType: String?
+    ) {
+        if (!hasMediaSearchIndex(db)) return
+        val grams = Regex("[\\p{L}\\p{N}]+")
+            .findAll(name.lowercase(java.util.Locale.ROOT))
+            .flatMap { match ->
+                match.value.windowed(size = 3, step = 1).asSequence()
+            }
+            .joinToString(" ")
+        val values = ContentValues().apply {
+            put("uri", uri)
+            put("volume_name", volumeName)
+            put("sync_token", syncToken)
+            put("name", name)
+            put("relative_path", relativePath)
+            put("mime_type", mimeType.orEmpty())
+            put("name_grams", grams)
+        }
+        db.insert("media_search_fts", null, values)
+    }
+
+    private fun buildMediaFtsQuery(query: String): String? {
+        val tokens = Regex("[\\p{L}\\p{N}]+")
+            .findAll(query.lowercase(java.util.Locale.ROOT))
+            .map { it.value }
+            .toList()
+        if (tokens.isEmpty()) return null
+        return tokens.joinToString(" AND ") { token ->
+            val prefix = "\"$token\"*"
+            if (token.length >= 3) {
+                val grams = token.windowed(size = 3, step = 1).joinToString(" ")
+                "($prefix OR name_grams : \"$grams\")"
+            } else {
+                prefix
+            }
+        }
     }
 
     fun hasIndexedSnapshot(): Boolean {
@@ -129,7 +244,7 @@ internal class MediaIndexStore(context: Context) :
      * their current in-memory snapshot as a startup/test fallback. An empty map is a valid
      * indexed result meaning that the query did not match indexed media.
      */
-    fun searchMetadataMatchScores(query: String): Map<String, Int>? {
+    fun searchMetadataMatchScores(query: String, limit: Int? = null): Map<String, Int>? {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyMap()
 
@@ -140,42 +255,83 @@ internal class MediaIndexStore(context: Context) :
         ).use { it.moveToFirst() }
         if (!hasIndexedRows) return null
 
+        val ftsQuery = buildMediaFtsQuery(trimmed)
+        if (hasMediaSearchIndex(db) && ftsQuery != null) {
+            val escaped = escapeLikePattern(trimmed)
+            val prefixPattern = "$escaped%"
+            val containsPattern = "%$escaped%"
+            val sql = buildString {
+                append(
+                    """
+                    SELECT uri, MAX(
+                        CASE
+                            WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 100
+                            WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 60
+                            ELSE 20
+                        END
+                        + CASE
+                            WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 30
+                            ELSE 0
+                          END
+                    ) AS match_score
+                    FROM media_search_fts
+                    WHERE media_search_fts MATCH ?
+                    GROUP BY uri
+                    ORDER BY match_score DESC, uri ASC
+                    """.trimIndent()
+                )
+                if (limit != null && limit > 0) append(" LIMIT ").append(limit)
+            }
+            val matches = LinkedHashMap<String, Int>()
+            runCatching {
+                db.rawQuery(
+                    sql,
+                    arrayOf(prefixPattern, containsPattern, containsPattern, ftsQuery)
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        matches[cursor.getString(0)] = cursor.getInt(1)
+                    }
+                }
+            }.onSuccess { return matches }
+        }
+
+        // Compatibility fallback for SQLite builds without FTS4.
         val escaped = escapeLikePattern(trimmed)
         val prefixPattern = "$escaped%"
         val containsPattern = "%$escaped%"
         val matches = LinkedHashMap<String, Int>()
-
-        db.rawQuery(
-            """
-            SELECT uri,
-                   (CASE
-                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 100
-                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 60
-                       ELSE 0
-                    END)
-                   + CASE
-                       WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\' THEN 30
-                       ELSE 0
-                     END AS match_score
-            FROM (
-                SELECT uri, name, relative_path, is_trashed FROM media_index
-                UNION ALL
-                SELECT uri, name, relative_path, is_trashed FROM media_index_staging
+        val sql = buildString {
+            append(
+                """
+                SELECT uri,
+                       (CASE
+                           WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 100
+                           WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 60
+                           ELSE 0
+                        END)
+                       + CASE
+                           WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 30
+                           ELSE 0
+                         END AS match_score
+                FROM (
+                    SELECT uri, name, relative_path, is_trashed FROM media_index
+                    UNION ALL
+                    SELECT uri, name, relative_path, is_trashed FROM media_index_staging
+                )
+                WHERE is_trashed = 0
+                  AND (
+                      name COLLATE NOCASE LIKE ? ESCAPE '\\'
+                      OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  )
+                """.trimIndent()
             )
-            WHERE is_trashed = 0
-              AND (
-                  name COLLATE NOCASE LIKE ? ESCAPE '\'
-                  OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\'
-              )
-            """.trimIndent(),
+            if (limit != null && limit > 0) append(" LIMIT ").append(limit)
+        }
+        db.rawQuery(
+            sql,
             arrayOf(prefixPattern, containsPattern, containsPattern, containsPattern, containsPattern)
         ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0)
-                val score = cursor.getInt(1)
-                val previous = matches[uri]
-                if (previous == null || score > previous) matches[uri] = score
-            }
+            while (cursor.moveToNext()) matches[cursor.getString(0)] = cursor.getInt(1)
         }
         return matches
     }
@@ -215,6 +371,17 @@ internal class MediaIndexStore(context: Context) :
                     record.toStagingContentValues(syncToken),
                     SQLiteDatabase.CONFLICT_REPLACE
                 )
+                runCatching {
+                    insertMediaSearchDocument(
+                        db,
+                        record.item.uri,
+                        record.volumeName,
+                        syncToken,
+                        record.item.name,
+                        record.item.relativePath,
+                        record.item.mimeType
+                    )
+                }
             }
             db.setTransactionSuccessful()
         } finally {
@@ -249,6 +416,25 @@ internal class MediaIndexStore(context: Context) :
                 arrayOf(syncToken)
             )
             db.delete("media_index_staging", "sync_token = ?", arrayOf(syncToken))
+            if (hasMediaSearchIndex(db)) {
+                db.delete("media_search_fts", "volume_name = ?", arrayOf(volumeName))
+                db.rawQuery(
+                    "SELECT uri, volume_name, name, relative_path, mime_type FROM media_index WHERE volume_name = ?",
+                    arrayOf(volumeName)
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        insertMediaSearchDocument(
+                            db,
+                            cursor.getString(0),
+                            cursor.getString(1),
+                            "",
+                            cursor.getString(2),
+                            cursor.getString(3),
+                            if (cursor.isNull(4)) "" else cursor.getString(4)
+                        )
+                    }
+                }
+            }
             saveState(db, volumeName, version, generation, permissionScope, auditMillis)
             db.setTransactionSuccessful()
         } finally {
@@ -257,7 +443,17 @@ internal class MediaIndexStore(context: Context) :
     }
 
     fun discardStagedSync(syncToken: String) {
-        writableDatabase.delete("media_index_staging", "sync_token = ?", arrayOf(syncToken))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (hasMediaSearchIndex(db)) {
+                db.delete("media_search_fts", "sync_token = ?", arrayOf(syncToken))
+            }
+            db.delete("media_index_staging", "sync_token = ?", arrayOf(syncToken))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun applyIncrementalBatch(records: List<MediaStoreMediaRecord>) {
@@ -272,6 +468,18 @@ internal class MediaIndexStore(context: Context) :
                     record.toContentValues(),
                     SQLiteDatabase.CONFLICT_REPLACE
                 )
+                if (hasMediaSearchIndex(db)) {
+                    db.delete("media_search_fts", "uri = ?", arrayOf(record.item.uri))
+                    insertMediaSearchDocument(
+                        db,
+                        record.item.uri,
+                        record.volumeName,
+                        "",
+                        record.item.name,
+                        record.item.relativePath,
+                        record.item.mimeType
+                    )
+                }
             }
             db.setTransactionSuccessful()
         } finally {
@@ -333,6 +541,9 @@ internal class MediaIndexStore(context: Context) :
                     "volume_name = ? AND uri = ?",
                     arrayOf(volumeName, uri)
                 )
+                if (hasMediaSearchIndex(db)) {
+                    db.delete("media_search_fts", "uri = ?", arrayOf(uri))
+                }
             }
             previousState?.let { state ->
                 saveState(
@@ -371,6 +582,9 @@ internal class MediaIndexStore(context: Context) :
                     while (cursor.moveToNext()) removed.add(cursor.getString(0))
                 }
                 db.delete("media_index", "volume_name = ?", arrayOf(volume))
+                if (hasMediaSearchIndex(db)) {
+                    db.delete("media_search_fts", "volume_name = ?", arrayOf(volume))
+                }
                 db.delete("media_index_sync_state", "volume_name = ?", arrayOf(volume))
             }
             db.setTransactionSuccessful()
@@ -445,7 +659,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

@@ -114,7 +114,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 )
             }
         }
-        if (oldVersion < 4) {
+        if (oldVersion < 5) {
             db.execSQL("DROP TABLE IF EXISTS ai_search_fts")
             createAiSearchIndex(db)
             rebuildAiSearchIndex(db)
@@ -157,7 +157,9 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         collections: String
     ) {
         if (!hasAiSearchIndex(db)) return
-        val searchableText = "$title $description $tags $collections".lowercase(java.util.Locale.ROOT)
+        // N-grams are reserved for short labels. Long descriptions remain token-prefix
+        // indexed by FTS4, avoiding a several-fold expansion of the AI text index.
+        val searchableText = "$title $tags $collections".lowercase(java.util.Locale.ROOT)
         val grams = Regex("[\\p{L}\\p{N}]+")
             .findAll(searchableText)
             .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
@@ -613,7 +615,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "emre_ai_metadata.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val TABLE_ANALYSIS = "ai_media_analysis"
     }
 }

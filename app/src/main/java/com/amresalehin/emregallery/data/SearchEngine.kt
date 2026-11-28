@@ -468,6 +468,7 @@ class SearchEngine(private val context: Context) {
         if (q.isEmpty()) return@withContext emptyList()
 
         val suggestions = mutableListOf<SearchSuggestion>()
+        val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
 
         // 1. Recent matching searches
         val matchingRecents = recentSearches.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }.take(2)
@@ -514,7 +515,7 @@ class SearchEngine(private val context: Context) {
                 for (name in names) {
                     if (name.contains(q, ignoreCase = true) && suggestions.none { it.title.equals(name, ignoreCase = true) }) {
                         val matchingUris = customPeopleMap.entries
-                            .filter { (_, names) -> names.contains(name) }
+                            .filter { (uri, names) -> uri in mediaLookup && names.contains(name) }
                             .map { it.key }
                         val count = matchingUris.size
                         val sample = matchingUris.firstOrNull()
@@ -535,8 +536,6 @@ class SearchEngine(private val context: Context) {
                 }
             }
         }
-
-        val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
 
         // 3. Matching Places from the existing place-name cache, not by scanning all media.
         val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(q)
@@ -606,7 +605,7 @@ class SearchEngine(private val context: Context) {
             .toList()
         for (tag in matchingTags) {
             val matchingUris = customTagsMap.entries
-                .filter { (_, tags) -> tag in tags }
+                .filter { (uri, tags) -> uri in mediaLookup && tag in tags }
                 .map { it.key }
             val tagMedia = matchingUris.mapNotNull(mediaLookup::get)
             if (tagMedia.isEmpty()) continue

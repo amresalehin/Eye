@@ -156,6 +156,15 @@ fun SearchScreen(
         AiStoreEvents.updates.collect { aiUpdateTick++ }
     }
 
+    // Keep user-defined tags and people labels searchable in SQLite. This index is
+    // refreshed only when the DataStore-backed maps change, never while typing.
+    LaunchedEffect(customTagsMap, customPeopleMap) {
+        val indexed = withContext(Dispatchers.IO) {
+            searchEngine.syncCustomMetadataIndex(customTagsMap, customPeopleMap)
+        }
+        if (indexed) aiUpdateTick++
+    }
+
     // Import OCR cache files created by older app versions into the searchable SQLite FTS
     // index. This runs off the UI thread and is incremental; new OCR results index on save.
     LaunchedEffect(allMedia) {

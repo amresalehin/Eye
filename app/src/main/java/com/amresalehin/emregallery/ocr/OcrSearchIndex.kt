@@ -32,7 +32,11 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 1) createFullTextTable(db)
+        if (oldVersion < 2) {
+            db.execSQL("DROP TABLE IF EXISTS ocr_search_fts")
+            createFullTextTable(db)
+            rebuildFullTextTable(db)
+        }
     }
 
     private fun createFullTextTable(db: SQLiteDatabase) {
@@ -42,6 +46,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                 CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts4(
                     uri,
                     text,
+                    search_grams,
                     notindexed=uri,
                     tokenize=unicode61 "remove_diacritics=2",
                     prefix='1,2,3,4,5'
@@ -80,12 +85,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
 
             val rowId = findRowId(db, uri)
             if (rowId != null && text.isNotBlank() && hasFullTextTable(db)) {
-                val indexed = ContentValues().apply {
-                    put("rowid", rowId)
-                    put("uri", uri)
-                    put("text", text)
-                }
-                db.insert("ocr_search_fts", null, indexed)
+                insertFullTextDocument(db, rowId, uri, text)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -118,12 +118,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                 if (rowId != -1L) {
                     imported++
                     if (text.isNotBlank() && hasFullTextTable(db)) {
-                        val indexed = ContentValues().apply {
-                            put("rowid", rowId)
-                            put("uri", uri)
-                            put("text", text)
-                        }
-                        db.insert("ocr_search_fts", null, indexed)
+                        insertFullTextDocument(db, rowId, uri, text)
                     }
                 }
             }
@@ -136,21 +131,76 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
 
     @Synchronized
     fun searchUris(query: String, limit: Int? = null): Set<String> {
-        val matchQuery = buildMatchQuery(query) ?: return emptySet()
         val db = readableDatabase
-        if (!hasFullTextTable(db)) return emptySet()
+        val matchQuery = buildMatchQuery(query)
+        if (hasFullTextTable(db) && matchQuery != null) {
+            val sql = buildString {
+                append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC")
+                if (limit != null && limit > 0) append(" LIMIT ").append(limit)
+            }
+            val results = LinkedHashSet<String>()
+            val ftsSucceeded = runCatching {
+                db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
+                    while (cursor.moveToNext()) results.add(cursor.getString(0))
+                }
+            }.isSuccess
+            if (ftsSucceeded) return results
+        }
 
+        // Compatibility fallback for SQLite builds without FTS4 and punctuation-only input.
+        return searchUrisLike(db, query, limit)
+    }
+
+    private fun searchUrisLike(db: SQLiteDatabase, query: String, limit: Int?): Set<String> {
+        val terms = Regex("[\\p{L}\\p{N}]+")
+            .findAll(query.lowercase(Locale.ROOT))
+            .map { it.value }
+            .toList()
+            .ifEmpty { listOf(query.trim()) }
+            .filter { it.isNotBlank() }
+        if (terms.isEmpty()) return emptySet()
+        val selection = terms.joinToString(" AND ") { "text LIKE ? ESCAPE '\\\\'" }
+        val args = terms.map { "%" + escapeLikePattern(it) + "%" }.toTypedArray()
         val sql = buildString {
-            append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC")
+            append("SELECT uri FROM ocr_search_documents WHERE $selection ORDER BY rowid DESC")
             if (limit != null && limit > 0) append(" LIMIT ").append(limit)
         }
         val results = LinkedHashSet<String>()
-        runCatching {
-            db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
-                while (cursor.moveToNext()) results.add(cursor.getString(0))
-            }
+        db.rawQuery(sql, args).use { cursor ->
+            while (cursor.moveToNext()) results.add(cursor.getString(0))
         }
         return results
+    }
+
+    private fun escapeLikePattern(value: String): String =
+        value.replace("\\\\", "\\\\\\\\")
+            .replace("%", "\\\\%")
+            .replace("_", "\\\\_")
+
+    private fun insertFullTextDocument(db: SQLiteDatabase, rowId: Long, uri: String, text: String) {
+        val grams = Regex("[\\p{L}\\p{N}]+")
+            .findAll(text.lowercase(Locale.ROOT))
+            .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
+            .joinToString(" ")
+        val indexed = ContentValues().apply {
+            put("rowid", rowId)
+            put("uri", uri)
+            put("text", text)
+            put("search_grams", grams)
+        }
+        db.insert("ocr_search_fts", null, indexed)
+    }
+
+    private fun rebuildFullTextTable(db: SQLiteDatabase) {
+        if (!hasFullTextTable(db)) return
+        db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val text = cursor.getString(2).orEmpty()
+                if (text.isNotBlank()) {
+                    insertFullTextDocument(db, cursor.getLong(0), cursor.getString(1), text)
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -178,11 +228,21 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             .map { it.value }
             .toList()
         if (tokens.isEmpty()) return null
-        return tokens.joinToString(" AND ") { "\"$it\"*" }
+        return tokens.joinToString(" AND ") { token ->
+            // FTS4 prefix terms are unquoted, e.g. everest*.
+            val prefix = "$token*"
+            if (token.length >= 3) {
+                val grams = token.windowed(size = 3, step = 1)
+                val infix = grams.joinToString(" AND ") { "search_grams:$it" }
+                "($prefix OR ($infix))"
+            } else {
+                prefix
+            }
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "ocr_search.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
     }
 }

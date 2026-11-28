@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -743,39 +742,50 @@ fun AlbumsScreen(
                         .fillMaxWidth()
                         .height(180.dp)
                 ) {
-                    val roadColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-                    val roadHighlight = MaterialTheme.colorScheme.surface.copy(alpha = 0.70f)
-                    val pinColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
+                    // Lightweight, deliberately abstract map artwork: no fake road strokes,
+                    // map SDK view, tile requests, or scrolling-time map rendering.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
                                         MaterialTheme.colorScheme.surfaceVariant,
-                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f),
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
                                 )
                             )
                     ) {
-                        // Static map artwork keeps this scrolling preview lightweight. The live
-                        // osmdroid MapView belongs only on the dedicated Map destination.
-                        Canvas(Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val wide = 14.dp.toPx()
-                            val narrow = 7.dp.toPx()
-                            drawLine(roadHighlight, androidx.compose.ui.geometry.Offset(w * 0.02f, h * 0.76f), androidx.compose.ui.geometry.Offset(w * 0.42f, h * 0.28f), wide)
-                            drawLine(roadHighlight, androidx.compose.ui.geometry.Offset(w * 0.36f, h * 1.04f), androidx.compose.ui.geometry.Offset(w * 0.80f, h * 0.16f), wide)
-                            drawLine(roadHighlight, androidx.compose.ui.geometry.Offset(w * 0.63f, h * 0.90f), androidx.compose.ui.geometry.Offset(w * 1.02f, h * 0.48f), wide)
-                            drawLine(roadColor, androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.12f), androidx.compose.ui.geometry.Offset(w * 0.92f, h * 0.82f), narrow)
-                            drawLine(roadColor, androidx.compose.ui.geometry.Offset(w * 0.15f, h * 0.98f), androidx.compose.ui.geometry.Offset(w * 0.88f, h * 0.04f), narrow)
-                            drawLine(roadColor, androidx.compose.ui.geometry.Offset(w * 0.52f, h * 0.02f), androidx.compose.ui.geometry.Offset(w * 0.48f, h * 0.98f), narrow)
-                            drawCircle(
-                                color = pinColor,
-                                radius = 11.dp.toPx(),
-                                center = androidx.compose.ui.geometry.Offset(w * 0.70f, h * 0.42f)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .offset(x = 34.dp, y = (-2).dp)
+                                .size(220.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
+                                    CircleShape
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 66.dp)
+                                .size(112.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                    CircleShape
+                                )
+                                .then(
+                                    Modifier
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Place,
+                                contentDescription = null,
+                                modifier = Modifier.size(64.dp),
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)
                             )
                         }
                     }
@@ -785,9 +795,8 @@ fun AlbumsScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Black.copy(alpha = 0.08f),
                                         Color.Transparent,
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.76f)
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
                                     )
                                 )
                             )

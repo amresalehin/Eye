@@ -118,9 +118,11 @@ class MediaIndexStoreTest {
         val infixMatch = store.searchMetadataMatchScores("Mount")
         assertTrue(infixMatch?.containsKey(item.item.uri) == true)
 
-        // Folder names are tokenized and searchable too.
+        // Folder names support both token-prefix and in-token substring matching.
         val folderMatch = store.searchMetadataMatchScores("Travel")
         assertTrue(folderMatch?.containsKey(item.item.uri) == true)
+        val folderInfixMatch = store.searchMetadataMatchScores("avel")
+        assertTrue(folderInfixMatch?.containsKey(item.item.uri) == true)
 
         store.discardStagedSync("fts-stage")
         assertNull(store.searchMetadataMatchScores("Mount"))

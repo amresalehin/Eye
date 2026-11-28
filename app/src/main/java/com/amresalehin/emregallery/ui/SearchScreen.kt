@@ -81,6 +81,9 @@ fun SearchScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Reuse this URI lookup for every query; do not rebuild or linearly scan all media
+    // rows for each keystroke/submitted search.
+    val allMediaByUri = remember(allMedia) { allMedia.associateBy { it.uri } }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -149,6 +152,18 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         AiStoreEvents.updates.collect { aiUpdateTick++ }
     }
+
+    // Import OCR cache files created by older app versions into the searchable SQLite FTS
+    // index. This runs off the UI thread and is incremental; new OCR results index on save.
+    LaunchedEffect(allMedia) {
+        if (allMedia.isNotEmpty()) {
+            delay(1_200)
+            val imported = withContext(Dispatchers.IO) {
+                TesseractOcr.indexExistingCachedResults(context, allMedia)
+            }
+            if (imported > 0) aiUpdateTick++
+        }
+    }
     LaunchedEffect(allMedia, customAlbums, customTagsMap, customPeopleMap, favourites, aiUpdateTick) {
         discoveryData = searchEngine.getDiscoveryContent(
             media = allMedia,
@@ -184,7 +199,8 @@ fun SearchScreen(
                     recentSearches = recentSearches,
                     customAlbums = customAlbums,
                     customTagsMap = customTagsMap,
-                    customPeopleMap = customPeopleMap
+                    customPeopleMap = customPeopleMap,
+                    mediaByUri = allMediaByUri
                 )
                 liveSuggestions = suggestions
             }
@@ -206,7 +222,8 @@ fun SearchScreen(
                 customTagsMap = customTagsMap,
                 customPeopleMap = customPeopleMap,
                 favourites = favourites,
-                sortOrder = sortOrder
+                sortOrder = sortOrder,
+                mediaByUri = allMediaByUri
             )
             // Do not publish results from a request which was cancelled by newer input.
             currentCoroutineContext().ensureActive()
@@ -404,9 +421,7 @@ fun SearchScreen(
                                         .takeIf { suggestion.id.startsWith("ai_item_") }
                                     else -> null
                                 }
-                                val targetMedia = targetMediaUri?.let { uri ->
-                                    allMedia.firstOrNull { it.uri == uri }
-                                }
+                                val targetMedia = targetMediaUri?.let(allMediaByUri::get)
 
                                 when {
                                     targetMedia != null -> {

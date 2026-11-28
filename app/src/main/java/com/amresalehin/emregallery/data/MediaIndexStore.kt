@@ -56,7 +56,6 @@ internal class MediaIndexStore(context: Context) :
         )
         db.execSQL("CREATE INDEX media_index_volume_idx ON media_index(volume_name)")
         db.execSQL("CREATE INDEX media_index_date_idx ON media_index(date_added_seconds DESC)")
-        createSearchIndexes(db)
         db.execSQL(
             """
             CREATE TABLE media_index_sync_state (
@@ -95,14 +94,7 @@ internal class MediaIndexStore(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            createSearchIndexes(db)
-        }
-    }
-
-    private fun createSearchIndexes(db: SQLiteDatabase) {
-        db.execSQL("CREATE INDEX IF NOT EXISTS media_index_name_idx ON media_index(name COLLATE NOCASE)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS media_index_path_idx ON media_index(relative_path COLLATE NOCASE)")
+        // Future schema changes must migrate the metadata index without discarding it.
     }
 
     fun hasIndexedSnapshot(): Boolean {
@@ -453,7 +445,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 1
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

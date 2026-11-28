@@ -181,6 +181,58 @@ class SearchEngineTest {
     }
 
     @Test
+    fun testSearchMedia_usesIndexedCustomTagsAndPeople() = runBlocking {
+        val item = sampleMedia[0]
+        MediaIndexStore(context).applyIncrementalBatch(
+            listOf(
+                MediaStoreMediaRecord(
+                    item = item,
+                    volumeName = "external_primary",
+                    generationAdded = 0L,
+                    generationModified = 0L
+                )
+            )
+        )
+        assertTrue(searchEngine.syncCustomMetadataIndex(sampleTags, samplePeople))
+
+        val tagResults = searchEngine.searchMedia(
+            query = "trekking",
+            media = listOf(item),
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = sampleTags,
+            customPeopleMap = samplePeople,
+            favourites = emptySet()
+        )
+        assertEquals(listOf(item.uri), tagResults.items.map { it.uri })
+
+        val personResults = searchEngine.searchMedia(
+            query = "John Doe",
+            media = listOf(item),
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = sampleTags,
+            customPeopleMap = samplePeople,
+            favourites = emptySet()
+        )
+        assertEquals(listOf(item.uri), personResults.items.map { it.uri })
+
+        val infixResults = searchEngine.searchMedia(
+            query = "kking",
+            media = listOf(item),
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = sampleTags,
+            customPeopleMap = samplePeople,
+            favourites = emptySet()
+        )
+        assertEquals(listOf(item.uri), infixResults.items.map { it.uri })
+    }
+
+    @Test
     fun testSearchMedia_usesIndexedOcrTextMatches() = runBlocking {
         val item = sampleMedia[2]
         TesseractOcr.saveCachedResult(

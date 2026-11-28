@@ -2,7 +2,6 @@ package com.amresalehin.emregallery
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.content.res.Configuration
 import androidx.fragment.app.FragmentActivity
@@ -26,13 +25,10 @@ class MainActivity : FragmentActivity() {
 
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
     private var nextBrowserRequestId = 0L
-    private var lastAppliedDisplayId: Int = -1
-    private var lastAppliedModeId: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        applyHighRefreshRate()
         handleBrowserOpenIntent(intent)
 
         val preferences = PreferencesRepository(applicationContext)
@@ -93,70 +89,6 @@ class MainActivity : FragmentActivity() {
             url = rawUrl
         )
         intent.removeExtra(BrowserTabIntent.EXTRA_URL)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // Re-apply the display's supported refresh mode when returning to the foreground.
-        applyHighRefreshRate()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            applyHighRefreshRate()
-        }
-    }
-
-    /**
-     * Requests the highest refresh rate reported by the active display, while allowing Android
-     * to select its normal mode when no suitable display mode is available.
-     */
-    private fun applyHighRefreshRate() {
-        val currentWindow = window ?: return
-
-        // Request a refresh rate the attached display actually reports as supported.
-        // Hard-coding 120Hz can leave preferredRefreshRate inconsistent with the
-        // selected display mode on 60Hz emulators and devices.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                display
-            } else {
-                @Suppress("DEPRECATION")
-                windowManager.defaultDisplay
-            }
-
-            val displayId = currentDisplay?.displayId ?: -1
-            val supportedModes = currentDisplay?.supportedModes ?: emptyArray()
-            var preferredMode: android.view.Display.Mode? = null
-            for (mode in supportedModes) {
-                if (mode.refreshRate >= 60f && (preferredMode == null || mode.refreshRate > preferredMode.refreshRate)) {
-                    preferredMode = mode
-                }
-            }
-            val targetModeId = preferredMode?.modeId ?: 0
-            if (displayId == lastAppliedDisplayId && targetModeId == lastAppliedModeId) return
-
-            val params = currentWindow.attributes
-            if (preferredMode != null) {
-                params.preferredRefreshRate = preferredMode.refreshRate
-                params.preferredDisplayModeId = preferredMode.modeId
-            } else {
-                // Leave mode selection to Android when the display reports no usable modes.
-                params.preferredRefreshRate = 0f
-                params.preferredDisplayModeId = 0
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                params.setFrameRateBoostOnTouchEnabled(
-                    preferredMode != null && preferredMode.refreshRate > 60f
-                )
-            }
-
-            currentWindow.attributes = params
-            lastAppliedDisplayId = displayId
-            lastAppliedModeId = targetModeId
-        }
     }
 
 }

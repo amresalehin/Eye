@@ -159,7 +159,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             .ifEmpty { listOf(query.trim()) }
             .filter { it.isNotBlank() }
         if (terms.isEmpty()) return emptySet()
-        val selection = terms.joinToString(" AND ") { "text LIKE ? ESCAPE '\\\\'" }
+        val selection = terms.joinToString(" AND ") { "text LIKE ? ESCAPE '\\'" }
         val args = terms.map { "%" + escapeLikePattern(it) + "%" }.toTypedArray()
         val sql = buildString {
             append("SELECT uri FROM ocr_search_documents WHERE $selection ORDER BY rowid DESC")
@@ -173,9 +173,9 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     private fun escapeLikePattern(value: String): String =
-        value.replace("\\\\", "\\\\\\\\")
-            .replace("%", "\\\\%")
-            .replace("_", "\\\\_")
+        value.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
 
     private fun insertFullTextDocument(db: SQLiteDatabase, rowId: Long, uri: String, text: String) {
         val grams = Regex("[\\p{L}\\p{N}]+")

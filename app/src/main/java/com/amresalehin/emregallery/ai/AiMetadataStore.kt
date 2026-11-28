@@ -241,10 +241,12 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             .toList()
         if (tokens.isEmpty()) return null
         return tokens.joinToString(" AND ") { token ->
-            val prefix = "\"$token\"*"
+            // FTS4 prefix terms are unquoted, e.g. sunset*.
+            val prefix = "$token*"
             if (token.length >= 3) {
-                val grams = token.windowed(size = 3, step = 1).joinToString(" ")
-                "($prefix OR search_grams : \"$grams\")"
+                val grams = token.windowed(size = 3, step = 1)
+                val infix = grams.joinToString(" AND ") { "search_grams:$it" }
+                "($prefix OR ($infix))"
             } else {
                 prefix
             }

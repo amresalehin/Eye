@@ -107,12 +107,26 @@ object TesseractOcr {
         } finally {
             temporary.delete()
         }
-        runCatching { OcrSearchIndex(context).save(uri.toString(), text) }
+        runCatching {
+            val index = OcrSearchIndex(context)
+            try {
+                index.save(uri.toString(), text)
+            } finally {
+                index.close()
+            }
+        }
     }
 
     /** Returns media URIs whose already-recognized OCR text matches the query. */
     fun searchCachedResults(context: Context, query: String, limit: Int? = null): Set<String> =
-        runCatching { OcrSearchIndex(context).searchUris(query, limit) }.getOrDefault(emptySet())
+        runCatching {
+            val index = OcrSearchIndex(context)
+            try {
+                index.searchUris(query, limit)
+            } finally {
+                index.close()
+            }
+        }.getOrDefault(emptySet())
 
     /**
      * Imports legacy OCR cache files into the searchable SQLite index.
@@ -121,18 +135,26 @@ object TesseractOcr {
     fun indexExistingCachedResults(context: Context, media: List<MediaItem>): Int {
         if (media.isEmpty()) return 0
         val index = OcrSearchIndex(context)
-        val alreadyIndexed = index.indexedUris()
-        val pending = media.filterNot { it.uri in alreadyIndexed }
-        if (pending.isEmpty()) return 0
+        try {
+            val alreadyIndexed = index.indexedUris()
+            val pending = media.filterNot { it.uri in alreadyIndexed }
+            if (pending.isEmpty()) return 0
 
-        val documents = pending.map { item ->
-            val cachedFile = cacheFile(context, Uri.parse(item.uri))
-            val text = runCatching {
-                cachedFile.takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
-            }.getOrDefault("")
-            item.uri to text
+            var imported = 0
+            pending.chunked(200).forEach { batch ->
+                val documents = batch.map { item ->
+                    val cachedFile = cacheFile(context, Uri.parse(item.uri))
+                    val text = runCatching {
+                        cachedFile.takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+                    }.getOrDefault("")
+                    item.uri to text
+                }
+                imported += index.importLegacyCache(documents)
+            }
+            return imported
+        } finally {
+            index.close()
         }
-        return index.importLegacyCache(documents)
     }
 
     val supportedLanguages = linkedMapOf(

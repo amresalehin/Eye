@@ -540,8 +540,9 @@ class SearchEngine(private val context: Context) {
 
         // 3. Matching Places from the existing place-name cache, not by scanning all media.
         val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(q)
-        for ((placeName, uris) in matchingPlaces.entries.take(2)) {
+        for ((placeName, uris) in matchingPlaces.entries) {
             val items = uris.mapNotNull(mediaLookup::get)
+            if (items.isEmpty()) continue
             suggestions.add(
                 SearchSuggestion(
                     id = "place_$placeName",
@@ -597,9 +598,18 @@ class SearchEngine(private val context: Context) {
         }
 
         // 6. Matching Tags
-        val matchingTags = customTagsMap.values.flatten().toSet().filter { it.contains(q, ignoreCase = true) }.take(2)
+        val matchingTags = customTagsMap.values.asSequence()
+            .flatten()
+            .distinct()
+            .filter { it.contains(q, ignoreCase = true) }
+            .take(2)
+            .toList()
         for (tag in matchingTags) {
-            val tagMedia = media.filter { customTagsMap[it.uri]?.contains(tag) == true }
+            val matchingUris = customTagsMap.entries
+                .filter { (_, tags) -> tag in tags }
+                .map { it.key }
+            val tagMedia = matchingUris.mapNotNull(mediaLookup::get)
+            if (tagMedia.isEmpty()) continue
             suggestions.add(
                 SearchSuggestion(
                     id = "tag_$tag",
@@ -637,7 +647,7 @@ class SearchEngine(private val context: Context) {
 
         // 8. Matching AI-enriched media titles. Fetch matching analyses in SQLite
         // instead of materializing the complete AI metadata table on every keystroke.
-        val aiMatches = runCatching { aiStore.searchCompleted(q, limit = 2) }.getOrDefault(emptyMap())
+        val aiMatches = runCatching { aiStore.searchCompleted(q, limit = 8) }.getOrDefault(emptyMap())
         if (aiMatches.isNotEmpty()) {
             var aiTitleCount = 0
             for ((uri, analysis) in aiMatches) {

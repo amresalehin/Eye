@@ -1,0 +1,110 @@
+package com.amresalehin.emregallery.ui
+
+import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.MediaItem
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AlbumsScreenMediaDataTest {
+
+    @Test
+    fun buildsFolderCountsAndOnlyFourPreviewItemsPerFolder() {
+        val media = (1L..8L).map { id ->
+            mediaItem(
+                id = id,
+                path = if (id <= 5L) "Pictures/Camera/" else "Pictures/Screenshots/"
+            )
+        }
+
+        val result = buildAlbumsScreenMediaData(
+            media = media,
+            hidden = emptySet(),
+            inBin = emptySet(),
+            archive = emptySet(),
+            customAlbums = emptyList()
+        )
+
+        assertEquals(8, result.folders.sumOf { it.count })
+        assertEquals(2, result.folders.size)
+        assertEquals("Pictures/Camera", result.folders[0].key)
+        assertEquals(5, result.folders[0].count)
+        assertEquals(listOf(1L, 2L, 3L, 4L), result.folders[0].previewItems.map { it.id })
+        assertEquals("Pictures/Screenshots", result.folders[1].key)
+        assertEquals(3, result.folders[1].count)
+        assertEquals(listOf(6L, 7L, 8L), result.folders[1].previewItems.map { it.id })
+    }
+
+    @Test
+    fun albumPreviewsFollowVisibleMediaOrderAndExcludeHiddenTrashedAndArchivedItems() {
+        val media = listOf(
+            mediaItem(6L, "Pictures/Camera/"),
+            mediaItem(1L, "Pictures/Camera/"),
+            mediaItem(3L, "Pictures/Camera/", trashed = true),
+            mediaItem(4L, "Pictures/Camera/"),
+            mediaItem(5L, "Pictures/Camera/"),
+            mediaItem(2L, "Pictures/Camera/")
+        )
+        val album = CustomAlbum(
+            id = "album-1",
+            name = "Trip",
+            parentPath = "",
+            mediaUris = setOf(1L, 2L, 3L, 4L, 5L, 6L).mapTo(mutableSetOf()) {
+                "content://media/external/images/media/$it"
+            }
+        )
+
+        val result = buildAlbumsScreenMediaData(
+            media = media,
+            hidden = setOf(mediaItem(4L, "").uri),
+            inBin = setOf(mediaItem(2L, "").uri),
+            archive = setOf(mediaItem(5L, "").uri),
+            customAlbums = listOf(album)
+        )
+
+        assertEquals(2, result.folders.sumOf { it.count })
+        assertEquals(listOf(6L, 1L), result.albumPreviews["album-1"]?.map { it.id })
+        assertEquals(2, result.albumCounts["album-1"])
+        assertEquals(2, result.binCount)
+    }
+
+    @Test
+    fun albumPreviewWorkIsIndependentOfNumberOfUrisStoredInAnAlbum() {
+        val media = (1L..100L).map { mediaItem(it, "Pictures/Camera/") }
+        val album = CustomAlbum(
+            id = "large-album",
+            name = "All media",
+            parentPath = "",
+            mediaUris = media.mapTo(mutableSetOf()) { it.uri }
+        )
+
+        val result = buildAlbumsScreenMediaData(
+            media = media,
+            hidden = emptySet(),
+            inBin = emptySet(),
+            archive = emptySet(),
+            customAlbums = listOf(album)
+        )
+
+        assertEquals(listOf(100L, 99L, 98L, 97L), result.albumPreviews["large-album"]?.map { it.id })
+        assertEquals(100, result.albumCounts["large-album"])
+    }
+
+    private fun mediaItem(
+        id: Long,
+        path: String,
+        trashed: Boolean = false
+    ) = MediaItem(
+        id = id,
+        uri = "content://media/external/images/media/$id",
+        name = "image_$id.jpg",
+        mimeType = "image/jpeg",
+        dateAddedSeconds = id,
+        dateTakenMillis = id * 1_000L,
+        sizeBytes = 1_024L,
+        width = 100,
+        height = 100,
+        relativePath = path,
+        isVideo = false,
+        isTrashed = trashed
+    )
+}

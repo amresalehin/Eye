@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -50,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.PersonSummary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.data.CustomAlbum
@@ -78,19 +81,27 @@ fun AlbumsScreen(
     onDeleteAlbum: (String) -> Unit,
     onRenameAlbum: (String, String) -> Unit,
     onOpenPerson: ((String) -> Unit)? = null,
-    onOpenBrowser: (() -> Unit)? = null
+    onOpenBrowser: (() -> Unit)? = null,
+    isVisible: Boolean = true
 ) {
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive
+    val listState = rememberLazyListState()
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
     val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }
-    val inboxRepo = remember(context) { com.amresalehin.emregallery.data.MediaInboxRepository.getInstance(context) }
-    val savedStacks by inboxRepo.stacks.collectAsState()
     var detectedPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }
     var engineMenuExpanded by remember { mutableStateOf(false) }
+    var savedStackCount by remember { mutableIntStateOf(0) }
+    var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
+    var albumToRename by remember { mutableStateOf<CustomAlbum?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var mapPreviewView by remember(context) { mutableStateOf<MapView?>(null) }
+    val pullRefreshState = rememberPullToRefreshState()
 
-    LaunchedEffect(selectedEngineId) {
+    // Face database reads and update subscriptions are needed only while Albums is visible.
+    LaunchedEffect(isVisible, selectedEngineId) {
+        if (!isVisible) return@LaunchedEffect
         suspend fun refreshPeople() {
             detectedPeople = withContext(Dispatchers.IO) {
                 faceStore.personSummaries(engineId = selectedEngineId)
@@ -102,38 +113,49 @@ fun AlbumsScreen(
             launch { FaceStoreEvents.mediaUpdates.collect { refreshPeople() } }
         }
     }
-    val normalMedia = remember(media, hidden, inBin, archive) {
-        media.filter { it.uri !in hidden && it.uri !in inBin && it.uri !in archive }
+
+    // MediaInboxRepository parses persisted JSON in its constructor. Create it on IO rather
+    // than blocking the Albums screen's first composition just to display the Inbox count.
+    LaunchedEffect(isVisible, context) {
+        if (!isVisible) return@LaunchedEffect
+        val repository = withContext(Dispatchers.IO) {
+            com.amresalehin.emregallery.data.MediaInboxRepository.getInstance(context.applicationContext)
+        }
+        savedStackCount = repository.stacks.value.size
+        repository.stacks.collect { stacks -> savedStackCount = stacks.size }
     }
-    var folders by remember(normalMedia) {
-        mutableStateOf(
-            if (normalMedia.size <= 250) {
-                normalMedia.groupBy { it.relativePath.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" } }
-                    .entries.sortedByDescending { it.value.size }
-            } else {
-                normalMedia.take(250).groupBy { it.relativePath.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" } }
-                    .entries.sortedByDescending { it.value.size }
-            }
-        )
-    }
-    LaunchedEffect(normalMedia) {
-        if (normalMedia.size > 250) {
-            val fullFolders = withContext(Dispatchers.Default) {
-                normalMedia.groupBy { it.relativePath.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" } }
-                    .entries.sortedByDescending { it.value.size }
-            }
-            folders = fullFolders
+
+    // Filter, group and build album collage previews in one background pass. Folder cards retain
+    // only their count and four preview rows instead of copying the entire folder contents.
+    LaunchedEffect(media, hidden, inBin, archive, customAlbums, isVisible) {
+        if (!isVisible) return@LaunchedEffect
+        albumMediaData = withContext(Dispatchers.Default) {
+            buildAlbumsScreenMediaData(media, hidden, inBin, archive, customAlbums)
         }
     }
 
+    DisposableEffect(mapPreviewView) {
+        val currentMap = mapPreviewView
+        onDispose {
+            currentMap?.onPause()
+            currentMap?.onDetach()
+        }
+    }
+    LaunchedEffect(mapPreviewView, isVisible) {
+        mapPreviewView?.let { map ->
+            if (isVisible) map.onResume() else map.onPause()
+        }
+    }
+
+    // Albums is retained by the app host to preserve navigation state. Do not keep the
+    // expensive lazy content composed while the user is on another destination.
+    if (!isVisible) return
+
+    val folders = albumMediaData.folders
     val favouritesCount = favourites.size
-    val binCount = inBin.size
+    val binCount = albumMediaData.binCount
     val hiddenCount = hidden.size
     val archiveCount = archive.size
-
-    var albumToRename by remember { mutableStateOf<CustomAlbum?>(null) }
-    var renameText by remember { mutableStateOf("") }
-
     val activeAlbumToRename = albumToRename
     if (activeAlbumToRename != null) {
         AlertDialog(
@@ -168,19 +190,6 @@ fun AlbumsScreen(
     }
 
     val hapticFeedback = LocalHapticFeedback.current
-    val pullRefreshState = rememberPullToRefreshState()
-
-    // Keep the native osmdroid view alive at screen scope. LazyColumn may dispose
-    // the map card when it scrolls out of composition, but the Albums screen itself
-    // remains mounted across navigation, so this reference survives both cases.
-    var mapPreviewView by remember(context) { mutableStateOf<MapView?>(null) }
-    DisposableEffect(mapPreviewView) {
-        val currentMap = mapPreviewView
-        onDispose {
-            currentMap?.onPause()
-            currentMap?.onDetach()
-        }
-    }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -201,6 +210,7 @@ fun AlbumsScreen(
         }
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         contentPadding = PaddingValues(
@@ -255,7 +265,7 @@ fun AlbumsScreen(
                 )
                 CollectionTile(
                     title = "Inbox",
-                    count = if (savedStacks.isNotEmpty()) "${savedStacks.size} ${if (savedStacks.size == 1) "item" else "items"}" else "Downloader",
+                    count = if (savedStackCount > 0) "$savedStackCount ${if (savedStackCount == 1) "item" else "items"}" else "Downloader",
                     icon = Icons.Default.Inbox,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -606,12 +616,12 @@ fun AlbumsScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(customAlbums, key = { it.id }) { album ->
-                                val palette = AlbumPalettes[customAlbums.indexOf(album) % AlbumPalettes.size]
+                            itemsIndexed(customAlbums, key = { _, album -> album.id }) { albumIndex, album ->
+                                val palette = AlbumPalettes[albumIndex % AlbumPalettes.size]
                                 AlbumCardItem(
                                     album = album,
                                     palette = palette,
-                                    normalMedia = normalMedia,
+                                    previewItems = albumMediaData.albumPreviews[album.id].orEmpty(),
                                     onClick = { onFilter(album.name) },
                                     onRename = {
                                         albumToRename = album
@@ -716,11 +726,12 @@ fun AlbumsScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(folders, key = { it.key }) { folder ->
-                                val palette = FolderPalettes[folders.indexOf(folder) % FolderPalettes.size]
+                            itemsIndexed(folders, key = { _, folder -> folder.key }) { folderIndex, folder ->
+                                val palette = FolderPalettes[folderIndex % FolderPalettes.size]
                                 FolderCardItem(
                                     folderKey = folder.key,
-                                    items = folder.value,
+                                    items = folder.previewItems,
+                                    itemCount = folder.count,
                                     palette = palette,
                                     onClick = { onFilter(folder.key) }
                                 )
@@ -750,7 +761,7 @@ fun AlbumsScreen(
                         .fillMaxWidth()
                         .height(180.dp)
                 ) {
-                    if (mapPreviewView == null) {
+                    if (isVisible && mapPreviewView == null) {
                         LaunchedEffect(Unit) {
                             kotlinx.coroutines.delay(160)
                             if (mapPreviewView == null) {
@@ -913,6 +924,7 @@ class FolderTabShape(
 private fun FolderCardItem(
     folderKey: String,
     items: List<MediaItem>,
+    itemCount: Int,
     palette: CardPalette,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -939,7 +951,7 @@ private fun FolderCardItem(
                     .padding(top = 6.dp, end = 8.dp)
             ) {
                 Text(
-                    text = items.size.toString(),
+                    text = itemCount.toString(),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -1017,16 +1029,13 @@ private fun FolderCardItem(
 private fun AlbumCardItem(
     album: CustomAlbum,
     palette: CardPalette,
-    normalMedia: List<MediaItem>,
+    previewItems: List<MediaItem>,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val albumMedia = remember(album, normalMedia) {
-        normalMedia.filter { it.uri in album.mediaUris }.take(4)
-    }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -1079,7 +1088,7 @@ private fun AlbumCardItem(
             ) {
                 // 2x2 collage
                 Collage2x2(
-                    items = albumMedia,
+                    items = previewItems,
                     palette = palette,
                     modifier = Modifier
                         .fillMaxWidth()

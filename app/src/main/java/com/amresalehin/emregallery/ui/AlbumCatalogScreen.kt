@@ -17,7 +17,11 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +36,8 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,6 +45,9 @@ import java.util.Locale
 fun AlbumCatalogScreen(
     albums: List<CustomAlbum>,
     media: List<MediaItem>,
+    hidden: Set<String>,
+    inBin: Set<String>,
+    archive: Set<String>,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onBack: () -> Unit,
@@ -46,6 +55,24 @@ fun AlbumCatalogScreen(
     onOpenAlbum: (CustomAlbum) -> Unit
 ) {
     val sortedAlbums = remember(albums) { albums.sortedBy { it.fullPath.lowercase(Locale.getDefault()) } }
+    var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
+    LaunchedEffect(albums, media, hidden, inBin, archive) {
+        if (albums.isEmpty()) {
+            albumMediaData = AlbumsScreenMediaData()
+        } else {
+            albumMediaData = withContext(Dispatchers.Default) {
+                buildAlbumsScreenMediaData(
+                    media = media,
+                    hidden = hidden,
+                    inBin = inBin,
+                    archive = archive,
+                    customAlbums = albums,
+                    includeFolders = false
+                )
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
             modifier = Modifier.fillMaxWidth().statusBarsPadding()
@@ -119,8 +146,8 @@ fun AlbumCatalogScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(sortedAlbums, key = { it.id }) { album ->
-                    val albumMedia = remember(media, album) { media.filter { it.uri in album.mediaUris } }
-                    val cover = albumMedia.firstOrNull()
+                    val cover = albumMediaData.albumPreviews[album.id]?.firstOrNull()
+                    val albumItemCount = albumMediaData.albumCounts[album.id] ?: 0
                     Surface(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenAlbum(album) },
                         shape = RoundedCornerShape(18.dp),
@@ -157,7 +184,7 @@ fun AlbumCatalogScreen(
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "${albumMedia.size} ${if (albumMedia.size == 1) "item" else "items"}",
+                                    "$albumItemCount ${if (albumItemCount == 1) "item" else "items"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

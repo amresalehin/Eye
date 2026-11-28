@@ -1124,7 +1124,7 @@ fun GalleryApp(
                         media = media,
                         favourites = favourites,
                         hidden = hidden,
-                        inBin = remember(media, inBin) { (inBin + media.filter { it.isTrashed }.map { it.uri }).toSet() },
+                        inBin = inBin,
                         archive = archive,
                         customAlbums = customAlbums,
                         topContentPadding = topContentPadding,
@@ -1145,6 +1145,7 @@ fun GalleryApp(
                             hasOpenedAlbumBrowser = true
                             isAlbumBrowserVisible = true
                         },
+                        isVisible = baseDestination == Destination.ALBUMS,
                         onCreateAlbumClick = { parentPreset ->
                             createAlbumPresetParent = parentPreset
                             showCreateAlbumDialog = true
@@ -1477,7 +1478,10 @@ fun GalleryApp(
                     )
                     Destination.ALBUM_CATALOG -> AlbumCatalogScreen(
                         albums = customAlbums,
-                        media = media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive },
+                        media = media,
+                        hidden = hidden,
+                        inBin = inBin,
+                        archive = archive,
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },
                         onBack = { performBackNavigation() },

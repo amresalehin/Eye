@@ -95,10 +95,6 @@ internal class MediaIndexStore(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            createMediaSearchIndex(db)
-            rebuildAllMediaSearchDocuments(db)
-        }
         if (oldVersion < 3) {
             db.execSQL("DROP TABLE IF EXISTS media_search_fts")
             createMediaSearchIndex(db)

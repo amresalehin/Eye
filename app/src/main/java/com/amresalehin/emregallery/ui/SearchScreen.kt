@@ -202,7 +202,17 @@ fun SearchScreen(
     }
 
     // Debounced Live Suggestions computation for State B
-    LaunchedEffect(query, stage, allMedia, customAlbums, customTagsMap, customPeopleMap, recentSearches) {
+    LaunchedEffect(
+        query,
+        stage,
+        allMedia,
+        customAlbums,
+        customTagsMap,
+        customPeopleMap,
+        recentSearches,
+        aiUpdateTick,
+        searchIndexTick
+    ) {
         if (stage == SearchStage.TYPING && query.isNotBlank()) {
             suggestionsJob?.cancel()
             suggestionsJob = scope.launch {

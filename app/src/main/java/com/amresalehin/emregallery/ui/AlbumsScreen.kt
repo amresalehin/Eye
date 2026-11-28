@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -739,51 +741,15 @@ fun AlbumsScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                ) {
-                    // Lightweight, deliberately abstract map artwork: no fake road strokes,
-                    // map SDK view, tile requests, or scrolling-time map rendering.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        MaterialTheme.colorScheme.surfaceVariant,
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f),
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    )
-                                )
-                            )
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .offset(x = 34.dp, y = (-2).dp)
-                                .size(220.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
-                                    CircleShape
-                                )
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 66.dp)
-                                .size(112.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-                                    CircleShape
-                                )
-                                ,
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Place,
-                                contentDescription = null,
-                                modifier = Modifier.size(64.dp),
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)
+                                // Detailed packaged map illustration. It is a static drawable, so this
+                    // preview does not create a map SDK view or request network tiles.
+                    Image(
+                        painter = painterResource(id = com.amresalehin.emregallery.R.drawable.map_preview),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+ = 0.82f)
                             )
                         }
                     }

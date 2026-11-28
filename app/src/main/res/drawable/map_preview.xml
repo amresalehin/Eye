@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="360dp"
+    android:height="180dp"
+    android:viewportWidth="360"
+    android:viewportHeight="180">
+
+    <path android:fillColor="#E9ECE5" android:pathData="M0,0h360v180h-360z" />
+
+    <!-- Green areas and park paths -->
+    <path android:fillColor="#D3E2C9" android:pathData="M0,0h82c-9,17 -17,29 -30,43L0,60z" />
+    <path android:fillColor="#D3E2C9" android:pathData="M0,125c24,-8 43,-4 67,8 14,8 23,23 28,47H0z" />
+    <path android:fillColor="#D3E2C9" android:pathData="M270,0h90v41c-22,8 -42,2 -57,-8 -14,-9 -24,-21 -33,-33z" />
+    <path android:fillColor="#D3E2C9" android:pathData="M285,130c19,-17 43,-19 75,-8v58h-87c1,-20 4,-36 12,-50z" />
+    <path android:fillColor="#BBD3AE" android:pathData="M9,22c15,2 25,8 35,17 -13,1 -24,-2 -35,-9zM292,18c17,0 32,8 46,20 -18,2 -33,-3 -46,-20zM17,146c18,-8 34,-6 48,5 -17,6 -33,5 -48,-5zM306,151c15,-12 30,-15 48,-10 -13,15 -29,20 -48,10z" />
+    <path android:fillColor="#B5CFA9" android:pathData="M18,13a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M35,28a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M56,14a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M300,14a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M322,28a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M342,17a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M20,158a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M43,144a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M62,163a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M307,158a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M331,143a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M347,163a4,4 0,1 0,8 0a4,4 0,1 0,-8 0" />
+
+    <!-- Meandering river -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#DDEBE8"
+        android:strokeWidth="31"
+        android:strokeLineCap="round"
+        android:pathData="M343,-8c-24,19 -19,36 -7,51 11,14 2,26 -14,40 -18,16 -15,30 -3,44 13,16 5,29 -17,53" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#C4DFE2"
+        android:strokeWidth="25"
+        android:strokeLineCap="round"
+        android:pathData="M343,-8c-24,19 -19,36 -7,51 11,14 2,26 -14,40 -18,16 -15,30 -3,44 13,16 5,29 -17,53" />
+
+    <!-- City blocks -->
+    <path android:fillColor="#F7F6EF" android:pathData="M14,8h42v27h-42zM83,8h47v29h-47zM153,8h48v28h-48zM226,8h43v29h-43zM291,7h30v29h-30z" />
+    <path android:fillColor="#F5F4EC" android:pathData="M13,66h43v29h-43zM84,66h47v28h-47zM154,66h47v29h-47zM226,66h44v28h-44zM292,67h20v27h-20z" />
+    <path android:fillColor="#F7F6EF" android:pathData="M13,119h43v28h-43zM84,118h47v29h-47zM154,119h47v28h-47zM226,118h43v29h-43zM287,117h21v30h-21z" />
+
+    <!-- Buildings -->
+    <path android:fillColor="#E7E8DE" android:pathData="M21,15h13v9h-13zM39,15h9v13h-9zM92,14h15v8h-15zM112,16h10v13h-10zM164,14h14v10h-14zM184,14h9v15h-9zM237,14h13v10h-13zM254,14h9v14h-9zM21,73h12v11h-12zM39,72h12v16h-12zM94,72h16v9h-16zM115,72h10v15h-10zM163,73h13v14h-13zM184,73h10v10h-10zM236,73h13v9h-13zM254,72h10v15h-10zM21,126h14v10h-14zM42,125h9v15h-9zM94,126h13v14h-13zM115,125h10v10h-10zM164,126h14v9h-14zM185,125h9v14h-9zM236,125h13v10h-13zM253,124h10v14h-10z" />
+
+    <!-- Main roads -->
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#D9DED5" android:strokeWidth="13" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M-8,52c51,-5 91,2 137,0 48,-2 90,4 137,-1 31,-3 61,-5 103,-1M-8,108c50,-5 93,1 137,0 48,-2 91,4 137,-1 32,-3 61,-5 103,-1M70,-8c-3,37 4,60 0,91 -4,35 4,55 1,105M141,-8c-3,37 4,60 0,91 -4,35 4,55 1,105M211,-8c-3,37 4,60 0,91 -4,35 4,55 1,105M278,-8c-3,34 4,56 0,86" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FBFAF5" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M-8,52c51,-5 91,2 137,0 48,-2 90,4 137,-1 31,-3 61,-5 103,-1M-8,108c50,-5 93,1 137,0 48,-2 91,4 137,-1 32,-3 61,-5 103,-1M70,-8c-3,37 4,60 0,91 -4,35 4,55 1,105M141,-8c-3,37 4,60 0,91 -4,35 4,55 1,105M211,-8c-3,37 4,60 0,91 -4,35 4,55 1,105M278,-8c-3,34 4,56 0,86" />
+
+    <!-- Local streets -->
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#DDE1D8" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M30,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M105,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M176,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M246,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M-4,25c37,-3 70,2 106,0 36,-2 71,3 106,0 34,-2 66,2 102,0M-4,83c37,-3 70,2 106,0 36,-2 71,3 106,0 34,-2 66,2 102,0M-4,137c37,-3 70,2 106,0 36,-2 71,3 106,0 34,-2 66,2 102,0" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FBFAF5" android:strokeWidth="2.5" android:strokeLineCap="round" android:pathData="M30,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M105,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M176,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M246,-4c-2,20 3,33 0,53 -2,21 2,36 0,58M-4,25c37,-3 70,2 106,0 36,-2 71,3 106,0 34,-2 66,2 102,0M-4,83c37,-3 70,2 106,0 36,-2 71,3 106,0 34,-2 66,2 102,0M-4,137c37,-3 70,2 106,0 36,-2 71,3 106,0 34,-2 66,2 102,0" />
+
+    <!-- Roundabout -->
+    <path android:fillColor="#D9DED5" android:pathData="M181,79a8,8 0,1 0,16 0a8,8 0,1 0,-16 0" />
+    <path android:fillColor="#FBFAF5" android:pathData="M184,79a5,5 0,1 0,10 0a5,5 0,1 0,-10 0" />
+    <path android:fillColor="#D0E0C5" android:pathData="M187,79a2,2 0,1 0,4 0a2,2 0,1 0,-4 0" />
+
+    <!-- Featured place pin -->
+    <path android:fillColor="#337B73B7" android:pathData="M218,54a18,18 0,1 0,36 0a18,18 0,1 0,-36 0" />
+    <path android:fillColor="#7772B8" android:pathData="M236,43c-8.3,0 -15,6.7 -15,15 0,11.2 15,28 15,28s15,-16.8 15,-28c0,-8.3 -6.7,-15 -15,-15z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M236,52a6,6 0,1 0,0 12a6,6 0,1 0,0 -12" />
+</vector>

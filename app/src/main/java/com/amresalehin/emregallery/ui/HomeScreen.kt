@@ -53,12 +53,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.yield
+import androidx.compose.runtime.withFrameNanos
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
 private const val PREFETCH_LOOK_AHEAD_ROWS = 36
 private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 12
 private const val PREFETCH_MAX_MEDIA_ITEMS = 120
+private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
+private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 
 @Immutable
 private data class HomeGroupedData(
@@ -99,7 +103,8 @@ private fun buildHomeGroupedData(
 private fun buildHomeGridData(
     grouped: HomeGroupedData,
     groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
-    listView: Boolean = false
+    listView: Boolean = false,
+    viewerOrderedMedia: List<MediaItem>? = null
 ): HomeGridData {
     val predictivePrefetchRows = groupedRows.flatMap { (group, rowChunks) ->
         rowChunks.map { row ->
@@ -112,7 +117,7 @@ private fun buildHomeGridData(
     }
     return HomeGridData(
         sortedMedia = grouped.sortedMedia,
-        viewerOrderedMedia = if (listView) grouped.groups.flatMap { it.items } else flattenHomeGridRows(groupedRows),
+        viewerOrderedMedia = viewerOrderedMedia ?: if (listView) grouped.groups.flatMap { it.items } else flattenHomeGridRows(groupedRows),
         groupedRows = groupedRows,
         predictivePrefetchRows = predictivePrefetchRows,
         predictivePrefetchIndex = predictivePrefetchIndex
@@ -219,8 +224,8 @@ fun HomeScreen(
     var gridData by remember {
         mutableStateOf(HomeGridData())
     }
-    // Build the actual gallery rows directly in the background. While this runs, Home stays
-    // visually empty rather than drawing placeholder cells that are immediately discarded.
+    // Keep the existing sort/group/row logic, but publish the first ready rows before
+    // preparing the rest of the collection. Later row batches extend the same ordered grid.
     LaunchedEffect(
         isVisible,
         collectionDisplayMedia,
@@ -231,15 +236,87 @@ fun HomeScreen(
         collectionListView
     ) {
         if (!isVisible) return@LaunchedEffect
-        gridData = withContext(Dispatchers.Default) {
-            val grouped = buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy)
-            val useListView = isCollectionMediaView && collectionListView
-            val groupedRows = if (useListView) {
-                grouped.groups.map { group -> group to emptyList<List<MediaItem>>() }
-            } else {
-                buildGroupedRows(grouped.groups, pinchGridColumns)
+
+        val grouped = withContext(Dispatchers.Default) {
+            buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy)
+        }
+        val useListView = isCollectionMediaView && collectionListView
+        // Viewer navigation already needs this exact grouped order. Compute it once and reuse
+        // it during progressive publication and when the complete prefetch index is installed.
+        val viewerOrderedMedia = withContext(Dispatchers.Default) {
+            grouped.groups.flatMap { it.items }
+        }
+
+        val preparedRows = ArrayList<Pair<DayGroup, List<List<MediaItem>>>>(grouped.groups.size)
+        var pendingItemsSincePublish = 0
+        var hasPublishedRows = false
+        val columnCount = pinchGridColumns.coerceIn(1, 6)
+        val progressPublishItemThreshold = columnCount * HOME_GRID_PROGRESS_PUBLISH_ROWS
+
+        for (group in grouped.groups) {
+            if (useListView) {
+                preparedRows.add(group to emptyList())
+                pendingItemsSincePublish += group.items.size
+                if (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold) {
+                    gridData = HomeGridData(
+                        sortedMedia = grouped.sortedMedia,
+                        viewerOrderedMedia = viewerOrderedMedia,
+                        groupedRows = preparedRows.toList()
+                    )
+                    hasPublishedRows = true
+                    pendingItemsSincePublish = 0
+                    withFrameNanos { }
+                }
+                continue
             }
-            buildHomeGridData(grouped, groupedRows, useListView)
+
+            val groupRows = ArrayList<List<MediaItem>>()
+            val groupEntryIndex = preparedRows.size
+            preparedRows.add(group to emptyList())
+            var itemOffset = 0
+
+            while (itemOffset < group.items.size) {
+                val rowsPerBatch = if (hasPublishedRows) {
+                    HOME_GRID_PROGRESS_PUBLISH_ROWS
+                } else {
+                    HOME_GRID_INITIAL_PUBLISH_ROWS
+                }
+                val nextOffset = (itemOffset + columnCount * rowsPerBatch)
+                    .coerceAtMost(group.items.size)
+                val batchRows = withContext(Dispatchers.Default) {
+                    group.items.subList(itemOffset, nextOffset).chunked(columnCount)
+                }
+
+                groupRows.addAll(batchRows)
+                preparedRows[groupEntryIndex] = group to groupRows.toList()
+                pendingItemsSincePublish += nextOffset - itemOffset
+                itemOffset = nextOffset
+
+                if (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold) {
+                    gridData = HomeGridData(
+                        sortedMedia = grouped.sortedMedia,
+                        viewerOrderedMedia = viewerOrderedMedia,
+                        groupedRows = preparedRows.toList()
+                    )
+                    val isFirstPublication = !hasPublishedRows
+                    hasPublishedRows = true
+                    pendingItemsSincePublish = 0
+
+                    // Guarantee that the first real media rows reach a display frame before
+                    // the remaining groups and rows continue to be prepared.
+                    if (isFirstPublication) withFrameNanos { } else yield()
+                }
+            }
+        }
+
+        val completeRows = preparedRows.toList()
+        gridData = withContext(Dispatchers.Default) {
+            buildHomeGridData(
+                grouped = grouped,
+                groupedRows = completeRows,
+                listView = useListView,
+                viewerOrderedMedia = viewerOrderedMedia
+            )
         }
     }
 

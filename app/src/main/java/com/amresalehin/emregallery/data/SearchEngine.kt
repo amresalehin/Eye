@@ -539,7 +539,9 @@ class SearchEngine(private val context: Context) {
 
         // 3. Matching Places from the existing place-name cache, not by scanning all media.
         val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(q)
+        var placeSuggestionCount = 0
         for ((placeName, uris) in matchingPlaces.entries) {
+            if (placeSuggestionCount >= 2) break
             val items = uris.mapNotNull(mediaLookup::get)
             if (items.isEmpty()) continue
             suggestions.add(
@@ -553,6 +555,7 @@ class SearchEngine(private val context: Context) {
                     targetFilter = SearchFilterState(selectedPlace = placeName)
                 )
             )
+            placeSuggestionCount++
         }
 
         // 4. Matching Albums
@@ -652,21 +655,20 @@ class SearchEngine(private val context: Context) {
             for ((uri, analysis) in aiMatches) {
                 if (aiTitleCount >= 2) break
                 val item = mediaLookup[uri] ?: continue
-                if (analysis.title.contains(q, ignoreCase = true) ||
-                    analysis.tags.any { it.contains(q, ignoreCase = true) }
-                ) {
-                    suggestions.add(
-                        SearchSuggestion(
-                            id = "ai_item_${item.id}",
-                            type = SuggestionType.AI_MEDIA,
-                            title = analysis.title.ifBlank { item.name },
-                            subtitle = analysis.suggestedCollections.take(3).joinToString(", ").ifBlank { "AI insight match" },
-                            thumbnailUri = item.uri,
-                            targetQuery = q
-                        )
+                // The FTS query already matched title, description, tags, or
+                // collections. Do not discard matches just because the title itself
+                // does not contain the complete query.
+                suggestions.add(
+                    SearchSuggestion(
+                        id = "ai_item_${item.id}",
+                        type = SuggestionType.AI_MEDIA,
+                        title = analysis.title.ifBlank { item.name },
+                        subtitle = analysis.suggestedCollections.take(3).joinToString(", ").ifBlank { "AI insight match" },
+                        thumbnailUri = item.uri,
+                        targetQuery = q
                     )
-                    aiTitleCount++
-                }
+                )
+                aiTitleCount++
             }
         }
 

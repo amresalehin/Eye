@@ -3,6 +3,8 @@ package com.amresalehin.emregallery
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emregallery.ai.AiMediaAnalysis
+import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.data.*
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.runBlocking
@@ -100,7 +102,80 @@ class SearchEngineTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase("media_index.db")
+        context.deleteDatabase("emre_ai_metadata.db")
         searchEngine = SearchEngine(context)
+    }
+
+    @Test
+    fun testSearchMedia_usesSqliteMediaMetadataIndex() = runBlocking {
+        val indexedItems = sampleMedia.take(2)
+        val index = MediaIndexStore(context)
+        index.applyIncrementalBatch(
+            indexedItems.map { item ->
+                MediaStoreMediaRecord(
+                    item = item,
+                    volumeName = "external_primary",
+                    generationAdded = 0L,
+                    generationModified = 0L
+                )
+            }
+        )
+
+        val results = searchEngine.searchMedia(
+            query = "Camera",
+            media = indexedItems,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+
+        assertEquals(2, results.items.size)
+        assertTrue(results.items.all { it.relativePath == "DCIM/Camera" })
+
+        // LIKE metacharacters must be treated as literal user input, not wildcards.
+        val wildcardResults = searchEngine.searchMedia(
+            query = "%",
+            media = indexedItems,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertTrue(wildcardResults.items.isEmpty())
+    }
+
+    @Test
+    fun testSearchMedia_usesSqliteForAiMetadataMatches() = runBlocking {
+        val item = sampleMedia[2]
+        AiMetadataStore(context).saveAnalysis(
+            AiMediaAnalysis(
+                mediaUri = item.uri,
+                title = "Sunset above coastal cliffs",
+                description = "Evening light over the shoreline",
+                tags = listOf("seaside"),
+                suggestedCollection = "Travel"
+            )
+        )
+
+        val results = searchEngine.searchMedia(
+            query = "coastal",
+            media = listOf(item),
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+
+        assertEquals(1, results.items.size)
+        assertEquals(item.uri, results.items.single().uri)
     }
 
     @Test

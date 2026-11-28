@@ -476,7 +476,7 @@ class MediaRepository(
             } else {
                 MediaStore.getVersion(context)
             }
-        }.getOrDefault("unavailable")
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unavailable"
 
     private fun buildPermissionScope(context: Context): String {
         val permissions = listOf(

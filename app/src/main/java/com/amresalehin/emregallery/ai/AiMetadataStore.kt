@@ -130,6 +130,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                     description,
                     tags,
                     collections,
+                    search_grams,
                     notindexed=media_uri,
                     tokenize=unicode61 "remove_diacritics=2",
                     prefix='1,2,3,4,5'
@@ -155,6 +156,11 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         collections: String
     ) {
         if (!hasAiSearchIndex(db)) return
+        val searchableText = "$title $description $tags $collections".lowercase(java.util.Locale.ROOT)
+        val grams = Regex("[\\p{L}\\p{N}]+")
+            .findAll(searchableText)
+            .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
+            .joinToString(" ")
         val values = ContentValues().apply {
             put("rowid", rowId)
             put("media_uri", uri)
@@ -162,6 +168,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             put("description", description)
             put("tags", tags)
             put("collections", collections)
+            put("search_grams", grams)
         }
         db.insert("ai_search_fts", null, values)
     }
@@ -233,7 +240,15 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             .map { it.value }
             .toList()
         if (tokens.isEmpty()) return null
-        return tokens.joinToString(" AND ") { "\"$it\"*" }
+        return tokens.joinToString(" AND ") { token ->
+            val prefix = "\"$token\"*"
+            if (token.length >= 3) {
+                val grams = token.windowed(size = 3, step = 1).joinToString(" ")
+                "($prefix OR search_grams : \"$grams\")"
+            } else {
+                prefix
+            }
+        }
     }
 
     @Synchronized
@@ -319,8 +334,8 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                     SELECT a.media_uri, a.title, a.description, a.tags_json,
                            a.suggested_collection, a.suggested_collections_json,
                            a.model_used, a.analyzed_at_millis, a.status, a.error_message
-                    FROM ai_search_fts f
-                    INNER JOIN $TABLE_ANALYSIS a ON a.rowid = f.rowid
+                    FROM ai_search_fts
+                    INNER JOIN $TABLE_ANALYSIS a ON a.rowid = ai_search_fts.rowid
                     WHERE ai_search_fts MATCH ? AND a.status = ?
                     ORDER BY
                         CASE WHEN a.title COLLATE NOCASE LIKE ? THEN 0 ELSE 1 END,

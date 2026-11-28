@@ -197,6 +197,18 @@ object PlaceLocationResolver {
     }
 
     fun getCachedPlace(uri: String): String? = uriToPlaceCache[uri]
+
+    fun searchCachedPlaces(query: String): Map<String, List<String>> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyMap()
+        val matches = LinkedHashMap<String, MutableList<String>>()
+        uriToPlaceCache.forEach { (uri, place) ->
+            if (place.contains(q, ignoreCase = true)) {
+                matches.getOrPut(place) { mutableListOf() }.add(uri)
+            }
+        }
+        return matches
+    }
 }
 
 /**
@@ -449,7 +461,8 @@ class SearchEngine(private val context: Context) {
         recentSearches: List<String>,
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
-        customPeopleMap: Map<String, Set<String>>
+        customPeopleMap: Map<String, Set<String>>,
+        mediaByUri: Map<String, MediaItem>? = null
     ): List<SearchSuggestion> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
@@ -500,8 +513,11 @@ class SearchEngine(private val context: Context) {
                 if (suggestions.count { it.type == SuggestionType.PERSON } >= 2) break
                 for (name in names) {
                     if (name.contains(q, ignoreCase = true) && suggestions.none { it.title.equals(name, ignoreCase = true) }) {
-                        val count = media.count { customPeopleMap[it.uri]?.contains(name) == true }
-                        val sample = media.firstOrNull { customPeopleMap[it.uri]?.contains(name) == true }?.uri
+                        val matchingUris = customPeopleMap.entries
+                            .filter { (_, names) -> names.contains(name) }
+                            .map { it.key }
+                        val count = matchingUris.size
+                        val sample = matchingUris.firstOrNull()
                         suggestions.add(
                             SearchSuggestion(
                                 id = "custom_person_$name",
@@ -520,16 +536,12 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // 3. Matching Places
-        val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
-        val matchingPlaces = mutableMapOf<String, MutableList<MediaItem>>()
-        for (item in media) {
-            val placeName = PlaceLocationResolver.getCachedPlace(item.uri)
-            if (!placeName.isNullOrBlank() && placeName.contains(q, ignoreCase = true)) {
-                matchingPlaces.getOrPut(placeName) { mutableListOf() }.add(item)
-            }
-        }
-        for ((placeName, items) in matchingPlaces.entries.take(2)) {
+        val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
+
+        // 3. Matching Places from the existing place-name cache, not by scanning all media.
+        val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(q)
+        for ((placeName, uris) in matchingPlaces.entries.take(2)) {
+            val items = uris.mapNotNull(mediaLookup::get)
             suggestions.add(
                 SearchSuggestion(
                     id = "place_$placeName",
@@ -559,15 +571,12 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 5. Matching Files. Use the SQLite media index for normal typing; retain
-        // the live-list fallback only before the first media-index rows are available.
+        // 5. Matching Files from the indexed SQLite search result.
         val indexedFileScores = runCatching {
-            mediaIndexStore.searchMetadataMatchScores(q)
+            mediaIndexStore.searchMetadataMatchScores(q, limit = 2)
         }.getOrNull()
         val matchingFiles = if (indexedFileScores != null) {
-            media.filter { indexedFileScores.containsKey(it.uri) }
-                .sortedByDescending { indexedFileScores[it.uri] ?: 0 }
-                .take(2)
+            indexedFileScores.keys.mapNotNull(mediaLookup::get)
         } else {
             media.filter {
                 it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
@@ -604,36 +613,36 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 7. Matching Documents (OCR text matches)
-        var docMatches = 0
-        for (item in media) {
-            if (docMatches >= 2) break
-            val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
-            if (!ocrText.isNullOrBlank() && ocrText.contains(q, ignoreCase = true)) {
-                val snippet = ocrText.lineSequence().firstOrNull { it.contains(q, ignoreCase = true) }?.trim()?.take(40)
-                suggestions.add(
-                    SearchSuggestion(
-                        id = "ocr_${item.id}",
-                        type = SuggestionType.DOCUMENT,
-                        title = item.name,
-                        subtitle = snippet ?: "Text found in image",
-                        thumbnailUri = item.uri,
-                        targetQuery = q
-                    )
+        // 7. Matching Documents from the OCR full-text index. Read text only for
+        // the two selected matches to prepare their preview snippets.
+        val ocrMatches = TesseractOcr.searchCachedResults(context, q, limit = 2)
+        for (uri in ocrMatches) {
+            val item = mediaLookup[uri] ?: continue
+            val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri)).orEmpty()
+            val snippet = ocrText.lineSequence()
+                .firstOrNull { it.contains(q, ignoreCase = true) }
+                ?.trim()
+                ?.take(40)
+            suggestions.add(
+                SearchSuggestion(
+                    id = "ocr_${item.id}",
+                    type = SuggestionType.DOCUMENT,
+                    title = item.name,
+                    subtitle = snippet ?: "Text found in image",
+                    thumbnailUri = item.uri,
+                    targetQuery = q
                 )
-                docMatches++
-            }
+            )
         }
 
         // 8. Matching AI-enriched media titles. Fetch matching analyses in SQLite
         // instead of materializing the complete AI metadata table on every keystroke.
-        val aiMatches = runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
+        val aiMatches = runCatching { aiStore.searchCompleted(q, limit = 2) }.getOrDefault(emptyMap())
         if (aiMatches.isNotEmpty()) {
-            val mediaByUri = media.associateBy { it.uri }
             var aiTitleCount = 0
             for ((uri, analysis) in aiMatches) {
                 if (aiTitleCount >= 2) break
-                val item = mediaByUri[uri] ?: continue
+                val item = mediaLookup[uri] ?: continue
                 if (analysis.title.contains(q, ignoreCase = true) ||
                     analysis.tags.any { it.contains(q, ignoreCase = true) }
                 ) {
@@ -667,10 +676,59 @@ class SearchEngine(private val context: Context) {
         customTagsMap: Map<String, Set<String>>,
         customPeopleMap: Map<String, Set<String>>,
         favourites: Set<String>,
-        sortOrder: String = "date_desc"
+        sortOrder: String = "date_desc",
+        mediaByUri: Map<String, MediaItem>? = null
     ): SearchResultData = withContext(Dispatchers.Default) {
         val q = query.trim()
-        val nonTrash = media.filterNot { it.isTrashed }
+        val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
+
+        // Resolve all text sources before applying facet filters. When the media index is
+        // ready, only matching URI candidates are materialized from the prebuilt map.
+        val coreMatchScores: Map<String, Int>? = if (q.isBlank()) {
+            emptyMap()
+        } else {
+            try {
+                withContext(Dispatchers.IO) { mediaIndexStore.searchMetadataMatchScores(q) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val aiQueryMatches = if (q.isBlank()) {
+            emptyMap()
+        } else {
+            runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
+        }
+        val ocrMatchUris = if (q.isBlank()) {
+            emptySet()
+        } else {
+            runCatching { TesseractOcr.searchCachedResults(context, q) }.getOrDefault(emptySet())
+        }
+
+        val nonTrashSource = if (q.isBlank() || coreMatchScores == null) {
+            media
+        } else {
+            val matchingUris = LinkedHashSet<String>()
+            matchingUris.addAll(coreMatchScores.keys)
+            matchingUris.addAll(aiQueryMatches.keys)
+            matchingUris.addAll(ocrMatchUris)
+
+            customTagsMap.forEach { (uri, tags) ->
+                if (tags.any { it.contains(q, ignoreCase = true) }) matchingUris.add(uri)
+            }
+            customPeopleMap.forEach { (uri, people) ->
+                if (people.any { it.contains(q, ignoreCase = true) }) matchingUris.add(uri)
+            }
+            customAlbums.asSequence()
+                .filter { it.name.contains(q, ignoreCase = true) }
+                .forEach { matchingUris.addAll(it.mediaUris) }
+            PlaceLocationResolver.searchCachedPlaces(q).values
+                .forEach { matchingUris.addAll(it) }
+
+            matchingUris.mapNotNull(mediaLookup::get)
+        }
+        val nonTrash = nonTrashSource.filterNot { it.isTrashed }
 
         // Filter by media type
         var candidateList = when (filter.mediaType) {
@@ -829,28 +887,6 @@ class SearchEngine(private val context: Context) {
             AiFilter.NOT_ANALYZED -> candidateList.filter { it.uri !in aiAnalysesForFilters }
         }
 
-        // Core media metadata and AI-enriched text are queried in SQLite. The live maps
-        // (user tags/people, OCR file cache, and cached place labels) remain supplementary
-        // match sources so existing search behavior is preserved.
-        val coreMatchScores: Map<String, Int>? = if (q.isBlank()) {
-            emptyMap()
-        } else {
-            try {
-                withContext(Dispatchers.IO) {
-                    mediaIndexStore.searchMetadataMatchScores(q)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        }
-        val aiQueryMatches = if (q.isBlank()) {
-            emptyMap()
-        } else {
-            runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
-        }
-
         val matchedList = if (q.isBlank()) {
             candidateList
         } else {
@@ -863,7 +899,8 @@ class SearchEngine(private val context: Context) {
                     customAlbums = customAlbums,
                     customTagsMap = customTagsMap,
                     customPeopleMap = customPeopleMap,
-                    aiAnalysis = aiQueryMatches[item.uri]
+                    aiAnalysis = aiQueryMatches[item.uri],
+                    ocrMatched = item.uri in ocrMatchUris
                 )
                 val score = coreScore + enrichmentScore
                 if (score > 0) item to score else null
@@ -934,7 +971,8 @@ class SearchEngine(private val context: Context) {
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
         customPeopleMap: Map<String, Set<String>>,
-        aiAnalysis: AiMediaAnalysis? = null
+        aiAnalysis: AiMediaAnalysis? = null,
+        ocrMatched: Boolean = false
     ): Int {
         val q = query.lowercase(Locale.ROOT)
         var score = 0
@@ -957,9 +995,9 @@ class SearchEngine(private val context: Context) {
         val place = PlaceLocationResolver.getCachedPlace(item.uri)
         if (place != null && place.contains(q, ignoreCase = true)) score += 70
 
-        // Cached OCR text
-        val ocr = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
-        if (!ocr.isNullOrBlank() && ocr.contains(q, ignoreCase = true)) score += 40
+        // OCR text is matched by the persistent OCR FTS index. Never open cache
+        // files for every media row while computing a result set.
+        if (ocrMatched) score += 40
 
         // AI-generated metadata (title, description, tags, and suggested collections)
         if (aiAnalysis != null && aiAnalysis.isCompleted) {

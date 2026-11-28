@@ -170,6 +170,20 @@ data class SearchFilterState(
  */
 object PlaceLocationResolver {
     private val uriToPlaceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val placeToUrisCache =
+        java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+
+    private fun cachePlace(uri: String, place: String) {
+        val normalized = place.trim()
+        if (normalized.isEmpty()) return
+        val previous = uriToPlaceCache.put(uri, normalized)
+        if (previous != null && previous != normalized) {
+            placeToUrisCache[previous]?.remove(uri)
+        }
+        placeToUrisCache.computeIfAbsent(normalized) {
+            java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        }.add(uri)
+    }
 
     suspend fun resolvePlace(context: Context, uri: String, lat: Double, lon: Double): String? {
         uriToPlaceCache[uri]?.let { return it }
@@ -186,7 +200,7 @@ object PlaceLocationResolver {
                             ?: addr.featureName
                             ?: addr.countryName
                         if (!placeName.isNullOrBlank()) {
-                            uriToPlaceCache[uri] = placeName
+                            cachePlace(uri, placeName)
                             return@withContext placeName
                         }
                     }
@@ -201,10 +215,10 @@ object PlaceLocationResolver {
     fun searchCachedPlaces(query: String): Map<String, List<String>> {
         val q = query.trim()
         if (q.isEmpty()) return emptyMap()
-        val matches = LinkedHashMap<String, MutableList<String>>()
-        uriToPlaceCache.forEach { (uri, place) ->
-            if (place.contains(q, ignoreCase = true)) {
-                matches.getOrPut(place) { mutableListOf() }.add(uri)
+        val matches = LinkedHashMap<String, List<String>>()
+        placeToUrisCache.forEach { (place, uris) ->
+            if (place.contains(q, ignoreCase = true) && uris.isNotEmpty()) {
+                matches[place] = uris.toList()
             }
         }
         return matches

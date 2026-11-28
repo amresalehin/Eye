@@ -88,7 +88,7 @@ fun GalleryApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { PreferencesRepository(context.applicationContext) }
-    val mediaRepository = remember { MediaRepository(context.contentResolver) }
+    val mediaRepository = remember { MediaRepository(context.contentResolver, context.applicationContext) }
     val mediaSnapshotContext = remember(context) { context.applicationContext }
     val lockedVaultManager = remember { LockedVaultManager(context.applicationContext) }
     var destination by remember { mutableStateOf(Destination.HOME) }
@@ -200,86 +200,96 @@ fun GalleryApp(
                 isRefreshing = true
                 mediaLoadError = false
             } else {
-                // Reconcile cached media with MediaStore on every cold launch. Keep existing
-                // rows on screen; this flag only holds the empty state while an empty/stale
-                // snapshot is being checked against the authoritative MediaStore result.
                 loading = true
                 mediaLoadError = false
             }
             val startTime = System.currentTimeMillis()
-            // Refresh locked vault items concurrently so disk scanning never delays the home grid.
             scope.launch {
                 lockedVaultItems = withContext(Dispatchers.IO) {
                     runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
                 }
             }
-            if (hasMediaPermission(context)) {
-                // Keep an existing full gallery visible during refresh. For an empty
-                // startup, publish the first 72 rows immediately; when only the small
-                // persistent snapshot is present, merge it into the first live batches.
-                // MediaStore.Files returns each row once, so an append-only list is enough.
-                val previousMedia = media
-                val seededSnapshot = previousMedia.takeIf { it.size <= 180 }.orEmpty()
-                val progressiveItems = ArrayList<MediaItem>(seededSnapshot.size + 128)
-                progressiveItems.addAll(seededSnapshot)
-                // Only the at-most-180 cached snapshot rows need URI reconciliation. Do not
-                // retain a full-library URI map alongside the full media list.
-                val seededIndices = HashMap<String, Int>(seededSnapshot.size)
-                seededSnapshot.forEachIndexed { index, item -> seededIndices[item.uri] = index }
 
-                var firstPageSnapshotWritten = false
+            if (hasMediaPermission(context)) {
+                val previousMedia = media
+                var progressiveItems: MutableList<MediaItem>? = null
+                var uriPositions: HashMap<String, Int>? = null
+                var dataChanged = false
                 var hasPublishedProgress = false
-                var lastPublishedCount = 0
+                var lastPublishedCount = previousMedia.size
                 var loadedResult: MediaLoadResult? = null
+
+                fun ensureWorkingSet() {
+                    if (progressiveItems != null) return
+                    val copy = ArrayList(previousMedia)
+                    val positions = HashMap<String, Int>(previousMedia.size)
+                    previousMedia.forEachIndexed { index, item -> positions[item.uri] = index }
+                    progressiveItems = copy
+                    uriPositions = positions
+                }
 
                 try {
                     mediaRepository.loadMediaBatches().collect { event ->
                         when (event) {
                             is MediaLoadEvent.Batch -> {
-                                event.items.forEach { item ->
-                                    val cachedIndex = seededIndices.remove(item.uri)
-                                    if (cachedIndex != null) {
-                                        progressiveItems[cachedIndex] = item
-                                    } else {
-                                        progressiveItems.add(item)
+                                if (event.items.isNotEmpty()) {
+                                    ensureWorkingSet()
+                                    val working = progressiveItems!!
+                                    val positions = uriPositions!!
+                                    event.items.forEach { item ->
+                                        val existingIndex = positions[item.uri]
+                                        if (existingIndex != null) {
+                                            if (working[existingIndex] != item) {
+                                                working[existingIndex] = item
+                                                dataChanged = true
+                                            }
+                                        } else {
+                                            positions[item.uri] = working.size
+                                            working.add(item)
+                                            dataChanged = true
+                                        }
+                                    }
+                                    loading = false
+                                    mediaLoadError = false
+
+                                    // During first indexing, continue publishing progressive batches.
+                                    // With an existing full index, keep its current list stable and
+                                    // publish the small delta once synchronization completes.
+                                    val publishProgress = previousMedia.isEmpty() || previousMedia.size <= 180
+                                    val layoutInfo = homeListState.layoutInfo
+                                    val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                    val totalVisibleRows = layoutInfo.totalItemsCount
+                                    val isAtLoadedEnd = destination == Destination.HOME &&
+                                        totalVisibleRows > 0 &&
+                                        lastVisibleIndex >= totalVisibleRows - 4
+                                    val isScrollingNearLoadedEnd = destination == Destination.HOME &&
+                                        homeListState.isScrollInProgress &&
+                                        totalVisibleRows > 0 &&
+                                        (totalVisibleRows <= MEDIA_TAIL_NEAR_END_ROWS ||
+                                            lastVisibleIndex >= totalVisibleRows - MEDIA_TAIL_NEAR_END_ROWS)
+                                    if (publishProgress && shouldPublishMediaProgress(
+                                            hasPublishedProgress = hasPublishedProgress,
+                                            pendingItemCount = working.size - lastPublishedCount,
+                                            isAtLoadedEnd = isAtLoadedEnd,
+                                            isScrollingNearLoadedEnd = isScrollingNearLoadedEnd
+                                        )
+                                    ) {
+                                        media = working.toList()
+                                        hasPublishedProgress = true
+                                        lastPublishedCount = working.size
                                     }
                                 }
-                                loading = false
-                                mediaLoadError = false
-
-                                // Keep ordinary background publication coarse. While the user
-                                // scrolls near the currently loaded boundary, publish each small
-                                // incoming batch immediately so new thumbnails keep appearing ahead.
-                                val shouldPublishProgress = previousMedia.isEmpty() || seededSnapshot.isNotEmpty()
-                                val layoutInfo = homeListState.layoutInfo
-                                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                                val totalVisibleRows = layoutInfo.totalItemsCount
-                                val isAtLoadedEnd = destination == Destination.HOME &&
-                                    totalVisibleRows > 0 &&
-                                    lastVisibleIndex >= totalVisibleRows - 4
-                                val isScrollingNearLoadedEnd = destination == Destination.HOME &&
-                                    homeListState.isScrollInProgress &&
-                                    totalVisibleRows > 0 &&
-                                    (totalVisibleRows <= MEDIA_TAIL_NEAR_END_ROWS ||
-                                        lastVisibleIndex >= totalVisibleRows - MEDIA_TAIL_NEAR_END_ROWS)
-                                val shouldPublishBatch = shouldPublishMediaProgress(
-                                    hasPublishedProgress = hasPublishedProgress,
-                                    pendingItemCount = progressiveItems.size - lastPublishedCount,
-                                    isAtLoadedEnd = isAtLoadedEnd,
-                                    isScrollingNearLoadedEnd = isScrollingNearLoadedEnd
-                                )
-                                if (shouldPublishProgress && shouldPublishBatch) {
-                                    media = progressiveItems.toList()
-                                    hasPublishedProgress = true
-                                    lastPublishedCount = progressiveItems.size
-                                }
-
-                                // Persist a small, bounded recent snapshot without sorting and
-                                // copying the entire library into another temporary list.
-                                if (!firstPageSnapshotWritten) {
-                                    firstPageSnapshotWritten = true
-                                    withContext(Dispatchers.IO) {
-                                        MediaSnapshotCache.writeRecent(mediaSnapshotContext, progressiveItems)
+                            }
+                            is MediaLoadEvent.Removed -> {
+                                if (event.uris.isNotEmpty()) {
+                                    ensureWorkingSet()
+                                    val removedUris = event.uris.toHashSet()
+                                    val working = progressiveItems!!
+                                    if (working.removeAll { it.uri in removedUris }) {
+                                        dataChanged = true
+                                        val positions = uriPositions!!
+                                        positions.clear()
+                                        working.forEachIndexed { index, item -> positions[item.uri] = index }
                                     }
                                 }
                             }
@@ -293,39 +303,33 @@ fun GalleryApp(
                 }
 
                 if (loadedResult != null && loadedResult!!.successfulCollections > 0) {
-                    // Cached snapshot rows that were not returned by MediaStore are stale.
-                    // Remove only those bounded seed rows; all live rows are already in place.
-                    seededIndices.values.sortedDescending().forEach { index ->
-                        progressiveItems.removeAt(index)
+                    val completed = loadedResult!!
+                    val loadedMedia = if (completed.isCompleteSnapshot) {
+                        completed.items
+                    } else {
+                        progressiveItems?.toList() ?: previousMedia
                     }
-                    val loadedMedia = progressiveItems.toList()
                     media = loadedMedia
                     loading = false
                     mediaLoadError = false
 
-                    withContext(Dispatchers.IO) {
-                        MediaSnapshotCache.writeRecent(mediaSnapshotContext, loadedMedia)
-                    }
-
-                    // Continue background preparation after the initial visible batches were shown.
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailPrewarmManager.start(context.applicationContext, loadedMedia)
+                    if (completed.isCompleteSnapshot || dataChanged || previousMedia.isEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            MediaSnapshotCache.writeRecent(mediaSnapshotContext, loadedMedia)
+                        }
+                        scope.launch(Dispatchers.Default) {
+                            ThumbnailPrewarmManager.start(context.applicationContext, loadedMedia)
+                        }
                     }
                 } else {
-                    // A failed query is not proof that the library is empty. Restore the last
-                    // known-good snapshot/list instead of replacing it with a partial scan.
-                    if (previousMedia.isNotEmpty()) {
-                        media = previousMedia
-                    }
+                    if (previousMedia.isNotEmpty()) media = previousMedia
                     mediaLoadError = media.isEmpty()
                     if (media.isNotEmpty()) loading = false
                 }
             }
             if (userInitiated) {
                 val elapsed = System.currentTimeMillis() - startTime
-                if (elapsed < 400L) {
-                    delay(400L - elapsed)
-                }
+                if (elapsed < 400L) delay(400L - elapsed)
                 isRefreshing = false
             } else {
                 loading = false
@@ -337,19 +341,26 @@ fun GalleryApp(
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
         }
         if (hasMediaPermission(context)) {
-            // Restore recent metadata immediately, then reconcile against the live MediaStore.
-            // Thumbnail bytes continue to come from the existing Coil/prepared disk caches.
-            val cachedMedia = withContext(Dispatchers.IO) {
-                MediaSnapshotCache.read(mediaSnapshotContext)
+            val hasCompleteIndex = withContext(Dispatchers.IO) {
+                mediaRepository.hasIndexedSnapshot()
             }
-            if (!cachedMedia.isNullOrEmpty()) {
+            val cachedMedia = if (hasCompleteIndex) {
+                withContext(Dispatchers.IO) { mediaRepository.loadIndexedMedia() }
+            } else {
+                withContext(Dispatchers.IO) { MediaSnapshotCache.read(mediaSnapshotContext).orEmpty() }
+            }
+
+            if (hasCompleteIndex) {
+                // The persistent index is the complete gallery source. Restore it directly;
+                // MediaStore will provide only changed rows in the background.
                 media = cachedMedia
-                // Keep the reconciliation flag active until MediaStore confirms this snapshot.
-                // Non-empty cached rows still render immediately; only an empty filtered result
-                // remains on the skeleton instead of flashing the empty-library message.
-                // Warm the first visible rows from the persistent snapshot before the live
-                // MediaStore query finishes. This prepares the shared disk thumbnail files;
-                // Coil then serves its visible AsyncImage requests without bulk RAM preloading.
+                if (cachedMedia.isNotEmpty()) {
+                    ThumbnailPrewarmManager.start(context.applicationContext, cachedMedia)
+                }
+            } else if (cachedMedia.isNotEmpty()) {
+                // Legacy installations have only the bounded first-page snapshot. Keep it
+                // visible while the one-time full index is constructed.
+                media = cachedMedia
                 ThumbnailPrewarmManager.start(
                     context.applicationContext,
                     cachedMedia.take(36),

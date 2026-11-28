@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -747,7 +747,7 @@ fun AlbumsScreen(
                 ) {
                     // Packaged vector artwork: detailed street/park/river illustration with no
                     // MapView, network tile requests, or runtime map rendering.
-                    Image(
+                    ComposeImage(
                         painter = painterResource(id = com.amresalehin.emregallery.R.drawable.map_preview),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,

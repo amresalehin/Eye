@@ -243,6 +243,10 @@ fun PhotoMapScreen(
     var selectedPlaceName by remember { mutableStateOf<String?>(null) }
     var lastFocusedUri by remember { mutableStateOf<String?>(null) }
 
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.cancelIndexing() }
+    }
+
     LaunchedEffect(media) {
         viewModel.loadAndScanMedia(media)
     }

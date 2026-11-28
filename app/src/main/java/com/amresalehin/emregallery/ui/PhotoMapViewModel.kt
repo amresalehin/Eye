@@ -135,6 +135,13 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** Stop EXIF/GPS reads when the Map destination is no longer on screen. */
+    fun cancelIndexing() {
+        indexingJob?.cancel()
+        indexingJob = null
+        _uiState.update { it.copy(loading = false) }
+    }
+
     fun rescanMedia(media: List<MediaItem>) {
         loadAndScanMedia(media, forceRescan = true)
     }

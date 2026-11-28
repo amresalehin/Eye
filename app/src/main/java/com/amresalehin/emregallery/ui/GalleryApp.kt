@@ -410,20 +410,10 @@ fun GalleryApp(
             refreshMedia()
         }
     }
-    LaunchedEffect(media, hidden, inBin, destination) {
-        // Location metadata indexing is unrelated to Home thumbnail presentation. Start it
-        // only after leaving the initial Home interaction window and never while Home is active.
-        if (media.isNotEmpty() && destination != Destination.HOME) {
-            delay(3000)
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val locationCache = com.amresalehin.emregallery.data.PhotoMapLocationCache(context.applicationContext)
-                    val safeMedia = media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin }
-                    locationCache.scanMediaBatch(context, safeMedia)
-                }
-            }
-        }
-    }
+    // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the
+    // user opens the Map destination; a second app-wide scan on every non-Home screen
+    // duplicated EXIF reads and SQLite writes while Albums and other screens were active.
+
 
     val permanentDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()

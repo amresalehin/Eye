@@ -776,9 +776,7 @@ fun AlbumsScreen(
                                     MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
                                     CircleShape
                                 )
-                                .then(
-                                    Modifier
-                                ),
+                                ,
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

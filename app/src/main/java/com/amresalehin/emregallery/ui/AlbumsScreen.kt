@@ -741,18 +741,18 @@ fun AlbumsScreen(
             ) {
                 Box(
                     modifier = Modifier
-                                // Detailed packaged map illustration. It is a static drawable, so this
-                    // preview does not create a map SDK view or request network tiles.
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                ) {
+                    // Packaged vector artwork: detailed street/park/river illustration with no
+                    // MapView, network tile requests, or runtime map rendering.
                     Image(
                         painter = painterResource(id = com.amresalehin.emregallery.R.drawable.map_preview),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
- = 0.82f)
-                            )
-                        }
-                    }
                     Box(
                         Modifier
                             .fillMaxSize()

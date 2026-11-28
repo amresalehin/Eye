@@ -32,7 +32,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
+        if (oldVersion < 3) {
             db.execSQL("DROP TABLE IF EXISTS ocr_search_fts")
             createFullTextTable(db)
             rebuildFullTextTable(db)
@@ -46,7 +46,6 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                 CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts4(
                     uri,
                     text,
-                    search_grams,
                     notindexed=uri,
                     tokenize=unicode61 "remove_diacritics=2",
                     prefix='1,2,3,4,5'
@@ -178,15 +177,10 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             .replace("_", "\\_")
 
     private fun insertFullTextDocument(db: SQLiteDatabase, rowId: Long, uri: String, text: String) {
-        val grams = Regex("[\\p{L}\\p{N}]+")
-            .findAll(text.lowercase(Locale.ROOT))
-            .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
-            .joinToString(" ")
         val indexed = ContentValues().apply {
             put("rowid", rowId)
             put("uri", uri)
             put("text", text)
-            put("search_grams", grams)
         }
         db.insert("ocr_search_fts", null, indexed)
     }
@@ -228,21 +222,13 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             .map { it.value }
             .toList()
         if (tokens.isEmpty()) return null
-        return tokens.joinToString(" AND ") { token ->
-            // FTS4 prefix terms are unquoted, e.g. everest*.
-            val prefix = "$token*"
-            if (token.length >= 3) {
-                val grams = token.windowed(size = 3, step = 1)
-                val infix = grams.joinToString(" AND ") { "search_grams:$it" }
-                "($prefix OR ($infix))"
-            } else {
-                prefix
-            }
-        }
+        // OCR documents can be long; token-prefix matching keeps the FTS index
+        // compact while supporting multi-word and partial-word searches.
+        return tokens.joinToString(" AND ") { "$it*" }
     }
 
     companion object {
         private const val DATABASE_NAME = "ocr_search.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
     }
 }

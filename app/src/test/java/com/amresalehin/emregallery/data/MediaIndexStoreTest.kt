@@ -93,6 +93,62 @@ class MediaIndexStoreTest {
     }
 
     @Test
+    fun fullTextSearchSupportsPrefixInfixAndStagedMedia() {
+        val item = record(
+            id = 21L,
+            uri = "content://media/external/images/media/21",
+            volume = "external_primary"
+        ).copy(
+            item = record(
+                id = 21L,
+                uri = "content://media/external/images/media/21",
+                volume = "external_primary"
+            ).item.copy(
+                name = "Everest_Mountain_View.jpg",
+                relativePath = "DCIM/Travel Photos/"
+            )
+        )
+
+        store.stageFullSyncBatch("fts-stage", listOf(item))
+
+        val prefixMatch = store.searchMetadataMatchScores("Ever")
+        assertTrue(prefixMatch?.containsKey(item.item.uri) == true)
+
+        // Match text in the middle of a filename token, not only its prefix.
+        val infixMatch = store.searchMetadataMatchScores("Mount")
+        assertTrue(infixMatch?.containsKey(item.item.uri) == true)
+
+        // Folder names are tokenized and searchable too.
+        val folderMatch = store.searchMetadataMatchScores("Travel")
+        assertTrue(folderMatch?.containsKey(item.item.uri) == true)
+
+        store.discardStagedSync("fts-stage")
+        assertNull(store.searchMetadataMatchScores("Mount"))
+    }
+
+    @Test
+    fun incrementalUpdatesReplaceOldSearchTerms() {
+        val original = record(22L, "content://media/external/images/media/22", "external_primary")
+            .copy(item = record(22L, "content://media/external/images/media/22", "external_primary").item.copy(name = "OldMountain.jpg"))
+        store.stageFullSyncBatch("initial-fts", listOf(original))
+        store.commitFullSync(
+            volumeName = "external_primary",
+            syncToken = "initial-fts",
+            version = "version-1",
+            generation = 10L,
+            permissionScope = "all",
+            auditMillis = 100L
+        )
+        assertTrue(store.searchMetadataMatchScores("Mountain")?.containsKey(original.item.uri) == true)
+
+        val changed = original.copy(item = original.item.copy(name = "NewBeach.jpg"))
+        store.applyIncrementalBatch(listOf(changed))
+
+        assertFalse(store.searchMetadataMatchScores("Mountain")?.containsKey(original.item.uri) == true)
+        assertTrue(store.searchMetadataMatchScores("Beach")?.containsKey(original.item.uri) == true)
+    }
+
+    @Test
     fun incrementalBatchUpdatesExistingRowsAndAdvancesCheckpoint() {
         val original = record(
             id = 7L,

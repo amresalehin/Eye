@@ -221,7 +221,12 @@ fun HomeScreen(
         return
     }
 
-    var gridData by remember {
+    // Tie prepared rows to the lifetime of this screen's scroll state. Opening a
+    // different folder/album creates a fresh LazyListState, so the previous
+    // collection's rows cannot flash while the new collection is being prepared.
+    // Returning from the viewer keeps the same state and therefore preserves both
+    // the rendered rows and the user's scroll position.
+    var gridData by remember(listState) {
         mutableStateOf(HomeGridData())
     }
     // Keep the existing sort/group/row logic, but publish the first ready rows before

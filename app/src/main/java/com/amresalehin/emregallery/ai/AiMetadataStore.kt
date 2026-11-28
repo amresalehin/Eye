@@ -183,7 +183,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyMap()
 
-        val pattern = "%\${escapeLikePattern(trimmed)}%"
+        val pattern = "%" + escapeLikePattern(trimmed) + "%"
         val results = LinkedHashMap<String, AiMediaAnalysis>()
         readableDatabase.rawQuery(
             """
@@ -192,11 +192,11 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             FROM $TABLE_ANALYSIS
             WHERE status = ?
               AND (
-                  title COLLATE NOCASE LIKE ? ESCAPE '\\'
-                  OR description COLLATE NOCASE LIKE ? ESCAPE '\\'
-                  OR tags_json COLLATE NOCASE LIKE ? ESCAPE '\\'
-                  OR suggested_collection COLLATE NOCASE LIKE ? ESCAPE '\\'
-                  OR suggested_collections_json COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  title COLLATE NOCASE LIKE ? ESCAPE '\'
+                  OR description COLLATE NOCASE LIKE ? ESCAPE '\'
+                  OR tags_json COLLATE NOCASE LIKE ? ESCAPE '\'
+                  OR suggested_collection COLLATE NOCASE LIKE ? ESCAPE '\'
+                  OR suggested_collections_json COLLATE NOCASE LIKE ? ESCAPE '\'
               )
             """.trimIndent(),
             arrayOf(
@@ -217,9 +217,9 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun escapeLikePattern(value: String): String =
-        value.replace("\\\\", "\\\\\\\\")
-            .replace("%", "\\\\%")
-            .replace("_", "\\\\_")
+        value.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
 
     @Synchronized
     fun getAllCompleted(): Map<String, AiMediaAnalysis> {

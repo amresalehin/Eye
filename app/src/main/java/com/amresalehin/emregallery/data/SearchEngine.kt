@@ -261,7 +261,9 @@ class SearchEngine(private val context: Context) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
 
         // 1. Confirmed / Recognized People from FaceClusterStore + customPeopleMap
-        val personSummaries = liveIndexHits.people.filter { it.faceCount > 0 && it.sampleUri != null }
+        val personSummaries = runCatching {
+            faceStore.personSummaries(includeHidden = false, engineId = BuffaloLFaceEngine.ENGINE_ID)
+        }.getOrDefault(emptyList()).filter { it.faceCount > 0 && it.sampleUri != null }
 
         val peopleItems = mutableListOf<DiscoveryEntityItem>()
         for (summary in personSummaries.take(8)) {
@@ -547,9 +549,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // 2. Matching People (from FaceClusterStore & customPeopleMap)
-        val personSummaries = runCatching {
-            faceStore.personSummaries(includeHidden = false, engineId = BuffaloLFaceEngine.ENGINE_ID)
-        }.getOrDefault(emptyList())
+        val personSummaries = liveIndexHits.people
         val matchingPeople = personSummaries.filter {
             it.displayName.isNotBlank() && it.displayName.contains(q, ignoreCase = true) && it.faceCount > 0
         }.take(2)

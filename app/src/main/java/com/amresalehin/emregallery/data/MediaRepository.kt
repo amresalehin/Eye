@@ -75,7 +75,8 @@ class MediaRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun loadMediaBatches(
         firstBatchSize: Int = 72,
-        batchSize: Int = 64
+        batchSize: Int = 64,
+        forceMembershipAudit: Boolean = false
     ): Flow<MediaLoadEvent> = channelFlow {
         syncMutex.lock()
         try {
@@ -165,7 +166,8 @@ class MediaRepository(
             // deletion feed on these API levels. Reconcile IDs when any generation changed,
             // plus a weekly integrity pass when the library has otherwise remained unchanged.
             val shouldAuditMembership =
-                generationAtStart > previous.generation ||
+                forceMembershipAudit ||
+                    generationAtStart > previous.generation ||
                     now - previous.membershipAuditMillis >= MediaIndexStore.MEMBERSHIP_AUDIT_INTERVAL_MILLIS
             var membershipAuditSucceeded = true
             if (shouldAuditMembership) {

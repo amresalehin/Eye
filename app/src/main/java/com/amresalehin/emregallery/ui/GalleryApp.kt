@@ -197,7 +197,10 @@ fun GalleryApp(
     var isRefreshing by remember { mutableStateOf(false) }
     var mediaLoadError by remember { mutableStateOf(false) }
 
-    fun refreshMedia(userInitiated: Boolean = false) {
+    fun refreshMedia(
+        userInitiated: Boolean = false,
+        forceMembershipAudit: Boolean = false
+    ) {
         scope.launch {
             if (userInitiated) {
                 isRefreshing = true
@@ -232,7 +235,7 @@ fun GalleryApp(
                 }
 
                 try {
-                    mediaRepository.loadMediaBatches().collect { event ->
+                    mediaRepository.loadMediaBatches(forceMembershipAudit = forceMembershipAudit).collect { event ->
                         when (event) {
                             is MediaLoadEvent.Batch -> {
                                 if (event.items.isNotEmpty()) {
@@ -350,7 +353,7 @@ fun GalleryApp(
                 pendingRefresh?.let(handler::removeCallbacks)
                 val task = Runnable {
                     pendingRefresh = null
-                    refreshMedia()
+                    refreshMedia(forceMembershipAudit = true)
                 }
                 pendingRefresh = task
                 handler.postDelayed(task, 450L)

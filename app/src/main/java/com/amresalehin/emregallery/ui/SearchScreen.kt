@@ -134,6 +134,7 @@ fun SearchScreen(
 
     // Load Discovery Data when entering Search / changing media / updating AI metadata
     var aiUpdateTick by remember { mutableIntStateOf(0) }
+    var searchIndexTick by remember { mutableIntStateOf(0) }
 
     // A request key changes immediately when any search input changes, so stale empty
     // results are never rendered during the frame before the new search coroutine starts.
@@ -147,7 +148,8 @@ fun SearchScreen(
         customTagsMap,
         customPeopleMap,
         favourites,
-        aiUpdateTick
+        aiUpdateTick,
+        searchIndexTick
     ) { Any() }
     var completedSearchRequestKey by remember { mutableStateOf<Any?>(null) }
     val isSearchRunning = shouldComputeSearchResults &&
@@ -162,7 +164,7 @@ fun SearchScreen(
         val indexed = withContext(Dispatchers.IO) {
             searchEngine.syncCustomMetadataIndex(customTagsMap, customPeopleMap)
         }
-        if (indexed) aiUpdateTick++
+        if (indexed) searchIndexTick++
     }
 
     // Import OCR cache files created by older app versions into the searchable SQLite FTS
@@ -173,7 +175,7 @@ fun SearchScreen(
             val imported = withContext(Dispatchers.IO) {
                 TesseractOcr.indexExistingCachedResults(context, allMedia)
             }
-            if (imported > 0) aiUpdateTick++
+            if (imported > 0) searchIndexTick++
         }
     }
     LaunchedEffect(allMedia, customAlbums, customTagsMap, customPeopleMap, favourites, aiUpdateTick) {

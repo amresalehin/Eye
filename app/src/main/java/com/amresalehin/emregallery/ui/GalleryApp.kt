@@ -392,12 +392,14 @@ fun GalleryApp(
             }
             if (startupSnapshot.isNotEmpty()) {
                 media = startupSnapshot
-                scope.launch(Dispatchers.Default) {
-                    ThumbnailPrewarmManager.start(
-                        context.applicationContext,
-                        startupSnapshot.take(36),
-                        isCompleteSnapshot = false
-                    )
+                if (!hasCompleteIndex) {
+                    scope.launch(Dispatchers.Default) {
+                        ThumbnailPrewarmManager.start(
+                            context.applicationContext,
+                            startupSnapshot.take(36),
+                            isCompleteSnapshot = false
+                        )
+                    }
                 }
             }
 

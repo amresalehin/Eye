@@ -56,6 +56,7 @@ internal class MediaIndexStore(context: Context) :
         )
         db.execSQL("CREATE INDEX media_index_volume_idx ON media_index(volume_name)")
         db.execSQL("CREATE INDEX media_index_date_idx ON media_index(date_added_seconds DESC)")
+        createSearchIndexes(db)
         db.execSQL(
             """
             CREATE TABLE media_index_sync_state (
@@ -94,7 +95,14 @@ internal class MediaIndexStore(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future schema changes must migrate the metadata index without discarding it.
+        if (oldVersion < 2) {
+            createSearchIndexes(db)
+        }
+    }
+
+    private fun createSearchIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS media_index_name_idx ON media_index(name COLLATE NOCASE)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS media_index_path_idx ON media_index(relative_path COLLATE NOCASE)")
     }
 
     fun hasIndexedSnapshot(): Boolean {
@@ -119,6 +127,71 @@ internal class MediaIndexStore(context: Context) :
         }
         return result
     }
+
+    /**
+     * Runs the filename and folder-path portion of a search directly against the durable
+     * SQLite index. Rows in the full-sync staging table are included so search remains
+     * complete while a first-time or recovery scan is still publishing batches.
+     *
+     * Returns null only before the media index has received any rows; callers can then use
+     * their current in-memory snapshot as a startup/test fallback. An empty map is a valid
+     * indexed result meaning that the query did not match indexed media.
+     */
+    fun searchMetadataMatchScores(query: String): Map<String, Int>? {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyMap()
+
+        val db = readableDatabase
+        val hasIndexedRows = db.rawQuery(
+            "SELECT 1 FROM media_index UNION ALL SELECT 1 FROM media_index_staging LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+        if (!hasIndexedRows) return null
+
+        val escaped = escapeLikePattern(trimmed)
+        val prefixPattern = "$escaped%"
+        val containsPattern = "%$escaped%"
+        val matches = LinkedHashMap<String, Int>()
+
+        db.rawQuery(
+            """
+            SELECT uri,
+                   (CASE
+                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 100
+                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 60
+                       ELSE 0
+                    END)
+                   + CASE
+                       WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 30
+                       ELSE 0
+                     END AS match_score
+            FROM (
+                SELECT uri, name, relative_path, is_trashed FROM media_index
+                UNION ALL
+                SELECT uri, name, relative_path, is_trashed FROM media_index_staging
+            )
+            WHERE is_trashed = 0
+              AND (
+                  name COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\\'
+              )
+            """.trimIndent(),
+            arrayOf(prefixPattern, containsPattern, containsPattern, containsPattern, containsPattern)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0)
+                val score = cursor.getInt(1)
+                val previous = matches[uri]
+                if (previous == null || score > previous) matches[uri] = score
+            }
+        }
+        return matches
+    }
+
+    private fun escapeLikePattern(value: String): String =
+        value.replace("\\\\", "\\\\\\\\")
+            .replace("%", "\\\\%")
+            .replace("_", "\\\\_")
 
     fun getSyncState(volumeName: String): MediaIndexSyncState? =
         readableDatabase.rawQuery(
@@ -380,7 +453,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

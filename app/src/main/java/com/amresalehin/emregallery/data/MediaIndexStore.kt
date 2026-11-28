@@ -99,6 +99,11 @@ internal class MediaIndexStore(context: Context) :
             createMediaSearchIndex(db)
             rebuildAllMediaSearchDocuments(db)
         }
+        if (oldVersion < 3) {
+            db.execSQL("DROP TABLE IF EXISTS media_search_fts")
+            createMediaSearchIndex(db)
+            rebuildAllMediaSearchDocuments(db)
+        }
     }
 
     private fun createMediaSearchIndex(db: SQLiteDatabase) {
@@ -113,6 +118,7 @@ internal class MediaIndexStore(context: Context) :
                     relative_path,
                     mime_type,
                     name_grams,
+                    path_grams,
                     notindexed=uri,
                     notindexed=volume_name,
                     notindexed=sync_token,
@@ -177,12 +183,14 @@ internal class MediaIndexStore(context: Context) :
         mimeType: String?
     ) {
         if (!hasMediaSearchIndex(db)) return
-        val grams = Regex("[\\p{L}\\p{N}]+")
-            .findAll(name.lowercase(java.util.Locale.ROOT))
-            .flatMap { match ->
-                match.value.windowed(size = 3, step = 1).asSequence()
-            }
-            .joinToString(" ")
+        fun makeTrigrams(value: String): String =
+            Regex("[\\p{L}\\p{N}]+")
+                .findAll(value.lowercase(java.util.Locale.ROOT))
+                .flatMap { match -> match.value.windowed(size = 3, step = 1).asSequence() }
+                .joinToString(" ")
+
+        val nameGrams = makeTrigrams(name)
+        val pathGrams = makeTrigrams(relativePath)
         val values = ContentValues().apply {
             put("uri", uri)
             put("volume_name", volumeName)
@@ -190,7 +198,8 @@ internal class MediaIndexStore(context: Context) :
             put("name", name)
             put("relative_path", relativePath)
             put("mime_type", mimeType.orEmpty())
-            put("name_grams", grams)
+            put("name_grams", nameGrams)
+            put("path_grams", pathGrams)
         }
         db.insert("media_search_fts", null, values)
     }
@@ -202,10 +211,13 @@ internal class MediaIndexStore(context: Context) :
             .toList()
         if (tokens.isEmpty()) return null
         return tokens.joinToString(" AND ") { token ->
-            val prefix = "\"$token\"*"
+            // FTS4 prefix terms are unquoted (for example: camera*).
+            val prefix = "$token*"
             if (token.length >= 3) {
-                val grams = token.windowed(size = 3, step = 1).joinToString(" ")
-                "($prefix OR name_grams : \"$grams\")"
+                val grams = token.windowed(size = 3, step = 1)
+                val nameInfix = grams.joinToString(" AND ") { "name_grams:$it" }
+                val pathInfix = grams.joinToString(" AND ") { "path_grams:$it" }
+                "($prefix OR ($nameInfix) OR ($pathInfix))"
             } else {
                 prefix
             }
@@ -659,7 +671,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

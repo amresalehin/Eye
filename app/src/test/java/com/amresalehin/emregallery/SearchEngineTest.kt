@@ -151,6 +151,35 @@ class SearchEngineTest {
     }
 
     @Test
+    fun testLiveSuggestions_useSqliteForFileMatches() = runBlocking {
+        val indexedItem = sampleMedia[0]
+        val unindexedMatch = sampleMedia[1].copy(name = "Mount_Unindexed.jpg")
+        MediaIndexStore(context).applyIncrementalBatch(
+            listOf(
+                MediaStoreMediaRecord(
+                    item = indexedItem,
+                    volumeName = "external_primary",
+                    generationAdded = 0L,
+                    generationModified = 0L
+                )
+            )
+        )
+
+        val suggestions = searchEngine.getLiveSuggestions(
+            query = "Mount",
+            media = listOf(indexedItem, unindexedMatch),
+            recentSearches = emptyList(),
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap()
+        )
+        val fileSuggestions = suggestions.filter { it.type == SuggestionType.FILE }
+
+        assertEquals(1, fileSuggestions.size)
+        assertEquals(indexedItem.name, fileSuggestions.single().title)
+    }
+
+    @Test
     fun testSearchMedia_usesSqliteForAiMetadataMatches() = runBlocking {
         val item = sampleMedia[2]
         AiMetadataStore(context).saveAnalysis(

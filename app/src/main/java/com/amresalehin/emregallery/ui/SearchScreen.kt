@@ -82,9 +82,11 @@ fun SearchScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Reuse this URI lookup for every query; do not rebuild or linearly scan all media
-    // rows for each keystroke/submitted search.
-    val allMediaByUri = remember(allMedia) { allMedia.associateBy { it.uri } }
+    // Build the reusable URI lookup off the main thread. Keeping the current media list
+    // usable while this map is prepared prevents a large library from blocking composition.
+    val allMediaByUri by produceState<Map<String, MediaItem>?>(initialValue = null, allMedia) {
+        value = withContext(Dispatchers.Default) { allMedia.associateBy { it.uri } }
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -422,7 +424,9 @@ fun SearchScreen(
                                         .takeIf { suggestion.id.startsWith("ai_item_") }
                                     else -> null
                                 }
-                                val targetMedia = targetMediaUri?.let(allMediaByUri::get)
+                                val targetMedia = targetMediaUri?.let { uri ->
+                                    allMediaByUri?.get(uri) ?: allMedia.firstOrNull { it.uri == uri }
+                                }
 
                                 when {
                                     targetMedia != null -> {

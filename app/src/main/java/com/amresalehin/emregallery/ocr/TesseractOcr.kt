@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import com.amresalehin.emregallery.data.MediaItem
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.io.InputStream
@@ -106,6 +107,32 @@ object TesseractOcr {
         } finally {
             temporary.delete()
         }
+        runCatching { OcrSearchIndex(context).save(uri.toString(), text) }
+    }
+
+    /** Returns media URIs whose already-recognized OCR text matches the query. */
+    fun searchCachedResults(context: Context, query: String, limit: Int? = null): Set<String> =
+        runCatching { OcrSearchIndex(context).searchUris(query, limit) }.getOrDefault(emptySet())
+
+    /**
+     * Imports legacy OCR cache files into the searchable SQLite index.
+     * Runs on a background dispatcher when called by the search screen.
+     */
+    fun indexExistingCachedResults(context: Context, media: List<MediaItem>): Int {
+        if (media.isEmpty()) return 0
+        val index = OcrSearchIndex(context)
+        val alreadyIndexed = index.indexedUris()
+        val pending = media.filterNot { it.uri in alreadyIndexed }
+        if (pending.isEmpty()) return 0
+
+        val documents = pending.map { item ->
+            val cachedFile = cacheFile(context, Uri.parse(item.uri))
+            val text = runCatching {
+                cachedFile.takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+            }.getOrDefault("")
+            item.uri to text
+        }
+        return index.importLegacyCache(documents)
     }
 
     val supportedLanguages = linkedMapOf(

@@ -566,9 +566,8 @@ class SearchEngine(private val context: Context) {
             mediaIndexStore.searchMetadataMatchScores(q)
         }.getOrNull()
         val matchingFiles = if (indexedFileScores != null) {
-            indexedFileScores.entries
-                .sortedByDescending { it.value }
-                .mapNotNull { mediaByUri[it.key] }
+            media.filter { indexedFileScores.containsKey(it.uri) }
+                .sortedByDescending { indexedFileScores[it.uri] ?: 0 }
                 .take(2)
         } else {
             media.filter {

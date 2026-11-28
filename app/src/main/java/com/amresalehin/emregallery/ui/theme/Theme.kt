@@ -13,7 +13,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -94,7 +94,7 @@ fun EmreGalleryTheme(
     // The Compose theme is the single owner of both app colors and Android system-bar
     // appearance. MainActivity and the XML launch theme must not maintain a second
     // independent light/dark decision.
-    SideEffect {
+    DisposableEffect(window, darkTheme) {
         window?.let { activityWindow ->
             activityWindow.setBackgroundDrawable(ColorDrawable(colors.background.toArgb()))
             activityWindow.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -108,6 +108,7 @@ fun EmreGalleryTheme(
                 isAppearanceLightNavigationBars = !darkTheme
             }
         }
+        onDispose { }
     }
 
     MaterialTheme(colorScheme = colors) {

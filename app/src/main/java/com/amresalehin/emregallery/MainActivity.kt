@@ -88,6 +88,13 @@ class MainActivity : FragmentActivity() {
      * Android retains final control and may reject the preference for system-level reasons.
      */
     private fun applyMaximumRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // Prevent Android's adaptive power-saving policy and touch boost
+            // from varying the refresh rate while this app's window is visible.
+            window.setFrameRatePowerSavingsBalanced(false)
+            window.setFrameRateBoostOnTouchEnabled(false)
+        }
+
         val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             display
         } else {
@@ -110,13 +117,6 @@ class MainActivity : FragmentActivity() {
 
         params.preferredDisplayModeId = maximumMode.modeId
         window.attributes = params
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            // Do not let Android's adaptive power-saving policy or touch boost
-            // introduce refresh-rate changes while this app's window is visible.
-            window.setFrameRatePowerSavingsBalanced(false)
-            window.setFrameRateBoostOnTouchEnabled(false)
-        }
 
         Log.i(
             "MainActivity",

@@ -561,7 +561,6 @@ class SearchEngine(private val context: Context) {
 
         // 5. Matching Files. Use the SQLite media index for normal typing; retain
         // the live-list fallback only before the first media-index rows are available.
-        val mediaByUri = media.associateBy { it.uri }
         val indexedFileScores = runCatching {
             mediaIndexStore.searchMetadataMatchScores(q)
         }.getOrNull()
@@ -630,6 +629,7 @@ class SearchEngine(private val context: Context) {
         // instead of materializing the complete AI metadata table on every keystroke.
         val aiMatches = runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
         if (aiMatches.isNotEmpty()) {
+            val mediaByUri = media.associateBy { it.uri }
             var aiTitleCount = 0
             for ((uri, analysis) in aiMatches) {
                 if (aiTitleCount >= 2) break

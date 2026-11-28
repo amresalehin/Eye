@@ -1317,12 +1317,21 @@ private fun SubmittedResultsContent(
             }
         }
 
-        HomeFastScrollbar(
-            listState = resultsListState,
-            topContentPadding = 4.dp,
-            bottomContentPadding = 32.dp,
-            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Search content is inset by the screen's 16.dp horizontal padding.
+        // Offset only the scrollbar overlay so its track reaches the same right
+        // screen edge as Home without moving the results grid or changing its viewport.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = 16.dp)
+        ) {
+            HomeFastScrollbar(
+                listState = resultsListState,
+                topContentPadding = 4.dp,
+                bottomContentPadding = 32.dp,
+                thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         AnimatedVisibility(
             visible = showResultsBackToTop,

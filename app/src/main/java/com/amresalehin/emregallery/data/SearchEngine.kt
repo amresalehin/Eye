@@ -476,6 +476,9 @@ class SearchEngine(private val context: Context) {
 
         val suggestions = mutableListOf<SearchSuggestion>()
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
+        val indexedCustomMetadataUris = runCatching {
+            mediaIndexStore.searchCustomMetadataUris(q)
+        }.getOrNull()?.filterTo(LinkedHashSet()) { it in mediaLookup }
 
         // 1. Recent matching searches
         val matchingRecents = recentSearches.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }.take(2)
@@ -515,33 +518,40 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // Custom people check if fewer than 2
+        // Custom people suggestions use matching URIs from FTS when the enrichment
+        // index is ready. Before its first sync, retain the in-memory compatibility path.
         if (matchingPeople.size < 2) {
-            for ((_, names) in customPeopleMap) {
-                if (suggestions.count { it.type == SuggestionType.PERSON } >= 2) break
-                for (name in names) {
-                    if (name.contains(q, ignoreCase = true) && suggestions.none { it.title.equals(name, ignoreCase = true) }) {
-                        val matchingUris = customPeopleMap.entries
-                            .filter { (uri, names) -> uri in mediaLookup && names.contains(name) }
-                            .map { it.key }
-                        val count = matchingUris.size
-                        val sample = matchingUris.firstOrNull()
+            val peopleUris = indexedCustomMetadataUris ?: customPeopleMap.keys
+            val peopleNames = if (indexedCustomMetadataUris != null) {
+                indexedCustomMetadataUris.asSequence()
+                    .flatMap { customPeopleMap[it].orEmpty().asSequence() }
+            } else {
+                customPeopleMap.values.asSequence().flatten()
+            }
+            val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
+            peopleNames.distinct()
+                .filter { it.contains(q, ignoreCase = true) }
+                .filter { name -> suggestions.none { it.title.equals(name, ignoreCase = true) } }
+                .take(remainingSlots)
+                .forEach { name ->
+                    val matchingUris = peopleUris.filter { uri ->
+                        customPeopleMap[uri]?.contains(name) == true && uri in mediaLookup
+                    }
+                    if (matchingUris.isNotEmpty()) {
                         suggestions.add(
                             SearchSuggestion(
                                 id = "custom_person_$name",
                                 type = SuggestionType.PERSON,
                                 title = name,
-                                subtitle = "$count photos",
-                                thumbnailUri = sample,
+                                subtitle = "${matchingUris.size} photos",
+                                thumbnailUri = matchingUris.firstOrNull(),
                                 isPersonPortrait = true,
                                 targetQuery = name,
                                 targetFilter = SearchFilterState(selectedPersonId = "name:$name")
                             )
                         )
-                        if (suggestions.count { it.type == SuggestionType.PERSON } >= 2) break
                     }
                 }
-            }
         }
 
         // 3. Matching Places from the existing place-name cache, not by scanning all media.
@@ -606,17 +616,22 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 6. Matching Tags
-        val matchingTags = customTagsMap.values.asSequence()
-            .flatten()
-            .distinct()
+        // 6. Matching Tags. Search only the URI hits from SQLite when ready.
+        val tagUris = indexedCustomMetadataUris ?: customTagsMap.keys
+        val tagNames = if (indexedCustomMetadataUris != null) {
+            indexedCustomMetadataUris.asSequence()
+                .flatMap { customTagsMap[it].orEmpty().asSequence() }
+        } else {
+            customTagsMap.values.asSequence().flatten()
+        }
+        val matchingTags = tagNames.distinct()
             .filter { it.contains(q, ignoreCase = true) }
             .take(2)
             .toList()
         for (tag in matchingTags) {
-            val matchingUris = customTagsMap.entries
-                .filter { (uri, tags) -> uri in mediaLookup && tag in tags }
-                .map { it.key }
+            val matchingUris = tagUris.filter { uri ->
+                customTagsMap[uri]?.contains(tag) == true && uri in mediaLookup
+            }
             val tagMedia = matchingUris.mapNotNull(mediaLookup::get)
             if (tagMedia.isEmpty()) continue
             suggestions.add(

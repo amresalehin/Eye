@@ -4,18 +4,23 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.content.res.Configuration
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.ui.GalleryApp
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.ui.theme.applyEmreGalleryWindowTheme
+import com.amresalehin.emregallery.ui.theme.resolveEmreGalleryDarkTheme
 import android.util.Log
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
 
@@ -31,25 +36,39 @@ class MainActivity : FragmentActivity() {
         handleBrowserOpenIntent(intent)
 
         val preferences = PreferencesRepository(applicationContext)
-        // Install Compose immediately. Waiting for DataStore before setContent meant a
-        // preference-read failure could leave the Activity without its home UI at all.
-        setContent {
-            val themeFlow = remember(preferences) {
-                preferences.theme.catch { error ->
-                    Log.e("MainActivity", "Unable to read saved theme; using system theme", error)
-                    emit("system")
-                }
-            }
-            val theme by themeFlow.collectAsStateWithLifecycle(initialValue = "system")
-            EmreGalleryTheme(theme = theme, window = window) {
-                GalleryApp(
-                    externalBrowserOpenRequest = incomingBrowserRequest.value,
-                    onExternalBrowserOpenRequestConsumed = { requestId ->
-                        if (incomingBrowserRequest.value?.requestId == requestId) {
-                            incomingBrowserRequest.value = null
+        val themeFlow = preferences.theme.catch { error ->
+            // A corrupt/unreadable preference file must not prevent the gallery from
+            // launching. DataStore's corruption handler normally supplies this fallback.
+            Log.e("MainActivity", "Unable to read saved theme; using system theme", error)
+            emit("system")
+        }
+
+        lifecycleScope.launch {
+            // Resolve the persisted selection before the first Compose frame. Starting
+            // with "system" here would briefly replace an explicit light/dark selection
+            // with the device theme on every cold launch.
+            val initialTheme = themeFlow.first()
+            if (isFinishing || isDestroyed) return@launch
+
+            val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            applyEmreGalleryWindowTheme(
+                window = window,
+                darkTheme = resolveEmreGalleryDarkTheme(initialTheme, systemDark)
+            )
+
+            setContent {
+                val theme by themeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
+                EmreGalleryTheme(theme = theme, window = window) {
+                    GalleryApp(
+                        externalBrowserOpenRequest = incomingBrowserRequest.value,
+                        onExternalBrowserOpenRequestConsumed = { requestId ->
+                            if (incomingBrowserRequest.value?.requestId == requestId) {
+                                incomingBrowserRequest.value = null
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }

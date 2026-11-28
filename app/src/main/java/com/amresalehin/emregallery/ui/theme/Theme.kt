@@ -84,30 +84,13 @@ fun EmreGalleryTheme(
     window: Window? = null,
     content: @Composable () -> Unit
 ) {
-    val darkTheme = when (theme) {
-        "dark" -> true
-        "light" -> false
-        else -> isSystemInDarkTheme()
-    }
+    val darkTheme = resolveEmreGalleryDarkTheme(theme, isSystemInDarkTheme())
     val colors = if (darkTheme) Dark else Light
 
-    // The Compose theme is the single owner of both app colors and Android system-bar
-    // appearance. MainActivity and the XML launch theme must not maintain a second
-    // independent light/dark decision.
+    // Compose and Activity startup share this exact window-theme implementation.
+    // There is only one palette resolver and one set of system-bar rules.
     DisposableEffect(window, darkTheme) {
-        window?.let { activityWindow ->
-            activityWindow.setBackgroundDrawable(ColorDrawable(colors.background.toArgb()))
-            activityWindow.statusBarColor = android.graphics.Color.TRANSPARENT
-            activityWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                activityWindow.isStatusBarContrastEnforced = false
-                activityWindow.isNavigationBarContrastEnforced = false
-            }
-            WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
-            }
-        }
+        window?.let { applyEmreGalleryWindowTheme(it, darkTheme) }
         onDispose { }
     }
 
@@ -122,5 +105,28 @@ fun EmreGalleryTheme(
                 content = content
             )
         }
+    }
+}
+
+/** Resolves the selected app theme using the device theme only for the System option. */
+fun resolveEmreGalleryDarkTheme(theme: String, systemDark: Boolean): Boolean = when (theme) {
+    "dark" -> true
+    "light" -> false
+    else -> systemDark
+}
+
+/** Applies the selected palette to the Activity window before content is drawn. */
+fun applyEmreGalleryWindowTheme(window: Window, darkTheme: Boolean) {
+    val colors = if (darkTheme) Dark else Light
+    window.setBackgroundDrawable(ColorDrawable(colors.background.toArgb()))
+    window.statusBarColor = android.graphics.Color.TRANSPARENT
+    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
+    }
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = !darkTheme
+        isAppearanceLightNavigationBars = !darkTheme
     }
 }

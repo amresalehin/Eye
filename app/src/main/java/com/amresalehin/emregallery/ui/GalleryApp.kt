@@ -395,17 +395,22 @@ fun GalleryApp(
                 // MediaStore will provide only changed rows in the background.
                 media = cachedMedia
                 if (cachedMedia.isNotEmpty()) {
-                    ThumbnailPrewarmManager.start(context.applicationContext, cachedMedia)
+                    // Fingerprinting and checkpoint I/O must not delay the first Home frame.
+                    scope.launch(Dispatchers.Default) {
+                        ThumbnailPrewarmManager.start(context.applicationContext, cachedMedia)
+                    }
                 }
             } else if (cachedMedia.isNotEmpty()) {
                 // Legacy installations have only the bounded first-page snapshot. Keep it
                 // visible while the one-time full index is constructed.
                 media = cachedMedia
-                ThumbnailPrewarmManager.start(
-                    context.applicationContext,
-                    cachedMedia.take(36),
-                    isCompleteSnapshot = false
-                )
+                scope.launch(Dispatchers.Default) {
+                    ThumbnailPrewarmManager.start(
+                        context.applicationContext,
+                        cachedMedia.take(36),
+                        isCompleteSnapshot = false
+                    )
+                }
             }
             refreshMedia()
         }

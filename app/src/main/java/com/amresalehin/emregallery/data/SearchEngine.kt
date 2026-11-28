@@ -13,6 +13,8 @@ import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -731,38 +733,72 @@ class SearchEngine(private val context: Context) {
 
         // Resolve all text sources before applying facet filters. When the media index is
         // ready, only matching URI candidates are materialized from the prebuilt map.
-        val coreMatchScores: Map<String, Int>? = if (q.isBlank()) {
-            emptyMap()
+        data class QueryIndexHits(
+            val core: Map<String, Int>?,
+            val ai: Map<String, AiMediaAnalysis>,
+            val customMetadata: Set<String>?,
+            val ocr: Set<String>
+        )
+
+        val indexHits = if (q.isBlank()) {
+            QueryIndexHits(
+                core = emptyMap(),
+                ai = emptyMap(),
+                customMetadata = emptySet(),
+                ocr = emptySet()
+            )
         } else {
-            try {
-                withContext(Dispatchers.IO) { mediaIndexStore.searchMetadataMatchScores(q) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
+            // Each index is an independent on-device SQLite database. Run the reads
+            // concurrently on I/O threads so query latency is not the sum of four waits.
+            coroutineScope {
+                val core = async(Dispatchers.IO) {
+                    try {
+                        mediaIndexStore.searchMetadataMatchScores(q)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val ai = async(Dispatchers.IO) {
+                    try {
+                        aiStore.searchCompleted(q)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
+                }
+                val customMetadata = async(Dispatchers.IO) {
+                    try {
+                        mediaIndexStore.searchCustomMetadataUris(q)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val ocr = async(Dispatchers.IO) {
+                    try {
+                        TesseractOcr.searchCachedResults(context, q)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptySet()
+                    }
+                }
+                QueryIndexHits(
+                    core = core.await(),
+                    ai = ai.await(),
+                    customMetadata = customMetadata.await(),
+                    ocr = ocr.await()
+                )
             }
         }
-        val aiQueryMatches = if (q.isBlank()) {
-            emptyMap()
-        } else {
-            runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
-        }
-        val customMetadataMatchUris = if (q.isBlank()) {
-            emptySet()
-        } else {
-            try {
-                withContext(Dispatchers.IO) { mediaIndexStore.searchCustomMetadataUris(q) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        }
-        val ocrMatchUris = if (q.isBlank()) {
-            emptySet()
-        } else {
-            runCatching { TesseractOcr.searchCachedResults(context, q) }.getOrDefault(emptySet())
-        }
+        val coreMatchScores = indexHits.core
+        val aiQueryMatches = indexHits.ai
+        val customMetadataMatchUris = indexHits.customMetadata
+        val ocrMatchUris = indexHits.ocr
 
         val nonTrashSource = if (
             q.isBlank() || coreMatchScores == null || customMetadataMatchUris == null

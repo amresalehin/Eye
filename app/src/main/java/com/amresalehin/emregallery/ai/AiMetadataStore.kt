@@ -258,6 +258,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             put("error_message", analysis.errorMessage)
         }
         val db = writableDatabase
+        deleteAiSearchDocument(db, analysis.mediaUri)
         db.insertWithOnConflict(TABLE_ANALYSIS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         refreshAiSearchDocument(db, analysis.mediaUri)
         AiStoreEvents.notifyMediaUpdated(analysis.mediaUri)
@@ -282,6 +283,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             put("error_message", errorMessage.take(500))
         }
         val db = writableDatabase
+        deleteAiSearchDocument(db, uri)
         db.insertWithOnConflict(TABLE_ANALYSIS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         refreshAiSearchDocument(db, uri)
         AiStoreEvents.notifyMediaUpdated(uri)
@@ -352,12 +354,12 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val tokens = trimmed.split(Regex("\\s+")).filter { it.length >= 3 }
         val predicates = buildList {
             searchableColumns.forEach { column ->
-                add("$column COLLATE NOCASE LIKE ? ESCAPE '\\'")
+                add("$column COLLATE NOCASE LIKE ? ESCAPE '\'")
             }
             if (tokens.size > 1) {
                 tokens.forEach { _ ->
                     searchableColumns.forEach { column ->
-                        add("$column COLLATE NOCASE LIKE ? ESCAPE '\\'")
+                        add("$column COLLATE NOCASE LIKE ? ESCAPE '\'")
                     }
                 }
             }

@@ -114,7 +114,8 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 )
             }
         }
-        if (oldVersion < 3) {
+        if (oldVersion < 4) {
+            db.execSQL("DROP TABLE IF EXISTS ai_search_fts")
             createAiSearchIndex(db)
             rebuildAiSearchIndex(db)
         }
@@ -612,7 +613,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "emre_ai_metadata.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE_ANALYSIS = "ai_media_analysis"
     }
 }

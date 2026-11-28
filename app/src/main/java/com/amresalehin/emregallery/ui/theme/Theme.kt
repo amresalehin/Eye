@@ -1,5 +1,8 @@
 package com.amresalehin.emregallery.ui.theme
 
+import android.graphics.drawable.ColorDrawable
+import android.view.Window
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -10,8 +13,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
 // Emre Gallery is strictly monochrome. Palette built from pure neutrals:
 // whites, grays, and near-blacks carry the entire interface. Color is not decoration.
@@ -75,7 +80,7 @@ private val Dark = darkColorScheme(
 @Composable
 fun EmreGalleryTheme(
     theme: String = "system",
-    surfaceColor: Color? = null,
+    window: Window? = null,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (theme) {
@@ -84,13 +89,33 @@ fun EmreGalleryTheme(
         else -> isSystemInDarkTheme()
     }
     val colors = if (darkTheme) Dark else Light
+
+    // The Compose theme is the single owner of both app colors and Android system-bar
+    // appearance. MainActivity and the XML launch theme must not maintain a second
+    // independent light/dark decision.
+    SideEffect {
+        window?.let { activityWindow ->
+            activityWindow.setBackgroundDrawable(ColorDrawable(colors.background.toArgb()))
+            activityWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+            activityWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                activityWindow.isStatusBarContrastEnforced = false
+                activityWindow.isNavigationBarContrastEnforced = false
+            }
+            WindowCompat.getInsetsController(activityWindow, activityWindow.decorView).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = colors) {
         // A null ripple configuration disables Material 3's ripple/press indication
         // throughout the app while preserving click, long-press, and gesture behavior.
         CompositionLocalProvider(LocalRippleConfiguration provides null) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = surfaceColor ?: MaterialTheme.colorScheme.background,
+                color = colors.background,
                 contentColor = MaterialTheme.colorScheme.onBackground,
                 content = content
             )

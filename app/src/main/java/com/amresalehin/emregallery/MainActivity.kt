@@ -4,15 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
-import android.util.Log
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.WindowCompat
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.ui.GalleryApp
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
+import android.util.Log
 import kotlinx.coroutines.flow.catch
 
 class MainActivity : FragmentActivity() {
@@ -46,8 +41,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
             val theme by themeFlow.collectAsStateWithLifecycle(initialValue = "system")
-            SideEffect { applyStartupTheme(theme) }
-            EmreGalleryTheme(theme) {
+            EmreGalleryTheme(theme = theme, window = window) {
                 GalleryApp(
                     externalBrowserOpenRequest = incomingBrowserRequest.value,
                     onExternalBrowserOpenRequestConsumed = { requestId ->
@@ -57,27 +51,6 @@ class MainActivity : FragmentActivity() {
                     }
                 )
             }
-        }
-    }
-
-
-    /**
-     * Match the Activity's first visible window frame to the saved in-app theme.
-     * Compose will take over the full content surface once setContent is installed.
-     */
-    private fun applyStartupTheme(theme: String) {
-        val darkTheme = when (theme) {
-            "dark" -> true
-            "light" -> false
-            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-        }
-        window.setBackgroundDrawable(
-            ColorDrawable(if (darkTheme) Color.rgb(16, 16, 16) else Color.WHITE)
-        )
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !darkTheme
-            isAppearanceLightNavigationBars = !darkTheme
         }
     }
 

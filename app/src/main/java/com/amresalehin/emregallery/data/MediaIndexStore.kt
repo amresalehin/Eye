@@ -157,12 +157,12 @@ internal class MediaIndexStore(context: Context) :
             """
             SELECT uri,
                    (CASE
-                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 100
-                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 60
+                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 100
+                       WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 60
                        ELSE 0
                     END)
                    + CASE
-                       WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 30
+                       WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\' THEN 30
                        ELSE 0
                      END AS match_score
             FROM (
@@ -172,8 +172,8 @@ internal class MediaIndexStore(context: Context) :
             )
             WHERE is_trashed = 0
               AND (
-                  name COLLATE NOCASE LIKE ? ESCAPE '\\'
-                  OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  name COLLATE NOCASE LIKE ? ESCAPE '\'
+                  OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\'
               )
             """.trimIndent(),
             arrayOf(prefixPattern, containsPattern, containsPattern, containsPattern, containsPattern)
@@ -189,9 +189,9 @@ internal class MediaIndexStore(context: Context) :
     }
 
     private fun escapeLikePattern(value: String): String =
-        value.replace("\\\\", "\\\\\\\\")
-            .replace("%", "\\\\%")
-            .replace("_", "\\\\_")
+        value.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
 
     fun getSyncState(volumeName: String): MediaIndexSyncState? =
         readableDatabase.rawQuery(

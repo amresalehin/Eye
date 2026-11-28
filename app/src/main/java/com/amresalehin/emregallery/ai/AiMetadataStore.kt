@@ -173,6 +173,54 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Returns only completed AI analyses whose searchable text matches the query.
+     * The text predicate is evaluated by SQLite, rather than loading every analysis
+     * into memory for each keystroke.
+     */
+    @Synchronized
+    fun searchCompleted(query: String): Map<String, AiMediaAnalysis> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyMap()
+
+        val pattern = "%\${escapeLikePattern(trimmed)}%"
+        val results = LinkedHashMap<String, AiMediaAnalysis>()
+        readableDatabase.rawQuery(
+            """
+            SELECT media_uri, title, description, tags_json, suggested_collection,
+                   suggested_collections_json, model_used, analyzed_at_millis, status, error_message
+            FROM $TABLE_ANALYSIS
+            WHERE status = ?
+              AND (
+                  title COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  OR description COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  OR tags_json COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  OR suggested_collection COLLATE NOCASE LIKE ? ESCAPE '\\'
+                  OR suggested_collections_json COLLATE NOCASE LIKE ? ESCAPE '\\'
+              )
+            """.trimIndent(),
+            arrayOf(
+                AiMediaAnalysis.STATUS_COMPLETED,
+                pattern,
+                pattern,
+                pattern,
+                pattern,
+                pattern
+            )
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val analysis = readCursorRow(cursor)
+                results[analysis.mediaUri] = analysis
+            }
+        }
+        return results
+    }
+
+    private fun escapeLikePattern(value: String): String =
+        value.replace("\\\\", "\\\\\\\\")
+            .replace("%", "\\\\%")
+            .replace("_", "\\\\_")
+
     @Synchronized
     fun getAllCompleted(): Map<String, AiMediaAnalysis> {
         val map = LinkedHashMap<String, AiMediaAnalysis>()

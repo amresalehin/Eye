@@ -180,6 +180,30 @@ class SearchEngineTest {
     }
 
     @Test
+    fun testSearchMedia_usesIndexedOcrTextMatches() = runBlocking {
+        val item = sampleMedia[2]
+        TesseractOcr.saveCachedResult(
+            context,
+            Uri.parse(item.uri),
+            "Everest Base Camp entry permit"
+        )
+
+        val results = searchEngine.searchMedia(
+            query = "Everest permit",
+            media = listOf(item),
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+
+        assertEquals(1, results.items.size)
+        assertEquals(item.uri, results.items.single().uri)
+    }
+
+    @Test
     fun testSearchMedia_usesSqliteForAiMetadataMatches() = runBlocking {
         val item = sampleMedia[2]
         AiMetadataStore(context).saveAnalysis(

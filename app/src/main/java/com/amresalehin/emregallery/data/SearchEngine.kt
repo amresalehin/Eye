@@ -559,10 +559,22 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 5. Matching Files (matching by filename or relative folder path)
-        val matchingFiles = media.filter {
-            it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
-        }.take(2)
+        // 5. Matching Files. Use the SQLite media index for normal typing; retain
+        // the live-list fallback only before the first media-index rows are available.
+        val mediaByUri = media.associateBy { it.uri }
+        val indexedFileScores = runCatching {
+            mediaIndexStore.searchMetadataMatchScores(q)
+        }.getOrNull()
+        val matchingFiles = if (indexedFileScores != null) {
+            indexedFileScores.entries
+                .sortedByDescending { it.value }
+                .mapNotNull { mediaByUri[it.key] }
+                .take(2)
+        } else {
+            media.filter {
+                it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
+            }.take(2)
+        }
         for (file in matchingFiles) {
             val dateStr = formatItemDate(file)
             suggestions.add(
@@ -615,12 +627,12 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // 8. Matching AI-enriched media titles
-        val aiCompleted = runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
-        if (aiCompleted.isNotEmpty()) {
-            val mediaByUri = media.associateBy { it.uri }
+        // 8. Matching AI-enriched media titles. Fetch matching analyses in SQLite
+        // instead of materializing the complete AI metadata table on every keystroke.
+        val aiMatches = runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
+        if (aiMatches.isNotEmpty()) {
             var aiTitleCount = 0
-            for ((uri, analysis) in aiCompleted) {
+            for ((uri, analysis) in aiMatches) {
                 if (aiTitleCount >= 2) break
                 val item = mediaByUri[uri] ?: continue
                 if (analysis.title.contains(q, ignoreCase = true) ||

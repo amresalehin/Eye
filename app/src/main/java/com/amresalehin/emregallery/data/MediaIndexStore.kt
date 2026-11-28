@@ -265,12 +265,12 @@ internal class MediaIndexStore(context: Context) :
                     """
                     SELECT uri, MAX(
                         CASE
-                            WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 100
-                            WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 60
+                            WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 100
+                            WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 60
                             ELSE 20
                         END
                         + CASE
-                            WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 30
+                            WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\' THEN 30
                             ELSE 0
                           END
                     ) AS match_score
@@ -305,12 +305,12 @@ internal class MediaIndexStore(context: Context) :
                 """
                 SELECT uri,
                        (CASE
-                           WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 100
-                           WHEN name COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 60
+                           WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 100
+                           WHEN name COLLATE NOCASE LIKE ? ESCAPE '\' THEN 60
                            ELSE 0
                         END)
                        + CASE
-                           WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\\' THEN 30
+                           WHEN relative_path COLLATE NOCASE LIKE ? ESCAPE '\' THEN 30
                            ELSE 0
                          END AS match_score
                 FROM (
@@ -320,8 +320,8 @@ internal class MediaIndexStore(context: Context) :
                 )
                 WHERE is_trashed = 0
                   AND (
-                      name COLLATE NOCASE LIKE ? ESCAPE '\\'
-                      OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\\'
+                      name COLLATE NOCASE LIKE ? ESCAPE '\'
+                      OR relative_path COLLATE NOCASE LIKE ? ESCAPE '\'
                   )
                 """.trimIndent()
             )

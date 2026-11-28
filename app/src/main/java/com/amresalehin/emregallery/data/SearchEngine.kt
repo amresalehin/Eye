@@ -10,6 +10,7 @@ import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
+import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -473,7 +474,7 @@ class SearchEngine(private val context: Context) {
     }
 
     private data class LiveSuggestionIndexHits(
-        val people: List<FaceClusterSummary>,
+        val people: List<PersonSummary>,
         val customMetadataUris: Set<String>?,
         val fileScores: Map<String, Int>?,
         val ocrUris: Set<String>,

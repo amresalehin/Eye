@@ -92,6 +92,7 @@ internal class MediaIndexStore(context: Context) :
             """.trimIndent()
         )
         createMediaSearchIndex(db)
+        createEnrichmentSearchIndex(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -99,6 +100,9 @@ internal class MediaIndexStore(context: Context) :
             db.execSQL("DROP TABLE IF EXISTS media_search_fts")
             createMediaSearchIndex(db)
             rebuildAllMediaSearchDocuments(db)
+        }
+        if (oldVersion < 4) {
+            createEnrichmentSearchIndex(db)
         }
     }
 
@@ -124,6 +128,138 @@ internal class MediaIndexStore(context: Context) :
                 """.trimIndent()
             )
         }
+    }
+
+    private fun createEnrichmentSearchIndex(db: SQLiteDatabase) {
+        runCatching {
+            db.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS media_enrichment_fts USING fts4(
+                    uri,
+                    tags,
+                    people,
+                    tag_grams,
+                    people_grams,
+                    notindexed=uri,
+                    tokenize=unicode61 "remove_diacritics=2",
+                    prefix='1,2,3,4,5'
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS media_enrichment_state (
+                    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+                    is_ready INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    private fun hasEnrichmentSearchIndex(db: SQLiteDatabase): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_enrichment_fts' LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
+    private fun makeSearchGrams(value: String): String =
+        Regex("[\\p{L}\\p{N}]+")
+            .findAll(value.lowercase(java.util.Locale.ROOT))
+            .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
+            .joinToString(" ")
+
+    /**
+     * Replaces the secondary FTS document set when user-defined tags or people labels change.
+     * This runs off the UI thread and is independent of the MediaStore synchronization tables.
+     */
+    fun replaceCustomMetadataIndex(
+        customTagsMap: Map<String, Set<String>>,
+        customPeopleMap: Map<String, Set<String>>
+    ): Boolean {
+        val db = writableDatabase
+        if (!hasEnrichmentSearchIndex(db)) return false
+
+        db.beginTransaction()
+        try {
+            db.delete("media_enrichment_fts", null, null)
+            val uris = (customTagsMap.keys + customPeopleMap.keys).toSet()
+            uris.forEach { uri ->
+                val tags = customTagsMap[uri].orEmpty()
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                val people = customPeopleMap[uri].orEmpty()
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                if (tags.isNotBlank() || people.isNotBlank()) {
+                    val values = ContentValues().apply {
+                        put("uri", uri)
+                        put("tags", tags)
+                        put("people", people)
+                        put("tag_grams", makeSearchGrams(tags))
+                        put("people_grams", makeSearchGrams(people))
+                    }
+                    db.insert("media_enrichment_fts", null, values)
+                }
+            }
+            db.insertWithOnConflict(
+                "media_enrichment_state",
+                null,
+                ContentValues().apply {
+                    put("id", 1)
+                    put("is_ready", 1)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return true
+    }
+
+    /**
+     * Returns null until the DataStore-backed tag/person metadata has been indexed;
+     * an empty set means the index is ready and no metadata matches the query.
+     */
+    fun searchCustomMetadataUris(query: String): Set<String>? {
+        val db = readableDatabase
+        if (!hasEnrichmentSearchIndex(db)) return null
+        val isReady = db.rawQuery(
+            "SELECT is_ready FROM media_enrichment_state WHERE id = 1",
+            null
+        ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) != 0 }
+        if (!isReady) return null
+
+        val tokens = Regex("[\\p{L}\\p{N}]+")
+            .findAll(query.lowercase(java.util.Locale.ROOT))
+            .map { it.value }
+            .toList()
+        if (tokens.isEmpty()) return emptySet()
+        val matchQuery = tokens.joinToString(" AND ") { token ->
+            val prefix = "$token*"
+            if (token.length >= 3) {
+                val grams = token.windowed(size = 3, step = 1)
+                val tagInfix = grams.joinToString(" AND ") { "tag_grams:$it" }
+                val peopleInfix = grams.joinToString(" AND ") { "people_grams:$it" }
+                "($prefix OR ($tagInfix) OR ($peopleInfix))"
+            } else {
+                prefix
+            }
+        }
+
+        val results = LinkedHashSet<String>()
+        runCatching {
+            db.rawQuery(
+                "SELECT uri FROM media_enrichment_fts WHERE media_enrichment_fts MATCH ?",
+                arrayOf(matchQuery)
+            ).use { cursor ->
+                while (cursor.moveToNext()) results.add(cursor.getString(0))
+            }
+        }.onFailure {
+            return null
+        }
+        return results
     }
 
     private fun hasMediaSearchIndex(db: SQLiteDatabase): Boolean =
@@ -667,7 +803,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

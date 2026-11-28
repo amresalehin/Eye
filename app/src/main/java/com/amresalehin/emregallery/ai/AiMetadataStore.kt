@@ -190,7 +190,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             "suggested_collection",
             "suggested_collections_json"
         )
-        val tokens = trimmed.split(Regex("\\s+")).filter { it.length >= 3 }.distinct()
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.length >= 3 }
         val predicates = buildList {
             searchableColumns.forEach { column ->
                 add("$column COLLATE NOCASE LIKE ? ESCAPE '\\'")

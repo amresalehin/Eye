@@ -183,31 +183,48 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyMap()
 
-        val pattern = "%" + escapeLikePattern(trimmed) + "%"
+        val searchableColumns = listOf(
+            "title",
+            "description",
+            "tags_json",
+            "suggested_collection",
+            "suggested_collections_json"
+        )
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.length >= 3 }.distinct()
+        val predicates = buildList {
+            searchableColumns.forEach { column ->
+                add("$column COLLATE NOCASE LIKE ? ESCAPE '\\'")
+            }
+            if (tokens.size > 1) {
+                tokens.forEach { _ ->
+                    searchableColumns.forEach { column ->
+                        add("$column COLLATE NOCASE LIKE ? ESCAPE '\\'")
+                    }
+                }
+            }
+        }
+        val selectionArgs = buildList {
+            add(AiMediaAnalysis.STATUS_COMPLETED)
+            val fullPattern = "%" + escapeLikePattern(trimmed) + "%"
+            searchableColumns.forEach { add(fullPattern) }
+            if (tokens.size > 1) {
+                tokens.forEach { token ->
+                    val tokenPattern = "%" + escapeLikePattern(token) + "%"
+                    searchableColumns.forEach { add(tokenPattern) }
+                }
+            }
+        }
         val results = LinkedHashMap<String, AiMediaAnalysis>()
-        readableDatabase.rawQuery(
-            """
+        val predicateSql = predicates.joinToString(" OR ")
+        val sql = """
             SELECT media_uri, title, description, tags_json, suggested_collection,
                    suggested_collections_json, model_used, analyzed_at_millis, status, error_message
             FROM $TABLE_ANALYSIS
-            WHERE status = ?
-              AND (
-                  title COLLATE NOCASE LIKE ? ESCAPE '\'
-                  OR description COLLATE NOCASE LIKE ? ESCAPE '\'
-                  OR tags_json COLLATE NOCASE LIKE ? ESCAPE '\'
-                  OR suggested_collection COLLATE NOCASE LIKE ? ESCAPE '\'
-                  OR suggested_collections_json COLLATE NOCASE LIKE ? ESCAPE '\'
-              )
-            """.trimIndent(),
-            arrayOf(
-                AiMediaAnalysis.STATUS_COMPLETED,
-                pattern,
-                pattern,
-                pattern,
-                pattern,
-                pattern
+            WHERE status = ? AND (
+                $predicateSql
             )
-        ).use { cursor ->
+            """.trimIndent()
+        readableDatabase.rawQuery(sql, selectionArgs.toTypedArray()).use { cursor ->
             while (cursor.moveToNext()) {
                 val analysis = readCursorRow(cursor)
                 results[analysis.mediaUri] = analysis

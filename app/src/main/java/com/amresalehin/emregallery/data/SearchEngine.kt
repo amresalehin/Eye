@@ -223,6 +223,13 @@ class SearchEngine(private val context: Context) {
         MediaIndexStore(context.applicationContext)
     }
 
+    suspend fun syncCustomMetadataIndex(
+        customTagsMap: Map<String, Set<String>>,
+        customPeopleMap: Map<String, Set<String>>
+    ): Boolean = withContext(Dispatchers.IO) {
+        mediaIndexStore.replaceCustomMetadataIndex(customTagsMap, customPeopleMap)
+    }
+
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!
@@ -711,26 +718,36 @@ class SearchEngine(private val context: Context) {
         } else {
             runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
         }
+        val customMetadataMatchUris = if (q.isBlank()) {
+            emptySet()
+        } else {
+            try {
+                withContext(Dispatchers.IO) { mediaIndexStore.searchCustomMetadataUris(q) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
         val ocrMatchUris = if (q.isBlank()) {
             emptySet()
         } else {
             runCatching { TesseractOcr.searchCachedResults(context, q) }.getOrDefault(emptySet())
         }
 
-        val nonTrashSource = if (q.isBlank() || coreMatchScores == null) {
+        val nonTrashSource = if (
+            q.isBlank() || coreMatchScores == null || customMetadataMatchUris == null
+        ) {
+            // Until both index snapshots are ready, keep the current in-memory source as a
+            // compatibility path. Once indexed, query candidates are assembled from URI hits.
             media
         } else {
             val matchingUris = LinkedHashSet<String>()
             matchingUris.addAll(coreMatchScores.keys)
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
+            matchingUris.addAll(customMetadataMatchUris)
 
-            customTagsMap.forEach { (uri, tags) ->
-                if (tags.any { it.contains(q, ignoreCase = true) }) matchingUris.add(uri)
-            }
-            customPeopleMap.forEach { (uri, people) ->
-                if (people.any { it.contains(q, ignoreCase = true) }) matchingUris.add(uri)
-            }
             customAlbums.asSequence()
                 .filter { it.name.contains(q, ignoreCase = true) }
                 .forEach { matchingUris.addAll(it.mediaUris) }

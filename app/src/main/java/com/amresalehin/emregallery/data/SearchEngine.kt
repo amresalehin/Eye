@@ -260,9 +260,7 @@ class SearchEngine(private val context: Context) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
 
         // 1. Confirmed / Recognized People from FaceClusterStore + customPeopleMap
-        val personSummaries = runCatching {
-            faceStore.personSummaries(includeHidden = false, engineId = BuffaloLFaceEngine.ENGINE_ID)
-        }.getOrDefault(emptyList()).filter { it.faceCount > 0 && it.sampleUri != null }
+        val personSummaries = liveIndexHits.people.filter { it.faceCount > 0 && it.sampleUri != null }
 
         val peopleItems = mutableListOf<DiscoveryEntityItem>()
         for (summary in personSummaries.take(8)) {
@@ -474,6 +472,14 @@ class SearchEngine(private val context: Context) {
         )
     }
 
+    private data class LiveSuggestionIndexHits(
+        val people: List<FaceClusterSummary>,
+        val customMetadataUris: Set<String>?,
+        val fileScores: Map<String, Int>?,
+        val ocrUris: Set<String>,
+        val aiMatches: Map<String, AiMediaAnalysis>
+    )
+
     /**
      * Computes live suggestions (State B) while actively typing.
      * Rule: at most 1–2 suggestions per category, and only categories that have real matches.
@@ -492,9 +498,38 @@ class SearchEngine(private val context: Context) {
 
         val suggestions = mutableListOf<SearchSuggestion>()
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
-        val indexedCustomMetadataUris = runCatching {
-            mediaIndexStore.searchCustomMetadataUris(q)
-        }.getOrNull()?.filterTo(LinkedHashSet()) { it in mediaLookup }
+
+        // These independent local indexes are queried concurrently. Results are then
+        // assembled on this I/O dispatcher without scanning the media list.
+        val liveIndexHits = coroutineScope {
+            val people = async { runCatching {
+                faceStore.personSummaries(
+                    includeHidden = false,
+                    engineId = BuffaloLFaceEngine.ENGINE_ID
+                )
+            }.getOrDefault(emptyList()) }
+            val customMetadata = async { runCatching {
+                mediaIndexStore.searchCustomMetadataUris(q)
+            }.getOrNull() }
+            val files = async { runCatching {
+                mediaIndexStore.searchMetadataMatchScores(q, limit = 2)
+            }.getOrNull() }
+            val ocr = async { runCatching {
+                TesseractOcr.searchCachedResults(context, q, limit = 2)
+            }.getOrDefault(emptySet()) }
+            val ai = async { runCatching {
+                aiStore.searchCompleted(q, limit = 8)
+            }.getOrDefault(emptyMap()) }
+            LiveSuggestionIndexHits(
+                people = people.await(),
+                customMetadataUris = customMetadata.await()
+                    ?.filterTo(LinkedHashSet()) { it in mediaLookup },
+                fileScores = files.await(),
+                ocrUris = ocr.await(),
+                aiMatches = ai.await()
+            )
+        }
+        val indexedCustomMetadataUris = liveIndexHits.customMetadataUris
 
         // 1. Recent matching searches
         val matchingRecents = recentSearches.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }.take(2)
@@ -608,9 +643,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // 5. Matching Files from the indexed SQLite search result.
-        val indexedFileScores = runCatching {
-            mediaIndexStore.searchMetadataMatchScores(q, limit = 2)
-        }.getOrNull()
+        val indexedFileScores = liveIndexHits.fileScores
         val matchingFiles = if (indexedFileScores != null) {
             indexedFileScores.keys.mapNotNull(mediaLookup::get)
         } else {
@@ -665,7 +698,7 @@ class SearchEngine(private val context: Context) {
 
         // 7. Matching Documents from the OCR full-text index. Read text only for
         // the two selected matches to prepare their preview snippets.
-        val ocrMatches = TesseractOcr.searchCachedResults(context, q, limit = 2)
+        val ocrMatches = liveIndexHits.ocrUris
         for (uri in ocrMatches) {
             val item = mediaLookup[uri] ?: continue
             val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri)).orEmpty()
@@ -687,7 +720,7 @@ class SearchEngine(private val context: Context) {
 
         // 8. Matching AI-enriched media titles. Fetch matching analyses in SQLite
         // instead of materializing the complete AI metadata table on every keystroke.
-        val aiMatches = runCatching { aiStore.searchCompleted(q, limit = 8) }.getOrDefault(emptyMap())
+        val aiMatches = liveIndexHits.aiMatches
         if (aiMatches.isNotEmpty()) {
             var aiTitleCount = 0
             for ((uri, analysis) in aiMatches) {

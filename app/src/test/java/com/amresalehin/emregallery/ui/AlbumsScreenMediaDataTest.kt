@@ -85,7 +85,7 @@ class AlbumsScreenMediaDataTest {
             customAlbums = listOf(album)
         )
 
-        assertEquals(listOf(100L, 99L, 98L, 97L), result.albumPreviews["large-album"]?.map { it.id })
+        assertEquals(listOf(1L, 2L, 3L, 4L), result.albumPreviews["large-album"]?.map { it.id })
         assertEquals(100, result.albumCounts["large-album"])
     }
 

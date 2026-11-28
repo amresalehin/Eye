@@ -101,26 +101,23 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     fun importLegacyCache(documents: List<Pair<String, String>>): Int {
         if (documents.isEmpty()) return 0
         val db = writableDatabase
-        val existing = indexedUris(db)
-        val pending = documents.filterNot { it.first in existing }
-        if (pending.isEmpty()) return 0
-
         db.beginTransaction()
+        var imported = 0
         try {
-            pending.forEach { (uri, text) ->
+            documents.forEach { (uri, text) ->
                 val values = ContentValues().apply {
                     put("uri", uri)
                     put("text", text)
                 }
-                db.insertWithOnConflict(
+                val rowId = db.insertWithOnConflict(
                     "ocr_search_documents",
                     null,
                     values,
                     SQLiteDatabase.CONFLICT_IGNORE
                 )
-                if (text.isNotBlank() && hasFullTextTable(db)) {
-                    val rowId = findRowId(db, uri)
-                    if (rowId != null) {
+                if (rowId != -1L) {
+                    imported++
+                    if (text.isNotBlank() && hasFullTextTable(db)) {
                         val indexed = ContentValues().apply {
                             put("rowid", rowId)
                             put("uri", uri)
@@ -134,7 +131,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        return pending.size
+        return imported
     }
 
     @Synchronized
@@ -176,7 +173,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
 
     private fun buildMatchQuery(query: String): String? {
-        val tokens = Regex("[\\\\p{L}\\\\p{N}]+")
+        val tokens = Regex("[\\p{L}\\p{N}]+")
             .findAll(query.lowercase(Locale.ROOT))
             .map { it.value }
             .toList()

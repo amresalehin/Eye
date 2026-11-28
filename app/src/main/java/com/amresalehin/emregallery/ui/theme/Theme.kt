@@ -80,6 +80,7 @@ private val Dark = darkColorScheme(
 @Composable
 fun EmreGalleryTheme(
     theme: String = "system",
+    surfaceColor: Color? = null,
     window: Window? = null,
     content: @Composable () -> Unit
 ) {
@@ -115,7 +116,7 @@ fun EmreGalleryTheme(
         CompositionLocalProvider(LocalRippleConfiguration provides null) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = colors.background,
+                color = surfaceColor ?: colors.background,
                 contentColor = MaterialTheme.colorScheme.onBackground,
                 content = content
             )

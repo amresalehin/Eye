@@ -3,8 +3,11 @@ package com.amresalehin.emregallery.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
@@ -336,6 +339,40 @@ fun GalleryApp(
             }
         }
     }
+    // Keep the persistent index fresh while the app is open. The observer is debounced
+    // because MediaStore can emit several notifications for one multi-file operation; the
+    // repository then fetches only the new generation delta rather than rescanning the library.
+    DisposableEffect(context, mediaRepository) {
+        val handler = Handler(Looper.getMainLooper())
+        var pendingRefresh: Runnable? = null
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                pendingRefresh?.let(handler::removeCallbacks)
+                val task = Runnable {
+                    pendingRefresh = null
+                    refreshMedia()
+                }
+                pendingRefresh = task
+                handler.postDelayed(task, 450L)
+            }
+        }
+        val resolver = context.contentResolver
+        resolver.registerContentObserver(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        resolver.registerContentObserver(
+            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        onDispose {
+            pendingRefresh?.let(handler::removeCallbacks)
+            resolver.unregisterContentObserver(observer)
+        }
+    }
+
     LaunchedEffect(Unit) {
         scope.launch(Dispatchers.IO) {
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())

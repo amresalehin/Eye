@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import java.util.UUID
 
 data class MediaLoadResult(
@@ -43,6 +44,8 @@ class MediaRepository(
     private val resolver: ContentResolver,
     private val appContext: Context? = null
 ) {
+    private val syncMutex = Mutex()
+
     private val indexStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         requireNotNull(appContext) { "A Context is required for the persistent media index" }
         MediaIndexStore(appContext)
@@ -74,6 +77,8 @@ class MediaRepository(
         firstBatchSize: Int = 72,
         batchSize: Int = 64
     ): Flow<MediaLoadEvent> = channelFlow {
+        syncMutex.lock()
+        try {
         val context = appContext
         if (context == null) {
             val media = ArrayList<MediaItem>()
@@ -156,27 +161,33 @@ class MediaRepository(
 
             if (!scan.successful) continue
 
-            store.commitIncrementalSync(
-                volumeName = volumeName,
-                version = version,
-                generation = generationAtStart,
-                permissionScope = permissionScope
-            )
-            successfulVolumes++
-
             // MediaStore generation columns expose additions and modifications, not a durable
             // deletion feed on these API levels. Reconcile IDs when any generation changed,
             // plus a weekly integrity pass when the library has otherwise remained unchanged.
             val shouldAuditMembership =
                 generationAtStart > previous.generation ||
                     now - previous.membershipAuditMillis >= MediaIndexStore.MEMBERSHIP_AUDIT_INTERVAL_MILLIS
+            var membershipAuditSucceeded = true
             if (shouldAuditMembership) {
                 val presentUris = queryPresentUris(volumeName)
                 if (presentUris != null) {
                     val removed = store.reconcileMembership(volumeName, presentUris, now)
                     if (removed.isNotEmpty()) send(MediaLoadEvent.Removed(removed))
+                } else {
+                    // Do not advance the generation checkpoint if deletion reconciliation failed.
+                    // The same generation delta and membership audit will be retried next time.
+                    membershipAuditSucceeded = false
                 }
             }
+            if (membershipAuditSucceeded) {
+                store.commitIncrementalSync(
+                    volumeName = volumeName,
+                    version = version,
+                    generation = generationAtStart,
+                    permissionScope = permissionScope
+                )
+            }
+            successfulVolumes++
         }
 
         val removedFromDetachedVolumes = store.removeUnavailableVolumes(volumeNames.toSet())
@@ -195,6 +206,9 @@ class MediaRepository(
                 )
             )
         )
+        } finally {
+            syncMutex.unlock()
+        }
     }.buffer(Channel.RENDEZVOUS)
 
     private suspend fun queryMedia(limitPerCollection: Int?): MediaLoadResult {

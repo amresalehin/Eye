@@ -384,32 +384,35 @@ fun GalleryApp(
             val hasCompleteIndex = withContext(Dispatchers.IO) {
                 mediaRepository.hasIndexedSnapshot()
             }
-            val cachedMedia = if (hasCompleteIndex) {
-                withContext(Dispatchers.IO) { mediaRepository.loadIndexedMedia() }
-            } else {
-                withContext(Dispatchers.IO) { MediaSnapshotCache.read(mediaSnapshotContext).orEmpty() }
-            }
 
-            if (hasCompleteIndex) {
-                // The persistent index is the complete gallery source. Restore it directly;
-                // MediaStore will provide only changed rows in the background.
-                media = cachedMedia
-                if (cachedMedia.isNotEmpty()) {
-                    // Fingerprinting and checkpoint I/O must not delay the first Home frame.
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailPrewarmManager.start(context.applicationContext, cachedMedia)
-                    }
-                }
-            } else if (cachedMedia.isNotEmpty()) {
-                // Legacy installations have only the bounded first-page snapshot. Keep it
-                // visible while the one-time full index is constructed.
-                media = cachedMedia
+            // Publish the bounded recent-media snapshot first, even when a complete SQLite
+            // index exists. This gives Home real media to render while the full index is read.
+            val startupSnapshot = withContext(Dispatchers.IO) {
+                MediaSnapshotCache.read(mediaSnapshotContext).orEmpty()
+            }
+            if (startupSnapshot.isNotEmpty()) {
+                media = startupSnapshot
                 scope.launch(Dispatchers.Default) {
                     ThumbnailPrewarmManager.start(
                         context.applicationContext,
-                        cachedMedia.take(36),
+                        startupSnapshot.take(36),
                         isCompleteSnapshot = false
                     )
+                }
+            }
+
+            if (hasCompleteIndex) {
+                // Replace the quick first-page snapshot with the complete indexed collection.
+                // MediaStore then supplies only changes since the saved generation checkpoint.
+                val indexedMedia = withContext(Dispatchers.IO) {
+                    mediaRepository.loadIndexedMedia()
+                }
+                media = indexedMedia
+                if (indexedMedia.isNotEmpty()) {
+                    // Fingerprinting and checkpoint I/O must not delay the first Home frame.
+                    scope.launch(Dispatchers.Default) {
+                        ThumbnailPrewarmManager.start(context.applicationContext, indexedMedia)
+                    }
                 }
             }
             refreshMedia()

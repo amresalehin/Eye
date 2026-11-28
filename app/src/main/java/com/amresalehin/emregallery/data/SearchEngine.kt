@@ -11,6 +11,7 @@ import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -206,6 +207,9 @@ class SearchEngine(private val context: Context) {
     private val faceStore = FaceClusterStore(context.applicationContext)
     private val locationCache = PhotoMapLocationCache(context.applicationContext)
     private val aiStore = AiMetadataStore(context.applicationContext)
+    private val mediaIndexStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        MediaIndexStore(context.applicationContext)
+    }
 
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
@@ -792,34 +796,65 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Filter by AI analysis / smart collection
-        val aiAnalyses = runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+        // Load the complete AI set only when an AI filter needs it. Query matching
+        // against AI titles/descriptions/tags/collections is performed by AiMetadataStore.
+        val aiAnalysesForFilters = if (
+            filter.selectedAiCollection != null || filter.aiFilter != AiFilter.ALL
+        ) {
+            runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
         if (filter.selectedAiCollection != null) {
             candidateList = candidateList.filter { item ->
-                aiAnalyses[item.uri]?.suggestedCollections?.any {
+                aiAnalysesForFilters[item.uri]?.suggestedCollections?.any {
                     it.equals(filter.selectedAiCollection, ignoreCase = true)
                 } == true
             }
         }
         candidateList = when (filter.aiFilter) {
             AiFilter.ALL -> candidateList
-            AiFilter.AI_ANALYZED -> candidateList.filter { it.uri in aiAnalyses }
-            AiFilter.NOT_ANALYZED -> candidateList.filter { it.uri !in aiAnalyses }
+            AiFilter.AI_ANALYZED -> candidateList.filter { it.uri in aiAnalysesForFilters }
+            AiFilter.NOT_ANALYZED -> candidateList.filter { it.uri !in aiAnalysesForFilters }
         }
 
-        // Match query against fields (including AI titles, descriptions, tags, and collections)
+        // Core media metadata and AI-enriched text are queried in SQLite. The live maps
+        // (user tags/people, OCR file cache, and cached place labels) remain supplementary
+        // match sources so existing search behavior is preserved.
+        val coreMatchScores: Map<String, Int>? = if (q.isBlank()) {
+            emptyMap()
+        } else {
+            try {
+                withContext(Dispatchers.IO) {
+                    mediaIndexStore.searchMetadataMatchScores(q)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val aiQueryMatches = if (q.isBlank()) {
+            emptyMap()
+        } else {
+            runCatching { aiStore.searchCompleted(q) }.getOrDefault(emptyMap())
+        }
+
         val matchedList = if (q.isBlank()) {
             candidateList
         } else {
             val scoredItems = candidateList.mapNotNull { item ->
-                val score = computeMatchScore(
+                val coreScore = coreMatchScores?.get(item.uri)
+                    ?: if (coreMatchScores == null) computeCoreMatchScore(item, q) else 0
+                val enrichmentScore = computeMatchScore(
                     item = item,
                     query = q,
                     customAlbums = customAlbums,
                     customTagsMap = customTagsMap,
                     customPeopleMap = customPeopleMap,
-                    aiAnalysis = aiAnalyses[item.uri]
+                    aiAnalysis = aiQueryMatches[item.uri]
                 )
+                val score = coreScore + enrichmentScore
                 if (score > 0) item to score else null
             }
             scoredItems.sortedByDescending { it.second }.map { it.first }
@@ -867,6 +902,21 @@ class SearchEngine(private val context: Context) {
         )
     }
 
+    /**
+     * Compatibility fallback for an empty/unavailable media index (for example, before
+     * the first MediaStore batch has reached SQLite). Normal searches use SQL scores.
+     */
+    private fun computeCoreMatchScore(item: MediaItem, query: String): Int {
+        val q = query.lowercase(Locale.ROOT)
+        val name = item.name.lowercase(Locale.ROOT)
+        val path = item.relativePath.lowercase(Locale.ROOT)
+        var score = 0
+        if (name.startsWith(q)) score += 100
+        else if (name.contains(q)) score += 60
+        if (path.contains(q)) score += 30
+        return score
+    }
+
     private fun computeMatchScore(
         item: MediaItem,
         query: String,
@@ -876,14 +926,7 @@ class SearchEngine(private val context: Context) {
         aiAnalysis: AiMediaAnalysis? = null
     ): Int {
         val q = query.lowercase(Locale.ROOT)
-        val name = item.name.lowercase(Locale.ROOT)
-        val path = item.relativePath.lowercase(Locale.ROOT)
-
         var score = 0
-        if (name.startsWith(q)) score += 100
-        else if (name.contains(q)) score += 60
-
-        if (path.contains(q)) score += 30
 
         // Custom tags
         val tags = customTagsMap[item.uri] ?: emptySet()

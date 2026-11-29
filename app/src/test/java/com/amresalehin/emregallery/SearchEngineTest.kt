@@ -381,6 +381,65 @@ class SearchEngineTest {
     }
 
     @Test
+    fun testDiscoveryContent_separatesDeviceFoldersFromCustomAlbums() = runBlocking {
+        val discovery = searchEngine.getDiscoveryContent(
+            media = sampleMedia,
+            customAlbums = sampleAlbums,
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+
+        assertEquals(listOf("Mountains Trip"), discovery.albums.map { it.title })
+        assertTrue(discovery.albums.none { it.id.startsWith("folder_") })
+        assertTrue(discovery.folders.any {
+            it.id == "folder_DCIM/Camera" && it.title == "Camera"
+        })
+        assertTrue(discovery.folders.any {
+            it.id == "folder_Pictures/Vacation" && it.title == "Vacation"
+        })
+        assertTrue(discovery.folders.any {
+            it.id == "folder_Pictures/Gifs" && it.title == "Gifs"
+        })
+    }
+
+    @Test
+    fun testSearchMedia_folderFilterUsesExactPathAndDescendants() = runBlocking {
+        val collidingFolderItem = sampleMedia[0].copy(
+            id = 5L,
+            uri = "content://media/external/images/media/5",
+            name = "Different_Camera.jpg",
+            relativePath = "Pictures/Camera"
+        )
+        val nestedFolderItem = sampleMedia[0].copy(
+            id = 6L,
+            uri = "content://media/external/images/media/6",
+            name = "Nested_Camera.jpg",
+            relativePath = "DCIM/Camera/Edited"
+        )
+        val media = sampleMedia + collidingFolderItem + nestedFolderItem
+
+        val results = searchEngine.searchMedia(
+            query = "",
+            media = media,
+            filter = SearchFilterState(selectedAlbumId = "folder:DCIM/Camera"),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+
+        assertEquals(3, results.items.size)
+        assertTrue(results.items.all {
+            val path = it.relativePath.trim().trim('/')
+            path.equals("DCIM/Camera", ignoreCase = true) ||
+                path.startsWith("DCIM/Camera/", ignoreCase = true)
+        })
+        assertFalse(results.items.any { it.relativePath == "Pictures/Camera" })
+    }
+
+    @Test
     fun testSearchMedia_mediaTypeFilters_imagesVideosGifs() = runBlocking {
         // 1. Photos / Images filter
         val imageResults = searchEngine.searchMedia(

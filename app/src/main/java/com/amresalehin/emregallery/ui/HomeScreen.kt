@@ -178,6 +178,7 @@ fun HomeScreen(
     onClearAlbumFilter: () -> Unit = {},
     onAddPhotosToAlbum: (() -> Unit)? = null,
     collectionMediaType: String? = null,
+    collectionLoading: Boolean = false,
     collectionListView: Boolean = false,
     onCollectionListViewChange: (Boolean) -> Unit = {},
     onCollectionSortOrderChange: (String) -> Unit = {},
@@ -830,6 +831,13 @@ fun HomeScreen(
                     onToggleDynamicChip = {},
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (collectionLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                    )
+                }
             }
         }
     }

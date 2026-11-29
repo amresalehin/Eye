@@ -8,8 +8,9 @@ import android.os.Build
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
-import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
@@ -256,24 +257,49 @@ class SearchEngine(private val context: Context) {
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
         customPeopleMap: Map<String, Set<String>>,
-        favourites: Set<String>
+        favourites: Set<String>,
+        faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): DiscoveryData = withContext(Dispatchers.IO) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
+        val photoMedia = nonTrashMedia.filterNot { it.isVideo }.distinctBy { it.uri }
+        val availablePhotoUris = photoMedia.mapTo(HashSet()) { it.uri }
 
-        // 1. Confirmed / Recognized People from FaceClusterStore + customPeopleMap
+        // Match PeopleScreen: use the selected face engine, restrict people to the
+        // currently visible photo set, and apply the configured minimum group size.
         val personSummaries = runCatching {
-            faceStore.personSummaries(includeHidden = false, engineId = BuffaloLFaceEngine.ENGINE_ID)
-        }.getOrDefault(emptyList()).filter { it.faceCount > 0 && it.sampleUri != null }
+            faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+        }.getOrDefault(emptyList())
+        val personMediaIndex = runCatching {
+            faceStore.personMediaIndex(faceEngineId, availablePhotoUris)
+        }.getOrDefault(emptyMap())
+        val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
+
+        val visibleRecognizedPeople = personSummaries.mapNotNull { summary ->
+            val index = personMediaIndex[summary.id] ?: return@mapNotNull null
+            if (index.faceCount <= 0 || (!summary.isNamed && index.faceCount < minimumGroupFaces)) {
+                return@mapNotNull null
+            }
+            val sampleUri = summary.sampleUri
+                ?.takeIf { it in availablePhotoUris }
+                ?: index.mediaUris.firstOrNull()
+                ?: return@mapNotNull null
+            Triple(summary, index, sampleUri)
+        }.sortedWith(
+            compareByDescending<Triple<PersonSummary, PersonMediaIndex, String>> {
+                it.second.faceCount
+            }.thenBy { it.first.displayName.lowercase(Locale.ROOT) }
+        )
 
         val peopleItems = mutableListOf<DiscoveryEntityItem>()
-        for (summary in personSummaries.take(8)) {
+        for ((summary, index, sampleUri) in visibleRecognizedPeople.take(8)) {
             val name = summary.displayName.ifBlank { "Person ${summary.id.take(4)}" }
+            val photoCount = index.mediaUris.size
             peopleItems.add(
                 DiscoveryEntityItem(
                     id = summary.id,
                     title = name,
-                    subtitle = "${summary.faceCount} photos",
-                    thumbnailUri = summary.sampleUri,
+                    subtitle = if (photoCount == 1) "1 photo" else "$photoCount photos",
+                    thumbnailUri = sampleUri,
                     isPerson = true,
                     personFaceIndex = summary.portraitFaceIndex,
                     queryAction = name,
@@ -282,24 +308,28 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // Custom people if not in cluster store
-        for ((_, names) in customPeopleMap) {
-            for (name in names) {
-                if (name.isNotBlank() && peopleItems.none { it.title.equals(name, ignoreCase = true) }) {
-                    val matchingPhotos = nonTrashMedia.filter { customPeopleMap[it.uri]?.contains(name) == true }
-                    if (matchingPhotos.isNotEmpty()) {
-                        peopleItems.add(
-                            DiscoveryEntityItem(
-                                id = "custom_person_$name",
-                                title = name,
-                                subtitle = "${matchingPhotos.size} photos",
-                                thumbnailUri = matchingPhotos.firstOrNull()?.uri,
-                                isPerson = true,
-                                queryAction = name,
-                                filterAction = SearchFilterState(selectedPersonId = "name:$name")
-                            )
+        // Custom people labels follow PeopleScreen's photo-only scope as well.
+        val customPersonNames = customPeopleMap.values.asSequence()
+            .flatten()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+        for (name in customPersonNames) {
+            if (peopleItems.none { it.title.equals(name, ignoreCase = true) }) {
+                val matchingPhotos = photoMedia.filter { customPeopleMap[it.uri]?.contains(name) == true }
+                if (matchingPhotos.isNotEmpty()) {
+                    val photoCount = matchingPhotos.size
+                    peopleItems.add(
+                        DiscoveryEntityItem(
+                            id = "custom_person_$name",
+                            title = name,
+                            subtitle = if (photoCount == 1) "1 photo" else "$photoCount photos",
+                            thumbnailUri = matchingPhotos.firstOrNull()?.uri,
+                            isPerson = true,
+                            queryAction = name,
+                            filterAction = SearchFilterState(selectedPersonId = "name:$name")
                         )
-                    }
+                    )
                 }
             }
         }
@@ -499,7 +529,8 @@ class SearchEngine(private val context: Context) {
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
         customPeopleMap: Map<String, Set<String>>,
-        mediaByUri: Map<String, MediaItem>? = null
+        mediaByUri: Map<String, MediaItem>? = null,
+        faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): List<SearchSuggestion> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
@@ -513,7 +544,7 @@ class SearchEngine(private val context: Context) {
             val people = async { runCatching {
                 faceStore.personSummaries(
                     includeHidden = false,
-                    engineId = BuffaloLFaceEngine.ENGINE_ID
+                    engineId = faceEngineId
                 )
             }.getOrDefault(emptyList()) }
             val customMetadata = async { runCatching {
@@ -765,7 +796,8 @@ class SearchEngine(private val context: Context) {
         customPeopleMap: Map<String, Set<String>>,
         favourites: Set<String>,
         sortOrder: String = "date_desc",
-        mediaByUri: Map<String, MediaItem>? = null
+        mediaByUri: Map<String, MediaItem>? = null,
+        faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): SearchResultData = withContext(Dispatchers.Default) {
         val q = query.trim()
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
@@ -922,9 +954,17 @@ class SearchEngine(private val context: Context) {
                 val personName = filter.selectedPersonId.removePrefix("name:")
                 candidateList = candidateList.filter { customPeopleMap[it.uri]?.contains(personName) == true }
             } else {
-                val faces = runCatching { faceStore.facesForCluster(filter.selectedPersonId) }.getOrDefault(emptyList())
-                val personUris = faces.map { it.mediaUri }.toSet()
-                candidateList = candidateList.filter { it.uri in personUris }
+                val visiblePhotoUris = candidateList.asSequence()
+                    .filterNot { it.isVideo }
+                    .map { it.uri }
+                    .distinct()
+                    .toList()
+                val personUris = runCatching {
+                    faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)[filter.selectedPersonId]
+                        ?.mediaUris
+                        .orEmpty()
+                }.getOrDefault(emptySet())
+                candidateList = candidateList.filter { !it.isVideo && it.uri in personUris }
             }
         }
 
@@ -992,13 +1032,17 @@ class SearchEngine(private val context: Context) {
         candidateList = when (filter.faceFilter) {
             FaceFilter.ALL -> candidateList
             FaceFilter.HAS_FACE -> {
-                val mediaWithFaces = runCatching { faceStore.getMediaUrisWithFaces() }.getOrDefault(emptySet())
+                val mediaWithFaces = runCatching {
+                    faceStore.getMediaUrisWithFaces(faceEngineId)
+                }.getOrDefault(emptySet())
                 candidateList.filter { item ->
                     item.uri in mediaWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
                 }
             }
             FaceFilter.NO_FACE -> {
-                val mediaWithFaces = runCatching { faceStore.getMediaUrisWithFaces() }.getOrDefault(emptySet())
+                val mediaWithFaces = runCatching {
+                    faceStore.getMediaUrisWithFaces(faceEngineId)
+                }.getOrDefault(emptySet())
                 candidateList.filter { item ->
                     item.uri !in mediaWithFaces && customPeopleMap[item.uri].isNullOrEmpty()
                 }

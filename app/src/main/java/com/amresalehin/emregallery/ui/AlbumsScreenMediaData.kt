@@ -2,6 +2,17 @@ package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+
+internal data class DeviceFolderMediaProgress(
+    val items: List<MediaItem>,
+    val scannedItems: Int,
+    val totalItems: Int,
+    val isComplete: Boolean
+)
 
 internal data class AlbumFolderPreview(
     val key: String,
@@ -33,6 +44,18 @@ internal fun matchesDeviceFolderPath(
     }
 }
 
+private fun MediaItem.isVisibleInDeviceFolder(
+    hidden: Set<String>,
+    inBin: Set<String>,
+    archive: Set<String>,
+    normalizedFolderPath: String
+): Boolean =
+    uri !in hidden &&
+        !isTrashed &&
+        uri !in inBin &&
+        uri !in archive &&
+        matchesDeviceFolderPath(relativePath, normalizedFolderPath)
+
 internal fun filterDeviceFolderMedia(
     media: List<MediaItem>,
     hidden: Set<String>,
@@ -42,13 +65,63 @@ internal fun filterDeviceFolderMedia(
 ): List<MediaItem> {
     val normalizedFolderPath = normalizeDeviceFolderPath(folderPath)
     return media.filter { item ->
-        item.uri !in hidden &&
-            !item.isTrashed &&
-            item.uri !in inBin &&
-            item.uri !in archive &&
-            matchesDeviceFolderPath(item.relativePath, normalizedFolderPath)
+        item.isVisibleInDeviceFolder(hidden, inBin, archive, normalizedFolderPath)
     }
 }
+
+/**
+ * Emits cumulative, correctly scoped folder media while scanning the library.
+ *
+ * Checkpoints grow geometrically (256, 1,024, 4,096, ...), limiting repeated
+ * grid rebuilds while still showing an early slice before the full scan completes.
+ * The final emission is always marked complete, including when the folder is empty.
+ */
+internal fun filterDeviceFolderMediaProgressively(
+    media: List<MediaItem>,
+    hidden: Set<String>,
+    inBin: Set<String>,
+    archive: Set<String>,
+    folderPath: String
+): Flow<DeviceFolderMediaProgress> = flow {
+    val normalizedFolderPath = normalizeDeviceFolderPath(folderPath)
+    val matches = ArrayList<MediaItem>()
+    val totalItems = media.size
+    var nextCheckpoint = minOf(totalItems, 256)
+
+    media.forEachIndexed { index, item ->
+        if (item.isVisibleInDeviceFolder(hidden, inBin, archive, normalizedFolderPath)) {
+            matches.add(item)
+        }
+
+        val scannedItems = index + 1
+        if (scannedItems >= nextCheckpoint) {
+            emit(
+                DeviceFolderMediaProgress(
+                    items = matches.toList(),
+                    scannedItems = scannedItems,
+                    totalItems = totalItems,
+                    isComplete = false
+                )
+            )
+            nextCheckpoint = if (nextCheckpoint >= totalItems) {
+                Int.MAX_VALUE
+            } else {
+                (nextCheckpoint.toLong() * 4L)
+                    .coerceAtMost(totalItems.toLong() + 1L)
+                    .toInt()
+            }
+        }
+    }
+
+    emit(
+        DeviceFolderMediaProgress(
+            items = matches.toList(),
+            scannedItems = totalItems,
+            totalItems = totalItems,
+            isComplete = true
+        )
+    )
+}.flowOn(Dispatchers.Default)
 
 private class FolderPreviewAccumulator(val key: String) {
     var count: Int = 0

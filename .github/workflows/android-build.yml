@@ -50,7 +50,7 @@ jobs:
       - name: Clone llama.cpp
         run: |
           rm -rf third_party/llama.cpp
-          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+          git clone --depth 1 --branch b12800 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
 
       # Ensure Android SDK CMake 3.22.1 is available on the runner
       - name: Ensure Android CMake 3.22.1

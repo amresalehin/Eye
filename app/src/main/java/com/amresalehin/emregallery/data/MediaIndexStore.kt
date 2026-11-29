@@ -142,6 +142,26 @@ internal class MediaIndexStore(context: Context) :
     }
 
     private fun createEnrichmentSearchIndex(db: SQLiteDatabase) {
+        // Keep an ordinary SQLite document table as the correctness fallback. Some
+        // SQLite builds (including test/runtime variants) do not expose FTS4.
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS media_enrichment_documents (
+                uri TEXT PRIMARY KEY NOT NULL,
+                tags TEXT NOT NULL DEFAULT '',
+                people TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS media_enrichment_state (
+                id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+                is_ready INTEGER NOT NULL DEFAULT 0,
+                content_fingerprint TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
         runCatching {
             db.execSQL(
                 """
@@ -157,15 +177,6 @@ internal class MediaIndexStore(context: Context) :
                 )
                 """.trimIndent()
             )
-            db.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS media_enrichment_state (
-                    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
-                    is_ready INTEGER NOT NULL DEFAULT 0,
-                    content_fingerprint TEXT NOT NULL DEFAULT ''
-                )
-                """.trimIndent()
-            )
         }
     }
 
@@ -174,6 +185,32 @@ internal class MediaIndexStore(context: Context) :
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_enrichment_fts' LIMIT 1",
             null
         ).use { it.moveToFirst() }
+
+    private fun hasEnrichmentSearchStorage(db: SQLiteDatabase): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_enrichment_documents' LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
+    private fun hasEnrichmentFtsDocuments(db: SQLiteDatabase): Boolean =
+        hasEnrichmentSearchIndex(db) && db.rawQuery(
+            "SELECT 1 FROM media_enrichment_fts LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
+    private fun searchCustomMetadataLike(db: SQLiteDatabase, tokens: List<String>): Set<String> {
+        if (tokens.isEmpty()) return emptySet()
+        val predicates = tokens.joinToString(" AND ") { "(tags LIKE ? COLLATE NOCASE OR people LIKE ? COLLATE NOCASE)" }
+        val args = tokens.flatMap { token -> listOf("%$token%", "%$token%") }.toTypedArray()
+        val results = LinkedHashSet<String>()
+        db.rawQuery(
+            "SELECT uri FROM media_enrichment_documents WHERE $predicates ORDER BY uri ASC",
+            args
+        ).use { cursor ->
+            while (cursor.moveToNext()) results.add(cursor.getString(0))
+        }
+        return results
+    }
 
     private fun makeSearchGrams(value: String): String =
         Regex("[\\p{L}\\p{N}]+")
@@ -216,7 +253,7 @@ internal class MediaIndexStore(context: Context) :
         customPeopleMap: Map<String, Set<String>>
     ): Boolean {
         val db = writableDatabase
-        if (!hasEnrichmentSearchIndex(db)) return false
+        if (!hasEnrichmentSearchStorage(db)) return false
 
         val fingerprint = customMetadataFingerprint(customTagsMap, customPeopleMap)
         val currentFingerprint = db.rawQuery(
@@ -229,7 +266,10 @@ internal class MediaIndexStore(context: Context) :
 
         db.beginTransaction()
         try {
-            db.delete("media_enrichment_fts", null, null)
+            db.delete("media_enrichment_documents", null, null)
+            if (hasEnrichmentSearchIndex(db)) {
+                db.delete("media_enrichment_fts", null, null)
+            }
             val uris = (customTagsMap.keys + customPeopleMap.keys).toSet()
             uris.forEach { uri ->
                 val tags = customTagsMap[uri].orEmpty()
@@ -239,14 +279,27 @@ internal class MediaIndexStore(context: Context) :
                     .filter { it.isNotBlank() }
                     .joinToString(" ")
                 if (tags.isNotBlank() || people.isNotBlank()) {
-                    val values = ContentValues().apply {
+                    val documentValues = ContentValues().apply {
                         put("uri", uri)
                         put("tags", tags)
                         put("people", people)
-                        put("tag_grams", makeSearchGrams(tags))
-                        put("people_grams", makeSearchGrams(people))
                     }
-                    db.insert("media_enrichment_fts", null, values)
+                    db.insertWithOnConflict(
+                        "media_enrichment_documents",
+                        null,
+                        documentValues,
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                    if (hasEnrichmentSearchIndex(db)) {
+                        val ftsValues = ContentValues().apply {
+                            put("uri", uri)
+                            put("tags", tags)
+                            put("people", people)
+                            put("tag_grams", makeSearchGrams(tags))
+                            put("people_grams", makeSearchGrams(people))
+                        }
+                        runCatching { db.insert("media_enrichment_fts", null, ftsValues) }
+                    }
                 }
             }
             db.insertWithOnConflict(
@@ -272,7 +325,7 @@ internal class MediaIndexStore(context: Context) :
      */
     fun searchCustomMetadataUris(query: String): Set<String>? {
         val db = readableDatabase
-        if (!hasEnrichmentSearchIndex(db)) return null
+        if (!hasEnrichmentSearchStorage(db)) return null
         val isReady = db.rawQuery(
             "SELECT is_ready FROM media_enrichment_state WHERE id = 1",
             null
@@ -296,18 +349,19 @@ internal class MediaIndexStore(context: Context) :
             }
         }
 
-        val results = LinkedHashSet<String>()
-        runCatching {
-            db.rawQuery(
-                "SELECT uri FROM media_enrichment_fts WHERE media_enrichment_fts MATCH ?",
-                arrayOf(matchQuery)
-            ).use { cursor ->
-                while (cursor.moveToNext()) results.add(cursor.getString(0))
-            }
-        }.onFailure {
-            return null
+        if (hasEnrichmentFtsDocuments(db)) {
+            val results = LinkedHashSet<String>()
+            val ftsSucceeded = runCatching {
+                db.rawQuery(
+                    "SELECT uri FROM media_enrichment_fts WHERE media_enrichment_fts MATCH ?",
+                    arrayOf(matchQuery)
+                ).use { cursor ->
+                    while (cursor.moveToNext()) results.add(cursor.getString(0))
+                }
+            }.isSuccess
+            if (ftsSucceeded) return results
         }
-        return results
+        return searchCustomMetadataLike(db, tokens)
     }
 
     private fun hasMediaSearchIndex(db: SQLiteDatabase): Boolean =
@@ -851,7 +905,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 6
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

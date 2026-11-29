@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.animation.*
@@ -868,35 +869,39 @@ fun GalleryApp(
                     inBin = sourceInBin,
                     archive = sourceArchive,
                     folderPath = requestedPath
-                ).collect { progress ->
-                    // If source data changes mid-scan, do not publish an outdated
-                    // snapshot. The loop restarts against the newest source below.
-                    if (media !== sourceMedia ||
-                        hidden !== sourceHidden ||
-                        inBin !== sourceInBin ||
-                        archive !== sourceArchive
-                    ) {
-                        sourceChangedDuringScan = true
-                    } else if (
+                ).takeWhile {
+                    val folderRequestStillActive =
                         requestId == folderOpenRequestId &&
-                        isDeviceFolderCollection &&
-                        albumFilter.equals(requestedPath, ignoreCase = true)
-                    ) {
-                        preparedFolderCollection = PreparedFolderCollection(
-                            folderPath = requestedPath,
-                            returnDestination = returnDestination,
-                            sourceMedia = sourceMedia,
-                            sourceHidden = sourceHidden,
-                            sourceInBin = sourceInBin,
-                            sourceArchive = sourceArchive,
-                            filteredMedia = progress.items,
-                            scannedItems = progress.scannedItems,
-                            totalItems = progress.totalItems,
-                            isComplete = progress.isComplete
-                        )
-                        // Let Compose publish this snapshot before the next checkpoint.
-                        if (!progress.isComplete) delay(16L)
+                            isDeviceFolderCollection &&
+                            albumFilter.equals(requestedPath, ignoreCase = true)
+                    if (!folderRequestStillActive) {
+                        false
+                    } else {
+                        // Stop scanning as soon as the underlying media/visibility
+                        // snapshot changes; restart against the newest snapshot below.
+                        val sourceStillCurrent =
+                            media === sourceMedia &&
+                                hidden === sourceHidden &&
+                                inBin === sourceInBin &&
+                                archive === sourceArchive
+                        if (!sourceStillCurrent) sourceChangedDuringScan = true
+                        sourceStillCurrent
                     }
+                }.collect { progress ->
+                    preparedFolderCollection = PreparedFolderCollection(
+                        folderPath = requestedPath,
+                        returnDestination = returnDestination,
+                        sourceMedia = sourceMedia,
+                        sourceHidden = sourceHidden,
+                        sourceInBin = sourceInBin,
+                        sourceArchive = sourceArchive,
+                        filteredMedia = progress.items,
+                        scannedItems = progress.scannedItems,
+                        totalItems = progress.totalItems,
+                        isComplete = progress.isComplete
+                    )
+                    // Let Compose publish this snapshot before the next checkpoint.
+                    if (!progress.isComplete) delay(16L)
                 }
 
                 if (requestId != folderOpenRequestId ||
@@ -1015,6 +1020,12 @@ fun GalleryApp(
                 albumFilterReturnDestination = entry.albumFilterReturnDestination
                 inboxInitialViewMode = entry.inboxInitialViewMode
                 inboxInitialStack = entry.inboxInitialStack
+                if (isDeviceFolderCollection && !entry.isDeviceFolderCollection) {
+                    // Returning to the originating Albums/Device folders screen
+                    // invalidates the background folder scan and releases its snapshots.
+                    folderOpenRequestId += 1
+                    preparedFolderCollection = null
+                }
                 isDeviceFolderCollection = entry.isDeviceFolderCollection
                 previousDestination = backStack.lastOrNull()?.destination ?: Destination.HOME
             }
@@ -1435,7 +1446,7 @@ fun GalleryApp(
                             else -> homeGridState
                         },
                         media = visibleMediaForCurrentFilter,
-                        loading = loading || visibleMediaLoading,
+                        loading = !isDeviceFolderCollection && (loading || visibleMediaLoading),
                         collectionLoading = folderCollectionLoading,
                         mediaLoadError = mediaLoadError,
                         isRefreshing = isRefreshing,

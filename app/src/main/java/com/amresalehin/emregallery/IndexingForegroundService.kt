@@ -26,6 +26,7 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.ai.AiIndexingSettings
 import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.ai.LocalLlamaVlmEngine
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
@@ -526,7 +527,7 @@ class IndexingForegroundService : Service() {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         val config = AiPreferencesManager(applicationContext).currentConfig()
         if (!config.isConfigured) {
-            throw IllegalStateException("Custom AI API key is not configured.")
+            throw IllegalStateException("No AI model configured. Download an on-device model or add an API key in AI Settings.")
         }
         val aiStore = AiMetadataStore(applicationContext)
         val aiClient = CustomAiClient()
@@ -619,12 +620,15 @@ class IndexingForegroundService : Service() {
                 if (completed % 2 == 0 || completed == photos.size) {
                     postProgress("AI vision indexing", "Analyzed $completed of ${photos.size} photos (${config.modelId})", completed, photos.size)
                 }
-                if (config.batchDelayMs > 0L) {
+                if (!config.isLocalModel && config.batchDelayMs > 0L) {
                     delay(config.batchDelayMs)
                 }
                 kotlinx.coroutines.yield()
             }
         } finally {
+            if (config.isLocalModel) {
+                runCatching { LocalLlamaVlmEngine.unload() }
+            }
             runCatching { aiStore.close() }
         }
     }

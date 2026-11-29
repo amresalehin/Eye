@@ -4,6 +4,9 @@ plugins {
     id("com.chaquo.python")
 }
 
+val buildLlamaNative = (project.findProperty("buildLlamaNative")?.toString()?.toBoolean() == true)
+val llamaCppDir = project.findProperty("llamaCppDir")?.toString()?.trim().orEmpty()
+
 android {
     namespace = "com.amresalehin.emregallery"
     compileSdk = 35
@@ -17,6 +20,30 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+        if (buildLlamaNative) {
+            externalNativeBuild {
+                cmake {
+                    cppFlags += listOf("-std=c++17", "-O3")
+                    arguments += buildList {
+                        add("-DANDROID_STL=c++_shared")
+                        add("-DGGML_OPENMP=OFF")
+                        add("-DGGML_NATIVE=OFF")
+                        if (llamaCppDir.isNotEmpty()) {
+                            add("-DLLAMA_CPP_DIR=$llamaCppDir")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (buildLlamaNative) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 

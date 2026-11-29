@@ -86,6 +86,7 @@ class GalleryApplication : Application() {
                 level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_CRITICAL -> {
                     coilCache?.clear()
                     com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
+                    com.amresalehin.emregallery.ai.LocalLlamaVlmEngine.unloadAsync()
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW -> {
                     coilCache?.trimMemory(level)
@@ -100,6 +101,7 @@ class GalleryApplication : Application() {
         runCatching {
             Coil.imageLoader(this).memoryCache?.clear()
             com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
+            com.amresalehin.emregallery.ai.LocalLlamaVlmEngine.unloadAsync()
         }
     }
 }

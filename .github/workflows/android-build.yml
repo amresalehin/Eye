@@ -46,6 +46,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Clone llama.cpp anonymously (avoids scoped GITHUB_TOKEN cross-repo checkout issues)
+      - name: Clone llama.cpp
+        run: |
+          rm -rf third_party/llama.cpp
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+
+      # Ensure Android SDK CMake 3.22.1 is available on the runner
+      - name: Ensure Android CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK_ROOT/cmake/3.22.1" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+            if [ -n "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" "cmake;3.22.1" || true
+            fi
+          fi
+
       # Verify environment
       - name: Verify build environment
         run: |
@@ -57,10 +74,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Run tests and build
+      # Run tests and build APK with native llama.cpp + libmtmd runtime
       - name: Run unit tests and assemble debug APK
         run: |
-          bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
+          bash ./gradlew --no-daemon testDebugUnitTest
+          bash ./gradlew --no-daemon -PbuildLlamaNative=true -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" assembleDebug
+          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          echo "Verifying libemre_llama_vlm.so inside $APK_PATH"
+          unzip -l "$APK_PATH" | grep -q "libemre_llama_vlm.so"
 
       # Print full assertion messages because Gradle's default test summary only
       # reports the test method's source line, which hides expected/actual values.

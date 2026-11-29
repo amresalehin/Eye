@@ -6,6 +6,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 
 class AlbumsScreenMediaDataTest {
 
@@ -124,6 +126,36 @@ class AlbumsScreenMediaDataTest {
         )
 
         assertEquals(listOf(1L, 2L), result.map { it.id })
+    }
+
+    @Test
+    fun progressiveDeviceFolderFilterEmitsCumulativeMatchesAndCompletion() = runBlocking {
+        val media = (1L..1_400L).map { id ->
+            mediaItem(
+                id = id,
+                path = if (id % 3L == 0L) "Pictures/Camera/" else "Pictures/Other/"
+            )
+        }
+
+        val updates = filterDeviceFolderMediaProgressively(
+            media = media,
+            hidden = emptySet(),
+            inBin = emptySet(),
+            archive = emptySet(),
+            folderPath = "Pictures/Camera"
+        ).toList()
+
+        assertTrue(updates.size >= 3)
+        assertEquals(256, updates.first().scannedItems)
+        assertFalse(updates.first().isComplete)
+        assertTrue(updates.zipWithNext().all { (before, after) ->
+            after.items.size >= before.items.size &&
+                after.scannedItems >= before.scannedItems
+        })
+        assertTrue(updates.dropLast(1).all { !it.isComplete })
+        assertTrue(updates.last().isComplete)
+        assertEquals(media.filter { it.relativePath == "Pictures/Camera/" }.map { it.id },
+            updates.last().items.map { it.id })
     }
 
     private fun mediaItem(

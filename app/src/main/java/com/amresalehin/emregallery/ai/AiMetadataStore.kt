@@ -415,6 +415,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 results[analysis.mediaUri] = analysis
             }
         }
+        return results
     }
 
     private fun escapeLikePattern(value: String): String =

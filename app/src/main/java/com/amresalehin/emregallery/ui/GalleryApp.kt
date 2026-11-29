@@ -330,7 +330,11 @@ fun GalleryApp(
                     val loadedMedia = if (completed.isCompleteSnapshot) {
                         completed.items
                     } else {
-                        progressiveItems?.toList() ?: previousMedia
+                        // Finalizing a large incremental update can itself involve copying tens
+                        // of thousands of rows; keep that allocation off the UI thread too.
+                        withContext(Dispatchers.Default) {
+                            progressiveItems?.toList() ?: previousMedia
+                        }
                     }
                     media = loadedMedia
                     loading = false
@@ -422,7 +426,7 @@ fun GalleryApp(
 
             if (hasCompleteIndex) {
                 // Replace the quick first-page snapshot with the complete indexed collection.
-                // MediaStore then supplies only changes since the saved generation checkpoint.
+                // The full MediaStore verification below runs off-thread and atomically refreshes it.
                 val indexedMedia = withContext(Dispatchers.IO) {
                     mediaRepository.loadIndexedMedia()
                 }

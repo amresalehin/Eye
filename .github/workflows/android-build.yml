@@ -157,7 +157,6 @@ jobs:
           fi
 
           bash ./gradlew --no-daemon \
-            -PbuildLlamaNative=true \
             -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" \
             -PrequireReleaseSigning="${REQUIRE_SIGNING}" \
             -PappVersionCode="${{ steps.version.outputs.version_code }}" \

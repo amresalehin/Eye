@@ -207,26 +207,7 @@ fun HomeScreen(
         }
     }
     // Keep collection media clear of the solid search-and-filter header overlay.
-    // Each date section contributes one header and a variable number of media rows.
-    // Precompute absolute lazy-list indices when the prepared grid changes.
-    val scrollbarMarkers = remember(groupedRows, loading, collectionLoading) {
-        buildList {
-            var itemIndex = 0
-            if (loading || collectionLoading) {
-                itemIndex += 1
-            } else if (groupedRows.isEmpty()) {
-                itemIndex += 1
-            } else {
-                groupedRows.forEach { (group, rowChunks) ->
-                    if (group.dayLabel.isNotBlank()) {
-                        add(itemIndex)
-                        itemIndex += 1
-                    }
-                    itemIndex += rowChunks.size
-                }
-            }
-        }
-    }
+
     val listTopContentPadding = if (isCollectionMediaView) topContentPadding + 42.dp else topContentPadding
     var collectionSearchQuery by rememberSaveable(collectionMediaType, albumTitle) { mutableStateOf("") }
     var collectionFilterState by remember(collectionMediaType, albumTitle) { mutableStateOf(SearchFilterState()) }
@@ -434,6 +415,27 @@ fun HomeScreen(
     val sortedMedia = gridData.sortedMedia
     val viewerOrderedMedia = gridData.viewerOrderedMedia
     val groupedRows = gridData.groupedRows
+
+    // Each date section contributes one header and a variable number of media rows.
+    // Precompute absolute lazy-list indices when the prepared grid changes.
+    val scrollbarMarkers = remember(groupedRows, loading, collectionLoading) {
+        buildList {
+            var itemIndex = 0
+            if (loading || collectionLoading) {
+                itemIndex += 1
+            } else if (groupedRows.isEmpty()) {
+                itemIndex += 1
+            } else {
+                groupedRows.forEach { (group, rowChunks) ->
+                    if (group.dayLabel.isNotBlank()) {
+                        add(itemIndex)
+                        itemIndex += 1
+                    }
+                    itemIndex += rowChunks.size
+                }
+            }
+        }
+    }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
     var observedScrollDirection by remember(listState) { mutableIntStateOf(1) }

@@ -153,8 +153,17 @@ fun GalleryApp(
     // at the top, while returning from the viewer preserves that collection's position.
     val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
     var collectionOpenGeneration by remember { mutableIntStateOf(0) }
-    val collectionListState = key(albumFilter, albumFilterReturnDestination, collectionOpenGeneration) {
+    var folderOpenGeneration by remember { mutableIntStateOf(0) }
+    val albumCollectionListState = key(albumFilter, albumFilterReturnDestination, collectionOpenGeneration) {
         androidx.compose.foundation.lazy.rememberLazyListState()
+    }
+    // A newly opened device folder always receives a brand-new scroll state at the top.
+    // Keeping this state separate from Home prevents Home's offset from leaking into a folder.
+    val folderListState = key(albumFilter, folderOpenGeneration) {
+        androidx.compose.foundation.lazy.rememberLazyListState(
+            initialFirstVisibleItemIndex = 0,
+            initialFirstVisibleItemScrollOffset = 0
+        )
     }
     var lastHomeButtonTapAt by remember { mutableLongStateOf(0L) }
     var showHomeViewOptionsSheet by remember { mutableStateOf(false) }
@@ -781,7 +790,11 @@ fun GalleryApp(
     // collection filter. The generation also gives repeated opens of the same
     // folder or album a fresh scroll state.
     fun openCollection(filter: String, returnDestination: Destination) {
-        collectionOpenGeneration += 1
+        if (returnDestination == Destination.DEVICE_FOLDERS) {
+            folderOpenGeneration += 1
+        } else {
+            collectionOpenGeneration += 1
+        }
         navigateTo(Destination.HOME)
         albumFilterReturnDestination = returnDestination
         albumFilter = filter
@@ -1218,10 +1231,22 @@ fun GalleryApp(
                         // LazyListStates separate is not sufficient if the same screen subtree
                         // is reused while its dataset changes: its internal remembered grid state
                         // can be rebound to the other dataset and clamp the previously saved row.
-                        key(if (activeCollectionMediaType != null) "collection-grid" else "home-grid") {
+                        key(
+                            when (activeCollectionMediaType) {
+                                "folder" -> "folder-grid"
+                                "album" -> "album-grid"
+                                else -> "home-grid"
+                            },
+                            if (activeCollectionMediaType == "folder") albumFilter else null,
+                            if (activeCollectionMediaType == "folder") folderOpenGeneration else collectionOpenGeneration
+                        ) {
                         HomeScreen(
                             isVisible = homeVisible,
-                        listState = if (activeCollectionMediaType != null) collectionListState else homeListState,
+                        listState = when (activeCollectionMediaType) {
+                            "folder" -> folderListState
+                            "album" -> albumCollectionListState
+                            else -> homeListState
+                        },
                         media = visibleMediaForCurrentFilter,
                         loading = loading || visibleMediaLoading,
                         mediaLoadError = mediaLoadError,

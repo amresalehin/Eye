@@ -370,7 +370,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                         results[analysis.mediaUri] = analysis
                     }
                 }
-            }.onSuccess { return results }
+            }.onSuccess { if (results.isNotEmpty()) return results }
         }
 
         // Fallback for SQLite builds without a populated FTS4 index. Every query

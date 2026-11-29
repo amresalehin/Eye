@@ -133,10 +133,8 @@ fun HomeFastScrollbar(
                 // The caller supplies already-known item boundaries; no list traversal occurs here.
                 val markerX = size.width - 3.dp.toPx()
                 val markerHalfWidth = 2.dp.toPx()
-                markerSnapshot.asSequence()
-                    .filter { it in 0 until totalItems }
-                    .distinct()
-                    .forEach { index ->
+                markerSnapshot.distinct().forEach { index ->
+                    if (index !in 0 until totalItems) return@forEach
                         val markerFraction = (index.toFloat() / (totalItems - 1).coerceAtLeast(1))
                             .coerceIn(0f, 1f)
                         val markerY = markerFraction * viewportPx

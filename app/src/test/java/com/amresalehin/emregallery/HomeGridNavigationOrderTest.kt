@@ -6,6 +6,8 @@ import com.amresalehin.emregallery.ui.HomeGridData
 import com.amresalehin.emregallery.ui.HomeScreenGridState
 import com.amresalehin.emregallery.ui.flattenHomeGridRows
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeGridNavigationOrderTest {

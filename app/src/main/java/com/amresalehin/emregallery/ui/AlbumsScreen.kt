@@ -73,6 +73,7 @@ fun AlbumsScreen(
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onFilter: (String) -> Unit,
+    onOpenFolder: (String) -> Unit,
     onOpen: (MediaItem) -> Unit,
     onCreateAlbumClick: (parentPreset: String) -> Unit,
     onDeleteAlbum: (String) -> Unit,
@@ -716,7 +717,7 @@ fun AlbumsScreen(
                                     items = folder.previewItems,
                                     itemCount = folder.count,
                                     palette = palette,
-                                    onClick = { onFilter(folder.key) }
+                                    onClick = { onOpenFolder(folder.key) }
                                 )
                             }
                         }

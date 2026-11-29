@@ -7,8 +7,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
 import java.util.concurrent.Executors
 
@@ -21,10 +23,11 @@ object LocalLlamaVlmEngine {
 
     private const val NATIVE_LIB_NAME = "emre_llama_vlm"
     private const val MEDIA_MARKER = "<__media__>"
+    private const val DEFAULT_TIMEOUT_MS = 90_000L
 
     private val inferenceDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "emre-local-vlm").apply {
-            priority = Thread.NORM_PRIORITY - 1
+            priority = Thread.NORM_PRIORITY
             isDaemon = true
         }
     }.asCoroutineDispatcher()
@@ -56,64 +59,73 @@ object LocalLlamaVlmEngine {
         prompt: String,
         bitmap: Bitmap? = null,
         maxTokens: Int = spec.recommendedMaxTokens,
-        temperature: Float = 0.2f
-    ): String = withContext(inferenceDispatcher) {
-        mutex.withLock {
-            ensureNativeLoaded()
+        temperature: Float = 0.2f,
+        expectJson: Boolean = false,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+    ): String = try {
+        withTimeout(timeoutMs) {
+            withContext(inferenceDispatcher) {
+                mutex.withLock {
+                    ensureNativeLoaded()
 
-            val modelFile = LocalAiModelManager.getModelFile(context, spec)
-            val mmprojFile = LocalAiModelManager.getMmprojFile(context, spec)
-            require(LocalAiModelManager.isModelInstalled(context, spec)) {
-                "${spec.displayName} is not downloaded. Open AI Settings to download it."
-            }
+                    val modelFile = LocalAiModelManager.getModelFile(context, spec)
+                    val mmprojFile = LocalAiModelManager.getMmprojFile(context, spec)
+                    require(LocalAiModelManager.isModelInstalled(context, spec)) {
+                        "${spec.displayName} is not downloaded. Open AI Settings to download it."
+                    }
 
-            ensureModelLoadedLocked(
-                modelId = spec.id,
-                modelPath = modelFile.absolutePath,
-                mmprojPath = mmprojFile.absolutePath,
-                nCtx = spec.recommendedContextSize
-            )
+                    ensureModelLoadedLocked(
+                        modelId = spec.id,
+                        modelPath = modelFile.absolutePath,
+                        mmprojPath = mmprojFile.absolutePath,
+                        nCtx = spec.recommendedContextSize
+                    )
 
-            val formattedPrompt = formatPromptForStyle(
-                prompt = prompt,
-                hasImage = bitmap != null,
-                style = spec.promptStyle
-            )
+                    val formattedPrompt = formatPromptForStyle(
+                        prompt = prompt,
+                        hasImage = bitmap != null,
+                        style = spec.promptStyle
+                    )
 
-            val rgbBytes = bitmap?.let { bitmapToRgb24(it) }
-            val width = bitmap?.width ?: 0
-            val height = bitmap?.height ?: 0
+                    val rgbBytes = bitmap?.let { bitmapToRgb24(it) }
+                    val width = bitmap?.width ?: 0
+                    val height = bitmap?.height ?: 0
 
-            val currentHandle = loadedHandle
-            val cancelHook = coroutineContext[Job]?.invokeOnCompletion { cause ->
-                if (cause is CancellationException && currentHandle != 0L) {
-                    runCatching { nativeCancel(currentHandle) }
-                }
-            }
-            val rawBytes = try {
-                nativeGenerate(
-                    handle = currentHandle,
-                    formattedPrompt = formattedPrompt,
-                    rgbImageBytes = rgbBytes,
-                    imageWidth = width,
-                    imageHeight = height,
-                    maxTokens = maxTokens.coerceIn(32, 1024),
-                    temperature = temperature.coerceIn(0.0f, 1.5f)
-                )
-            } finally {
-                cancelHook?.dispose()
-            }
-            coroutineContext.ensureActive()
+                    val currentHandle = loadedHandle
+                    val cancelHook = coroutineContext[Job]?.invokeOnCompletion { cause ->
+                        if (cause is CancellationException && currentHandle != 0L) {
+                            runCatching { nativeCancel(currentHandle) }
+                        }
+                    }
+                    val rawBytes = try {
+                        nativeGenerate(
+                            handle = currentHandle,
+                            formattedPrompt = formattedPrompt,
+                            rgbImageBytes = rgbBytes,
+                            imageWidth = width,
+                            imageHeight = height,
+                            maxTokens = maxTokens.coerceIn(32, 1024),
+                            temperature = temperature.coerceIn(0.0f, 1.5f),
+                            stopOnJsonComplete = expectJson
+                        )
+                    } finally {
+                        cancelHook?.dispose()
+                    }
+                    coroutineContext.ensureActive()
 
-            val rawOutput = (rawBytes ?: error("On-device inference returned null output."))
-                .toString(Charsets.UTF_8)
+                    val rawOutput = (rawBytes ?: error("On-device inference returned null output."))
+                        .toString(Charsets.UTF_8)
 
-            stripThinkingTags(rawOutput).trim().also { cleaned ->
-                if (cleaned.isEmpty()) {
-                    error("On-device model returned an empty response.")
+                    stripThinkingTags(rawOutput).trim().also { cleaned ->
+                        if (cleaned.isEmpty()) {
+                            error("On-device model returned an empty response.")
+                        }
+                    }
                 }
             }
         }
+    } catch (_: TimeoutCancellationException) {
+        error("On-device analysis timed out after ${timeoutMs / 1000}s.")
     }
 
     suspend fun unload() = withContext(inferenceDispatcher) {
@@ -263,7 +275,8 @@ object LocalLlamaVlmEngine {
         imageWidth: Int,
         imageHeight: Int,
         maxTokens: Int,
-        temperature: Float
+        temperature: Float,
+        stopOnJsonComplete: Boolean
     ): ByteArray?
 
     @JvmStatic

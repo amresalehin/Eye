@@ -20,6 +20,10 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    # Enable ARMv8.2-a FP16 + SDOT/UDOT SIMD for 3-6x faster Q8_0/Q4_K CPU inference on modern Android phones
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+fp16+dotprod" CACHE STRING "" FORCE)
+endif()
 
 if(LLAMA_CPP_DIR AND EXISTS "${LLAMA_CPP_DIR}/CMakeLists.txt")
     message(STATUS "Using local llama.cpp source at: ${LLAMA_CPP_DIR}")

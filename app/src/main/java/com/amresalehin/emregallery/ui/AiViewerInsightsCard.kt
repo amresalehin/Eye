@@ -73,24 +73,29 @@ fun AiViewerInsightsCard(
         isAnalyzing = true
         analysisError = null
         scope.launch {
-            val result = aiClient.analyzeImage(
-                context = context,
-                mediaUri = item.uri,
-                config = aiConfig
-            )
-            result.onSuccess { parsed ->
-                withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
-                if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
-                    onAddTags(parsed.tags)
+            try {
+                val result = aiClient.analyzeImage(
+                    context = context,
+                    mediaUri = item.uri,
+                    config = aiConfig
+                )
+                result.onSuccess { parsed ->
+                    withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
+                    if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
+                        onAddTags(parsed.tags)
+                    }
+                    if (aiConfig.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
+                        onAddToNamedAlbum(parsed.suggestedCollections)
+                    }
+                    analysis = parsed
+                }.onFailure { err ->
+                    analysisError = err.message ?: "Analysis failed"
                 }
-                if (aiConfig.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
-                    onAddToNamedAlbum(parsed.suggestedCollections)
-                }
-                analysis = parsed
-            }.onFailure { err ->
+            } catch (err: Exception) {
                 analysisError = err.message ?: "Analysis failed"
+            } finally {
+                isAnalyzing = false
             }
-            isAnalyzing = false
         }
     }
 

@@ -64,8 +64,8 @@ object LocalVlmRegistry {
             mmprojUrl = "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
             mmprojExpectedBytes = 109_000_000L,
             recommendedContextSize = 2048,
-            recommendedMaxImageDimension = 512,
-            recommendedMaxTokens = 384,
+            recommendedMaxImageDimension = 384,
+            recommendedMaxTokens = 224,
             promptStyle = LocalVlmPromptStyle.CHATML_SMOLVLM
         ),
         LocalVlmSpec(
@@ -79,8 +79,8 @@ object LocalVlmRegistry {
             mmprojUrl = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/mmproj-BF16.gguf",
             mmprojExpectedBytes = 671_000_000L,
             recommendedContextSize = 3072,
-            recommendedMaxImageDimension = 512,
-            recommendedMaxTokens = 512,
+            recommendedMaxImageDimension = 384,
+            recommendedMaxTokens = 256,
             promptStyle = LocalVlmPromptStyle.CHATML_QWEN35_NO_THINK
         ),
         LocalVlmSpec(
@@ -94,8 +94,8 @@ object LocalVlmRegistry {
             mmprojUrl = "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf",
             mmprojExpectedBytes = 845_000_000L,
             recommendedContextSize = 3072,
-            recommendedMaxImageDimension = 512,
-            recommendedMaxTokens = 512,
+            recommendedMaxImageDimension = 384,
+            recommendedMaxTokens = 256,
             promptStyle = LocalVlmPromptStyle.CHATML_QWEN25_VL
         )
     )

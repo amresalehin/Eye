@@ -340,9 +340,8 @@ class CustomAiClient(
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
 
-            val prompt = buildAnalysisPrompt(template = config.analysisPromptTemplate)
-
             val rawResponse = if (config.isLocalModel) {
+                val prompt = buildLocalAnalysisPrompt()
                 val spec = LocalVlmRegistry.findByBaseUrl(context, config.baseUrl)
                     ?: error("Selected on-device model is not registered.")
                 val bitmap = decodeOrientedScaledBitmap(
@@ -357,12 +356,14 @@ class CustomAiClient(
                         prompt = prompt,
                         bitmap = bitmap,
                         maxTokens = spec.recommendedMaxTokens,
-                        temperature = 0.2f
+                        temperature = 0.2f,
+                        expectJson = true
                     )
                 } finally {
                     bitmap.recycle()
                 }
             } else {
+                val prompt = buildAnalysisPrompt(template = config.analysisPromptTemplate)
                 val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
                     ?: error("Could not decode image for AI analysis.")
                 val adapter = selectAdapter(config.normalizedBaseUrl)
@@ -502,7 +503,8 @@ class CustomAiClient(
                     prompt = prompt,
                     bitmap = null,
                     maxTokens = 384,
-                    temperature = 0.1f
+                    temperature = 0.1f,
+                    expectJson = true
                 )
             } else {
                 val adapter = selectAdapter(config.normalizedBaseUrl)
@@ -886,6 +888,11 @@ class CustomAiClient(
                 ?: json.optString("detail").takeIf { it.isNotBlank() }
         }.getOrNull()
     }
+
+    private fun buildLocalAnalysisPrompt(): String =
+        """Describe this image as JSON only:
+{"title":"short title","description":"2-3 clear sentences describing the image","tags":["Tag One","Tag Two"],"collections":["Collection"]}
+Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."""
 
     private fun buildAnalysisPrompt(template: String): String {
         val editablePrompt = template.ifBlank { AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE }

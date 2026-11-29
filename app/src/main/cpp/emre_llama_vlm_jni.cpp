@@ -159,7 +159,8 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
     jint imageWidth,
     jint imageHeight,
     jint maxTokens,
-    jfloat temperature
+    jfloat temperature,
+    jboolean stopOnJsonComplete
 ) {
     auto * session = reinterpret_cast<EmreVlmSession *>(handle);
     if (session == nullptr || session->ctx == nullptr || session->model == nullptr || session->mtmd == nullptr) {
@@ -226,6 +227,11 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
         return nullptr;
     }
 
+    if (session->cancel_requested.load(std::memory_order_relaxed)) {
+        mtmd_input_chunks_free(chunks);
+        return env->NewByteArray(0);
+    }
+
     llama_pos n_past = 0;
     int32_t eval_rc = mtmd_helper_eval_chunks(
         session->mtmd,
@@ -243,6 +249,9 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
         LOGE("mtmd_helper_eval_chunks failed with code %d", eval_rc);
         return nullptr;
     }
+    if (session->cancel_requested.load(std::memory_order_relaxed)) {
+        return env->NewByteArray(0);
+    }
 
     const llama_vocab * vocab = llama_model_get_vocab(session->model);
 
@@ -253,7 +262,7 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
     } else {
         llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
         llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.90f, 1));
-        llama_sampler_chain_add(sampler, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.08f, 0.0f, 0.0f));
+        llama_sampler_chain_add(sampler, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.15f, 0.0f, 0.0f));
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
@@ -265,6 +274,11 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
 
     const int32_t limit = maxTokens > 0 ? maxTokens : 512;
     const uint32_t n_ctx = llama_n_ctx(session->ctx);
+    const bool track_json = (stopOnJsonComplete == JNI_TRUE);
+    bool json_started = false;
+    bool json_in_string = false;
+    bool json_escaped = false;
+    int32_t json_brace_depth = 0;
 
     for (int32_t step = 0; step < limit; ++step) {
         if (session->cancel_requested.load(std::memory_order_relaxed)) {
@@ -283,7 +297,7 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
         std::string piece = token_to_piece(vocab, next_tok);
         output.append(piece);
 
-        // Stop early on ChatML / SmolVLM end markers if emitted as literal text
+        // Stop early on ChatML / SmolVLM / Llama end markers if emitted as literal text
         if (output.size() >= 10 && output.rfind("<|im_end|>") == output.size() - 10) {
             output.erase(output.size() - 10);
             break;
@@ -291,6 +305,50 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
         if (output.size() >= 18 && output.rfind("<end_of_utterance>") == output.size() - 18) {
             output.erase(output.size() - 18);
             break;
+        }
+        if (output.size() >= 13 && output.rfind("<|endoftext|>") == output.size() - 13) {
+            output.erase(output.size() - 13);
+            break;
+        }
+        if (output.size() >= 10 && output.rfind("<|eot_id|>") == output.size() - 10) {
+            output.erase(output.size() - 10);
+            break;
+        }
+
+        // Stop immediately once the top-level JSON object closes so small VLMs don't ramble
+        if (track_json) {
+            for (char ch : piece) {
+                if (!json_started) {
+                    if (ch == '{') {
+                        json_started = true;
+                        json_brace_depth = 1;
+                    }
+                    continue;
+                }
+                if (json_in_string) {
+                    if (json_escaped) {
+                        json_escaped = false;
+                    } else if (ch == '\\') {
+                        json_escaped = true;
+                    } else if (ch == '"') {
+                        json_in_string = false;
+                    }
+                } else {
+                    if (ch == '"') {
+                        json_in_string = true;
+                    } else if (ch == '{') {
+                        json_brace_depth++;
+                    } else if (ch == '}') {
+                        json_brace_depth--;
+                        if (json_brace_depth <= 0) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if (json_started && json_brace_depth <= 0) {
+                break;
+            }
         }
 
         // Explicit position tracking for M-RoPE (Qwen2.5-VL / Qwen3.5) and standard RoPE (SmolVLM)

@@ -134,7 +134,7 @@ fun HomeFastScrollbar(
                 val markerX = size.width - 3.dp.toPx()
                 val markerHalfWidth = 2.dp.toPx()
                 markerSnapshot.distinct().forEach { index ->
-                    if (index !in 0 until totalItems) return@forEach
+                    if (index in 0 until totalItems) {
                         val markerFraction = (index.toFloat() / (totalItems - 1).coerceAtLeast(1))
                             .coerceIn(0f, 1f)
                         val markerY = markerFraction * viewportPx
@@ -146,6 +146,7 @@ fun HomeFastScrollbar(
                             cap = StrokeCap.Round
                         )
                     }
+                }
 
                 val inMotion = dragging || listState.isScrollInProgress
                 val thumbWidth = if (inMotion) 6.dp.toPx() else 2.5.dp.toPx()

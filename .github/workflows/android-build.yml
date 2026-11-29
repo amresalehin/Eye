@@ -77,7 +77,7 @@ jobs:
       # Run tests and build APK with native llama.cpp + libmtmd runtime
       - name: Run unit tests and assemble debug APK
         run: |
-          bash ./gradlew --no-daemon testDebugUnitTest
+          bash ./gradlew --no-daemon -PbuildLlamaNative=false testDebugUnitTest
           bash ./gradlew --no-daemon -PbuildLlamaNative=true -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" assembleDebug
           APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
           echo "Verifying libemre_llama_vlm.so inside $APK_PATH"

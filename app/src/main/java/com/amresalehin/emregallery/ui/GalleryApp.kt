@@ -810,9 +810,8 @@ fun GalleryApp(
         inboxInitialStack = newInboxInitialStack
     }
 
-    // Capture the current screen/filter in the back stack before applying the new
-    // collection filter. The generation also gives repeated opens of the same
-    // folder or album a fresh scroll state.
+    // Capture the current screen/filter before opening a custom album.
+    // Each newly opened album gets its own independent collection scroll state.
     fun openCollection(filter: String, returnDestination: Destination) {
         // Cancel an unfinished folder preparation before opening another collection.
         folderOpenRequestId += 1
@@ -1470,7 +1469,9 @@ fun GalleryApp(
                         topContentPadding = topContentPadding,
                         bottomContentPadding = bottomContentPadding,
                         onClearAlbumFilter = { performBackNavigation() },
-                        onAddPhotosToAlbum = if (activeCustomAlbum != null) { { showAddPhotosPickerForAlbum = activeCustomAlbum } } else null,
+                        onAddPhotosToAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
+                            { showAddPhotosPickerForAlbum = activeCustomAlbum }
+                        } else null,
                         onMoveToBin = { uris ->
                             val itemsToBin = media.filter { it.uri in uris }
                             moveToDeviceTrash(itemsToBin)

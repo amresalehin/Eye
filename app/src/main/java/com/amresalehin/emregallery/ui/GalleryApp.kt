@@ -1191,15 +1191,16 @@ fun GalleryApp(
     var visibleMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var completedVisibleMediaFilterKey by remember { mutableStateOf<Any?>(null) }
     var completedMediaFilterIdentity by remember { mutableStateOf<Any?>(null) }
-    val preparedFolderForCurrentFilter = preparedFolderCollection?.takeIf { prepared ->
-        isDeviceFolderCollection &&
-            albumFilter != null &&
-            prepared.folderPath.equals(normalizeDeviceFolderPath(albumFilter), ignoreCase = true) &&
-            prepared.returnDestination == albumFilterReturnDestination &&
-            prepared.sourceMedia === media &&
-            prepared.sourceHidden === hidden &&
-            prepared.sourceInBin === inBin &&
-            prepared.sourceArchive === archive
+    val preparedFolderForCurrentFilter = albumFilter?.let { currentAlbumFilter ->
+        preparedFolderCollection?.takeIf { prepared ->
+            isDeviceFolderCollection &&
+                prepared.folderPath.equals(normalizeDeviceFolderPath(currentAlbumFilter), ignoreCase = true) &&
+                prepared.returnDestination == albumFilterReturnDestination &&
+                prepared.sourceMedia === media &&
+                prepared.sourceHidden === hidden &&
+                prepared.sourceInBin === inBin &&
+                prepared.sourceArchive === archive
+        }
     }
     LaunchedEffect(visibleMediaFilterKey) {
         if (isDeviceFolderCollection) return@LaunchedEffect

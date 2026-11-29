@@ -933,21 +933,51 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
         rawText: String,
         modelUsed: String
     ): AiMediaAnalysis {
-        val obj = extractJsonObject(rawText)
-        val title = obj.optString("title", "").trim().ifBlank { "Analyzed Image" }
-        val description = obj.optString("description", "").trim()
-        val collections = parseCollectionNames(obj)
-        val tagsArr = obj.optJSONArray("tags") ?: JSONArray()
-        val tags = MetadataNameNormalizer.normalizeTags(
-            (0 until tagsArr.length()).map { tagsArr.optString(it, "") }
-        )
+        val parsedObj = runCatching { extractJsonObject(rawText) }.getOrNull()
+        if (parsedObj != null) {
+            val title = parsedObj.optString("title", "").trim().ifBlank { "Analyzed Image" }
+            val description = parsedObj.optString("description", "").trim()
+            val collections = parseCollectionNames(parsedObj)
+            val tagsArr = parsedObj.optJSONArray("tags") ?: JSONArray()
+            val tags = MetadataNameNormalizer.normalizeTags(
+                (0 until tagsArr.length()).map { tagsArr.optString(it, "") }
+            )
+            return AiMediaAnalysis(
+                mediaUri = mediaUri,
+                title = title,
+                description = description,
+                tags = tags,
+                suggestedCollection = collections.firstOrNull().orEmpty(),
+                suggestedCollections = collections,
+                modelUsed = modelUsed,
+                analyzedAtMillis = System.currentTimeMillis(),
+                status = AiMediaAnalysis.STATUS_COMPLETED
+            )
+        }
+
+        // Fallback for small on-device models that reply in plain text or truncated JSON.
+        val cleaned = LocalLlamaVlmEngine.stripThinkingTags(rawText)
+            .trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val salvagedDesc = Regex(""description"\s*:\s*"([^"]+)"")
+            .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+            ?: cleaned.takeIf { it.isNotBlank() && !it.startsWith("{") }
+            ?: error("Model did not return valid JSON or readable text.")
+        val salvagedTitle = Regex(""title"\s*:\s*"([^"]+)"")
+            .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: salvagedDesc.substringBefore('.').trim().take(60).ifBlank { "Analyzed Image" }
         return AiMediaAnalysis(
             mediaUri = mediaUri,
-            title = title,
-            description = description,
-            tags = tags,
-            suggestedCollection = collections.firstOrNull().orEmpty(),
-            suggestedCollections = collections,
+            title = salvagedTitle,
+            description = salvagedDesc,
+            tags = emptyList(),
+            suggestedCollection = "",
+            suggestedCollections = emptyList(),
             modelUsed = modelUsed,
             analyzedAtMillis = System.currentTimeMillis(),
             status = AiMediaAnalysis.STATUS_COMPLETED

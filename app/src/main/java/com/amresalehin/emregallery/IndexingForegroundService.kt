@@ -110,6 +110,10 @@ class IndexingForegroundService : Service() {
         startForegroundCompat(buildNotification(title, "Starting…", 0, 0))
         if (taskJob?.isActive == true) return START_NOT_STICKY
 
+        // Always clear any stale paused state from a previous run on explicit Start.
+        pauseSignal.value = false
+        prefs.edit().putBoolean(KEY_PAUSED, false).apply()
+
         taskJob = serviceScope.launch {
             try {
                 when (action) {
@@ -552,12 +556,11 @@ class IndexingForegroundService : Service() {
             var failedCount = withContext(Dispatchers.IO) {
                 if (retryFailedOnly) 0 else aiStore.getFailedItems(photos.map { it.uri }).size
             }
-            val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
-            pauseSignal.value = initialPaused
+            pauseSignal.value = false
             updateState(
                 task = TASK_AI,
                 running = true,
-                paused = initialPaused,
+                paused = false,
                 processed = alreadyDone,
                 total = photos.size,
                 failed = failedCount,
@@ -567,7 +570,8 @@ class IndexingForegroundService : Service() {
             postProgress("AI vision indexing", "Preparing ${pending.size} photos (${config.modelId})", alreadyDone, photos.size)
 
             var completed = alreadyDone
-            for (item in pending) {
+            var lastError: String? = null
+            for ((index, item) in pending.withIndex()) {
                 awaitResume()
                 currentCoroutineContext().ensureActive()
                 val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
@@ -578,6 +582,12 @@ class IndexingForegroundService : Service() {
                     failed = failedCount,
                     currentItemName = itemName,
                     error = null
+                )
+                postProgress(
+                    "AI vision indexing",
+                    "Analyzing ${index + 1} of ${pending.size}: $itemName (${config.modelId})",
+                    completed,
+                    photos.size
                 )
                 try {
                     val result = aiClient.analyzeImage(
@@ -594,18 +604,23 @@ class IndexingForegroundService : Service() {
                             prefsRepo.ensureAlbumsAndAddMedia(parsed.suggestedCollections, item.uri)
                         }
                         completed++
+                        lastError = null
                     }.onFailure { err ->
                         failedCount++
+                        val errMsg = err.message ?: "AI analysis failed"
+                        lastError = errMsg
                         withContext(Dispatchers.IO) {
-                            aiStore.markFailed(item.uri, config.modelId, err.message ?: "AI analysis failed")
+                            aiStore.markFailed(item.uri, config.modelId, errMsg)
                         }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
                     failedCount++
+                    val errMsg = e.message ?: "AI analysis failed"
+                    lastError = errMsg
                     withContext(Dispatchers.IO) {
-                        aiStore.markFailed(item.uri, config.modelId, e.message ?: "AI analysis failed")
+                        aiStore.markFailed(item.uri, config.modelId, errMsg)
                     }
                 }
 
@@ -615,11 +630,15 @@ class IndexingForegroundService : Service() {
                     total = photos.size,
                     failed = failedCount,
                     currentItemName = itemName,
-                    error = null
+                    error = lastError
                 )
-                if (completed % 2 == 0 || completed == photos.size) {
-                    postProgress("AI vision indexing", "Analyzed $completed of ${photos.size} photos (${config.modelId})", completed, photos.size)
-                }
+                val failedSuffix = if (failedCount > 0) " · $failedCount failed" else ""
+                postProgress(
+                    "AI vision indexing",
+                    "Analyzed $completed of ${photos.size} photos$failedSuffix (${config.modelId})",
+                    completed,
+                    photos.size
+                )
                 if (!config.isLocalModel && config.batchDelayMs > 0L) {
                     delay(config.batchDelayMs)
                 }

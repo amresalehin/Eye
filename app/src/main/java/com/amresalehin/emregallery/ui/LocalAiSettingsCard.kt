@@ -23,11 +23,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.ai.EndpointCapabilityReport
 import com.amresalehin.emregallery.ai.LocalAiModelManager
 import com.amresalehin.emregallery.ai.LocalModelDownloadState
 import com.amresalehin.emregallery.ai.LocalModelInstallStatus
 import com.amresalehin.emregallery.ai.LocalVlmRegistry
 import com.amresalehin.emregallery.ai.LocalVlmSpec
+import com.amresalehin.emregallery.data.preferences.AiConfig
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -54,6 +57,10 @@ internal fun LocalAiModelsCard(
     var pendingImportName by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
     var isImporting by remember { mutableStateOf(false) }
+    val aiClient = remember { CustomAiClient() }
+    var testingModelId by remember { mutableStateOf<String?>(null) }
+    var testReports by remember { mutableStateOf<Map<String, EndpointCapabilityReport>>(emptyMap()) }
+    var testErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     LaunchedEffect(Unit) {
         LocalAiModelManager.refreshStates(context)
@@ -195,8 +202,41 @@ internal fun LocalAiModelsCard(
                         spec = spec,
                         state = state,
                         isDefault = isDefault,
+                        isTesting = testingModelId == spec.id,
+                        anyTesting = testingModelId != null,
+                        testReport = testReports[spec.id],
+                        testError = testErrors[spec.id],
                         onDownload = { LocalAiModelManager.startDownload(context, spec.id) },
                         onCancel = { LocalAiModelManager.cancelDownload(context, spec.id) },
+                        onTest = {
+                            if (testingModelId == null) {
+                                testingModelId = spec.id
+                                testErrors = testErrors - spec.id
+                                testReports = testReports - spec.id
+                                scope.launch {
+                                    try {
+                                        val testConfig = AiConfig(
+                                            enabled = true,
+                                            baseUrl = spec.providerBaseUrl,
+                                            modelId = spec.id,
+                                            providerId = spec.id,
+                                            providerName = spec.displayName
+                                        )
+                                        aiClient.testEndpointCapabilities(testConfig, context)
+                                            .onSuccess { report ->
+                                                testReports = testReports + (spec.id to report)
+                                            }
+                                            .onFailure { err ->
+                                                testErrors = testErrors + (spec.id to (err.message ?: "Test failed"))
+                                            }
+                                    } finally {
+                                        if (testingModelId == spec.id) {
+                                            testingModelId = null
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         onUse = { onSelectLocalModel(spec) },
                         onDeleteRequest = { modelToDelete = spec }
                     )
@@ -245,8 +285,13 @@ private fun LocalModelRow(
     spec: LocalVlmSpec,
     state: LocalModelDownloadState,
     isDefault: Boolean,
+    isTesting: Boolean,
+    anyTesting: Boolean,
+    testReport: EndpointCapabilityReport?,
+    testError: String?,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
+    onTest: () -> Unit,
     onUse: () -> Unit,
     onDeleteRequest: () -> Unit
 ) {
@@ -352,8 +397,30 @@ private fun LocalModelRow(
                     LocalModelInstallStatus.READY -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            OutlinedButton(
+                                onClick = onTest,
+                                enabled = !anyTesting,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("ai_local_test_${spec.id}")
+                            ) {
+                                if (isTesting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Test",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                             FilledTonalButton(
                                 onClick = onUse,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -378,6 +445,7 @@ private fun LocalModelRow(
                             }
                             IconButton(
                                 onClick = onDeleteRequest,
+                                enabled = !isTesting,
                                 modifier = Modifier
                                     .size(34.dp)
                                     .testTag("ai_local_delete_${spec.id}")
@@ -391,6 +459,32 @@ private fun LocalModelRow(
                         }
                     }
                 }
+            }
+
+            val statusText = when {
+                testError != null -> testError
+                testReport != null -> buildString {
+                    append(if (testReport.text.supported) "Text OK (${testReport.text.latencyMs ?: 0}ms)" else "Text failed: ${testReport.text.detail}")
+                    append(" · ")
+                    append(if (testReport.vision.supported) "Vision OK (${testReport.vision.latencyMs ?: 0}ms)" else "Vision failed: ${testReport.vision.detail}")
+                }
+                else -> null
+            }
+            if (statusText != null) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (testError != null || testReport?.fullyReady == false) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                        .testTag("ai_local_test_result_${spec.id}")
+                )
             }
 
             if (state.status == LocalModelInstallStatus.DOWNLOADING) {

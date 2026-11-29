@@ -528,16 +528,25 @@ fun AiIndexingCard(
                     }
                 }
 
-                if (!aiState.isRunning && aiState.processed <= 0) {
-                    aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                val visibleError = when {
+                    aiState.isRunning && aiState.failedCount > 0 -> {
+                        val suffix = aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
+                            ?.let { " · $it" }.orEmpty()
+                        "${numberFormat.format(aiState.failedCount)} failed$suffix"
                     }
+                    !aiState.isRunning && aiState.processed <= 0 -> {
+                        aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
+                    }
+                    else -> null
+                }
+                visibleError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

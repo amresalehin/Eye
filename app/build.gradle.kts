@@ -4,7 +4,12 @@ plugins {
     id("com.chaquo.python")
 }
 
-val buildLlamaNative = (project.findProperty("buildLlamaNative")?.toString()?.toBoolean() == true)
+// Bundle the on-device llama.cpp JNI runtime in every normal APK build.
+// Developers may explicitly opt out with -PbuildLlamaNative=false for a lightweight APK.
+val buildLlamaNative = project.findProperty("buildLlamaNative")
+    ?.toString()
+    ?.toBooleanStrictOrNull()
+    ?: true
 val llamaCppDir = project.findProperty("llamaCppDir")?.toString()?.trim().orEmpty()
 val appVersionCode = (project.findProperty("appVersionCode")?.toString()
     ?: System.getenv("APP_VERSION_CODE"))?.trim()?.toIntOrNull()?.coerceAtLeast(1) ?: 1

@@ -77,7 +77,18 @@ data class NavBackStackEntry(
     val albumFilter: String? = null,
     val albumFilterReturnDestination: Destination = Destination.ALBUMS,
     val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
-    val inboxInitialStack: com.amresalehin.emregallery.data.MediaInboxStack? = null
+    val inboxInitialStack: com.amresalehin.emregallery.data.MediaInboxStack? = null,
+    val isDeviceFolderCollection: Boolean = false
+)
+
+private data class PreparedFolderCollection(
+    val folderPath: String,
+    val returnDestination: Destination,
+    val sourceMedia: List<MediaItem>,
+    val sourceHidden: Set<String>,
+    val sourceInBin: Set<String>,
+    val sourceArchive: Set<String>,
+    val filteredMedia: List<MediaItem>
 )
 
 val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
@@ -157,6 +168,9 @@ fun GalleryApp(
     val homeGridState = remember { HomeScreenGridState() }
     var collectionOpenGeneration by remember { mutableIntStateOf(0) }
     var folderOpenGeneration by remember { mutableIntStateOf(0) }
+    var folderOpenRequestId by remember { mutableIntStateOf(0) }
+    var preparedFolderCollection by remember { mutableStateOf<PreparedFolderCollection?>(null) }
+    var isDeviceFolderCollection by remember { mutableStateOf(false) }
     val albumCollectionListState = key(albumFilter, albumFilterReturnDestination, collectionOpenGeneration) {
         androidx.compose.foundation.lazy.rememberLazyListState()
     }
@@ -779,7 +793,8 @@ fun GalleryApp(
                     albumFilter = albumFilter,
                     albumFilterReturnDestination = albumFilterReturnDestination,
                     inboxInitialViewMode = inboxInitialViewMode,
-                    inboxInitialStack = inboxInitialStack
+                    inboxInitialStack = inboxInitialStack,
+                    isDeviceFolderCollection = isDeviceFolderCollection
                 )
             )
             previousDestination = destination
@@ -799,14 +814,96 @@ fun GalleryApp(
     // collection filter. The generation also gives repeated opens of the same
     // folder or album a fresh scroll state.
     fun openCollection(filter: String, returnDestination: Destination) {
-        if (returnDestination == Destination.DEVICE_FOLDERS) {
-            folderOpenGeneration += 1
-        } else {
-            collectionOpenGeneration += 1
-        }
+        // Cancel an unfinished folder preparation before opening another collection.
+        folderOpenRequestId += 1
+        preparedFolderCollection = null
+        collectionOpenGeneration += 1
         navigateTo(Destination.HOME)
         albumFilterReturnDestination = returnDestination
         albumFilter = filter
+        isDeviceFolderCollection = false
+    }
+
+    // Prepare the target folder before navigating. The current screen remains visible
+    // until filtering has completed, so no unfiltered Home grid is exposed.
+    fun openDeviceFolder(folderPath: String, returnDestination: Destination) {
+        folderOpenRequestId += 1
+        val requestId = folderOpenRequestId
+        preparedFolderCollection = null
+
+        val requestedPath = normalizeDeviceFolderPath(folderPath)
+        val originDestination = destination
+        val originAlbumFilter = albumFilter
+        val initialMedia = media
+        val initialHidden = hidden
+        val initialInBin = inBin
+        val initialArchive = archive
+
+        scope.launch {
+            var sourceMedia = initialMedia
+            var sourceHidden = initialHidden
+            var sourceInBin = initialInBin
+            var sourceArchive = initialArchive
+            var filteredMedia = withContext(Dispatchers.Default) {
+                filterDeviceFolderMedia(
+                    media = sourceMedia,
+                    hidden = sourceHidden,
+                    inBin = sourceInBin,
+                    archive = sourceArchive,
+                    folderPath = requestedPath
+                )
+            }
+
+            // Refresh the prepared result if MediaStore or visibility settings changed
+            // while filtering was running in the background.
+            val latestMedia = media
+            val latestHidden = hidden
+            val latestInBin = inBin
+            val latestArchive = archive
+            if (sourceMedia !== latestMedia ||
+                sourceHidden !== latestHidden ||
+                sourceInBin !== latestInBin ||
+                sourceArchive !== latestArchive
+            ) {
+                sourceMedia = latestMedia
+                sourceHidden = latestHidden
+                sourceInBin = latestInBin
+                sourceArchive = latestArchive
+                filteredMedia = withContext(Dispatchers.Default) {
+                    filterDeviceFolderMedia(
+                        media = sourceMedia,
+                        hidden = sourceHidden,
+                        inBin = sourceInBin,
+                        archive = sourceArchive,
+                        folderPath = requestedPath
+                    )
+                }
+            }
+
+            // Ignore stale taps if the user has left the source screen or selected
+            // another folder while this background preparation was running.
+            if (requestId != folderOpenRequestId ||
+                destination != originDestination ||
+                albumFilter != originAlbumFilter
+            ) {
+                return@launch
+            }
+
+            preparedFolderCollection = PreparedFolderCollection(
+                folderPath = requestedPath,
+                returnDestination = returnDestination,
+                sourceMedia = sourceMedia,
+                sourceHidden = sourceHidden,
+                sourceInBin = sourceInBin,
+                sourceArchive = sourceArchive,
+                filteredMedia = filteredMedia
+            )
+            folderOpenGeneration += 1
+            navigateTo(Destination.HOME)
+            albumFilterReturnDestination = returnDestination
+            albumFilter = requestedPath
+            isDeviceFolderCollection = true
+        }
     }
 
     fun openMediaInViewer(item: MediaItem, list: List<MediaItem>) {
@@ -885,10 +982,13 @@ fun GalleryApp(
                 albumFilterReturnDestination = entry.albumFilterReturnDestination
                 inboxInitialViewMode = entry.inboxInitialViewMode
                 inboxInitialStack = entry.inboxInitialStack
+                isDeviceFolderCollection = entry.isDeviceFolderCollection
                 previousDestination = backStack.lastOrNull()?.destination ?: Destination.HOME
             }
             albumFilter != null -> {
                 albumFilter = null
+                isDeviceFolderCollection = false
+                preparedFolderCollection = null
                 destination = albumFilterReturnDestination
                 viewerStoryTitle = null
             }
@@ -962,22 +1062,28 @@ fun GalleryApp(
     val activeCustomAlbum = remember(albumFilter, customAlbums) {
         customAlbums.firstOrNull { it.id == albumFilter || it.fullPath == albumFilter || it.name == albumFilter }
     }
-    val activeCollectionMediaType = remember(albumFilter, albumFilterReturnDestination, activeCustomAlbum, media) {
+    val activeCollectionMediaType = remember(
+        albumFilter,
+        albumFilterReturnDestination,
+        activeCustomAlbum,
+        isDeviceFolderCollection
+    ) {
         when {
+            isDeviceFolderCollection && albumFilter != null -> "folder"
+            albumFilter != null && albumFilterReturnDestination == Destination.DEVICE_FOLDERS -> "folder"
             activeCustomAlbum != null -> "album"
-            albumFilter != null && (
-                albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
-                    media.any { item ->
-                        val path = item.relativePath.trim().trim('/')
-                        val parentPath = path.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" }
-                        path.equals(albumFilter, ignoreCase = true) || parentPath.equals(albumFilter, ignoreCase = true)
-                    }
-                ) -> "folder"
             else -> null
         }
     }
-    val activeAlbumTitle = remember(albumFilter, activeCustomAlbum) {
-        activeCustomAlbum?.fullPath ?: when (albumFilter) {
+    val activeAlbumTitle = remember(
+        albumFilter,
+        activeCustomAlbum,
+        albumFilterReturnDestination,
+        isDeviceFolderCollection
+    ) {
+        if (isDeviceFolderCollection || albumFilterReturnDestination == Destination.DEVICE_FOLDERS) {
+            albumFilter
+        } else activeCustomAlbum?.fullPath ?: when (albumFilter) {
             "Hidden" -> "Locked folder"
             "Bin" -> "Bin"
             "Archive" -> "Archive"
@@ -1008,11 +1114,17 @@ fun GalleryApp(
                 "Videos" -> item.isVideo
                 "Recently added" -> item.dateAddedSeconds * 1000L > nowCutoff
                 else -> {
-                    val albumMatch = customAlbums.firstOrNull { it.id == albumFilter || it.fullPath == albumFilter || it.name == albumFilter }
-                    if (albumMatch != null) {
-                        item.uri in albumMatch.mediaUris
+                    if (isDeviceFolderCollection || albumFilterReturnDestination == Destination.DEVICE_FOLDERS) {
+                        matchesDeviceFolderPath(item.relativePath, albumFilter.orEmpty())
                     } else {
-                        item.relativePath.contains(albumFilter.orEmpty(), true)
+                        val albumMatch = customAlbums.firstOrNull {
+                            it.id == albumFilter || it.fullPath == albumFilter || it.name == albumFilter
+                        }
+                        if (albumMatch != null) {
+                            item.uri in albumMatch.mediaUris
+                        } else {
+                            item.relativePath.contains(albumFilter.orEmpty(), true)
+                        }
                     }
                 }
             }
@@ -1020,18 +1132,34 @@ fun GalleryApp(
         }
     }
 
-    val visibleMediaFilterKey = remember(media, hidden, inBin, archive, favourites, albumFilter, albumFilterReturnDestination, customAlbums) {
+    val visibleMediaFilterKey = remember(
+        media, hidden, inBin, archive, favourites, albumFilter,
+        albumFilterReturnDestination, customAlbums, isDeviceFolderCollection
+    ) {
         Any()
     }
     // Track collection identity separately from media refreshes. A different collection
     // must not briefly show the previous collection's rows, but refreshing the same
     // collection can keep its already-rendered media visible until the new batch is ready.
-    val activeMediaFilterIdentity = remember(albumFilter, albumFilterReturnDestination) { Any() }
+    val activeMediaFilterIdentity = remember(
+        albumFilter, albumFilterReturnDestination, isDeviceFolderCollection
+    ) { Any() }
     var visibleMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var completedVisibleMediaFilterKey by remember { mutableStateOf<Any?>(null) }
     var completedMediaFilterIdentity by remember { mutableStateOf<Any?>(null) }
+    val preparedFolderForCurrentFilter = preparedFolderCollection?.takeIf { prepared ->
+        isDeviceFolderCollection &&
+            albumFilter != null &&
+            prepared.folderPath.equals(normalizeDeviceFolderPath(albumFilter), ignoreCase = true) &&
+            prepared.returnDestination == albumFilterReturnDestination &&
+            prepared.sourceMedia === media &&
+            prepared.sourceHidden === hidden &&
+            prepared.sourceInBin === inBin &&
+            prepared.sourceArchive === archive
+    }
     LaunchedEffect(visibleMediaFilterKey) {
-        val filtered = if (media.size <= 150) {
+        val prepared = preparedFolderForCurrentFilter
+        val filtered = prepared?.filteredMedia ?: if (media.size <= 150) {
             filterVisibleMedia()
         } else {
             withContext(Dispatchers.Default) { filterVisibleMedia() }
@@ -1039,10 +1167,14 @@ fun GalleryApp(
         visibleMedia = filtered
         completedVisibleMediaFilterKey = visibleMediaFilterKey
         completedMediaFilterIdentity = activeMediaFilterIdentity
+        if (prepared != null && preparedFolderCollection === prepared) {
+            preparedFolderCollection = null
+        }
     }
-    val visibleMediaForCurrentFilter =
-        if (completedMediaFilterIdentity === activeMediaFilterIdentity) visibleMedia else emptyList()
-    val visibleMediaLoading = completedVisibleMediaFilterKey !== visibleMediaFilterKey
+    val visibleMediaForCurrentFilter = preparedFolderForCurrentFilter?.filteredMedia
+        ?: if (completedMediaFilterIdentity === activeMediaFilterIdentity) visibleMedia else emptyList()
+    val visibleMediaLoading = preparedFolderForCurrentFilter == null &&
+        completedVisibleMediaFilterKey !== visibleMediaFilterKey
 
     var peopleMedia by remember {
         mutableStateOf(
@@ -1176,6 +1308,7 @@ fun GalleryApp(
                         }; "Folders" -> navigateTo(Destination.DEVICE_FOLDERS); "Albums" -> navigateTo(Destination.ALBUM_CATALOG); "Favourites" -> { albumFilter = null; navigateTo(Destination.FAVOURITES) }; "Bin" -> { albumFilter = null; navigateTo(Destination.BIN) }; "Videos" -> { albumFilter = null; navigateTo(Destination.VIDEOS) }; "Recently added" -> { albumFilter = null; navigateTo(Destination.RECENTLY_ADDED) }; "Hidden", "Locked folder" -> { albumFilter = null; navigateTo(Destination.LOCKED_FOLDER) }; "Archive" -> { albumFilter = null; navigateTo(Destination.ARCHIVE) }; "People" -> { albumFilter = null; activePersonId = null; navigateTo(Destination.PEOPLE) }; "Saved", "Saved Media Library", "Saved Library" -> { albumFilter = null; navigateTo(dest = Destination.MEDIA_INBOX, rememberPrevious = true, newInboxInitialViewMode = DownloaderViewMode.SAVED_LIBRARY) }; "Media Downloader", "Media Inbox", "Inbox" -> { albumFilter = null; navigateTo(dest = Destination.MEDIA_INBOX, rememberPrevious = true, newInboxInitialViewMode = DownloaderViewMode.SEARCH_PAGE) }; else -> {
                             openCollection(it, Destination.ALBUMS)
                         } } },
+                        onOpenFolder = { folderPath -> openDeviceFolder(folderPath, Destination.ALBUMS) },
                         onOpen = { openMediaInViewer(it, visibleMediaForCurrentFilter) },
                         onOpenPerson = { personId ->
                             activePersonId = personId
@@ -1538,7 +1671,7 @@ fun GalleryApp(
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },
                         onBack = { performBackNavigation() },
-                        onOpenFolder = { folderPath -> openCollection(folderPath, Destination.DEVICE_FOLDERS) }
+                        onOpenFolder = { folderPath -> openDeviceFolder(folderPath, Destination.DEVICE_FOLDERS) }
                     )
                     Destination.ALBUM_CATALOG -> AlbumCatalogScreen(
                         albums = customAlbums,

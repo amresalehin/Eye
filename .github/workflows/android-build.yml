@@ -62,6 +62,30 @@ jobs:
         run: |
           bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
+      # Print full assertion messages because Gradle's default test summary only
+      # reports the test method's source line, which hides expected/actual values.
+      - name: Print unit test failure details
+        if: failure()
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          if not reports:
+              print("No JUnit XML reports were generated.")
+          for report in reports:
+              root = ET.parse(report).getroot()
+              for case in root.iter("testcase"):
+                  for failure in list(case.findall("failure")) + list(case.findall("error")):
+                      print(f"FAILED: {case.get('classname')}.{case.get('name')}")
+                      print(f"TYPE: {failure.get('type', '')}")
+                      print(f"MESSAGE: {failure.get('message', '')}")
+                      if failure.text:
+                          print(failure.text)
+          PY
+
       # Upload temporary artifact as a convenient build download
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4

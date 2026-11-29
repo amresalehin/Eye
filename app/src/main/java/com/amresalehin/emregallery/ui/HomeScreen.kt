@@ -70,6 +70,35 @@ private data class HomeGroupedData(
     val groups: List<DayGroup> = emptyList()
 )
 
+/**
+ * Identifies the exact inputs used to prepare a Home grid. Media lists are compared
+ * by identity because collectionDisplayMedia is memoized; this avoids an O(n) list
+ * comparison whenever Home becomes visible again.
+ */
+private class HomeGridBuildInputs(
+    private val mediaItems: List<MediaItem>,
+    private val sortOrder: String,
+    private val groupBy: String,
+    private val gridColumns: Int,
+    private val isCollectionMediaView: Boolean,
+    private val collectionListView: Boolean
+) {
+    fun matches(
+        mediaItems: List<MediaItem>,
+        sortOrder: String,
+        groupBy: String,
+        gridColumns: Int,
+        isCollectionMediaView: Boolean,
+        collectionListView: Boolean
+    ): Boolean =
+        this.mediaItems === mediaItems &&
+            this.sortOrder == sortOrder &&
+            this.groupBy == groupBy &&
+            this.gridColumns == gridColumns &&
+            this.isCollectionMediaView == isCollectionMediaView &&
+            this.collectionListView == collectionListView
+}
+
 @Immutable
 private data class HomeGridData(
     val sortedMedia: List<MediaItem> = emptyList(),
@@ -229,8 +258,18 @@ fun HomeScreen(
     var gridData by remember(listState) {
         mutableStateOf(HomeGridData())
     }
-    // Keep the existing sort/group/row logic, but publish the first ready rows before
-    // preparing the rest of the collection. Later row batches extend the same ordered grid.
+    var completedGridInputs by remember(listState) {
+        mutableStateOf<HomeGridBuildInputs?>(null)
+    }
+    // Once real media has been published, never replace that grid with a partial
+    // reconstruction. A hidden Home screen can resume at any previously published
+    // row, not just a row from a fully completed preparation pass.
+    var hasPreviouslyPublishedMedia by remember(listState) {
+        mutableStateOf(false)
+    }
+    // Home remains composed while other destinations are shown. Visibility changes
+    // restart this effect, but an unchanged completed input set must reuse the current
+    // grid rather than rebuilding it and temporarily shrinking the LazyColumn.
     LaunchedEffect(
         isVisible,
         collectionDisplayMedia,
@@ -241,7 +280,22 @@ fun HomeScreen(
         collectionListView
     ) {
         if (!isVisible) return@LaunchedEffect
+        if (completedGridInputs?.matches(
+                mediaItems = collectionDisplayMedia,
+                sortOrder = sortOrder,
+                groupBy = groupBy,
+                gridColumns = pinchGridColumns,
+                isCollectionMediaView = isCollectionMediaView,
+                collectionListView = collectionListView
+            ) == true
+        ) {
+            return@LaunchedEffect
+        }
 
+        // Progressive publication is valuable only before the first usable grid exists.
+        // For subsequent data/configuration changes, keep the old rows mounted until the
+        // complete replacement is ready so LazyListState cannot clamp its saved index.
+        val preservePublishedGrid = hasPreviouslyPublishedMedia
         val grouped = withContext(Dispatchers.Default) {
             buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy)
         }
@@ -262,12 +316,15 @@ fun HomeScreen(
             if (useListView) {
                 preparedRows.add(group to emptyList())
                 pendingItemsSincePublish += group.items.size
-                if (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold) {
+                if (!preservePublishedGrid &&
+                    (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold)
+                ) {
                     gridData = HomeGridData(
                         sortedMedia = grouped.sortedMedia,
                         viewerOrderedMedia = viewerOrderedMedia,
                         groupedRows = preparedRows.toList()
                     )
+                    if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
                     hasPublishedRows = true
                     pendingItemsSincePublish = 0
                     withFrameNanos { }
@@ -297,12 +354,15 @@ fun HomeScreen(
                 pendingItemsSincePublish += nextOffset - itemOffset
                 itemOffset = nextOffset
 
-                if (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold) {
+                if (!preservePublishedGrid &&
+                    (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold)
+                ) {
                     gridData = HomeGridData(
                         sortedMedia = grouped.sortedMedia,
                         viewerOrderedMedia = viewerOrderedMedia,
                         groupedRows = preparedRows.toList()
                     )
+                    if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
                     val isFirstPublication = !hasPublishedRows
                     hasPublishedRows = true
                     pendingItemsSincePublish = 0
@@ -315,7 +375,7 @@ fun HomeScreen(
         }
 
         val completeRows = preparedRows.toList()
-        gridData = withContext(Dispatchers.Default) {
+        val completedGrid = withContext(Dispatchers.Default) {
             buildHomeGridData(
                 grouped = grouped,
                 groupedRows = completeRows,
@@ -323,6 +383,16 @@ fun HomeScreen(
                 viewerOrderedMedia = viewerOrderedMedia
             )
         }
+        gridData = completedGrid
+        if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
+        completedGridInputs = HomeGridBuildInputs(
+            mediaItems = collectionDisplayMedia,
+            sortOrder = sortOrder,
+            groupBy = groupBy,
+            gridColumns = pinchGridColumns,
+            isCollectionMediaView = isCollectionMediaView,
+            collectionListView = collectionListView
+        )
     }
 
     LaunchedEffect(isCollectionMediaView, pinchGridColumns) {

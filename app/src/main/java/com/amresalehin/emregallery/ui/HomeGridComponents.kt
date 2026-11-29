@@ -129,21 +129,19 @@ fun HomeFastScrollbar(
                 val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
                 val thumbTopPx = maxThumbTravel * scrollFraction
 
-                // Tiny section ticks are intentionally static and inexpensive to render.
-                // The caller supplies already-known item boundaries; no list traversal occurs here.
+                // Section boundaries are shown as discrete dots, not ticks.
+                // Their indices are precomputed by the caller when the list structure changes.
                 val markerX = size.width - 3.dp.toPx()
-                val markerHalfWidth = 2.dp.toPx()
+                val markerRadius = 1.6.dp.toPx()
                 markerSnapshot.distinct().forEach { index ->
                     if (index in 0 until totalItems) {
                         val markerFraction = (index.toFloat() / (totalItems - 1).coerceAtLeast(1))
                             .coerceIn(0f, 1f)
                         val markerY = markerFraction * viewportPx
-                        drawLine(
-                            color = thumbColor.copy(alpha = 0.42f),
-                            start = Offset(markerX - markerHalfWidth, markerY),
-                            end = Offset(markerX + markerHalfWidth, markerY),
-                            strokeWidth = 1.5.dp.toPx(),
-                            cap = StrokeCap.Round
+                        drawCircle(
+                            color = thumbColor.copy(alpha = 0.55f),
+                            radius = markerRadius,
+                            center = Offset(markerX, markerY)
                         )
                     }
                 }

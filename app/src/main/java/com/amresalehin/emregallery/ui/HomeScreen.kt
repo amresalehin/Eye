@@ -75,7 +75,7 @@ private data class HomeGroupedData(
  * by identity because collectionDisplayMedia is memoized; this avoids an O(n) list
  * comparison whenever Home becomes visible again.
  */
-private class HomeGridBuildInputs(
+internal class HomeGridBuildInputs(
     private val mediaItems: List<MediaItem>,
     private val sortOrder: String,
     private val groupBy: String,
@@ -100,7 +100,7 @@ private class HomeGridBuildInputs(
 }
 
 @Immutable
-private data class HomeGridData(
+internal data class HomeGridData(
     val sortedMedia: List<MediaItem> = emptyList(),
     // Exact flattened order of the rows rendered on Home; viewer navigation must use this
     // rather than the global sort when grouping changes the visible sequence.
@@ -109,6 +109,12 @@ private data class HomeGridData(
     val predictivePrefetchRows: List<Pair<String, List<MediaItem>>> = emptyList(),
     val predictivePrefetchIndex: Map<String, Int> = emptyMap()
 )
+
+internal class HomeScreenGridState {
+    val gridData = mutableStateOf(HomeGridData())
+    val completedGridInputs = mutableStateOf<HomeGridBuildInputs?>(null)
+    val hasPreviouslyPublishedMedia = mutableStateOf(false)
+}
 
 private fun buildHomeGroupedData(
     media: List<MediaItem>,
@@ -156,6 +162,7 @@ private fun buildHomeGridData(
 @Composable
 fun HomeScreen(
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    gridState: HomeScreenGridState? = null,
     media: List<MediaItem>,
     loading: Boolean,
     isRefreshing: Boolean = false,
@@ -255,18 +262,17 @@ fun HomeScreen(
     // collection's rows cannot flash while the new collection is being prepared.
     // Returning from the viewer keeps the same state and therefore preserves both
     // the rendered rows and the user's scroll position.
-    var gridData by remember(listState) {
-        mutableStateOf(HomeGridData())
-    }
-    var completedGridInputs by remember(listState) {
-        mutableStateOf<HomeGridBuildInputs?>(null)
-    }
+    // This state is hoisted by GalleryApp for Home and each collection. A collection
+    // switch changes the keyed HomeScreen composition; keeping the published grid
+    // outside that composition prevents the hidden Home list from being reconstructed
+    // as an empty LazyColumn (which would clamp its retained scroll index to zero).
+    val persistentGridState = gridState ?: remember(listState) { HomeScreenGridState() }
+    var gridData by persistentGridState.gridData
+    var completedGridInputs by persistentGridState.completedGridInputs
     // Once real media has been published, never replace that grid with a partial
     // reconstruction. A hidden Home screen can resume at any previously published
     // row, not just a row from a fully completed preparation pass.
-    var hasPreviouslyPublishedMedia by remember(listState) {
-        mutableStateOf(false)
-    }
+    var hasPreviouslyPublishedMedia by persistentGridState.hasPreviouslyPublishedMedia
     // Home remains composed while other destinations are shown. Visibility changes
     // restart this effect, but an unchanged completed input set must reuse the current
     // grid rather than rebuilding it and temporarily shrinking the LazyColumn.
@@ -277,9 +283,15 @@ fun HomeScreen(
         groupBy,
         pinchGridColumns,
         isCollectionMediaView,
-        collectionListView
+        collectionListView,
+        loading
     ) {
         if (!isVisible) return@LaunchedEffect
+        // During a collection transition, visibleMediaForCurrentFilter is deliberately
+        // empty until the async filter completes. Do not publish that transient empty
+        // result over a previously rendered Home grid; doing so would clamp its scroll
+        // position before the original media rows are restored.
+        if (loading && hasPreviouslyPublishedMedia) return@LaunchedEffect
         if (completedGridInputs?.matches(
                 mediaItems = collectionDisplayMedia,
                 sortOrder = sortOrder,

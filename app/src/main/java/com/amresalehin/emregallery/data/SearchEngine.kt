@@ -584,20 +584,46 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 2. Matching People (from FaceClusterStore & customPeopleMap)
+        // 2. Matching People. Apply the same visible-photo scope and group threshold
+        // as discovery and PeopleScreen; face detections are not photo counts.
         val personSummaries = liveIndexHits.people
-        val matchingPeople = personSummaries.filter {
-            it.displayName.isNotBlank() && it.displayName.contains(q, ignoreCase = true) && it.faceCount > 0
-        }.take(2)
+        val visiblePhotoUris = media.asSequence()
+            .filterNot { it.isVideo }
+            .map { it.uri }
+            .distinct()
+            .toList()
+        val availablePhotoUris = visiblePhotoUris.toHashSet()
+        val personMediaIndex = runCatching {
+            faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)
+        }.getOrDefault(emptyMap())
+        val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
+        val matchingPeople = personSummaries.mapNotNull { person ->
+            if (person.displayName.isBlank() || !person.displayName.contains(q, ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            val index = personMediaIndex[person.id] ?: return@mapNotNull null
+            if (index.faceCount <= 0 || (!person.isNamed && index.faceCount < minimumGroupFaces)) {
+                return@mapNotNull null
+            }
+            val sampleUri = person.sampleUri
+                ?.takeIf { it in availablePhotoUris }
+                ?: index.mediaUris.firstOrNull()
+                ?: return@mapNotNull null
+            Triple(person, index, sampleUri)
+        }.sortedWith(
+            compareByDescending<Triple<PersonSummary, PersonMediaIndex, String>> { it.second.faceCount }
+                .thenBy { it.first.displayName.lowercase(Locale.ROOT) }
+        ).take(2)
 
-        for (person in matchingPeople) {
+        for ((person, index, sampleUri) in matchingPeople) {
+            val photoCount = index.mediaUris.size
             suggestions.add(
                 SearchSuggestion(
                     id = "person_${person.id}",
                     type = SuggestionType.PERSON,
                     title = person.displayName,
-                    subtitle = "${person.faceCount} photos",
-                    thumbnailUri = person.sampleUri,
+                    subtitle = if (photoCount == 1) "1 photo" else "$photoCount photos",
+                    thumbnailUri = sampleUri,
                     isPersonPortrait = true,
                     personFaceIndex = person.portraitFaceIndex,
                     targetQuery = person.displayName,
@@ -609,7 +635,8 @@ class SearchEngine(private val context: Context) {
         // Custom people suggestions use matching URIs from FTS when the enrichment
         // index is ready. Before its first sync, retain the in-memory compatibility path.
         if (matchingPeople.size < 2) {
-            val peopleUris = indexedCustomMetadataUris ?: customPeopleMap.keys
+            val peopleUris = (indexedCustomMetadataUris ?: customPeopleMap.keys)
+                .filter { mediaLookup[it]?.isVideo == false }
             val peopleNames = if (indexedCustomMetadataUris != null) {
                 indexedCustomMetadataUris.asSequence()
                     .flatMap { customPeopleMap[it].orEmpty().asSequence() }
@@ -623,15 +650,16 @@ class SearchEngine(private val context: Context) {
                 .take(remainingSlots)
                 .forEach { name ->
                     val matchingUris = peopleUris.filter { uri ->
-                        customPeopleMap[uri]?.contains(name) == true && uri in mediaLookup
-                    }
+                        customPeopleMap[uri]?.contains(name) == true
+                    }.distinct()
                     if (matchingUris.isNotEmpty()) {
+                        val photoCount = matchingUris.size
                         suggestions.add(
                             SearchSuggestion(
                                 id = "custom_person_$name",
                                 type = SuggestionType.PERSON,
                                 title = name,
-                                subtitle = "${matchingUris.size} photos",
+                                subtitle = if (photoCount == 1) "1 photo" else "$photoCount photos",
                                 thumbnailUri = matchingUris.firstOrNull(),
                                 isPersonPortrait = true,
                                 targetQuery = name,

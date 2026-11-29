@@ -66,7 +66,7 @@ private data class FastScrollbarMetrics(
 )
 
 @Composable
-fun HomeFastScrollbar(
+internal fun HomeFastScrollbar(
     listState: androidx.compose.foundation.lazy.LazyListState,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
@@ -256,7 +256,8 @@ fun HomeFastScrollbar(
                     )
                 }
 
-                if (scrollbarVisible && metrics.canScroll && activeSection != null) {
+                val previewSection = activeSection
+                if (scrollbarVisible && metrics.canScroll && previewSection != null) {
                     val bubbleHeightPx = with(density) { 40.dp.toPx() }
                     val bubbleTopPx = (
                         metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
@@ -280,7 +281,7 @@ fun HomeFastScrollbar(
                         shadowElevation = 4.dp
                     ) {
                         Text(
-                            text = activeSection.label,
+                            text = previewSection.label,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,

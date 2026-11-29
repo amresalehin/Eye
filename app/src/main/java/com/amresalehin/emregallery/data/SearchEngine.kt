@@ -348,25 +348,29 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // Top device folders if custom albums are few
+        // 4. Device folders are a separate discovery section, never mixed into Albums.
+        // Group by the complete relative path so two folders with the same leaf name remain
+        // distinct (for example, DCIM/Camera and Pictures/Camera).
         val folderGroups = nonTrashMedia.groupBy {
-            it.relativePath.substringBeforeLast('/', "").ifBlank { "Camera" }
+            it.relativePath.trim().trim('/')
         }.filter { it.value.isNotEmpty() }
 
-        for ((folderName, folderMedia) in folderGroups.entries.sortedByDescending { it.value.size }.take(4)) {
-            if (albumItems.none { it.title.equals(folderName, ignoreCase = true) }) {
-                albumItems.add(
-                    DiscoveryEntityItem(
-                        id = "folder_$folderName",
-                        title = folderName,
-                        subtitle = "${folderMedia.size} items",
-                        thumbnailUri = folderMedia.firstOrNull()?.uri,
-                        queryAction = folderName,
-                        filterAction = SearchFilterState(selectedAlbumId = "folder:$folderName")
-                    )
+        val folderItems = folderGroups.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, List<MediaItem>>> { it.value.size }
+                    .thenBy { it.key.lowercase(Locale.ROOT) }
+            )
+            .take(8)
+            .map { (folderPath, folderMedia) ->
+                val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
+                DiscoveryEntityItem(
+                    id = "folder_$folderPath",
+                    title = folderName,
+                    subtitle = "${folderMedia.size} items · ${folderPath.ifBlank { "Internal storage" }}",
+                    thumbnailUri = folderMedia.firstOrNull()?.uri,
+                    filterAction = SearchFilterState(selectedAlbumId = "folder:$folderPath")
                 )
             }
-        }
 
         // 4. Things / Tags
         val tagCounts = mutableMapOf<String, MutableList<MediaItem>>()
@@ -471,6 +475,7 @@ class SearchEngine(private val context: Context) {
             people = peopleItems,
             places = placeItems,
             albums = albumItems,
+            folders = folderItems,
             tags = tagItems
         )
     }
@@ -890,11 +895,19 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Filter by Album
+        // Filter by custom Album or the exact device-folder path (including descendants).
         if (filter.selectedAlbumId != null) {
             if (filter.selectedAlbumId.startsWith("folder:")) {
-                val folderName = filter.selectedAlbumId.removePrefix("folder:")
-                candidateList = candidateList.filter { it.relativePath.contains(folderName, ignoreCase = true) }
+                val folderPath = filter.selectedAlbumId.removePrefix("folder:").trim().trim('/')
+                candidateList = candidateList.filter { item ->
+                    val itemPath = item.relativePath.trim().trim('/')
+                    if (folderPath.isBlank()) {
+                        itemPath.isBlank()
+                    } else {
+                        itemPath.equals(folderPath, ignoreCase = true) ||
+                            itemPath.startsWith("$folderPath/", ignoreCase = true)
+                    }
+                }
             } else {
                 val album = customAlbums.find { it.id == filter.selectedAlbumId }
                 if (album != null) {
@@ -1252,6 +1265,7 @@ data class DiscoveryData(
     val people: List<DiscoveryEntityItem>,
     val places: List<DiscoveryEntityItem>,
     val albums: List<DiscoveryEntityItem>,
+    val folders: List<DiscoveryEntityItem>,
     val tags: List<DiscoveryEntityItem>
 )
 

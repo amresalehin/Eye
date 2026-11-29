@@ -963,11 +963,11 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val salvagedDesc = Regex(""description"\s*:\s*"([^"]+)"")
+        val salvagedDesc = Regex("""(?:"description")\s*:\s*"([^"]+)""")
             .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
             ?: cleaned.takeIf { it.isNotBlank() && !it.startsWith("{") }
             ?: error("Model did not return valid JSON or readable text.")
-        val salvagedTitle = Regex(""title"\s*:\s*"([^"]+)"")
+        val salvagedTitle = Regex("""(?:"title")\s*:\s*"([^"]+)""")
             .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: salvagedDesc.substringBefore('.').trim().take(60).ifBlank { "Analyzed Image" }

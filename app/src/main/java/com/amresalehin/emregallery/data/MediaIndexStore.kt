@@ -363,7 +363,7 @@ internal class MediaIndexStore(context: Context) :
                     while (cursor.moveToNext()) results.add(cursor.getString(0))
                 }
             }.isSuccess
-            if (ftsSucceeded) return results
+            if (ftsSucceeded && results.isNotEmpty()) return results
         }
         return searchCustomMetadataLike(db, tokens)
     }
@@ -548,7 +548,7 @@ internal class MediaIndexStore(context: Context) :
                         matches[cursor.getString(0)] = cursor.getInt(1)
                     }
                 }
-            }.onSuccess { return matches }
+            }.onSuccess { if (matches.isNotEmpty()) return matches }
         }
 
         // Compatibility fallback for SQLite builds without FTS4.

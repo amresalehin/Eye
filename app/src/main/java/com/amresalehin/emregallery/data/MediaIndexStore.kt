@@ -768,9 +768,9 @@ internal class MediaIndexStore(context: Context) :
     }
 
     /**
-     * Reconciles removals only when MediaStore reports a generation change, or during the
-     * periodic integrity audit. The provider query for this operation requests IDs and media
-     * type only, avoiding full metadata decoding for every item.
+     * Reconciles removals during a periodic integrity audit or an explicit observer-triggered
+     * audit. The provider query requests IDs and media type only, avoiding full metadata
+     * decoding for every item.
      */
     fun reconcileMembership(
         volumeName: String,

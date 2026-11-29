@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.*
 import com.amresalehin.emregallery.ai.AiStoreEvents
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import com.amresalehin.emregallery.face.FaceStoreEvents
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +100,10 @@ fun SearchScreen(
     }
 
     val searchEngine = remember { SearchEngine(context) }
+    var faceEngineId by remember(context) {
+        mutableStateOf(FaceRecognitionSettings.getActiveEngine(context))
+    }
+    var faceStoreUpdateTick by remember { mutableIntStateOf(0) }
 
     // Search & Filter State
     var filterState by remember { mutableStateOf(initialFilter ?: SearchFilterState()) }
@@ -149,13 +155,21 @@ fun SearchScreen(
         customPeopleMap,
         favourites,
         aiUpdateTick,
-        searchIndexTick
+        searchIndexTick,
+        faceEngineId,
+        faceStoreUpdateTick
     ) { Any() }
     var completedSearchRequestKey by remember { mutableStateOf<Any?>(null) }
     val isSearchRunning = shouldComputeSearchResults &&
         completedSearchRequestKey !== searchRequestKey
     LaunchedEffect(Unit) {
         AiStoreEvents.updates.collect { aiUpdateTick++ }
+    }
+    LaunchedEffect(context) {
+        FaceStoreEvents.peopleUpdates.collect {
+            faceEngineId = FaceRecognitionSettings.getActiveEngine(context)
+            faceStoreUpdateTick++
+        }
     }
 
     // Keep user-defined tags and people labels searchable in SQLite. This index is
@@ -178,13 +192,23 @@ fun SearchScreen(
             if (imported > 0) searchIndexTick++
         }
     }
-    LaunchedEffect(allMedia, customAlbums, customTagsMap, customPeopleMap, favourites, aiUpdateTick) {
+    LaunchedEffect(
+        allMedia,
+        customAlbums,
+        customTagsMap,
+        customPeopleMap,
+        favourites,
+        aiUpdateTick,
+        faceEngineId,
+        faceStoreUpdateTick
+    ) {
         discoveryData = searchEngine.getDiscoveryContent(
             media = allMedia,
             customAlbums = customAlbums,
             customTagsMap = customTagsMap,
             customPeopleMap = customPeopleMap,
-            favourites = favourites
+            favourites = favourites,
+            faceEngineId = faceEngineId
         )
     }
 
@@ -211,7 +235,9 @@ fun SearchScreen(
         customPeopleMap,
         recentSearches,
         aiUpdateTick,
-        searchIndexTick
+        searchIndexTick,
+        faceEngineId,
+        faceStoreUpdateTick
     ) {
         if (stage == SearchStage.TYPING && query.isNotBlank()) {
             suggestionsJob?.cancel()
@@ -224,7 +250,8 @@ fun SearchScreen(
                     customAlbums = customAlbums,
                     customTagsMap = customTagsMap,
                     customPeopleMap = customPeopleMap,
-                    mediaByUri = allMediaByUri
+                    mediaByUri = allMediaByUri,
+                    faceEngineId = faceEngineId
                 )
                 liveSuggestions = suggestions
             }
@@ -235,7 +262,7 @@ fun SearchScreen(
 
     // Compute Search Results for State C or whenever query/filters/sort change.
     // The request key drives the UI loading state synchronously, before this effect runs.
-    LaunchedEffect(searchRequestKey, stage) {
+    LaunchedEffect(searchRequestKey, stage, faceEngineId, faceStoreUpdateTick) {
         if (shouldComputeSearchResults) {
             val results = searchEngine.searchMedia(
                 query = query,
@@ -247,7 +274,8 @@ fun SearchScreen(
                 customPeopleMap = customPeopleMap,
                 favourites = favourites,
                 sortOrder = sortOrder,
-                mediaByUri = allMediaByUri
+                mediaByUri = allMediaByUri,
+                faceEngineId = faceEngineId
             )
             // Do not publish results from a request which was cancelled by newer input.
             currentCoroutineContext().ensureActive()

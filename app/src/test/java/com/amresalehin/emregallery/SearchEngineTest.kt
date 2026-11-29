@@ -427,6 +427,18 @@ class SearchEngineTest {
         assertEquals(photoOne.uri, preview.thumbnailUri)
         assertEquals(entePerson.id, preview.filterAction?.selectedPersonId)
 
+        val livePersonSuggestion = searchEngine.getLiveSuggestions(
+            query = "Ente",
+            media = sampleMedia,
+            recentSearches = emptyList(),
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            faceEngineId = EnteFaceConstants.ENGINE_ID
+        ).single { it.type == SuggestionType.PERSON }
+        assertEquals("2 photos", livePersonSuggestion.subtitle)
+        assertEquals(entePerson.id, livePersonSuggestion.targetFilter?.selectedPersonId)
+
         val filtered = searchEngine.searchMedia(
             query = "",
             media = sampleMedia,

@@ -5,6 +5,7 @@ import android.location.Address
 import android.location.Geocoder
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
@@ -64,7 +65,8 @@ data class DiscoveryEntityItem(
     val isPerson: Boolean = false,
     val personFaceIndex: Int? = null,
     val queryAction: String? = null,
-    val filterAction: SearchFilterState? = null
+    val filterAction: SearchFilterState? = null,
+    val personEngineId: String? = null
 )
 
 enum class MediaTypeFilter(val label: String) {
@@ -232,6 +234,8 @@ object PlaceLocationResolver {
 /**
  * Fast in-memory and database-backed search indexing and matching engine.
  */
+private const val SEARCH_ENGINE_TAG = "SearchEngine"
+
 class SearchEngine(private val context: Context) {
 
     private val faceStore = FaceClusterStore(context.applicationContext)
@@ -262,47 +266,30 @@ class SearchEngine(private val context: Context) {
     ): DiscoveryData = withContext(Dispatchers.IO) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
         val photoMedia = nonTrashMedia.filterNot { it.isVideo }.distinctBy { it.uri }
-        val availablePhotoUris = photoMedia.mapTo(HashSet()) { it.uri }
-
-        // Match PeopleScreen: use the selected face engine, restrict people to the
-        // currently visible photo set, and apply the configured minimum group size.
-        val personSummaries = runCatching {
+        // Use the exact people source used by AlbumsScreen's face card. That card
+        // displays FaceClusterStore.personSummaries() directly; Search must not add
+        // a second media-index requirement or a stricter minimum-face threshold.
+        // In particular, a single-face cluster is still a valid card entry.
+        val personSummaries = try {
             faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
-        }.getOrDefault(emptyList())
-        val personMediaIndex = runCatching {
-            faceStore.personMediaIndex(faceEngineId, availablePhotoUris)
-        }.getOrDefault(emptyMap())
-        val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
-
-        val visibleRecognizedPeople = personSummaries.mapNotNull { summary ->
-            val index = personMediaIndex[summary.id] ?: return@mapNotNull null
-            if (index.faceCount <= 0 || (!summary.isNamed && index.faceCount < minimumGroupFaces)) {
-                return@mapNotNull null
-            }
-            val sampleUri = summary.sampleUri
-                ?.takeIf { it in availablePhotoUris }
-                ?: index.mediaUris.firstOrNull()
-                ?: return@mapNotNull null
-            Triple(summary, index, sampleUri)
-        }.sortedWith(
-            compareByDescending<Triple<PersonSummary, PersonMediaIndex, String>> {
-                it.second.faceCount
-            }.thenBy { it.first.displayName.lowercase(Locale.ROOT) }
-        )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(SEARCH_ENGINE_TAG, "Unable to load People discovery for face engine $faceEngineId", error)
+            emptyList()
+        }
 
         val peopleItems = mutableListOf<DiscoveryEntityItem>()
-        for ((summary, index, sampleUri) in visibleRecognizedPeople.take(8)) {
-            val name = summary.displayName.ifBlank { "Person ${summary.id.take(4)}" }
-            val photoCount = index.mediaUris.size
+        for (summary in personSummaries.take(8)) {
             peopleItems.add(
                 DiscoveryEntityItem(
                     id = summary.id,
-                    title = name,
-                    subtitle = if (photoCount == 1) "1 photo" else "$photoCount photos",
-                    thumbnailUri = sampleUri,
+                    title = summary.displayName.takeIf { summary.isNamed }.orEmpty(),
+                    // Match the Albums face card: do not label face detections as photo counts.
+                    thumbnailUri = summary.portraitUri ?: summary.sampleUri,
                     isPerson = true,
                     personFaceIndex = summary.portraitFaceIndex,
-                    queryAction = name,
+                    personEngineId = summary.engineId.ifBlank { faceEngineId },
                     filterAction = SearchFilterState(selectedPersonId = summary.id)
                 )
             )

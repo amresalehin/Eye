@@ -165,10 +165,22 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         AiStoreEvents.updates.collect { aiUpdateTick++ }
     }
+    // Mirror AlbumsScreen's face-card refresh triggers. Face indexing can update
+    // media rows before the aggregate person list emits its people-level event.
     LaunchedEffect(context) {
-        FaceStoreEvents.peopleUpdates.collect {
-            faceEngineId = FaceRecognitionSettings.getActiveEngine(context)
-            faceStoreUpdateTick++
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                FaceStoreEvents.peopleUpdates.collect {
+                    faceEngineId = FaceRecognitionSettings.getActiveEngine(context)
+                    faceStoreUpdateTick++
+                }
+            }
+            launch {
+                FaceStoreEvents.mediaUpdates.collect {
+                    faceEngineId = FaceRecognitionSettings.getActiveEngine(context)
+                    faceStoreUpdateTick++
+                }
+            }
         }
     }
 
@@ -840,7 +852,26 @@ private fun DiscoveryContent(
                                     .clickable { onSelectEntity(person) }
                                     .testTag("discovery_person_${person.id}")
                             ) {
-                                if (person.thumbnailUri != null) {
+                                if (person.isPerson && person.personFaceIndex != null) {
+                                    Surface(
+                                        modifier = Modifier.size(64.dp),
+                                        shape = CircleShape,
+                                        color = cardSurface,
+                                        border = BorderStroke(1.dp, dividerCol)
+                                    ) {
+                                        FaceCropThumbnail(
+                                            mediaUri = person.thumbnailUri,
+                                            faceIndex = person.personFaceIndex,
+                                            engineId = person.personEngineId
+                                                ?: FaceRecognitionSettings.getActiveEngine(context),
+                                            contentDescription = person.title.takeIf { it.isNotBlank() } ?: "Person",
+                                            fallbackText = person.title.takeIf { it.isNotBlank() },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                        )
+                                    }
+                                } else if (person.thumbnailUri != null) {
                                     AsyncImage(
                                         model = remember(person.thumbnailUri, context) {
                                             ThumbnailUtils.buildThumbnailRequest(context, person.thumbnailUri)
@@ -864,14 +895,16 @@ private fun DiscoveryContent(
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = person.title,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = textColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                if (person.title.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = person.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 if (!person.subtitle.isNullOrBlank()) {
                                     Text(
                                         text = person.subtitle,

@@ -11,6 +11,7 @@ import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.EmbeddingProvenance
 import com.amresalehin.emregallery.face.FaceClusterStore
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
@@ -456,6 +457,70 @@ class SearchEngineTest {
         )
         assertEquals(setOf(photoOne.uri, photoTwo.uri), filtered.items.map { it.uri }.toSet())
         assertTrue(filtered.items.none { it.isVideo })
+    }
+
+    @Test
+    fun testDiscoveryContent_matchesAlbumsFaceCardForSingleFaceClusters() = runBlocking {
+        val store = FaceClusterStore(context)
+        val item = sampleMedia[0]
+        val embedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
+        store.addFace(item.uri, 0, embedding, provenance = EmbeddingProvenance.BUFFALO_L)
+        store.reclusterAllSafely(
+            maxDistance = 0.45f,
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+        FaceRecognitionSettings.setMinGroupFaces(context, BuffaloLFaceEngine.ENGINE_ID, 2)
+
+        // AlbumsScreen uses personSummaries() directly, so a one-face cluster is
+        // visible there. Search discovery must use the same source and eligibility.
+        val albumCardPerson = store.personSummaries(
+            includeHidden = false,
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        ).single()
+
+        val discovery = searchEngine.getDiscoveryContent(
+            media = sampleMedia,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            faceEngineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+
+        val searchPerson = discovery.people.single { it.id == albumCardPerson.id }
+        assertEquals(albumCardPerson.displayName.takeIf { albumCardPerson.isNamed }.orEmpty(), searchPerson.title)
+        assertEquals(albumCardPerson.portraitUri ?: albumCardPerson.sampleUri, searchPerson.thumbnailUri)
+        assertEquals(albumCardPerson.portraitFaceIndex, searchPerson.personFaceIndex)
+        assertEquals(albumCardPerson.engineId, searchPerson.personEngineId)
+        assertEquals(albumCardPerson.id, searchPerson.filterAction?.selectedPersonId)
+        // PersonSummary.faceCount is face detections, not distinct photo count.
+        assertNull(searchPerson.subtitle)
+    }
+
+    @Test
+    fun testDiscoveryContent_keepsAlbumFaceCardPeopleWithoutSearchMediaIndexEntries() = runBlocking {
+        val store = FaceClusterStore(context)
+        val item = sampleMedia[0]
+        val embedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
+        store.addFace(item.uri, 0, embedding, provenance = EmbeddingProvenance.BUFFALO_L)
+        store.reclusterAllSafely(
+            maxDistance = 0.45f,
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+        val albumCardPerson = store.personSummaries(engineId = BuffaloLFaceEngine.ENGINE_ID).single()
+
+        // Search media can be filtered independently of the face card's database.
+        // The Albums card does not require a second media-index match to show a person.
+        val discovery = searchEngine.getDiscoveryContent(
+            media = listOf(sampleMedia[1]), // only a video; no visible-photo index entry
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            faceEngineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+
+        assertTrue(discovery.people.any { it.id == albumCardPerson.id })
     }
 
     @Test

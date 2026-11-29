@@ -98,8 +98,8 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeInit(
 
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;
-    mparams.use_mmap = true;
-    mparams.use_mlock = false;
+    // llama.cpp b12844 replaced the legacy use_mmap/use_mlock flags with load_mode.
+    mparams.load_mode = LLAMA_LOAD_MODE_MMAP;
 
     session->model = llama_model_load_from_file(model_path, mparams);
     if (session->model == nullptr) {
@@ -254,7 +254,7 @@ Java_com_amresalehin_emregallery_ai_LocalLlamaVlmEngine_nativeGenerate(
     } else {
         llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
         llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.90f, 1));
-        llama_sampler_chain_add(sampler, llama_sampler_init_penalties(64, 1.08f, 0.0f, 0.0f));
+        llama_sampler_chain_add(sampler, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.08f, 0.0f, 0.0f));
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }

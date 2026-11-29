@@ -814,12 +814,7 @@ fun AlbumsScreen(
             bottomContentPadding = bottomContentPadding,
             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
             markerIndices = remember(folders.size, detectedPeople.size, customAlbums.size) {
-                // Lazy-list indices are stable section starts: shortcut tiles, people, folders, albums.
-                buildList {
-                    add(1)
-                    add(2)
-                    if (folders.isNotEmpty()) add(3)
-                }
+                listOf(0, 1, 2, 3, 4)
             }
         )
     }

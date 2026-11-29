@@ -77,4 +77,40 @@ class MediaRepositoryScanPolicyTest {
             )
         )
     }
+    @Test
+    fun generationChangesDoNotForceFullMembershipAudit() {
+        val now = 10_000_000L
+        assertFalse(
+            shouldRunMembershipAudit(
+                forceMembershipAudit = false,
+                lastAuditMillis = now - MediaIndexStore.MEMBERSHIP_AUDIT_INTERVAL_MILLIS + 1L,
+                nowMillis = now
+            )
+        )
+    }
+
+    @Test
+    fun overdueMembershipAuditStillRuns() {
+        val now = 10_000_000L
+        assertTrue(
+            shouldRunMembershipAudit(
+                forceMembershipAudit = false,
+                lastAuditMillis = now - MediaIndexStore.MEMBERSHIP_AUDIT_INTERVAL_MILLIS,
+                nowMillis = now
+            )
+        )
+    }
+
+    @Test
+    fun explicitObserverRequestCanForceMembershipAudit() {
+        val now = 10_000_000L
+        assertTrue(
+            shouldRunMembershipAudit(
+                forceMembershipAudit = true,
+                lastAuditMillis = now,
+                nowMillis = now
+            )
+        )
+    }
+
 }

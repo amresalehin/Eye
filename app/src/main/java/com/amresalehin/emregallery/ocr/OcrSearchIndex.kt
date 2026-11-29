@@ -164,7 +164,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             .ifEmpty { listOf(query.trim()) }
             .filter { it.isNotBlank() }
         if (terms.isEmpty()) return emptySet()
-        val selection = terms.joinToString(" AND ") { "text LIKE ? ESCAPE '\\'" }
+        val selection = terms.joinToString(" AND ") { "text LIKE ? ESCAPE char(92)" }
         val args = terms.map { "%" + escapeLikePattern(it) + "%" }.toTypedArray()
         val sql = buildString {
             append("SELECT uri FROM ocr_search_documents WHERE $selection ORDER BY rowid DESC")

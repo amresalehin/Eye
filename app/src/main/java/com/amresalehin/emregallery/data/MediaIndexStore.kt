@@ -115,6 +115,9 @@ internal class MediaIndexStore(context: Context) :
                 )
             }
         }
+        if (oldVersion < 6) {
+            createEnrichmentSearchIndex(db)
+        }
     }
 
     private fun createMediaSearchIndex(db: SQLiteDatabase) {

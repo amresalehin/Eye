@@ -88,7 +88,10 @@ private data class PreparedFolderCollection(
     val sourceHidden: Set<String>,
     val sourceInBin: Set<String>,
     val sourceArchive: Set<String>,
-    val filteredMedia: List<MediaItem>
+    val filteredMedia: List<MediaItem>,
+    val scannedItems: Int,
+    val totalItems: Int,
+    val isComplete: Boolean
 )
 
 val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
@@ -823,85 +826,116 @@ fun GalleryApp(
         isDeviceFolderCollection = false
     }
 
-    // Prepare the target folder before navigating. The current screen remains visible
-    // until filtering has completed, so no unfiltered Home grid is exposed.
+    // Enter the correctly scoped folder immediately, then stream matching media
+    // into its independent grid while the background scan continues.
     fun openDeviceFolder(folderPath: String, returnDestination: Destination) {
         folderOpenRequestId += 1
         val requestId = folderOpenRequestId
-        preparedFolderCollection = null
-
         val requestedPath = normalizeDeviceFolderPath(folderPath)
-        val originDestination = destination
-        val originAlbumFilter = albumFilter
-        val initialMedia = media
-        val initialHidden = hidden
-        val initialInBin = inBin
-        val initialArchive = archive
+
+        var sourceMedia = media
+        var sourceHidden = hidden
+        var sourceInBin = inBin
+        var sourceArchive = archive
+
+        folderOpenGeneration += 1
+        preparedFolderCollection = PreparedFolderCollection(
+            folderPath = requestedPath,
+            returnDestination = returnDestination,
+            sourceMedia = sourceMedia,
+            sourceHidden = sourceHidden,
+            sourceInBin = sourceInBin,
+            sourceArchive = sourceArchive,
+            filteredMedia = emptyList(),
+            scannedItems = 0,
+            totalItems = sourceMedia.size,
+            isComplete = false
+        )
+        navigateTo(Destination.HOME)
+        albumFilterReturnDestination = returnDestination
+        albumFilter = requestedPath
+        isDeviceFolderCollection = true
 
         scope.launch {
-            var sourceMedia = initialMedia
-            var sourceHidden = initialHidden
-            var sourceInBin = initialInBin
-            var sourceArchive = initialArchive
-            var filteredMedia = withContext(Dispatchers.Default) {
-                filterDeviceFolderMedia(
+            while (requestId == folderOpenRequestId &&
+                isDeviceFolderCollection &&
+                albumFilter.equals(requestedPath, ignoreCase = true)
+            ) {
+                var sourceChangedDuringScan = false
+                filterDeviceFolderMediaProgressively(
                     media = sourceMedia,
                     hidden = sourceHidden,
                     inBin = sourceInBin,
                     archive = sourceArchive,
                     folderPath = requestedPath
-                )
-            }
+                ).collect { progress ->
+                    // If source data changes mid-scan, do not publish an outdated
+                    // snapshot. The loop restarts against the newest source below.
+                    if (media !== sourceMedia ||
+                        hidden !== sourceHidden ||
+                        inBin !== sourceInBin ||
+                        archive !== sourceArchive
+                    ) {
+                        sourceChangedDuringScan = true
+                    } else if (
+                        requestId == folderOpenRequestId &&
+                        isDeviceFolderCollection &&
+                        albumFilter.equals(requestedPath, ignoreCase = true)
+                    ) {
+                        preparedFolderCollection = PreparedFolderCollection(
+                            folderPath = requestedPath,
+                            returnDestination = returnDestination,
+                            sourceMedia = sourceMedia,
+                            sourceHidden = sourceHidden,
+                            sourceInBin = sourceInBin,
+                            sourceArchive = sourceArchive,
+                            filteredMedia = progress.items,
+                            scannedItems = progress.scannedItems,
+                            totalItems = progress.totalItems,
+                            isComplete = progress.isComplete
+                        )
+                        // Let Compose publish this snapshot before the next checkpoint.
+                        if (!progress.isComplete) delay(16L)
+                    }
+                }
 
-            // Refresh the prepared result if MediaStore or visibility settings changed
-            // while filtering was running in the background.
-            val latestMedia = media
-            val latestHidden = hidden
-            val latestInBin = inBin
-            val latestArchive = archive
-            if (sourceMedia !== latestMedia ||
-                sourceHidden !== latestHidden ||
-                sourceInBin !== latestInBin ||
-                sourceArchive !== latestArchive
-            ) {
+                if (requestId != folderOpenRequestId ||
+                    !isDeviceFolderCollection ||
+                    !albumFilter.equals(requestedPath, ignoreCase = true)
+                ) {
+                    return@launch
+                }
+
+                val latestMedia = media
+                val latestHidden = hidden
+                val latestInBin = inBin
+                val latestArchive = archive
+                if (!sourceChangedDuringScan &&
+                    sourceMedia === latestMedia &&
+                    sourceHidden === latestHidden &&
+                    sourceInBin === latestInBin &&
+                    sourceArchive === latestArchive
+                ) {
+                    return@launch
+                }
+
                 sourceMedia = latestMedia
                 sourceHidden = latestHidden
                 sourceInBin = latestInBin
                 sourceArchive = latestArchive
-                filteredMedia = withContext(Dispatchers.Default) {
-                    filterDeviceFolderMedia(
-                        media = sourceMedia,
-                        hidden = sourceHidden,
-                        inBin = sourceInBin,
-                        archive = sourceArchive,
-                        folderPath = requestedPath
-                    )
-                }
+                preparedFolderCollection = PreparedFolderCollection(
+                    folderPath = requestedPath,
+                    returnDestination = returnDestination,
+                    sourceMedia = sourceMedia,
+                    sourceHidden = sourceHidden,
+                    sourceInBin = sourceInBin,
+                    sourceArchive = sourceArchive,
+                    filteredMedia = emptyList(),
+                    scannedItems = 0,
+                    totalItems = sourceMedia.size,
+                    isComplete = false
+                )
             }
-
-            // Ignore stale taps if the user has left the source screen or selected
-            // another folder while this background preparation was running.
-            if (requestId != folderOpenRequestId ||
-                destination != originDestination ||
-                albumFilter != originAlbumFilter
-            ) {
-                return@launch
-            }
-
-            preparedFolderCollection = PreparedFolderCollection(
-                folderPath = requestedPath,
-                returnDestination = returnDestination,
-                sourceMedia = sourceMedia,
-                sourceHidden = sourceHidden,
-                sourceInBin = sourceInBin,
-                sourceArchive = sourceArchive,
-                filteredMedia = filteredMedia
-            )
-            folderOpenGeneration += 1
-            navigateTo(Destination.HOME)
-            albumFilterReturnDestination = returnDestination
-            albumFilter = requestedPath
-            isDeviceFolderCollection = true
         }
     }
 
@@ -1157,8 +1191,8 @@ fun GalleryApp(
             prepared.sourceArchive === archive
     }
     LaunchedEffect(visibleMediaFilterKey) {
-        val prepared = preparedFolderForCurrentFilter
-        val filtered = prepared?.filteredMedia ?: if (media.size <= 150) {
+        if (isDeviceFolderCollection) return@LaunchedEffect
+        val filtered = if (media.size <= 150) {
             filterVisibleMedia()
         } else {
             withContext(Dispatchers.Default) { filterVisibleMedia() }
@@ -1166,14 +1200,21 @@ fun GalleryApp(
         visibleMedia = filtered
         completedVisibleMediaFilterKey = visibleMediaFilterKey
         completedMediaFilterIdentity = activeMediaFilterIdentity
-        if (prepared != null && preparedFolderCollection === prepared) {
-            preparedFolderCollection = null
-        }
     }
-    val visibleMediaForCurrentFilter = preparedFolderForCurrentFilter?.filteredMedia
-        ?: if (completedMediaFilterIdentity === activeMediaFilterIdentity) visibleMedia else emptyList()
-    val visibleMediaLoading = preparedFolderForCurrentFilter == null &&
+    val visibleMediaForCurrentFilter = if (isDeviceFolderCollection) {
+        preparedFolderForCurrentFilter?.filteredMedia.orEmpty()
+    } else if (completedMediaFilterIdentity === activeMediaFilterIdentity) {
+        visibleMedia
+    } else {
+        emptyList()
+    }
+    val visibleMediaLoading = if (isDeviceFolderCollection) {
+        false // Progressive folder data is rendered as it arrives, not gated as a load.
+    } else {
         completedVisibleMediaFilterKey !== visibleMediaFilterKey
+    }
+    val folderCollectionLoading = isDeviceFolderCollection &&
+        preparedFolderForCurrentFilter?.isComplete != true
 
     var peopleMedia by remember {
         mutableStateOf(
@@ -1395,6 +1436,7 @@ fun GalleryApp(
                         },
                         media = visibleMediaForCurrentFilter,
                         loading = loading || visibleMediaLoading,
+                        collectionLoading = folderCollectionLoading,
                         mediaLoadError = mediaLoadError,
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },

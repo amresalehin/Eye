@@ -6,6 +6,14 @@ plugins {
 
 val buildLlamaNative = (project.findProperty("buildLlamaNative")?.toString()?.toBoolean() == true)
 val llamaCppDir = project.findProperty("llamaCppDir")?.toString()?.trim().orEmpty()
+val prebuiltLlamaDir = project.findProperty("prebuiltLlamaDir")?.toString()?.trim().orEmpty()
+val requestedAbis = project.findProperty("abiFilters")
+    ?.toString()
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+    ?: listOf("arm64-v8a", "x86_64")
 
 android {
     namespace = "com.amresalehin.emregallery"
@@ -19,7 +27,7 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += requestedAbis
         }
         if (buildLlamaNative) {
             externalNativeBuild {
@@ -45,6 +53,8 @@ android {
                 version = "3.22.1"
             }
         }
+    } else if (prebuiltLlamaDir.isNotEmpty()) {
+        sourceSets.getByName("main").jniLibs.srcDir(prebuiltLlamaDir)
     }
 
     buildTypes {
@@ -61,6 +71,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            pickFirsts += "**/libc++_shared.so"
         }
         resources {
             excludes += listOf(

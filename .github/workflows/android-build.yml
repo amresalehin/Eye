@@ -1,4 +1,3 @@
-
 name: Android Build
 
 on:
@@ -17,6 +16,11 @@ concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  LLAMA_CPP_TAG: b12800
+  TARGET_ABIS: arm64-v8a
+  PREBUILT_LLAMA_DIR: prebuilt-llama-jniLibs
+
 jobs:
   assemble-debug:
     name: Unit Tests and Debug APK
@@ -24,12 +28,12 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      # Checkout the exact branch that triggered the workflow
+      # Shallow checkout of the triggering branch (full git history is unnecessary for builds)
       - name: Check out source
         uses: actions/checkout@v4
         with:
           ref: ${{ github.head_ref || github.ref }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: true
 
       # Python
@@ -46,14 +50,35 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Clone llama.cpp anonymously (avoids scoped GITHUB_TOKEN cross-repo checkout issues)
+      # Cache compiled llama.cpp + libmtmd JNI binaries so Kotlin/UI commits skip C++ compilation
+      - name: Cache prebuilt llama.cpp native libs
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PREBUILT_LLAMA_DIR }}
+          key: llama-native-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.LLAMA_CPP_TAG }}-${{ hashFiles('app/src/main/cpp/**') }}
+
+      # Cache Chaquopy pip wheels and Robolectric framework jars
+      - name: Cache pip and Robolectric artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.m2/repository
+          key: pip-m2-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            pip-m2-${{ runner.os }}-${{ env.TARGET_ABIS }}-
+
+      # Only clone llama.cpp when native libs are not cached
       - name: Clone llama.cpp
+        if: steps.llama-cache.outputs.cache-hit != 'true'
         run: |
           rm -rf third_party/llama.cpp
-          git clone --depth 1 --branch b12800 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+          git clone --depth 1 --branch "${{ env.LLAMA_CPP_TAG }}" https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
 
-      # Ensure Android SDK CMake 3.22.1 is available on the runner
+      # Only install Android SDK CMake 3.22.1 when native libs are not cached
       - name: Ensure Android CMake 3.22.1
+        if: steps.llama-cache.outputs.cache-hit != 'true'
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ ! -d "$SDK_ROOT/cmake/3.22.1" ]; then
@@ -63,25 +88,59 @@ jobs:
             fi
           fi
 
-      # Verify environment
-      - name: Verify build environment
-        run: |
-          java -version
-          python --version
-          python3.10 --version
-
-      # Gradle
+      # Gradle (manages ~/.gradle caching and daemon lifecycle automatically)
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Run tests and build APK with native llama.cpp + libmtmd runtime
+      # Single Gradle invocation shares JVM, configuration cache, and Kotlin compilation
       - name: Run unit tests and assemble debug APK
         run: |
-          bash ./gradlew --no-daemon -PbuildLlamaNative=false testDebugUnitTest
-          bash ./gradlew --no-daemon -PbuildLlamaNative=true -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" assembleDebug
+          if [ "${{ steps.llama-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "Using cached prebuilt llama.cpp native libraries from ${{ env.PREBUILT_LLAMA_DIR }}"
+            bash ./gradlew \
+              -Dorg.gradle.vfs.watch=false \
+              -PabiFilters="${{ env.TARGET_ABIS }}" \
+              -PbuildLlamaNative=false \
+              -PprebuiltLlamaDir="${{ github.workspace }}/${{ env.PREBUILT_LLAMA_DIR }}" \
+              testDebugUnitTest assembleDebug
+          else
+            echo "Building llama.cpp native libraries from source (${{ env.TARGET_ABIS }})"
+            bash ./gradlew \
+              -Dorg.gradle.vfs.watch=false \
+              -PabiFilters="${{ env.TARGET_ABIS }}" \
+              -PbuildLlamaNative=true \
+              -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" \
+              testDebugUnitTest assembleDebug
+
+            # Extract compiled native libs for future cache hits
+            rm -rf "${{ env.PREBUILT_LLAMA_DIR }}"
+            IFS=',' read -ra ABIS <<< "${{ env.TARGET_ABIS }}"
+            for ABI in "${ABIS[@]}"; do
+              mkdir -p "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}"
+              LLAMA_SO=$(find app/build/intermediates/cxx -path "*/obj/${ABI}/libemre_llama_vlm.so" -print -quit 2>/dev/null)
+              if [ -z "$LLAMA_SO" ]; then
+                LLAMA_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/${ABI}/libemre_llama_vlm.so" -print -quit 2>/dev/null)
+              fi
+              CPP_SO=$(find app/build/intermediates/cxx -path "*/obj/${ABI}/libc++_shared.so" -print -quit 2>/dev/null)
+              if [ -z "$CPP_SO" ]; then
+                CPP_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/${ABI}/libc++_shared.so" -print -quit 2>/dev/null)
+              fi
+              if [ -z "$LLAMA_SO" ] || [ -z "$CPP_SO" ]; then
+                echo "Failed to locate compiled native libraries for ${ABI} (llama=$LLAMA_SO, c++=$CPP_SO)"
+                exit 1
+              fi
+              cp "$LLAMA_SO" "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}/libemre_llama_vlm.so"
+              cp "$CPP_SO" "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}/libc++_shared.so"
+            done
+          fi
+
           APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          echo "Verifying libemre_llama_vlm.so inside $APK_PATH"
-          unzip -l "$APK_PATH" | grep -q "libemre_llama_vlm.so"
+          echo "Verifying native libraries inside $APK_PATH"
+          IFS=',' read -ra ABIS <<< "${{ env.TARGET_ABIS }}"
+          for ABI in "${ABIS[@]}"; do
+            unzip -l "$APK_PATH" | grep -q "lib/${ABI}/libemre_llama_vlm.so"
+            unzip -l "$APK_PATH" | grep -q "lib/${ABI}/libc++_shared.so"
+          done
 
       # Print full assertion messages because Gradle's default test summary only
       # reports the test method's source line, which hides expected/actual values.
@@ -107,12 +166,13 @@ jobs:
                           print(failure.text)
           PY
 
-      # Upload temporary artifact as a convenient build download
+      # Upload temporary artifact without re-compressing the already-zipped APK
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: emre-gallery-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
+          compression-level: 0
           if-no-files-found: error
           retention-days: 90
 

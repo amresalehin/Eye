@@ -239,6 +239,36 @@ jobs:
             fi
           fi
 
+      - name: Install and launch debug APK on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+            test -n "$DEBUG_APK"
+            adb install "$DEBUG_APK"
+            PACKAGE="com.amresalehin.emregallery"
+            adb shell cmd package resolve-activity --brief "$PACKAGE" | tee /tmp/resolved-activity.txt
+            ACTIVITY=$(grep -E 'com\\.amresalehin\\.emregallery/.+' /tmp/resolved-activity.txt | tail -n 1)
+            test -n "$ACTIVITY"
+            adb logcat -c
+            adb shell am force-stop "$PACKAGE"
+            adb shell am start -W -n "$ACTIVITY"
+            sleep 12
+            if adb shell pidof "$PACKAGE" >/dev/null 2>&1; then
+              echo "Application process is alive after cold launch."
+            else
+              echo "Application process exited after launch."
+              adb logcat -d -b crash
+              adb logcat -d -t 250 | grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|dlopen failed|NoSuchMethodError|ClassNotFoundException' || true
+              exit 1
+            fi
+            adb logcat -d -b crash
+
       - name: Clean up decoded keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/release.jks"

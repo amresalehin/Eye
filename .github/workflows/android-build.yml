@@ -256,7 +256,7 @@ jobs:
               echo "Installing $VARIANT APK: $APK"
               adb install "$APK"
               adb shell cmd package resolve-activity --brief "$PACKAGE" | tee "/tmp/$VARIANT-activity.txt"
-              ACTIVITY=$(grep -E 'com\\.amresalehin\\.emregallery/.+' "/tmp/$VARIANT-activity.txt" | tail -n 1)
+              ACTIVITY=$(grep -E 'com\.amresalehin\.emregallery/.+' "/tmp/$VARIANT-activity.txt" | tail -n 1)
               test -n "$ACTIVITY"
               adb logcat -c
               adb shell am force-stop "$PACKAGE"
@@ -267,7 +267,7 @@ jobs:
               else
                 echo "$VARIANT application process exited after launch."
                 adb logcat -d -b crash
-                adb logcat -d -t 300 | grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|dlopen failed|NoSuchMethodError|ClassNotFoundException|Resources\\$NotFoundException' || true
+                adb logcat -d -t 300 | grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|dlopen failed|NoSuchMethodError|ClassNotFoundException|Resources\$NotFoundException' || true
                 exit 1
               fi
               adb logcat -d -b crash

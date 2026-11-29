@@ -52,18 +52,27 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Lightweight fast scrollbar shared by the gallery's long lists.
+ *
+ * Markers represent stable section boundaries (for example month/day groups) and are
+ * drawn directly by Canvas. Their positions are supplied by the caller so this component
+ * never scans the backing media collection while the user scrolls.
+ */
 @Composable
 fun HomeFastScrollbar(
     listState: androidx.compose.foundation.lazy.LazyListState,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
-    thumbColor: Color
+    thumbColor: Color,
+    markerIndices: List<Int> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
     var dragRemainder by remember { mutableFloatStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val markerSnapshot by rememberUpdatedState(markerIndices)
 
     Box(
         modifier = Modifier
@@ -112,8 +121,6 @@ fun HomeFastScrollbar(
                 val thumbHeightPx = (viewportPx * visibleItems.size / totalItems.toFloat())
                     .coerceIn(minThumbPx, viewportPx)
                 val maxThumbTravel = (viewportPx - thumbHeightPx).coerceAtLeast(1f)
-
-                // Sub-pixel continuous float position: combine index with scroll offset to eliminate integer snapping
                 val firstItem = visibleItems.firstOrNull()
                 val itemHeightPx = (firstItem?.size ?: 1).coerceAtLeast(1).toFloat()
                 val subItemFraction = (listState.firstVisibleItemScrollOffset.toFloat() / itemHeightPx).coerceIn(0f, 1f)
@@ -121,6 +128,26 @@ fun HomeFastScrollbar(
                 val maxIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
                 val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
                 val thumbTopPx = maxThumbTravel * scrollFraction
+
+                // Tiny section ticks are intentionally static and inexpensive to render.
+                // The caller supplies already-known item boundaries; no list traversal occurs here.
+                val markerX = size.width - 3.dp.toPx()
+                val markerHalfWidth = 2.dp.toPx()
+                markerSnapshot.asSequence()
+                    .filter { it in 0 until totalItems }
+                    .distinct()
+                    .forEach { index ->
+                        val markerFraction = (index.toFloat() / (totalItems - 1).coerceAtLeast(1))
+                            .coerceIn(0f, 1f)
+                        val markerY = markerFraction * viewportPx
+                        drawLine(
+                            color = thumbColor.copy(alpha = 0.42f),
+                            start = Offset(markerX - markerHalfWidth, markerY),
+                            end = Offset(markerX + markerHalfWidth, markerY),
+                            strokeWidth = 1.5.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
 
                 val inMotion = dragging || listState.isScrollInProgress
                 val thumbWidth = if (inMotion) 6.dp.toPx() else 2.5.dp.toPx()

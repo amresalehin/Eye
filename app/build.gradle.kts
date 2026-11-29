@@ -6,6 +6,20 @@ plugins {
 
 val buildLlamaNative = (project.findProperty("buildLlamaNative")?.toString()?.toBoolean() == true)
 val llamaCppDir = project.findProperty("llamaCppDir")?.toString()?.trim().orEmpty()
+val appVersionCode = (project.findProperty("appVersionCode")?.toString()
+    ?: System.getenv("APP_VERSION_CODE"))?.trim()?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+val appVersionName = (project.findProperty("appVersionName")?.toString()
+    ?: System.getenv("APP_VERSION_NAME"))?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
+val requireReleaseSigning = (project.findProperty("requireReleaseSigning")?.toString()?.toBoolean() == true)
+val releaseStoreFilePath = System.getenv("RELEASE_STORE_FILE")?.trim().orEmpty()
+val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD").orEmpty()
+val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")?.trim().orEmpty()
+val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD").orEmpty()
+val hasReleaseSigning = releaseStoreFilePath.isNotEmpty() &&
+    file(releaseStoreFilePath).isFile &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
 
 android {
     namespace = "com.amresalehin.emregallery"
@@ -15,8 +29,8 @@ android {
         applicationId = "com.amresalehin.emregallery"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -47,11 +61,39 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         debug {
-            // Debug build configuration
+            // Sign debug builds with the persistent release keystore when configured so
+            // Shizuku / adb install -r -d can upgrade and downgrade cleanly across CI runs.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
+            if (requireReleaseSigning && !hasReleaseSigning) {
+                throw org.gradle.api.GradleException(
+                    "Release signing is required (-PrequireReleaseSigning=true) but RELEASE_STORE_FILE / credentials are missing."
+                )
+            }
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

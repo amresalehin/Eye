@@ -7,6 +7,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Allow CI or local developers to pass a pre-cloned llama.cpp directory via -DLLAMA_CPP_DIR=...
 set(LLAMA_CPP_DIR "" CACHE PATH "Path to local ggml-org/llama.cpp checkout")
+# Pinned ggml-org/llama.cpp release tag (keep in sync with .github/workflows/android-build.yml)
+set(LLAMA_CPP_GIT_TAG "b12844" CACHE STRING "Pinned ggml-org/llama.cpp release tag")
 
 # Configure llama.cpp for compact, reliable Android CPU + libmtmd builds
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -30,7 +32,7 @@ else()
     FetchContent_Declare(
         llama_cpp
         GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-        GIT_TAG master
+        GIT_TAG "${LLAMA_CPP_GIT_TAG}"
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(llama_cpp)
@@ -58,4 +60,9 @@ target_link_libraries(emre_llama_vlm PRIVATE
 target_compile_options(emre_llama_vlm PRIVATE
     -O3
     -fvisibility=hidden
+)
+
+# Ensure 16 KB ELF segment alignment for Android 15+ (targetSdk = 35)
+target_link_options(emre_llama_vlm PRIVATE
+    "-Wl,-z,max-page-size=16384"
 )

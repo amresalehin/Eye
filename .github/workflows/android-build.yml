@@ -1,90 +1,216 @@
-
 name: Android Build
 
 on:
   push:
     branches:
       - '**'
+    tags:
+      - 'v*'
 
   pull_request:
 
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pinned ggml-org/llama.cpp release tag and verified commit prefix (from github.com/ggml-org/llama.cpp/releases)
+  LLAMA_CPP_TAG: b12844
+  LLAMA_CPP_COMMIT_PREFIX: db11654
+
 jobs:
-  assemble-debug:
-    name: Unit Tests and Debug APK
+  build-and-test:
+    name: Unit Tests & Signed APKs
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      # Checkout the exact branch that triggered the workflow
       - name: Check out source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref || github.ref }}
           fetch-depth: 0
-          persist-credentials: true
 
-      # Python
+      - name: Compute monotonic versionCode and versionName
+        id: version
+        run: |
+          set -euo pipefail
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          if [ "$COMMIT_COUNT" -lt 1 ]; then
+            COMMIT_COUNT=1
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VERSION_NAME="0.1.0-ci.${GITHUB_RUN_NUMBER}"
+          fi
+
+          echo "version_code=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved versionCode=${COMMIT_COUNT}, versionName=${VERSION_NAME}"
+
       - name: Set up Python 3.10
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v5
         with:
           python-version: '3.10'
           architecture: x64
 
-      # Java
       - name: Set up JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # Clone llama.cpp anonymously (avoids scoped GITHUB_TOKEN cross-repo checkout issues)
-      - name: Clone llama.cpp
+      - name: Cache pinned llama.cpp source
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: third_party/llama.cpp
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}-${{ env.LLAMA_CPP_COMMIT_PREFIX }}
+
+      - name: Clone and verify pinned llama.cpp
+        if: steps.cache-llama.outputs.cache-hit != 'true'
         run: |
           rm -rf third_party/llama.cpp
-          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+          git clone --depth 1 --branch "${LLAMA_CPP_TAG}" https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
 
-      # Ensure Android SDK CMake 3.22.1 is available on the runner
+      - name: Verify llama.cpp commit integrity
+        run: |
+          ACTUAL_SHA=$(git -C third_party/llama.cpp rev-parse HEAD)
+          echo "llama.cpp HEAD: ${ACTUAL_SHA}"
+          case "$ACTUAL_SHA" in
+            ${LLAMA_CPP_COMMIT_PREFIX}*) ;;
+            *)
+              echo "ERROR: Expected llama.cpp commit prefix ${LLAMA_CPP_COMMIT_PREFIX}, got ${ACTUAL_SHA}"
+              exit 1
+              ;;
+          esac
+
       - name: Ensure Android CMake 3.22.1
         run: |
+          set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ ! -d "$SDK_ROOT/cmake/3.22.1" ]; then
             SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
-            if [ -n "$SDKMANAGER" ]; then
-              yes | "$SDKMANAGER" "cmake;3.22.1" || true
+            if [ -z "$SDKMANAGER" ]; then
+              echo "ERROR: sdkmanager not found under $SDK_ROOT/cmdline-tools"
+              exit 1
             fi
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "cmake;3.22.1"
           fi
+          test -d "$SDK_ROOT/cmake/3.22.1"
 
-      # Verify environment
       - name: Verify build environment
         run: |
           java -version
           python --version
           python3.10 --version
 
-      # Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Run tests and build APK with native llama.cpp + libmtmd runtime
-      - name: Run unit tests and assemble debug APK
+      - name: Decode release keystore (when configured)
+        id: keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          bash ./gradlew --no-daemon testDebugUnitTest
-          bash ./gradlew --no-daemon -PbuildLlamaNative=true -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" assembleDebug
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          echo "Verifying libemre_llama_vlm.so inside $APK_PATH"
-          unzip -l "$APK_PATH" | grep -q "libemre_llama_vlm.so"
+          set -euo pipefail
+          if [ -n "${RELEASE_KEYSTORE_BASE64}" ] && [ -n "${RELEASE_STORE_PASSWORD}" ] && [ -n "${RELEASE_KEY_ALIAS}" ] && [ -n "${RELEASE_KEY_PASSWORD}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
+            printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            chmod 600 "${KEYSTORE_PATH}"
+            echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
+            echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "ERROR: Tagged release requires RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD secrets."
+              exit 1
+            fi
+            echo "Release signing secrets not configured; falling back to debug signing for non-release verification build."
+          fi
 
-      # Print full assertion messages because Gradle's default test summary only
-      # reports the test method's source line, which hides expected/actual values.
+      - name: Run unit tests and assemble APKs
+        env:
+          RELEASE_STORE_FILE: ${{ steps.keystore.outputs.keystore_path }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bash ./gradlew --no-daemon testDebugUnitTest
+
+          REQUIRE_SIGNING="false"
+          TASKS="assembleRelease assembleDebug"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            REQUIRE_SIGNING="true"
+            TASKS="assembleRelease"
+          fi
+
+          bash ./gradlew --no-daemon \
+            -PbuildLlamaNative=true \
+            -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" \
+            -PrequireReleaseSigning="${REQUIRE_SIGNING}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            ${TASKS}
+
+      - name: Verify release APK native libs, version, and v2/v3 signature
+        run: |
+          set -euo pipefail
+          APK_PATH=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No release APK found!"
+            exit 1
+          fi
+          echo "Verifying APK: $APK_PATH"
+
+          APK_LIST=$(unzip -l "$APK_PATH")
+          for REQUIRED_SO in \
+            "lib/arm64-v8a/libemre_llama_vlm.so" \
+            "lib/x86_64/libemre_llama_vlm.so" \
+            "lib/arm64-v8a/libc++_shared.so" \
+            "lib/x86_64/libc++_shared.so"; do
+            if ! grep -Fq "$REQUIRED_SO" <<< "$APK_LIST"; then
+              echo "ERROR: Missing required native library: $REQUIRED_SO"
+              exit 1
+            fi
+          done
+
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            SIGN_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")
+            echo "$SIGN_OUT"
+            if ! grep -Eq "Verified using v2 scheme \(APK Signature Scheme v2\): true" <<< "$SIGN_OUT"; then
+              echo "ERROR: APK is missing required v2 signature scheme!"
+              exit 1
+            fi
+          fi
+
+          AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            BADGING=$("$AAPT2" dump badging "$APK_PATH")
+            echo "$BADGING" | head -n 2
+            if grep -q "application-debuggable" <<< "$BADGING"; then
+              echo "ERROR: Release APK unexpectedly has android:debuggable=true"
+              exit 1
+            fi
+          fi
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.jks"
+
       - name: Print unit test failure details
         if: failure()
         shell: bash
@@ -107,54 +233,71 @@ jobs:
                           print(failure.text)
           PY
 
-      # Upload temporary artifact as a convenient build download
-      - name: Upload debug APK artifact
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: emre-gallery-release-${{ github.sha }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Shizuku-downgradeable debug APK artifact (branch builds)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
         uses: actions/upload-artifact@v4
         with:
           name: emre-gallery-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 14
 
-      # Permanently archive successful builds as GitHub Releases
-      - name: Publish permanent APK release
-        if: success() && github.event_name == 'push'
+  publish-release:
+    name: Publish Signed GitHub Release
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: emre-gallery-release-${{ github.sha }}
+          path: dist
+
+      - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_SHA: ${{ github.sha }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          TAG: ${{ github.ref_name }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-
+          set -euo pipefail
+          APK_PATH=$(find dist -maxdepth 1 -name '*.apk' -print -quit)
           if [ -z "$APK_PATH" ]; then
-            echo "No APK found!"
+            echo "ERROR: No release APK artifact found!"
             exit 1
           fi
 
-          SHORT_SHA="${GITHUB_SHA:0:12}"
-          SAFE_BRANCH=$(echo "$GITHUB_REF_NAME" | tr '/ ' '--')
-          TAG="build-${SAFE_BRANCH}-${SHORT_SHA}"
+          RELEASE_APK="dist/emre-gallery-${TAG}.apk"
+          cp "$APK_PATH" "$RELEASE_APK"
 
-          RELEASE_TITLE="Emre Gallery - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
-          RELEASE_NOTES="Automated successful Android debug build.
+          RELEASE_TITLE="Emre Gallery ${TAG}"
+          RELEASE_NOTES="Signed Android release APK (R8 minified, native llama.cpp ${LLAMA_CPP_TAG}).
 
-          Branch: ${GITHUB_REF_NAME}
-          Commit: ${GITHUB_SHA}
-          Workflow: Android Build"
+          Tag: ${TAG}
+          Commit: ${GITHUB_SHA}"
 
-          # A rerun or duplicate push can target a release that already exists.
-          # Update its APK asset instead of failing on the existing tag.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; replacing its APK asset."
-            gh release upload "$TAG" "$APK_PATH" \
+            echo "Release ${TAG} already exists; replacing its APK asset."
+            gh release upload "$TAG" "$RELEASE_APK" \
               --clobber \
               --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$APK_PATH" \
+            gh release create "$TAG" "$RELEASE_APK" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$RELEASE_TITLE" \
               --notes "$RELEASE_NOTES"
           fi
 
-          echo "Successfully published APK release: $TAG"
+          echo "Successfully published signed release APK: ${TAG}"

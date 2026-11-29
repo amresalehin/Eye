@@ -264,7 +264,7 @@ jobs:
                       if not name.startswith("lib/") or not name.endswith(".so"):
                           continue
                       data = archive.read(name)
-                      if data[:4] != b"\\x7fELF":
+                      if data[:4] != b"\x7fELF":
                           failures.append(f"{apk}: {name}: invalid ELF header")
                           continue
                       if data[4] != 2 or data[5] != 1:
@@ -294,7 +294,7 @@ jobs:
 
           print(f"Checked {checked} packaged native libraries across {len(apks)} APKs.")
           if failures:
-              print("\\n".join(failures))
+              print("\n".join(failures))
               raise SystemExit("16 KB ELF alignment validation failed.")
           print("All native libraries satisfy 16 KB ELF load-segment alignment.")
           PY

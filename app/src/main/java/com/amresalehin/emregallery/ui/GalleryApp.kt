@@ -152,18 +152,27 @@ fun GalleryApp(
     // state is keyed by the selected collection so each newly opened collection starts
     // at the top, while returning from the viewer preserves that collection's position.
     val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // HomeScreen's prepared rows are separate from LazyListState. Keep each dataset's
+    // prepared rows alive outside the changing keyed HomeScreen composition as well.
+    val homeGridState = remember { HomeScreenGridState() }
     var collectionOpenGeneration by remember { mutableIntStateOf(0) }
     var folderOpenGeneration by remember { mutableIntStateOf(0) }
     val albumCollectionListState = key(albumFilter, albumFilterReturnDestination, collectionOpenGeneration) {
         androidx.compose.foundation.lazy.rememberLazyListState()
     }
+    val albumCollectionGridState = key(albumFilter, albumFilterReturnDestination, collectionOpenGeneration) {
+        remember { HomeScreenGridState() }
+    }
     // A newly opened device folder always receives a brand-new scroll state at the top.
-    // Keeping this state separate from Home prevents Home's offset from leaking into a folder.
+    // Keep both its list position and prepared rows separate from Home.
     val folderListState = key(albumFilter, folderOpenGeneration) {
         androidx.compose.foundation.lazy.rememberLazyListState(
             initialFirstVisibleItemIndex = 0,
             initialFirstVisibleItemScrollOffset = 0
         )
+    }
+    val folderGridState = key(albumFilter, folderOpenGeneration) {
+        remember { HomeScreenGridState() }
     }
     var lastHomeButtonTapAt by remember { mutableLongStateOf(0L) }
     var showHomeViewOptionsSheet by remember { mutableStateOf(false) }
@@ -1246,6 +1255,11 @@ fun GalleryApp(
                             "folder" -> folderListState
                             "album" -> albumCollectionListState
                             else -> homeListState
+                        },
+                        gridState = when (activeCollectionMediaType) {
+                            "folder" -> folderGridState
+                            "album" -> albumCollectionGridState
+                            else -> homeGridState
                         },
                         media = visibleMediaForCurrentFilter,
                         loading = loading || visibleMediaLoading,

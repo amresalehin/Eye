@@ -3,6 +3,8 @@ package com.amresalehin.emregallery.ui
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlbumsScreenMediaDataTest {
@@ -87,6 +89,41 @@ class AlbumsScreenMediaDataTest {
 
         assertEquals(listOf(1L, 2L, 3L, 4L), result.albumPreviews["large-album"]?.map { it.id })
         assertEquals(100, result.albumCounts["large-album"])
+    }
+
+    @Test
+    fun deviceFolderMatchingUsesExactDirectoryBoundariesAndIncludesDescendants() {
+        assertTrue(matchesDeviceFolderPath("Pictures/Camera/", "Pictures/Camera"))
+        assertTrue(matchesDeviceFolderPath("Pictures/Camera/Edited/", "Pictures/Camera"))
+        assertTrue(matchesDeviceFolderPath("pictures/camera", "Pictures/Camera/"))
+        assertFalse(matchesDeviceFolderPath("Pictures/CameraBackup/", "Pictures/Camera"))
+        assertFalse(matchesDeviceFolderPath("Pictures/Other/Camera/", "Pictures/Camera"))
+        assertTrue(matchesDeviceFolderPath("", "Internal storage"))
+        assertTrue(matchesDeviceFolderPath("/", ""))
+        assertFalse(matchesDeviceFolderPath("DCIM/Camera/", "Internal storage"))
+    }
+
+    @Test
+    fun deviceFolderFilteringExcludesHiddenTrashedBinnedAndArchivedMedia() {
+        val media = listOf(
+            mediaItem(1L, "Pictures/Camera/"),
+            mediaItem(2L, "Pictures/Camera/Edited/"),
+            mediaItem(3L, "Pictures/CameraBackup/"),
+            mediaItem(4L, "Pictures/Camera/", trashed = true),
+            mediaItem(5L, "Pictures/Camera/"),
+            mediaItem(6L, "Pictures/Camera/"),
+            mediaItem(7L, "Pictures/Camera/")
+        )
+
+        val result = filterDeviceFolderMedia(
+            media = media,
+            hidden = setOf(media[4].uri),
+            inBin = setOf(media[5].uri),
+            archive = setOf(media[6].uri),
+            folderPath = "Pictures/Camera"
+        )
+
+        assertEquals(listOf(1L, 2L), result.map { it.id })
     }
 
     private fun mediaItem(

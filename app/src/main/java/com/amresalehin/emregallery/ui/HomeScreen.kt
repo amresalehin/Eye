@@ -207,6 +207,19 @@ fun HomeScreen(
         }
     }
     // Keep collection media clear of the solid search-and-filter header overlay.
+    val scrollbarMarkers = remember(groupedRows) {
+        buildList {
+            var itemIndex = 0
+            groupedRows.forEach { (group, rowChunks) ->
+                if (group.dayLabel.isNotBlank()) {
+                    add(itemIndex)
+                    itemIndex += 1
+                }
+                itemIndex += rowChunks.size.coerceAtLeast(1)
+            }
+        }
+    }
+
     val listTopContentPadding = if (isCollectionMediaView) topContentPadding + 42.dp else topContentPadding
     var collectionSearchQuery by rememberSaveable(collectionMediaType, albumTitle) { mutableStateOf("") }
     var collectionFilterState by remember(collectionMediaType, albumTitle) { mutableStateOf(SearchFilterState()) }
@@ -773,7 +786,8 @@ fun HomeScreen(
             listState = listState,
             topContentPadding = listTopContentPadding,
             bottomContentPadding = bottomContentPadding,
-            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
+            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            markerIndices = scrollbarMarkers
         )
 
         AnimatedVisibility(

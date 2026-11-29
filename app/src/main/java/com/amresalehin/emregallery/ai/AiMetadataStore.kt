@@ -147,6 +147,12 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
+    private fun hasAiSearchDocuments(db: SQLiteDatabase): Boolean =
+        hasAiSearchIndex(db) && db.rawQuery(
+            "SELECT 1 FROM ai_search_fts LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
     private fun insertAiSearchDocument(
         db: SQLiteDatabase,
         rowId: Long,
@@ -332,7 +338,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
 
         val db = readableDatabase
         val matchQuery = buildAiFtsQuery(trimmed)
-        if (hasAiSearchIndex(db) && matchQuery != null) {
+        if (hasAiSearchDocuments(db) && matchQuery != null) {
             val sql = buildString {
                 append(
                     """
@@ -367,32 +373,27 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             }.onSuccess { return results }
         }
 
-        // Fallback for devices where the bundled SQLite does not expose FTS4.
+        // Fallback for SQLite builds without a populated FTS4 index. Every query
+        // token must match somewhere across the searchable metadata fields.
         val searchableColumns = listOf(
             "title", "description", "tags_json", "suggested_collection", "suggested_collections_json"
         )
-        val tokens = trimmed.split(Regex("\\s+")).filter { it.length >= 3 }
-        val predicates = buildList {
-            searchableColumns.forEach { column ->
-                add("$column COLLATE NOCASE LIKE ? ESCAPE '\'")
-            }
-            if (tokens.size > 1) {
-                tokens.forEach { _ ->
-                    searchableColumns.forEach { column ->
-                        add("$column COLLATE NOCASE LIKE ? ESCAPE '\'")
-                    }
-                }
-            }
+        val tokens = Regex("[\\p{L}\\p{N}]+")
+            .findAll(trimmed.lowercase(java.util.Locale.ROOT))
+            .map { it.value }
+            .toList()
+        if (tokens.isEmpty()) return emptyMap()
+
+        val predicates = tokens.map {
+            "(" + searchableColumns.joinToString(" OR ") { column ->
+                "$column COLLATE NOCASE LIKE ? ESCAPE char(92)"
+            } + ")"
         }
         val args = buildList {
             add(AiMediaAnalysis.STATUS_COMPLETED)
-            val pattern = "%" + escapeLikePattern(trimmed) + "%"
-            searchableColumns.forEach { add(pattern) }
-            if (tokens.size > 1) {
-                tokens.forEach { token ->
-                    val tokenPattern = "%" + escapeLikePattern(token) + "%"
-                    searchableColumns.forEach { add(tokenPattern) }
-                }
+            tokens.forEach { token ->
+                val pattern = "%" + escapeLikePattern(token) + "%"
+                searchableColumns.forEach { add(pattern) }
             }
         }
         val sql = buildString {
@@ -401,7 +402,8 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 SELECT media_uri, title, description, tags_json, suggested_collection,
                        suggested_collections_json, model_used, analyzed_at_millis, status, error_message
                 FROM $TABLE_ANALYSIS
-                WHERE status = ? AND (${predicates.joinToString(" OR ")})
+                WHERE status = ? AND (${predicates.joinToString(" AND ")})
+                ORDER BY analyzed_at_millis DESC
                 """.trimIndent()
             )
             if (limit != null && limit > 0) append(" LIMIT ").append(limit)
@@ -413,7 +415,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 results[analysis.mediaUri] = analysis
             }
         }
-        return results
     }
 
     private fun escapeLikePattern(value: String): String =

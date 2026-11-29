@@ -46,115 +46,249 @@ import coil.size.Size
 import coil.size.Precision
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Lightweight fast scrollbar shared by the gallery's long lists.
- *
- * Markers represent stable section boundaries (for example month/day groups) and are
- * drawn directly by Canvas. Their positions are supplied by the caller so this component
- * never scans the backing media collection while the user scrolls.
+ * Fast scrollbar with an idle-hidden rail, a live section preview, and magnetic
+ * section landing. The caller prepares section boundaries alongside its LazyColumn
+ * data so no media collection work is performed in pointer or draw callbacks.
  */
+private data class FastScrollbarMetrics(
+    val thumbTopPx: Float = 0f,
+    val thumbHeightPx: Float = 0f,
+    val canScroll: Boolean = false
+)
+
 @Composable
 fun HomeFastScrollbar(
     listState: androidx.compose.foundation.lazy.LazyListState,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     thumbColor: Color,
-    markerIndices: List<Int> = emptyList()
+    sections: List<FastScrollSection> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
-    var dragRemainder by remember { mutableFloatStateOf(0f) }
+    var scrollbarVisible by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
-    val markerSnapshot by rememberUpdatedState(markerIndices)
+    val sectionSnapshot by rememberUpdatedState(sections)
+    val scrollInProgress = listState.isScrollInProgress
+
+    // Stay visible through the fling/settle phase, then disappear completely when idle.
+    LaunchedEffect(dragging, scrollInProgress) {
+        if (dragging || scrollInProgress) {
+            scrollbarVisible = true
+        } else {
+            delay(900)
+            if (!dragging && !listState.isScrollInProgress) {
+                scrollbarVisible = false
+            }
+        }
+    }
+    val scrollbarAlpha by animateFloatAsState(
+        targetValue = if (scrollbarVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "fast scrollbar visibility"
+    )
+    val activeSection by remember(listState, sections) {
+        derivedStateOf {
+            val firstVisibleIndex = listState.firstVisibleItemIndex
+            sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = topContentPadding, bottom = bottomContentPadding)
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(28.dp)
-                .pointerInput(listState) {
-                    detectDragGestures(
-                        onDragStart = { dragging = true; dragRemainder = 0f },
-                        onDragEnd = { dragging = false; dragRemainder = 0f },
-                        onDragCancel = { dragging = false; dragRemainder = 0f },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            val currentLayout = listState.layoutInfo
-                            val count = currentLayout.totalItemsCount
-                            val height = size.height.toFloat()
-                            if (count > 0 && height > 0f) {
-                                dragRemainder += (dragAmount.y / height) * count
-                                val itemDelta = dragRemainder.toInt()
-                                if (itemDelta != 0) {
-                                    dragRemainder -= itemDelta
-                                    val target = (listState.firstVisibleItemIndex + itemDelta)
-                                        .coerceIn(0, (count - 1).coerceAtLeast(0))
-                                    scope.launch { listState.scrollToItem(target) }
-                                }
-                            }
-                        }
-                    )
-                },
-            contentAlignment = Alignment.TopEnd
+                .width(36.dp)
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val layout = listState.layoutInfo
-                val totalItems = layout.totalItemsCount
-                val visibleItems = layout.visibleItemsInfo
-                val viewportPx = size.height
-
-                if (totalItems <= 0 || visibleItems.isEmpty() || viewportPx <= 0f) return@Canvas
-                if (visibleItems.first().index == 0 && visibleItems.last().index == totalItems - 1) return@Canvas
-
-                val thumbHeightPx = (viewportPx * visibleItems.size / totalItems.toFloat())
-                    .coerceIn(minThumbPx, viewportPx)
-                val maxThumbTravel = (viewportPx - thumbHeightPx).coerceAtLeast(1f)
-                val firstItem = visibleItems.firstOrNull()
-                val itemHeightPx = (firstItem?.size ?: 1).coerceAtLeast(1).toFloat()
-                val subItemFraction = (listState.firstVisibleItemScrollOffset.toFloat() / itemHeightPx).coerceIn(0f, 1f)
-                val continuousIndex = listState.firstVisibleItemIndex.toFloat() + subItemFraction
-                val maxIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
-                val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
-                val thumbTopPx = maxThumbTravel * scrollFraction
-
-                // Section boundaries are shown as discrete dots, not ticks.
-                // Their indices are precomputed by the caller when the list structure changes.
-                val markerX = size.width - 3.dp.toPx()
-                val markerRadius = 1.6.dp.toPx()
-                markerSnapshot.distinct().forEach { index ->
-                    if (index in 0 until totalItems) {
-                        val markerFraction = (index.toFloat() / (totalItems - 1).coerceAtLeast(1))
-                            .coerceIn(0f, 1f)
-                        val markerY = markerFraction * viewportPx
-                        drawCircle(
-                            color = thumbColor.copy(alpha = 0.55f),
-                            radius = markerRadius,
-                            center = Offset(markerX, markerY)
+            val viewportHeightPx = with(density) { maxHeight.toPx() }
+            val metrics by remember(listState, viewportHeightPx, minThumbPx) {
+                derivedStateOf {
+                    val layout = listState.layoutInfo
+                    val totalItems = layout.totalItemsCount
+                    val visibleItems = layout.visibleItemsInfo
+                    if (totalItems <= 0 || visibleItems.isEmpty() || viewportHeightPx <= 0f) {
+                        FastScrollbarMetrics()
+                    } else {
+                        val thumbHeight = (viewportHeightPx * visibleItems.size / totalItems.toFloat())
+                            .coerceIn(minThumbPx, viewportHeightPx)
+                        val maxThumbTravel = (viewportHeightPx - thumbHeight).coerceAtLeast(1f)
+                        val firstItem = visibleItems.first()
+                        val itemHeight = firstItem.size.coerceAtLeast(1).toFloat()
+                        val subItemFraction = (
+                            listState.firstVisibleItemScrollOffset.toFloat() / itemHeight
+                        ).coerceIn(0f, 1f)
+                        val continuousIndex = listState.firstVisibleItemIndex.toFloat() + subItemFraction
+                        val maxIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
+                        val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
+                        FastScrollbarMetrics(
+                            thumbTopPx = maxThumbTravel * scrollFraction,
+                            thumbHeightPx = thumbHeight,
+                            canScroll = listState.canScrollBackward || listState.canScrollForward
                         )
                     }
                 }
+            }
 
-                val inMotion = dragging || listState.isScrollInProgress
-                val thumbWidth = if (inMotion) 6.dp.toPx() else 2.5.dp.toPx()
-                val height = thumbHeightPx.coerceAtMost(size.height)
-                val top = thumbTopPx.coerceIn(0f, size.height - height)
-                drawRoundRect(
-                    color = thumbColor.copy(alpha = if (inMotion) 0.95f else 0.55f),
-                    topLeft = Offset(size.width - thumbWidth, top),
-                    size = androidx.compose.ui.geometry.Size(thumbWidth, height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(listState, sections) {
+                        var grabOffsetPx = 0f
+                        var scrollJob: Job? = null
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                val current = metrics
+                                val thumbBottom = current.thumbTopPx + current.thumbHeightPx
+                                grabOffsetPx = if (
+                                    current.canScroll &&
+                                    offset.y >= current.thumbTopPx &&
+                                    offset.y <= thumbBottom
+                                ) {
+                                    offset.y - current.thumbTopPx
+                                } else {
+                                    current.thumbHeightPx / 2f
+                                }
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                scrollJob?.cancel()
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                scrollJob?.cancel()
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val layout = listState.layoutInfo
+                                val totalItems = layout.totalItemsCount
+                                val visibleCount = layout.visibleItemsInfo.size
+                                val trackHeight = size.height.toFloat()
+                                if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
+                                    val thumbHeight = metrics.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
+                                    val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
+                                    val desiredThumbTop = (change.position.y - grabOffsetPx)
+                                        .coerceIn(0f, maxThumbTravel)
+                                    val maxItemIndex = (totalItems - visibleCount).coerceAtLeast(1)
+                                    var targetIndex = (
+                                        desiredThumbTop / maxThumbTravel * maxItemIndex
+                                    ).roundToInt()
+
+                                    // Magnetic landing: when the thumb comes close to a section
+                                    // boundary, pull it onto that boundary. The magnet radius is
+                                    // deliberately small so users can still pass between sections.
+                                    val magnetRadiusPx = with(density) { 22.dp.toPx() }
+                                    val nearestSection = sectionSnapshot.minByOrNull { section ->
+                                        val sectionTop = (
+                                            section.itemIndex.toFloat() / maxItemIndex.toFloat()
+                                        ).coerceIn(0f, 1f) * maxThumbTravel
+                                        abs(sectionTop - desiredThumbTop)
+                                    }
+                                    if (nearestSection != null) {
+                                        val sectionTop = (
+                                            nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()
+                                        ).coerceIn(0f, 1f) * maxThumbTravel
+                                        if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
+                                            targetIndex = nearestSection.itemIndex
+                                        }
+                                    }
+
+                                    val target = targetIndex.coerceIn(0, totalItems - 1)
+                                    scrollJob?.cancel()
+                                    scrollJob = scope.launch { listState.scrollToItem(target) }
+                                }
+                            }
+                        )
+                    }
+            ) {
+                Canvas(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = scrollbarAlpha }
+                ) {
+                    val layout = listState.layoutInfo
+                    val totalItems = layout.totalItemsCount
+                    val visibleItems = layout.visibleItemsInfo
+                    if (!metrics.canScroll || totalItems <= 0 || visibleItems.isEmpty()) return@Canvas
+
+                    val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
+                    val maxThumbTravel = (size.height - thumbHeight).coerceAtLeast(1f)
+                    val maxItemIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
+                    val markerX = size.width - 4.dp.toPx()
+
+                    sectionSnapshot.forEach { section ->
+                        if (section.itemIndex in 0 until totalItems) {
+                            val markerTop = (
+                                section.itemIndex.toFloat() / maxItemIndex
+                            ).coerceIn(0f, 1f) * maxThumbTravel
+                            val markerY = (markerTop + thumbHeight / 2f).coerceIn(0f, size.height)
+                            val isActive = activeSection?.itemIndex == section.itemIndex
+                            drawCircle(
+                                color = thumbColor.copy(alpha = if (isActive) 0.98f else 0.58f),
+                                radius = if (isActive) 2.25.dp.toPx() else 1.6.dp.toPx(),
+                                center = Offset(markerX, markerY)
+                            )
+                        }
+                    }
+
+                    val thumbWidth = if (dragging || scrollInProgress) 6.dp.toPx() else 2.5.dp.toPx()
+                    val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
+                    drawRoundRect(
+                        color = thumbColor.copy(alpha = if (dragging || scrollInProgress) 0.98f else 0.72f),
+                        topLeft = Offset(size.width - thumbWidth, thumbTop),
+                        size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
+                    )
+                }
+
+                if (scrollbarVisible && metrics.canScroll && activeSection != null) {
+                    val bubbleHeightPx = with(density) { 40.dp.toPx() }
+                    val bubbleTopPx = (
+                        metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                    ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(
+                                x = (-40).dp,
+                                y = with(density) { bubbleTopPx.toDp() }
+                            )
+                            .widthIn(max = 136.dp)
+                            .graphicsLayer { alpha = scrollbarAlpha },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        ),
+                        shadowElevation = 4.dp
+                    ) {
+                        Text(
+                            text = activeSection.label,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

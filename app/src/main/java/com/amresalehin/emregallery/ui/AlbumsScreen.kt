@@ -813,8 +813,14 @@ fun AlbumsScreen(
             topContentPadding = topContentPadding,
             bottomContentPadding = bottomContentPadding,
             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            markerIndices = remember(folders.size, detectedPeople.size, customAlbums.size) {
-                listOf(0, 1, 2, 3, 4)
+            sections = remember {
+                listOf(
+                    FastScrollSection(0, "Collections"),
+                    FastScrollSection(1, "People"),
+                    FastScrollSection(2, "Albums"),
+                    FastScrollSection(3, "Folders"),
+                    FastScrollSection(4, "Places")
+                )
             }
         )
     }

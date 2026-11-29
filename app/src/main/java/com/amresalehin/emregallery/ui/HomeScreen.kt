@@ -416,25 +416,20 @@ fun HomeScreen(
     val viewerOrderedMedia = gridData.viewerOrderedMedia
     val groupedRows = gridData.groupedRows
 
-    // Each date section contributes one header and a variable number of media rows.
-    // Precompute absolute lazy-list indices when the prepared grid changes.
-    val scrollbarMarkers = remember(groupedRows, loading, collectionLoading) {
-        buildList {
-            var itemIndex = 0
-            if (loading || collectionLoading) {
-                itemIndex += 1
-            } else if (groupedRows.isEmpty()) {
-                itemIndex += 1
-            } else {
-                groupedRows.forEach { (group, rowChunks) ->
-                    if (group.dayLabel.isNotBlank()) {
-                        add(itemIndex)
-                        itemIndex += 1
-                    }
-                    itemIndex += rowChunks.size
-                }
-            }
-        }
+    // Fast-scroll anchors mirror the actual date/folder/initial grouping and rendered row mode.
+    val scrollbarSections = remember(
+        groupedRows,
+        groupBy,
+        isCollectionMediaView,
+        collectionListView,
+        albumTitle
+    ) {
+        buildFastScrollSections(
+            groupedRows = groupedRows,
+            groupBy = groupBy,
+            listMode = isCollectionMediaView && collectionListView,
+            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
+        )
     }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
@@ -796,7 +791,7 @@ fun HomeScreen(
             topContentPadding = listTopContentPadding,
             bottomContentPadding = bottomContentPadding,
             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            markerIndices = scrollbarMarkers
+            sections = scrollbarSections
         )
 
         AnimatedVisibility(

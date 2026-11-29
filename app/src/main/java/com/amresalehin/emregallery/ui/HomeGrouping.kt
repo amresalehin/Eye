@@ -43,6 +43,49 @@ fun buildGroupedRows(
     }
 }
 
+
+/** A precomputed fast-scroll anchor in the LazyColumn's absolute item index space. */
+@Immutable
+internal data class FastScrollSection(
+    val itemIndex: Int,
+    val label: String
+)
+
+/**
+ * Builds fast-scroll anchors from the exact LazyColumn structure used by Home and Search.
+ * Day grouping intentionally exposes one anchor per month (not one per day); other
+ * grouping modes use their real section labels. Item counts differ between grid and list
+ * presentations, and callers can account for fixed content before the grouped media.
+ */
+internal fun buildFastScrollSections(
+    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    groupBy: String,
+    listMode: Boolean = false,
+    leadingItemCount: Int = 0
+): List<FastScrollSection> {
+    val monthFormat = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+    val sections = ArrayList<FastScrollSection>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+    var previousLabel: String? = null
+
+    groupedRows.forEach { (group, rows) ->
+        if (group.dayLabel.isNotBlank()) {
+            val label = when (groupBy) {
+                "day" -> monthFormat.format(Date(group.dayKey))
+                "none" -> ""
+                else -> group.dayLabel
+            }
+            if (label.isNotBlank() && label != previousLabel) {
+                sections += FastScrollSection(itemIndex = itemIndex, label = label)
+            }
+            if (label.isNotBlank()) previousLabel = label
+            itemIndex += 1 // This group contributes its visible header.
+        }
+        itemIndex += if (listMode) group.items.size else rows.size
+    }
+    return sections
+}
+
 fun groupMediaByDay(media: List<MediaItem>): List<DayGroup> {
     if (media.isEmpty()) return emptyList()
 

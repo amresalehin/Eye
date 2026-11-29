@@ -1,0 +1,82 @@
+package com.amresalehin.emregallery
+
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.ui.DayGroup
+import com.amresalehin.emregallery.ui.buildFastScrollSections
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+class FastScrollSectionsTest {
+    private fun media(id: Long) = MediaItem(
+        id = id,
+        uri = "content://media/external/images/$id",
+        name = "photo_$id.jpg",
+        mimeType = "image/jpeg",
+        dateAddedSeconds = id,
+        dateTakenMillis = id * 1_000L,
+        sizeBytes = 1_024L,
+        width = 100,
+        height = 100,
+        relativePath = "",
+        isVideo = false
+    )
+
+    private fun date(year: Int, month: Int, day: Int): Long =
+        Calendar.getInstance().apply {
+            set(year, month, day, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+    @Test
+    fun dayGroupingCreatesOneMagneticAnchorPerMonth() {
+        val firstDay = DayGroup(date(2025, Calendar.MARCH, 20), "Thu, 20 Mar 2025", listOf(media(1)))
+        val secondDay = DayGroup(date(2025, Calendar.MARCH, 12), "Wed, 12 Mar 2025", listOf(media(2)))
+        val nextMonth = DayGroup(date(2025, Calendar.FEBRUARY, 28), "Fri, 28 Feb 2025", listOf(media(3)))
+        val rows = listOf(
+            firstDay to listOf(listOf(media(1))),
+            secondDay to listOf(listOf(media(2))),
+            nextMonth to listOf(listOf(media(3)))
+        )
+
+        val sections = buildFastScrollSections(rows, groupBy = "day", leadingItemCount = 1)
+
+        assertEquals(listOf(1, 5), sections.map { it.itemIndex })
+        val formatter = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+        assertEquals(
+            listOf(formatter.format(Date(firstDay.dayKey)), formatter.format(Date(nextMonth.dayKey))),
+            sections.map { it.label }
+        )
+    }
+
+    @Test
+    fun listModeCountsMediaItemsInsteadOfGridRows() {
+        val camera = DayGroup(1L, "Camera", listOf(media(1), media(2)))
+        val downloads = DayGroup(2L, "Downloads", listOf(media(3)))
+        val rows = listOf(camera to emptyList<List<MediaItem>>(), downloads to emptyList())
+
+        val sections = buildFastScrollSections(
+            groupedRows = rows,
+            groupBy = "folder",
+            listMode = true,
+            leadingItemCount = 1
+        )
+
+        assertEquals(listOf(1, 4), sections.map { it.itemIndex })
+        assertEquals(listOf("Camera", "Downloads"), sections.map { it.label })
+    }
+
+    @Test
+    fun ungroupedMediaDoesNotCreateFakeSectionMarkers() {
+        val allMedia = DayGroup(0L, "", listOf(media(1), media(2)))
+        val sections = buildFastScrollSections(
+            groupedRows = listOf(allMedia to listOf(listOf(media(1), media(2)))),
+            groupBy = "none"
+        )
+        assertTrue(sections.isEmpty())
+    }
+}

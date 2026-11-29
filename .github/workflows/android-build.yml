@@ -164,6 +164,38 @@ jobs:
             -PappVersionName="${{ steps.version.outputs.version_name }}" \
             ${TASKS}
 
+      - name: Verify debug APK is installable and correctly packaged
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          AAPT2="$BUILD_TOOLS/aapt2"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$DEBUG_APK"
+          "$APKSIGNER" verify --verbose "$DEBUG_APK"
+          "$AAPT2" dump badging "$DEBUG_APK" | tee /tmp/debug-badging.txt
+          grep -q "^package: name='com.amresalehin.emregallery'" /tmp/debug-badging.txt
+          if grep -q "application-debuggable" /tmp/debug-badging.txt; then
+            echo "Debug APK unexpectedly reports a release-only package configuration."
+          fi
+          python - "$DEBUG_APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"Corrupt ZIP entry: {bad}")
+              required = {
+                  "lib/arm64-v8a/libemre_llama_vlm.so",
+                  "lib/x86_64/libemre_llama_vlm.so",
+              }
+              missing = required.difference(z.namelist())
+              if missing:
+                  raise SystemExit(f"Missing JNI libraries: {sorted(missing)}")
+          print("Debug APK archive and JNI library checks passed.")
+          PY
+
       - name: Verify release APK native libs, version, and v2/v3 signature
         run: |
           set -euo pipefail

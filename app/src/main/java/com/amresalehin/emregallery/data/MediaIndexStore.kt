@@ -104,6 +104,10 @@ internal class MediaIndexStore(context: Context) :
         if (oldVersion < 4) {
             createEnrichmentSearchIndex(db)
         }
+        if (oldVersion < 6) {
+            // Ensure the fallback tables exist before inspecting or upgrading their state.
+            createEnrichmentSearchIndex(db)
+        }
         if (oldVersion < 5) {
             val columns = mutableSetOf<String>()
             db.rawQuery("PRAGMA table_info(media_enrichment_state)", null).use { cursor ->
@@ -114,9 +118,6 @@ internal class MediaIndexStore(context: Context) :
                     "ALTER TABLE media_enrichment_state ADD COLUMN content_fingerprint TEXT NOT NULL DEFAULT ''"
                 )
             }
-        }
-        if (oldVersion < 6) {
-            createEnrichmentSearchIndex(db)
         }
     }
 
@@ -373,6 +374,12 @@ internal class MediaIndexStore(context: Context) :
             null
         ).use { it.moveToFirst() }
 
+    private fun hasMediaSearchDocuments(db: SQLiteDatabase): Boolean =
+        hasMediaSearchIndex(db) && db.rawQuery(
+            "SELECT 1 FROM media_search_fts LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
     private fun rebuildAllMediaSearchDocuments(db: SQLiteDatabase) {
         if (!hasMediaSearchIndex(db)) return
         db.delete("media_search_fts", null, null)
@@ -505,7 +512,7 @@ internal class MediaIndexStore(context: Context) :
         if (!hasIndexedRows) return null
 
         val ftsQuery = buildMediaFtsQuery(trimmed)
-        if (hasMediaSearchIndex(db) && ftsQuery != null) {
+        if (hasMediaSearchDocuments(db) && ftsQuery != null) {
             val escaped = escapeLikePattern(trimmed)
             val prefixPattern = "$escaped%"
             val containsPattern = "%$escaped%"

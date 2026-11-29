@@ -149,7 +149,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                     while (cursor.moveToNext()) results.add(cursor.getString(0))
                 }
             }.isSuccess
-            if (ftsSucceeded) return results
+            if (ftsSucceeded && results.isNotEmpty()) return results
         }
 
         // Compatibility fallback for SQLite builds without FTS4 and punctuation-only input.

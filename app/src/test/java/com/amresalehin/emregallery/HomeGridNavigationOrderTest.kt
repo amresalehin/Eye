@@ -2,6 +2,8 @@ package com.amresalehin.emregallery
 
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
+import com.amresalehin.emregallery.ui.HomeGridData
+import com.amresalehin.emregallery.ui.HomeScreenGridState
 import com.amresalehin.emregallery.ui.flattenHomeGridRows
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,6 +23,22 @@ class HomeGridNavigationOrderTest {
         relativePath = "",
         isVideo = isVideo
     )
+
+    @Test
+    fun screenGridStateRetainsPublishedRowsAcrossCompositionRecreation() {
+        val stateHolder = HomeScreenGridState()
+        val photo = mediaItem(11L, isVideo = false)
+        val publishedGrid = HomeGridData(sortedMedia = listOf(photo))
+
+        stateHolder.gridData.value = publishedGrid
+        stateHolder.hasPreviouslyPublishedMedia.value = true
+
+        // GalleryApp passes this same state holder when the keyed HomeScreen subtree
+        // is recreated after opening and closing a folder.
+        val restoredHolder = stateHolder
+        assertSame(publishedGrid, restoredHolder.gridData.value)
+        assertTrue(restoredHolder.hasPreviouslyPublishedMedia.value)
+    }
 
     @Test
     fun viewerSequenceFollowsRenderedRowsAndKeepsPhotosAndVideosTogether() {

@@ -52,6 +52,19 @@ internal fun shouldRunFullMediaSync(
         partialVisualAccess
 
 /**
+ * A generation delta is already queried incrementally. Do not enumerate every indexed URI
+ * after every change just to discover deletions; perform that integrity pass periodically,
+ * or explicitly when a MediaStore content notification requires immediate reconciliation.
+ */
+internal fun shouldRunMembershipAudit(
+    forceMembershipAudit: Boolean,
+    lastAuditMillis: Long,
+    nowMillis: Long
+): Boolean =
+    forceMembershipAudit ||
+        nowMillis - lastAuditMillis >= MediaIndexStore.MEMBERSHIP_AUDIT_INTERVAL_MILLIS
+
+/**
  * Reads MediaStore and maintains a persistent local metadata index.
  *
  * Android 11+ uses MediaStore generation tracking to read only added/modified rows after
@@ -186,13 +199,14 @@ class MediaRepository(
 
             if (!scan.successful) continue
 
-            // MediaStore generation columns expose additions and modifications, not a durable
-            // deletion feed on these API levels. Reconcile IDs when any generation changed,
-            // plus a weekly integrity pass when the library has otherwise remained unchanged.
-            val shouldAuditMembership =
-                forceMembershipAudit ||
-                    generationAtStart > previous.generation ||
-                    now - previous.membershipAuditMillis >= MediaIndexStore.MEMBERSHIP_AUDIT_INTERVAL_MILLIS
+            // Generation deltas already identify added/modified rows incrementally. Since
+            // MediaStore has no durable deletion feed here, reconcile membership periodically
+            // (or immediately when an observer explicitly requests an audit).
+            val shouldAuditMembership = shouldRunMembershipAudit(
+                forceMembershipAudit = forceMembershipAudit,
+                lastAuditMillis = previous.membershipAuditMillis,
+                nowMillis = now
+            )
             var membershipAuditSucceeded = true
             if (shouldAuditMembership) {
                 val presentUris = queryPresentUris(volumeName)

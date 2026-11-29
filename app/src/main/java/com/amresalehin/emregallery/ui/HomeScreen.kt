@@ -110,10 +110,10 @@ internal data class HomeGridData(
     val predictivePrefetchIndex: Map<String, Int> = emptyMap()
 )
 
-internal class HomeScreenGridState {
-    val gridData = mutableStateOf(HomeGridData())
-    val completedGridInputs = mutableStateOf<HomeGridBuildInputs?>(null)
-    val hasPreviouslyPublishedMedia = mutableStateOf(false)
+class HomeScreenGridState internal constructor() {
+    internal val gridData = mutableStateOf(HomeGridData())
+    internal val completedGridInputs = mutableStateOf<HomeGridBuildInputs?>(null)
+    internal val hasPreviouslyPublishedMedia = mutableStateOf(false)
 }
 
 private fun buildHomeGroupedData(

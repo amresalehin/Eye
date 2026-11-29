@@ -16,6 +16,40 @@ internal data class AlbumsScreenMediaData(
     val binCount: Int = 0
 )
 
+internal fun normalizeDeviceFolderPath(path: String): String =
+    path.trim().trim('/').ifBlank { "Internal storage" }
+
+internal fun matchesDeviceFolderPath(
+    itemRelativePath: String,
+    selectedFolderPath: String
+): Boolean {
+    val itemPath = itemRelativePath.trim().trim('/')
+    val folderPath = normalizeDeviceFolderPath(selectedFolderPath)
+    return if (folderPath == "Internal storage") {
+        itemPath.isBlank()
+    } else {
+        itemPath.equals(folderPath, ignoreCase = true) ||
+            itemPath.startsWith("$folderPath/", ignoreCase = true)
+    }
+}
+
+internal fun filterDeviceFolderMedia(
+    media: List<MediaItem>,
+    hidden: Set<String>,
+    inBin: Set<String>,
+    archive: Set<String>,
+    folderPath: String
+): List<MediaItem> {
+    val normalizedFolderPath = normalizeDeviceFolderPath(folderPath)
+    return media.filter { item ->
+        item.uri !in hidden &&
+            !item.isTrashed &&
+            item.uri !in inBin &&
+            item.uri !in archive &&
+            matchesDeviceFolderPath(item.relativePath, normalizedFolderPath)
+    }
+}
+
 private class FolderPreviewAccumulator(val key: String) {
     var count: Int = 0
     val previewItems = ArrayList<MediaItem>(4)

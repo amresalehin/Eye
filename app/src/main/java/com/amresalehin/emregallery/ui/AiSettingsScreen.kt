@@ -58,14 +58,13 @@ fun AiSettingsScreen(
     val providersState by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = null)
     val providers = providersState.orEmpty()
     val providersLoaded = providersState != null
-    var providerNameInput by remember(config.providerId, config.providerName) {
-        mutableStateOf(config.providerName.takeUnless {
-            it == "No provider selected" || it.equals("New provider", ignoreCase = true)
-        }.orEmpty())
-    }
-    var baseUrlInput by remember(config.providerId, config.baseUrl) { mutableStateOf(config.baseUrl) }
-    var apiKeyInput by remember(config.providerId, config.apiKey) { mutableStateOf(config.apiKey) }
-    var modelInput by remember(config.providerId, config.modelId) { mutableStateOf(config.modelId) }
+    // These fields belong to the setup/editor form, not to the active default
+    // provider. A new provider must always start empty; existing values are loaded
+    // only after the user explicitly chooses Edit.
+    var providerNameInput by remember { mutableStateOf("") }
+    var baseUrlInput by remember { mutableStateOf("") }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var modelInput by remember { mutableStateOf("") }
     var availableModels by remember(config.providerId, config.baseUrl, config.apiKey) { mutableStateOf(emptyList<String>()) }
     var isFetchingModels by remember { mutableStateOf(false) }
     var isModelMenuExpanded by remember { mutableStateOf(false) }
@@ -111,8 +110,15 @@ fun AiSettingsScreen(
     var testedEndpointSignature by remember { mutableStateOf<String?>(null) }
     var isSavingConfig by remember { mutableStateOf(false) }
     var providerToDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var isCreatingProvider by remember { mutableStateOf(providers.none { it.isConfigured }) }
+    var isAddingProvider by remember { mutableStateOf(false) }
     var editingProviderId by remember { mutableStateOf<String?>(null) }
+    val configuredProviders = providers.filter { it.isConfigured }
+    val isCreatingProvider = shouldShowNewAiProviderForm(
+        providersLoaded = providersLoaded,
+        configuredProviderCount = configuredProviders.size,
+        isAddingProvider = isAddingProvider,
+        editingProviderId = editingProviderId
+    )
 
     val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
@@ -157,7 +163,6 @@ fun AiSettingsScreen(
             Spacer(Modifier.statusBarsPadding())
             Spacer(Modifier.height(56.dp))
 
-            val configuredProviders = providers.filter { it.isConfigured }
             var isDefaultModelMenuExpanded by remember { mutableStateOf(false) }
             if (providersLoaded) {
                 val defaultProvider = configuredProviders.firstOrNull { it.id == config.providerId }
@@ -293,7 +298,7 @@ fun AiSettingsScreen(
                             )
                             IconButton(
                                 onClick = {
-                                    isCreatingProvider = true
+                                    isAddingProvider = true
                                     editingProviderId = null
                                     providerNameInput = ""
                                     baseUrlInput = ""
@@ -364,7 +369,7 @@ fun AiSettingsScreen(
                                         }
                                         IconButton(
                                             onClick = {
-                                                isCreatingProvider = false
+                                                isAddingProvider = false
                                                 editingProviderId = provider.id
                                                 providerNameInput = provider.name
                                                 baseUrlInput = provider.baseUrl
@@ -591,7 +596,7 @@ fun AiSettingsScreen(
                 }
 
 
-            if (providersLoaded && editingProviderId == null) {
+            if (isCreatingProvider) {
             Card(
                 shape = RoundedCornerShape(26.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBackground),
@@ -939,7 +944,7 @@ fun AiSettingsScreen(
                                                         modelId = modelInput.trim()
                                                     )
                                                 }.onSuccess {
-                                                    isCreatingProvider = false
+                                                    isAddingProvider = false
                                                     editingProviderId = null
                                                     actionFeedback = "Saved"
                                                     testError = null
@@ -1212,6 +1217,14 @@ fun AiSettingsScreen(
                 TextButton(
                     onClick = {
                         providerToDelete = null
+                        if (editingProviderId == providerId) editingProviderId = null
+                        if (configuredProviders.size <= 1) {
+                            isAddingProvider = false
+                            providerNameInput = ""
+                            baseUrlInput = ""
+                            apiKeyInput = ""
+                            modelInput = ""
+                        }
                         scope.launch {
                             prefs.deleteAiProvider(providerId)
                             capabilityReport = null

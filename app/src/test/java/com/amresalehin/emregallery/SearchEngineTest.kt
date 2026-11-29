@@ -493,8 +493,8 @@ class SearchEngineTest {
         assertEquals(albumCardPerson.portraitFaceIndex, searchPerson.personFaceIndex)
         assertEquals(albumCardPerson.engineId, searchPerson.personEngineId)
         assertEquals(albumCardPerson.id, searchPerson.filterAction?.selectedPersonId)
-        // PersonSummary.faceCount is face detections, not distinct photo count.
-        assertNull(searchPerson.subtitle)
+        // The optional subtitle reports distinct photos, not face detections.
+        assertEquals("1 photo", searchPerson.subtitle)
     }
 
     @Test

@@ -852,7 +852,7 @@ private fun DiscoveryContent(
                                     .clickable { onSelectEntity(person) }
                                     .testTag("discovery_person_${person.id}")
                             ) {
-                                if (person.isPerson && person.personFaceIndex != null) {
+                                if (person.isPerson && person.personEngineId != null) {
                                     Surface(
                                         modifier = Modifier.size(64.dp),
                                         shape = CircleShape,

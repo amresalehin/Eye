@@ -266,9 +266,17 @@ class SearchEngine(private val context: Context) {
     ): DiscoveryData = withContext(Dispatchers.IO) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
         val photoMedia = nonTrashMedia.filterNot { it.isVideo }.distinctBy { it.uri }
+        // Photo counts are optional display metadata only; they never determine
+        // whether a face-card person is included in Search discovery.
+        val personPhotoCounts = runCatching {
+            faceStore.personMediaIndex(faceEngineId, photoMedia.map { it.uri })
+        }.onFailure { error ->
+            Log.w(SEARCH_ENGINE_TAG, "Unable to calculate optional People photo counts", error)
+        }.getOrDefault(emptyMap())
+
         // Use the exact people source used by AlbumsScreen's face card. That card
         // displays FaceClusterStore.personSummaries() directly; Search must not add
-        // a second media-index requirement or a stricter minimum-face threshold.
+        // a media-index eligibility requirement or a stricter minimum-face threshold.
         // In particular, a single-face cluster is still a valid card entry.
         val personSummaries = try {
             faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
@@ -281,11 +289,16 @@ class SearchEngine(private val context: Context) {
 
         val peopleItems = mutableListOf<DiscoveryEntityItem>()
         for (summary in personSummaries.take(8)) {
+            val photoCount = personPhotoCounts[summary.id]?.mediaUris?.size ?: 0
             peopleItems.add(
                 DiscoveryEntityItem(
                     id = summary.id,
                     title = summary.displayName.takeIf { summary.isNamed }.orEmpty(),
-                    // Match the Albums face card: do not label face detections as photo counts.
+                    subtitle = when (photoCount) {
+                        1 -> "1 photo"
+                        in 2..Int.MAX_VALUE -> "$photoCount photos"
+                        else -> null
+                    },
                     thumbnailUri = summary.portraitUri ?: summary.sampleUri,
                     isPerson = true,
                     personFaceIndex = summary.portraitFaceIndex,

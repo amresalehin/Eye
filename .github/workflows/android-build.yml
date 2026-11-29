@@ -239,6 +239,66 @@ jobs:
             fi
           fi
 
+      - name: Verify 16 KB ELF alignment in all APK native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob
+          import struct
+          import zipfile
+
+          page_size = 16 * 1024
+          apks = sorted(
+              glob.glob("app/build/outputs/apk/debug/*.apk") +
+              glob.glob("app/build/outputs/apk/release/*.apk")
+          )
+          if not apks:
+              raise SystemExit("No APKs found for ELF alignment validation.")
+
+          failures = []
+          checked = 0
+          for apk in apks:
+              with zipfile.ZipFile(apk) as archive:
+                  for name in archive.namelist():
+                      if not name.startswith("lib/") or not name.endswith(".so"):
+                          continue
+                      data = archive.read(name)
+                      if data[:4] != b"\\x7fELF":
+                          failures.append(f"{apk}: {name}: invalid ELF header")
+                          continue
+                      if data[4] != 2 or data[5] != 1:
+                          failures.append(f"{apk}: {name}: expected 64-bit little-endian ELF")
+                          continue
+
+                      phoff = struct.unpack_from("<Q", data, 32)[0]
+                      phentsize, phnum = struct.unpack_from("<HH", data, 54)
+                      load_segments = 0
+                      for index in range(phnum):
+                          offset = phoff + index * phentsize
+                          p_type, _, p_offset, p_vaddr, _, _, _, p_align = struct.unpack_from(
+                              "<IIQQQQQQ", data, offset
+                          )
+                          if p_type != 1:  # PT_LOAD
+                              continue
+                          load_segments += 1
+                          if p_align < page_size or p_vaddr % page_size != p_offset % page_size:
+                              failures.append(
+                                  f"{apk}: {name}: PT_LOAD alignment={p_align}, "
+                                  f"vaddr%16K={p_vaddr % page_size}, "
+                                  f"offset%16K={p_offset % page_size}"
+                              )
+                      if load_segments == 0:
+                          failures.append(f"{apk}: {name}: no PT_LOAD segments")
+                      checked += 1
+
+          print(f"Checked {checked} packaged native libraries across {len(apks)} APKs.")
+          if failures:
+              print("\\n".join(failures))
+              raise SystemExit("16 KB ELF alignment validation failed.")
+          print("All native libraries satisfy 16 KB ELF load-segment alignment.")
+          PY
+
       - name: Install and launch debug and release APKs on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:

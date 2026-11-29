@@ -808,6 +808,20 @@ fun AlbumsScreen(
             }
         }
     }
+        HomeFastScrollbar(
+            listState = listState,
+            topContentPadding = topContentPadding,
+            bottomContentPadding = bottomContentPadding,
+            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            markerIndices = remember(folders.size, detectedPeople.size, customAlbums.size) {
+                // Lazy-list indices are stable section starts: shortcut tiles, people, folders, albums.
+                buildList {
+                    add(1)
+                    add(2)
+                    if (folders.isNotEmpty()) add(3)
+                }
+            }
+        )
     }
 }
 

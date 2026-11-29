@@ -1213,6 +1213,12 @@ fun GalleryApp(
                             }
                             .zIndex(if (homeVisible) 1f else -1f)
                     ) {
+                        // Home and collection browsing share the same gallery implementation,
+                        // but must not share one HomeScreen composition. Keeping their
+                        // LazyListStates separate is not sufficient if the same screen subtree
+                        // is reused while its dataset changes: its internal remembered grid state
+                        // can be rebound to the other dataset and clamp the previously saved row.
+                        key(if (activeCollectionMediaType != null) "collection-grid" else "home-grid") {
                         HomeScreen(
                             isVisible = homeVisible,
                         listState = if (activeCollectionMediaType != null) collectionListState else homeListState,
@@ -1312,7 +1318,8 @@ fun GalleryApp(
                         selectedUris = homeSelectedUris,
                         onSelectionChange = { homeSelectedUris = it },
                         onOpen = { item, orderedItems -> openMediaInViewer(item, orderedItems) }
-                    )
+                        )
+                        }
                     }
 
                     when (baseDestination) {

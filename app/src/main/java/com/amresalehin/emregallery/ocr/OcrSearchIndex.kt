@@ -61,6 +61,12 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
+    private fun hasFullTextDocuments(db: SQLiteDatabase): Boolean =
+        hasFullTextTable(db) && db.rawQuery(
+            "SELECT 1 FROM ocr_search_fts LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+
     @Synchronized
     fun save(uri: String, text: String) {
         val db = writableDatabase
@@ -132,7 +138,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     fun searchUris(query: String, limit: Int? = null): Set<String> {
         val db = readableDatabase
         val matchQuery = buildMatchQuery(query)
-        if (hasFullTextTable(db) && matchQuery != null) {
+        if (hasFullTextDocuments(db) && matchQuery != null) {
             val sql = buildString {
                 append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC")
                 if (limit != null && limit > 0) append(" LIMIT ").append(limit)

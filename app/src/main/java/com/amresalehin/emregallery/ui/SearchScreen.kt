@@ -1011,7 +1011,84 @@ private fun DiscoveryContent(
             }
         }
 
-        // 6. Real Tags (If user has created tags)
+        // 6. Device folders stay visually separate from user-created Albums.
+        if (discoveryData != null && discoveryData.folders.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Device folders",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        ),
+                        color = textColor
+                    )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(discoveryData.folders) { folder ->
+                            Surface(
+                                modifier = Modifier
+                                    .width(118.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectEntity(folder) }
+                                    .testTag("discovery_folder_${folder.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = cardSurface,
+                                border = BorderStroke(1.dp, dividerCol)
+                            ) {
+                                Column {
+                                    if (folder.thumbnailUri != null) {
+                                        AsyncImage(
+                                            model = remember(folder.thumbnailUri, context) {
+                                                ThumbnailUtils.buildThumbnailRequest(context, folder.thumbnailUri)
+                                            },
+                                            contentDescription = folder.title,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(76.dp),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(76.dp)
+                                                .background(dividerCol.copy(alpha = 0.5f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Folder, null, tint = secondaryText)
+                                        }
+                                    }
+                                    Column(Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = folder.title,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = textColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!folder.subtitle.isNullOrBlank()) {
+                                            Text(
+                                                text = folder.subtitle,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                color = secondaryText,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Real Tags (If user has created tags)
         if (discoveryData != null && discoveryData.tags.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

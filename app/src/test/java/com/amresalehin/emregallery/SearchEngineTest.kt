@@ -401,7 +401,11 @@ class SearchEngineTest {
         store.addFace(photoOne.uri, 1, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
         store.addFace(photoTwo.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
         store.addFace(video.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
-        store.reclusterAllSafely(maxDistance = 0.45f, engineId = EnteFaceConstants.ENGINE_ID)
+        store.reclusterAllSafely(
+            maxDistance = 0.45f,
+            engineId = EnteFaceConstants.ENGINE_ID,
+            modelVersion = EnteFaceConstants.PROVENANCE.modelVersion
+        )
         val entePerson = store.personSummaries(engineId = EnteFaceConstants.ENGINE_ID).single()
         store.renamePerson(entePerson.id, "Ente Person")
 

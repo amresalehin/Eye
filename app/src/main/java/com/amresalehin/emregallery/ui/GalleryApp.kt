@@ -199,7 +199,8 @@ fun GalleryApp(
 
     fun refreshMedia(
         userInitiated: Boolean = false,
-        forceMembershipAudit: Boolean = false
+        forceMembershipAudit: Boolean = false,
+        forceFullRescan: Boolean = false
     ) {
         scope.launch {
             if (userInitiated) {
@@ -235,33 +236,19 @@ fun GalleryApp(
                 }
 
                 try {
-                    mediaRepository.loadMediaBatches(forceMembershipAudit = forceMembershipAudit).collect { event ->
+                    mediaRepository.loadMediaBatches(
+                        forceMembershipAudit = forceMembershipAudit,
+                        forceFullRescan = forceFullRescan,
+                        // A cached complete library is already visible during relaunch.
+                        // Avoid routing every row of its full rebuild through the UI collector.
+                        publishBatches = !forceFullRescan || previousMedia.isEmpty()
+                    ).collect { event ->
                         when (event) {
                             is MediaLoadEvent.Batch -> {
                                 if (event.items.isNotEmpty()) {
-                                    ensureWorkingSet()
-                                    val working = progressiveItems!!
-                                    val positions = uriPositions!!
-                                    event.items.forEach { item ->
-                                        val existingIndex = positions[item.uri]
-                                        if (existingIndex != null) {
-                                            if (working[existingIndex] != item) {
-                                                working[existingIndex] = item
-                                                dataChanged = true
-                                            }
-                                        } else {
-                                            positions[item.uri] = working.size
-                                            working.add(item)
-                                            dataChanged = true
-                                        }
-                                    }
-                                    loading = false
-                                    mediaLoadError = false
-
-                                    // During first indexing, continue publishing progressive batches.
-                                    // With an existing full index, keep its current list stable and
-                                    // publish the small delta once synchronization completes.
-                                    val publishProgress = previousMedia.isEmpty() || previousMedia.size <= 180
+                                    // This collector resumes on Main. Build/update the working
+                                    // URI map and list off-thread so large batches never monopolize
+                                    // the UI event loop during pull-to-refresh.
                                     val layoutInfo = homeListState.layoutInfo
                                     val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                                     val totalVisibleRows = layoutInfo.totalItemsCount
@@ -273,30 +260,60 @@ fun GalleryApp(
                                         totalVisibleRows > 0 &&
                                         (totalVisibleRows <= MEDIA_TAIL_NEAR_END_ROWS ||
                                             lastVisibleIndex >= totalVisibleRows - MEDIA_TAIL_NEAR_END_ROWS)
-                                    if (publishProgress && shouldPublishMediaProgress(
-                                            hasPublishedProgress = hasPublishedProgress,
-                                            pendingItemCount = working.size - lastPublishedCount,
-                                            isAtLoadedEnd = isAtLoadedEnd,
-                                            isScrollingNearLoadedEnd = isScrollingNearLoadedEnd
-                                        )
-                                    ) {
-                                        media = working.toList()
-                                        hasPublishedProgress = true
-                                        lastPublishedCount = working.size
+                                    val publishProgress = previousMedia.isEmpty() || previousMedia.size <= 180
+
+                                    val (batchChanged, publishedMedia) = withContext(Dispatchers.Default) {
+                                        ensureWorkingSet()
+                                        val working = progressiveItems!!
+                                        val positions = uriPositions!!
+                                        var changed = false
+                                        event.items.forEach { item ->
+                                            val existingIndex = positions[item.uri]
+                                            if (existingIndex != null) {
+                                                if (working[existingIndex] != item) {
+                                                    working[existingIndex] = item
+                                                    changed = true
+                                                }
+                                            } else {
+                                                positions[item.uri] = working.size
+                                                working.add(item)
+                                                changed = true
+                                            }
+                                        }
+                                        val snapshot = if (
+                                            publishProgress && shouldPublishMediaProgress(
+                                                hasPublishedProgress = hasPublishedProgress,
+                                                pendingItemCount = working.size - lastPublishedCount,
+                                                isAtLoadedEnd = isAtLoadedEnd,
+                                                isScrollingNearLoadedEnd = isScrollingNearLoadedEnd
+                                            )
+                                        ) {
+                                            hasPublishedProgress = true
+                                            lastPublishedCount = working.size
+                                            working.toList()
+                                        } else null
+                                        changed to snapshot
                                     }
+                                    if (batchChanged) dataChanged = true
+                                    loading = false
+                                    mediaLoadError = false
+                                    if (publishedMedia != null) media = publishedMedia
                                 }
                             }
                             is MediaLoadEvent.Removed -> {
                                 if (event.uris.isNotEmpty()) {
-                                    ensureWorkingSet()
-                                    val removedUris = event.uris.toHashSet()
-                                    val working = progressiveItems!!
-                                    if (working.removeAll { it.uri in removedUris }) {
-                                        dataChanged = true
-                                        val positions = uriPositions!!
-                                        positions.clear()
-                                        working.forEachIndexed { index, item -> positions[item.uri] = index }
+                                    val removedAny = withContext(Dispatchers.Default) {
+                                        ensureWorkingSet()
+                                        val removedUris = event.uris.toHashSet()
+                                        val working = progressiveItems!!
+                                        if (working.removeAll { it.uri in removedUris }) {
+                                            val positions = uriPositions!!
+                                            positions.clear()
+                                            working.forEachIndexed { index, item -> positions[item.uri] = index }
+                                            true
+                                        } else false
                                     }
+                                    if (removedAny) dataChanged = true
                                 }
                             }
                             is MediaLoadEvent.Completed -> loadedResult = event.result
@@ -417,7 +434,9 @@ fun GalleryApp(
                     }
                 }
             }
-            refreshMedia()
+            // Re-enumerate every mounted MediaStore volume on each cold relaunch.
+            // The cached snapshot/index stays visible until this staged full scan commits.
+            refreshMedia(forceFullRescan = true)
         }
     }
     // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the

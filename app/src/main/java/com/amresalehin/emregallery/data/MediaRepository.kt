@@ -32,6 +32,25 @@ sealed class MediaLoadEvent {
 
 private data class MediaScanResult(val successful: Boolean, val count: Int)
 
+internal fun shouldRunFullMediaSync(
+    forceFullRescan: Boolean,
+    supportsGenerations: Boolean,
+    generationAtStart: Long,
+    previousVersion: String?,
+    currentVersion: String,
+    previousPermissionScope: String?,
+    currentPermissionScope: String,
+    partialVisualAccess: Boolean
+): Boolean =
+    forceFullRescan ||
+        !supportsGenerations ||
+        generationAtStart < 0L ||
+        previousVersion == null ||
+        previousVersion != currentVersion ||
+        currentVersion == "unavailable" ||
+        previousPermissionScope != currentPermissionScope ||
+        partialVisualAccess
+
 /**
  * Reads MediaStore and maintains a persistent local metadata index.
  *
@@ -76,7 +95,9 @@ class MediaRepository(
     fun loadMediaBatches(
         firstBatchSize: Int = 72,
         batchSize: Int = 64,
-        forceMembershipAudit: Boolean = false
+        forceMembershipAudit: Boolean = false,
+        forceFullRescan: Boolean = false,
+        publishBatches: Boolean = true
     ): Flow<MediaLoadEvent> = channelFlow {
         syncMutex.lock()
         try {
@@ -90,7 +111,7 @@ class MediaRepository(
                 batchSize = batchSize
             ) { records ->
                 media.addAll(records.map { it.item })
-                send(MediaLoadEvent.Batch(records.map { it.item }))
+                if (publishBatches) send(MediaLoadEvent.Batch(records.map { it.item }))
             }
             send(MediaLoadEvent.Completed(MediaLoadResult(media, if (result.successful) 1 else 0)))
             return@channelFlow
@@ -114,13 +135,16 @@ class MediaRepository(
                 -1L
             }
             val previous = store.getSyncState(volumeName)
-            val needsFullSync = !supportsGenerations ||
-                generationAtStart < 0L ||
-                previous == null ||
-                previous.version != version ||
-                version == "unavailable" ||
-                previous.permissionScope != permissionScope ||
-                partialVisualAccess
+            val needsFullSync = shouldRunFullMediaSync(
+                forceFullRescan = forceFullRescan,
+                supportsGenerations = supportsGenerations,
+                generationAtStart = generationAtStart,
+                previousVersion = previous?.version,
+                currentVersion = version,
+                previousPermissionScope = previous?.permissionScope,
+                currentPermissionScope = permissionScope,
+                partialVisualAccess = partialVisualAccess
+            )
 
             if (needsFullSync) {
                 fullSyncOccurred = true
@@ -132,7 +156,7 @@ class MediaRepository(
                     batchSize = batchSize
                 ) { records ->
                     store.stageFullSyncBatch(syncToken, records)
-                    send(MediaLoadEvent.Batch(records.map { it.item }))
+                    if (publishBatches) send(MediaLoadEvent.Batch(records.map { it.item }))
                 }
                 if (scan.successful) {
                     store.commitFullSync(
@@ -157,7 +181,7 @@ class MediaRepository(
                 batchSize = batchSize
             ) { records ->
                 store.applyIncrementalBatch(records)
-                send(MediaLoadEvent.Batch(records.map { it.item }))
+                if (publishBatches) send(MediaLoadEvent.Batch(records.map { it.item }))
             }
 
             if (!scan.successful) continue

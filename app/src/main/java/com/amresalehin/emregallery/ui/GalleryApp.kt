@@ -199,8 +199,7 @@ fun GalleryApp(
 
     fun refreshMedia(
         userInitiated: Boolean = false,
-        forceMembershipAudit: Boolean = false,
-        forceFullRescan: Boolean = false
+        forceMembershipAudit: Boolean = false
     ) {
         scope.launch {
             if (userInitiated) {
@@ -237,11 +236,7 @@ fun GalleryApp(
 
                 try {
                     mediaRepository.loadMediaBatches(
-                        forceMembershipAudit = forceMembershipAudit,
-                        forceFullRescan = forceFullRescan,
-                        // A cached complete library is already visible during relaunch.
-                        // Avoid routing every row of its full rebuild through the UI collector.
-                        publishBatches = !forceFullRescan || previousMedia.isEmpty()
+                        forceMembershipAudit = forceMembershipAudit
                     ).collect { event ->
                         when (event) {
                             is MediaLoadEvent.Batch -> {
@@ -426,7 +421,7 @@ fun GalleryApp(
 
             if (hasCompleteIndex) {
                 // Replace the quick first-page snapshot with the complete indexed collection.
-                // The full MediaStore verification below runs off-thread and atomically refreshes it.
+                // The checkpoint-based MediaStore sync below then applies only pending changes.
                 val indexedMedia = withContext(Dispatchers.IO) {
                     mediaRepository.loadIndexedMedia()
                 }
@@ -438,9 +433,9 @@ fun GalleryApp(
                     }
                 }
             }
-            // Re-enumerate every mounted MediaStore volume on each cold relaunch.
-            // The cached snapshot/index stays visible until this staged full scan commits.
-            refreshMedia(forceFullRescan = true)
+            // Use generation checkpoints on relaunch; the repository falls back to a
+            // full scan only when its saved sync state is missing or no longer trustworthy.
+            refreshMedia()
         }
     }
     // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the

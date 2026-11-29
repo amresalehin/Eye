@@ -7,6 +7,10 @@ import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.data.*
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.face.BuffaloLFaceEngine
+import com.amresalehin.emregallery.face.EnteFaceConstants
+import com.amresalehin.emregallery.face.EmbeddingProvenance
+import com.amresalehin.emregallery.face.FaceClusterStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
@@ -105,6 +109,7 @@ class SearchEngineTest {
         context.deleteDatabase("media_index.db")
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
+        context.deleteDatabase(FaceClusterStore.DATABASE_NAME)
         searchEngine = SearchEngine(context)
     }
 
@@ -378,6 +383,63 @@ class SearchEngineTest {
         assertTrue(discovery.albums.any { it.title == "Mountains Trip" })
         assertTrue(discovery.tags.any { it.title == "trekking" })
         assertTrue(discovery.people.any { it.title == "John Doe" })
+    }
+
+    @Test
+    fun testDiscoveryContent_usesSelectedFaceEngineAndCountsDistinctPhotos() = runBlocking {
+        val store = FaceClusterStore(context)
+        val photoOne = sampleMedia[0]
+        val photoTwo = sampleMedia[2]
+        val video = sampleMedia[1]
+
+        val enteEmbedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
+        val buffaloEmbedding = FloatArray(512) { index -> if (index == 1) 1f else 0f }
+
+        // Three Ente face detections across two photos, plus one on a video.
+        // The preview must say "2 photos", not "4 photos".
+        store.addFace(photoOne.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
+        store.addFace(photoOne.uri, 1, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
+        store.addFace(photoTwo.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
+        store.addFace(video.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
+        store.reclusterAllSafely(maxDistance = 0.45f, engineId = EnteFaceConstants.ENGINE_ID)
+        val entePerson = store.personSummaries(engineId = EnteFaceConstants.ENGINE_ID).single()
+        store.renamePerson(entePerson.id, "Ente Person")
+
+        // Also populate Buffalo to prove Search does not silently read the default engine.
+        store.addFace(photoOne.uri, 0, buffaloEmbedding, provenance = EmbeddingProvenance.BUFFALO_L)
+        store.addFace(photoTwo.uri, 0, buffaloEmbedding, provenance = EmbeddingProvenance.BUFFALO_L)
+        store.reclusterAllSafely(maxDistance = 0.45f, engineId = BuffaloLFaceEngine.ENGINE_ID)
+        val buffaloPerson = store.personSummaries(engineId = BuffaloLFaceEngine.ENGINE_ID).single()
+        store.renamePerson(buffaloPerson.id, "Buffalo Person")
+
+        val discovery = searchEngine.getDiscoveryContent(
+            media = sampleMedia,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            faceEngineId = EnteFaceConstants.ENGINE_ID
+        )
+
+        val preview = discovery.people.single()
+        assertEquals("Ente Person", preview.title)
+        assertEquals("2 photos", preview.subtitle)
+        assertEquals(photoOne.uri, preview.thumbnailUri)
+        assertEquals(entePerson.id, preview.filterAction?.selectedPersonId)
+
+        val filtered = searchEngine.searchMedia(
+            query = "",
+            media = sampleMedia,
+            filter = SearchFilterState(selectedPersonId = entePerson.id),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            faceEngineId = EnteFaceConstants.ENGINE_ID
+        )
+        assertEquals(setOf(photoOne.uri, photoTwo.uri), filtered.items.map { it.uri }.toSet())
+        assertTrue(filtered.items.none { it.isVideo })
     }
 
     @Test

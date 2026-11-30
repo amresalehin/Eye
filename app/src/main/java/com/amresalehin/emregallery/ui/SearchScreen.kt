@@ -1372,11 +1372,6 @@ private fun SubmittedResultsContent(
             leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
         )
     }
-    val timelineLabelsByGroupKey = remember(scrollbarSections) {
-        scrollbarSections.mapNotNull { section ->
-            section.groupKey?.let { groupKey -> groupKey to section.label }
-        }.toMap()
-    }
     val viewMode = when {
         listView -> SearchViewMode.LIST
         gridStyle == "square" -> SearchViewMode.GRID
@@ -1403,7 +1398,6 @@ private fun SubmittedResultsContent(
             }
 
             groupedRows.forEach { (group, rows) ->
-                val timelineLabel = timelineLabelsByGroupKey[group.dayKey]
                 val isCollapsed = collapsedGroups[group.dayKey] == true
 
                 if (group.dayLabel.isNotBlank()) {
@@ -1457,14 +1451,6 @@ private fun SubmittedResultsContent(
                                             isSquare = false,
                                             onOpen = onOpenMedia
                                         )
-                                        if (rowIndex == 0 && timelineLabel != null) {
-                                            TimelineSectionBadge(
-                                                label = timelineLabel,
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(start = 10.dp, top = 10.dp)
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -1492,14 +1478,6 @@ private fun SubmittedResultsContent(
                                         isSquare = true,
                                         onOpen = onOpenMedia
                                     )
-                                    if (rowIndex == 0 && timelineLabel != null) {
-                                        TimelineSectionBadge(
-                                            label = timelineLabel,
-                                            modifier = Modifier
-                                                .align(Alignment.TopStart)
-                                                .padding(start = 10.dp, top = 10.dp)
-                                        )
-                                    }
                                 }
                             }
                         }

@@ -238,7 +238,7 @@ fun SideNavigationDrawer(
         visible = visible,
         enter = fadeIn(animationSpec = tween(200)),
         exit = fadeOut(animationSpec = tween(180)),
-        modifier = Modifier.fillMaxSize().zIndex(100f)
+        modifier = Modifier.fillMaxSize().zIndex(200f)
     ) {
         Box(
             modifier = Modifier

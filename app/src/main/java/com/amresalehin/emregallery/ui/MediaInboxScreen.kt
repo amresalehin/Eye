@@ -2059,6 +2059,7 @@ fun FullScreenBrowserView(
     isActive: Boolean = true,
     onClose: () -> Unit,
     onDownloadComplete: (Int) -> Unit,
+    onOpenSidePanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2162,6 +2163,7 @@ fun FullScreenBrowserView(
                 initialUrl = initialUrl,
                 navigationRequestId = navigationRequestId,
                 onClose = onClose,
+                onOpenSidePanel = onOpenSidePanel,
                 onUrlChange = { newUrl ->
                     if (newUrl != currentUrl) {
                         currentUrl = newUrl
@@ -2208,6 +2210,7 @@ fun FullScreenBrowserView(
                 onSwitchToMediaTab = {
                     showDiscoveredMediaSheet = true
                 },
+                onOpenSidePanel = onOpenMenu,
                 isActive = isActive,
                 onAddressBarFocusChanged = { isAddressBarFocused = it },
                 modifier = Modifier.fillMaxSize()

@@ -2329,6 +2329,9 @@ fun GalleryApp(
             destination = destination,
             albumFilter = albumFilter,
             onNavigate = { dest ->
+                // When the drawer is opened above the browser, selecting an app destination
+                // should reveal that destination rather than leave the browser covering it.
+                isAlbumBrowserVisible = false
                 if (dest in listOf(Destination.HOME, Destination.ALBUMS, Destination.SETTINGS)) {
                     backStack.clear()
                     albumFilter = null
@@ -2367,6 +2370,7 @@ fun GalleryApp(
                             snackbarHostState.showSnackbar("Downloaded $count media items to Inbox")
                         }
                     },
+                    onOpenSidePanel = { showSidePanel = true },
                     modifier = Modifier.fillMaxSize()
                 )
             }

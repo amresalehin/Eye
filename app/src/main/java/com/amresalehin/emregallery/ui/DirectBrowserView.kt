@@ -134,6 +134,7 @@ fun DirectBrowserView(
     initialUrl: String = "",
     navigationRequestId: Int = 0,
     onClose: (() -> Unit)? = null,
+    onOpenSidePanel: (() -> Unit)? = null,
     onUrlChange: ((String) -> Unit)? = null,
     onPageTitleChanged: ((String) -> Unit)? = null,
     discoveredCount: Int = 0,
@@ -252,6 +253,13 @@ fun DirectBrowserView(
         runCatching { URL(currentUrl).host.removePrefix("www.").lowercase() }.getOrDefault("")
     }
     val currentSiteIsSaved = savedSites.any { it.domain.equals(currentSiteDomain, ignoreCase = true) }
+    val configuredHomeUrl = remember(browserHomepageUrl, defaultSearchEngine) {
+        browserHomepageUrl.trim().takeIf { it.isNotBlank() }?.let {
+            MediaClassifier.formatQueryOrUrl(it, defaultSearchEngine)
+        }.orEmpty()
+    }
+    val isBrowserHomePage = currentUrl.isBlank() ||
+        (configuredHomeUrl.isNotBlank() && currentUrl.equals(configuredHomeUrl, ignoreCase = true))
 
     val seenRawUrls = remember { ConcurrentHashMap.newKeySet<String>() }
     val blobCaptureStore = remember(context) { BrowserBlobCaptureStore(context) }
@@ -553,6 +561,35 @@ fun DirectBrowserView(
         focusManager.clearFocus()
     }
 
+    fun navigateToBrowserHome() {
+        if (browserHomepageUrl.isNotBlank()) {
+            navigateToUrl(browserHomepageUrl)
+            return
+        }
+
+        pendingDomScanJob?.cancel()
+        currentUrl = ""
+        addressInput = ""
+        pageTitle = ""
+        pageTitleRef.set("")
+        activeBaseUrlRef.set("")
+        lastRecordedHistoryUrl = ""
+        lastScannedDomUrl = ""
+        seenRawUrls.clear()
+        canGoBack = false
+        canGoForward = false
+        isLoading = false
+        loadingProgressState.floatValue = 0f
+        rendererRecoveryMessage = null
+        rendererCrashUrl = ""
+        rendererCrashAttempts = 0
+        browserRecoverySnapshotRef.set(null)
+        updateActiveBrowserTab(url = "", title = "", clearSavedState = true)
+        notifyUrlIfChanged("")
+        webViewInstance?.loadUrl("about:blank")
+        focusManager.clearFocus()
+    }
+
     LaunchedEffect(initialUrl, navigationRequestId, defaultSearchEngine) {
         val requested = initialUrl.trim()
         if (requested.isBlank()) return@LaunchedEffect
@@ -678,35 +715,29 @@ fun DirectBrowserView(
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (onClose != null) {
-                            IconButton(
-                                onClick = onClose,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("browser_close_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Close browser",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = { webViewInstance?.goBack() },
-                                enabled = canGoBack,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("browser_back_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = if (canGoBack) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                )
-                            }
+                        IconButton(
+                            onClick = {
+                                if (isBrowserHomePage) {
+                                    onOpenSidePanel?.invoke()
+                                } else {
+                                    navigateToBrowserHome()
+                                }
+                            },
+                            enabled = isBrowserHomePage || onOpenSidePanel != null || currentUrl.isNotBlank(),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag(if (isBrowserHomePage) "browser_app_menu_btn" else "browser_home_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (isBrowserHomePage) Icons.Default.Menu else Icons.Default.Home,
+                                contentDescription = if (isBrowserHomePage) {
+                                    "Open app navigation menu"
+                                } else {
+                                    "Go to browser home"
+                                },
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
 
                         // Show the site/security indicator only after navigating; keep the home field clean.
@@ -1060,20 +1091,7 @@ fun DirectBrowserView(
                                 },
                                 onClick = {
                                     browserMenuExpanded = false
-                                    if (browserHomepageUrl.isNotBlank()) {
-                                        navigateToUrl(browserHomepageUrl)
-                                    } else {
-                                        currentUrl = ""
-                                        addressInput = ""
-                                        pageTitle = ""
-                                        pageTitleRef.set("")
-                                        lastRecordedHistoryUrl = ""
-                                        pendingDomScanJob?.cancel()
-                                        lastScannedDomUrl = ""
-                                        seenRawUrls.clear()
-                                        notifyUrlIfChanged("")
-                                        webViewInstance?.loadUrl("about:blank")
-                                    }
+                                    navigateToBrowserHome()
                                 },
                                 modifier = Modifier.testTag("browser_menu_home")
                             )
@@ -1183,6 +1201,24 @@ fun DirectBrowserView(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (onClose != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Close browser") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        browserMenuExpanded = false
+                                        onClose.invoke()
+                                    },
+                                    modifier = Modifier.testTag("browser_menu_close_browser")
+                                )
+                            }
+
                             DropdownMenuItem(
                                 text = { Text("Browser settings") },
                                 leadingIcon = {

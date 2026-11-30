@@ -72,7 +72,7 @@ internal fun buildFastScrollYearMarkers(
 
     sections.forEach { section ->
         val timestamp = section.groupKey ?: return@forEach
-        if (timestamp in -1_000_000L..1_000_000L) return@forEach
+        if (timestamp == 0L) return@forEach
 
         calendar.timeInMillis = timestamp
         val year = calendar.get(Calendar.YEAR)
@@ -115,7 +115,7 @@ internal fun buildFastScrollSections(
                 sections += FastScrollSection(
                     itemIndex = itemIndex,
                     label = label,
-                    groupKey = group.dayKey
+                    groupKey = group.dayKey.takeIf { groupBy !in setOf("folder", "initial", "none") }
                 )
             }
             if (label.isNotBlank()) previousLabel = label
@@ -147,8 +147,8 @@ fun groupMediaByDay(media: List<MediaItem>): List<DayGroup> {
     var lastDayStart = Long.MIN_VALUE
 
     for (item in media) {
-        val timestamp = if (item.dateTakenMillis > 0) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
-        val validTimestamp = if (timestamp > 0) timestamp else todayStart
+        val timestamp = if (item.dateTakenMillis != 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+        val validTimestamp = if (timestamp != 0L) timestamp else todayStart
 
         // Fast-path: Chronologically adjacent items falling on the exact same day reuse the dayStart
         // without invoking 4 sequential Calendar field mutations.
@@ -200,8 +200,8 @@ fun groupMediaByMonth(media: List<MediaItem>): List<DayGroup> {
     var lastMonthNumber = -1
 
     for (item in media) {
-        val timestamp = if (item.dateTakenMillis > 0) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
-        val validTimestamp = if (timestamp > 0) timestamp else System.currentTimeMillis()
+        val timestamp = if (item.dateTakenMillis != 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+        val validTimestamp = if (timestamp != 0L) timestamp else System.currentTimeMillis()
 
         val monthStart = if (lastMonthStart != Long.MIN_VALUE && validTimestamp >= lastMonthStart && validTimestamp < lastMonthStart + 27 * 86_400_000L) {
             cal.timeInMillis = validTimestamp
@@ -250,8 +250,8 @@ fun groupMediaByYear(media: List<MediaItem>): List<DayGroup> {
     var lastYearStart = Long.MIN_VALUE
 
     for (item in media) {
-        val timestamp = if (item.dateTakenMillis > 0) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
-        val validTimestamp = if (timestamp > 0) timestamp else System.currentTimeMillis()
+        val timestamp = if (item.dateTakenMillis != 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+        val validTimestamp = if (timestamp != 0L) timestamp else System.currentTimeMillis()
 
         val yearStart = if (lastYearStart != Long.MIN_VALUE && validTimestamp >= lastYearStart && validTimestamp < lastYearStart + 365L * 86_400_000L) {
             lastYearStart

@@ -45,19 +45,17 @@ object MlKitOcr {
     }
 
     /**
-     * Recognizes text from a media item at [uri] across one or more [languageCodes].
-     * Tries direct URI stream via ML Kit InputImage, and falls back to oriented bitmap decoder
-     * if direct stream access fails.
+     * Recognizes each selected ML Kit script independently and sequentially.
      */
-    fun recognize(
+    fun recognizeResults(
         context: Context,
         uri: Uri,
         languageCodes: Collection<String> = listOf("latin")
-    ): String {
+    ): List<OcrLanguageResult> {
         val selectedLanguages = MlKitLanguage.resolveSelection(languageCodes)
         var tempBitmap: Bitmap? = null
-        try {
-            val inputImage = try {
+        val inputImage = try {
+            try {
                 InputImage.fromFilePath(context, uri)
             } catch (_: Exception) {
                 val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
@@ -65,95 +63,66 @@ object MlKitOcr {
                 tempBitmap = decoded.bitmap
                 InputImage.fromBitmap(decoded.bitmap, 0)
             }
-
-            return recognizeImage(inputImage, selectedLanguages)
+        } catch (error: Exception) {
+            val message = error.localizedMessage ?: error.message ?: "Could not decode image."
+            return selectedLanguages.map { lang -> OcrLanguageResult(
+                languageCode = lang.code,
+                languageName = lang.title,
+                engine = "google_mlkit",
+                status = OcrResultStatus.FAILED,
+                errorMessage = message
+            ) }
+        }
+        return try {
+            recognizeImageResults(inputImage, selectedLanguages)
         } finally {
             tempBitmap?.recycle()
         }
     }
 
-    /**
-     * Recognizes text from an in-memory [bitmap] across one or more [languageCodes].
-     */
-    fun recognize(
+    fun recognizeResults(
         bitmap: Bitmap,
         rotationDegrees: Int = 0,
         languageCodes: Collection<String> = listOf("latin")
-    ): String {
+    ): List<OcrLanguageResult> {
         val selectedLanguages = MlKitLanguage.resolveSelection(languageCodes)
-        val inputImage = InputImage.fromBitmap(bitmap, rotationDegrees)
-        return recognizeImage(inputImage, selectedLanguages)
+        return recognizeImageResults(InputImage.fromBitmap(bitmap, rotationDegrees), selectedLanguages)
     }
 
-    /**
-     * Processes [inputImage] through all [languages] and cleanly merges recognized text blocks.
-     */
-    private fun recognizeImage(
+    /** Compatibility accessor for older consumers. New indexing and viewer UI use records. */
+    fun recognize(
+        context: Context,
+        uri: Uri,
+        languageCodes: Collection<String> = listOf("latin")
+    ): String =
+        recognizeResults(context, uri, languageCodes)
+            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+            .joinToString("\n\n") { it.text }
+
+    private fun recognizeImageResults(
         inputImage: InputImage,
         languages: List<MlKitLanguage>
-    ): String {
-        if (languages.isEmpty()) return ""
-
-        // Fast path for single language selection
-        if (languages.size == 1) {
-            val recognizer = getRecognizer(languages.first())
-            val task = recognizer.process(inputImage)
-            val result = Tasks.await(task, 45, TimeUnit.SECONDS)
-            return result.text.trim()
+    ): List<OcrLanguageResult> = languages.map { language ->
+        try {
+            val recognizer = getRecognizer(language)
+            val result = Tasks.await(recognizer.process(inputImage), 45, TimeUnit.SECONDS)
+            val text = result.text.trim()
+            OcrLanguageResult(
+                languageCode = language.code,
+                languageName = language.title,
+                engine = "google_mlkit",
+                status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                text = text
+            )
+        } catch (error: Exception) {
+            OcrLanguageResult(
+                languageCode = language.code,
+                languageName = language.title,
+                engine = "google_mlkit",
+                status = OcrResultStatus.FAILED,
+                errorMessage = error.localizedMessage ?: error.message ?: "ML Kit recognition failed."
+            )
         }
-
-        // Multi-language recognition across selected scripts
-        val extractedTexts = mutableListOf<String>()
-        for (lang in languages) {
-            try {
-                val recognizer = getRecognizer(lang)
-                val task = recognizer.process(inputImage)
-                val result = Tasks.await(task, 45, TimeUnit.SECONDS)
-                val recognized = result.text.trim()
-                if (recognized.isNotEmpty()) {
-                    extractedTexts.add(recognized)
-                }
-            } catch (_: Exception) {
-                // If a single script fails or times out, continue with the remaining scripts
-            }
-        }
-
-        return mergeRecognizedTexts(extractedTexts)
-    }
-
-    /**
-     * Intelligently merges lines from multiple script models, avoiding identical duplicates
-     * and redundant sub-lines while preserving character order and formatting.
-     */
-    fun mergeRecognizedTexts(texts: List<String>): String {
-        if (texts.isEmpty()) return ""
-        if (texts.size == 1) return texts.first()
-
-        val uniqueLines = mutableListOf<String>()
-        val seenNormalized = mutableSetOf<String>()
-
-        for (text in texts) {
-            val lines = text.split('\n')
-            for (rawLine in lines) {
-                val line = rawLine.trim()
-                if (line.isEmpty()) continue
-
-                // Normalize for deduplication (strip extra spacing)
-                val normalized = line.replace("\\s+".toRegex(), " ").lowercase()
-                if (normalized !in seenNormalized) {
-                    // Check if already covered by an existing line or vice versa
-                    val existingIndex = uniqueLines.indexOfFirst {
-                        it.contains(line, ignoreCase = true)
-                    }
-                    if (existingIndex == -1) {
-                        seenNormalized.add(normalized)
-                        uniqueLines.add(line)
-                    }
-                }
-            }
-        }
-
-        return uniqueLines.joinToString("\n")
     }
 
     /**

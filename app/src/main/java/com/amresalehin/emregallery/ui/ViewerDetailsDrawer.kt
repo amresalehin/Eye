@@ -25,6 +25,8 @@ import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.face.*
+import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,51 +48,65 @@ class ViewerDetailsState(
     defaultMlKitLanguages: Set<String> = setOf("latin")
 ) {
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
-    var ocrText by mutableStateOf("")
+    var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
+    var selectedOcrResultId by mutableStateOf<String?>(null)
+    val selectedOcrResult: OcrLanguageResult?
+        get() = ocrResults.firstOrNull { it.id == selectedOcrResultId }
+            ?: ocrResults.lastOrNull { it.hasText }
+            ?: ocrResults.lastOrNull()
+    val ocrText: String
+        get() = selectedOcrResult?.text.orEmpty()
     var ocrError by mutableStateOf<String?>(null)
     var ocrBusy by mutableStateOf(false)
     var ocrModel by mutableStateOf(initialOcrModel)
     val ocrLanguages = mutableStateListOf<String>().apply {
-        val initial = if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng")
-        addAll(initial)
+        addAll(if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng"))
     }
     val mlKitLanguages = mutableStateListOf<String>().apply {
-        val initial = if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("latin")
-        addAll(initial)
+        addAll(if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("latin"))
     }
 
     suspend fun loadData() {
         metadata = withContext(Dispatchers.IO) {
             runCatching { readMediaMetadata(context, item) }.getOrDefault(emptyMap())
         }
-        ocrText = withContext(Dispatchers.IO) {
-            TesseractOcr.readCachedResult(context, Uri.parse(item.uri)).orEmpty()
+        ocrResults = withContext(Dispatchers.IO) {
+            TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
+        selectedOcrResultId = ocrResults.lastOrNull { it.hasText }?.id ?: ocrResults.lastOrNull()?.id
         ocrError = null
     }
 
+    fun selectOcrResult(resultId: String) {
+        if (ocrResults.any { it.id == resultId }) selectedOcrResultId = resultId
+    }
 
     suspend fun runOcr(engine: String = "tesseract") {
         val isMlKit = engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true)
         if (item.isVideo || ocrBusy || (!isMlKit && ocrLanguages.isEmpty()) || (isMlKit && mlKitLanguages.isEmpty())) return
         ocrBusy = true
         ocrError = null
-        ocrText = ""
-        val result = withContext(Dispatchers.IO) {
+        val outcome = withContext(Dispatchers.IO) {
             runCatching {
                 val mediaUri = Uri.parse(item.uri)
                 val recognized = if (isMlKit) {
-                    com.amresalehin.emregallery.ocr.MlKitOcr.recognize(context, mediaUri, mlKitLanguages)
+                    com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
                 } else {
                     val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(ocrModel)
-                    TesseractOcr.recognize(context, mediaUri, ocrLanguages.toList(), model)
+                    TesseractOcr.recognizeResults(context, mediaUri, ocrLanguages.toList(), model)
                 }
-                runCatching { TesseractOcr.saveCachedResult(context, mediaUri, recognized) }
-                recognized
+                TesseractOcr.saveCachedResults(context, mediaUri, recognized)
+                recognized to TesseractOcr.readCachedResults(context, mediaUri)
             }
         }
-        result.onSuccess { text ->
-            ocrText = text.ifBlank { "No text detected in this image." }
+        outcome.onSuccess { (recognized, cached) ->
+            ocrResults = cached
+            selectedOcrResultId = recognized.lastOrNull { it.hasText }?.id
+                ?: recognized.lastOrNull()?.id
+                ?: cached.lastOrNull()?.id
+            if (recognized.isNotEmpty() && recognized.all { it.status == OcrResultStatus.FAILED }) {
+                ocrError = "All selected OCR recognizers failed. Individual errors are shown below."
+            }
         }.onFailure { error ->
             ocrError = error.message ?: "OCR failed. Please try again."
         }
@@ -98,10 +114,9 @@ class ViewerDetailsState(
     }
 
     fun copyOcrText() {
-        if (ocrText.isNotBlank() && ocrText != "No text detected in this image.") {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            clipboard?.setPrimaryClip(ClipData.newPlainText("Recognized text", ocrText))
-        }
+        val selectedText = selectedOcrResult?.takeIf { it.hasText }?.text ?: return
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Recognized text", selectedText))
     }
 }
 

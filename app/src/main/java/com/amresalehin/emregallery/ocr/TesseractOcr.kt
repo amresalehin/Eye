@@ -9,6 +9,8 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.io.InputStream
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class TesseractModel(
     val id: String,
@@ -66,7 +68,7 @@ object TesseractOcr {
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val sha256Local = ThreadLocal.withInitial { java.security.MessageDigest.getInstance("SHA-256") }
 
-    private fun cacheFile(context: Context, uri: Uri): File {
+    private fun cacheKey(uri: Uri): String {
         val md = sha256Local.get() ?: java.security.MessageDigest.getInstance("SHA-256")
         md.reset()
         val bytes = md.digest(uri.toString().toByteArray(Charsets.UTF_8))
@@ -76,48 +78,141 @@ object TesseractOcr {
             chars[i * 2] = HEX_CHARS[v ushr 4]
             chars[i * 2 + 1] = HEX_CHARS[v and 0x0f]
         }
-        val digest = String(chars)
-        val directory = File(context.filesDir, "ocr-results")
-        if (!directory.exists() && !directory.mkdirs()) {
-            error("Could not create OCR result cache.")
-        }
-        return File(directory, "${digest}.txt")
+        return String(chars)
     }
 
-    /** Returns true when an OCR result (including an empty result) has been cached for this URI. */
+    private fun cacheDirectory(context: Context): File =
+        File(context.filesDir, "ocr-results").also {
+            if (!it.exists() && !it.mkdirs()) error("Could not create OCR result cache.")
+        }
+
+    private fun cacheFile(context: Context, uri: Uri): File =
+        File(cacheDirectory(context), "${cacheKey(uri)}.txt")
+
+    private fun cacheResultsFile(context: Context, uri: Uri): File =
+        File(cacheDirectory(context), "${cacheKey(uri)}.json")
+
     fun hasCachedResult(context: Context, uri: Uri): Boolean =
-        runCatching { cacheFile(context, uri).let { it.isFile && it.length() >= 0L } }.getOrDefault(false)
+        runCatching { cacheResultsFile(context, uri).isFile || cacheFile(context, uri).isFile }
+            .getOrDefault(false)
 
-    /** Returns previously recognized text for this media URI, or null if not cached. */
+    /** Reads structured results, with a migration fallback for the old merged text cache. */
+    fun readCachedResults(context: Context, uri: Uri): List<OcrLanguageResult> {
+        val structuredFile = runCatching { cacheResultsFile(context, uri) }.getOrNull()
+        if (structuredFile?.isFile == true) {
+            val parsed = runCatching {
+                val root = JSONObject(structuredFile.readText(Charsets.UTF_8))
+                val array = root.optJSONArray("results") ?: JSONArray()
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val value = array.optJSONObject(index) ?: continue
+                        val status = runCatching {
+                            OcrResultStatus.valueOf(value.optString("status", "FAILED"))
+                        }.getOrDefault(OcrResultStatus.FAILED)
+                        add(OcrLanguageResult(
+                            languageCode = value.optString("languageCode", "unknown"),
+                            languageName = value.optString("languageName", "Unknown language"),
+                            engine = value.optString("engine", "unknown"),
+                            status = status,
+                            text = value.optString("text", ""),
+                            errorMessage = if (value.isNull("errorMessage")) null else value.optString("errorMessage"),
+                            modelId = value.optString("modelId", "")
+                        ))
+                    }
+                }
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val legacyFile = runCatching { cacheFile(context, uri) }.getOrNull()
+        if (legacyFile?.isFile != true) return emptyList()
+        val text = runCatching { legacyFile.readText(Charsets.UTF_8) }.getOrDefault("")
+        return listOf(OcrLanguageResult(
+            languageCode = "legacy",
+            languageName = "Previous OCR result",
+            engine = "legacy",
+            status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+            text = text,
+            modelId = "legacy"
+        ))
+    }
+
+    /** Compatibility accessor used by document search and older call sites. */
     fun readCachedResult(context: Context, uri: Uri): String? =
-        runCatching {
-            cacheFile(context, uri).takeIf { it.isFile }?.readText(Charsets.UTF_8)
-        }.getOrNull()
+        readCachedResults(context, uri)
+            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+            .joinToString("\n\n") { it.text }
+            .takeIf { it.isNotBlank() }
 
-    /** Atomically persists OCR output so it survives viewer navigation and app restarts. */
-    fun saveCachedResult(context: Context, uri: Uri, text: String) {
-        val target = cacheFile(context, uri)
+    fun hasCachedResultsForSelection(
+        context: Context,
+        uri: Uri,
+        engine: String,
+        languageCodes: Collection<String>,
+        modelId: String = ""
+    ): Boolean {
+        if (languageCodes.isEmpty()) return false
+        val results = readCachedResults(context, uri)
+        return languageCodes.distinct().all { code ->
+            results.any { result ->
+                result.engine.equals(engine, true) &&
+                    result.languageCode.equals(code, true) &&
+                    result.modelId.equals(modelId, true) &&
+                    (result.status == OcrResultStatus.SUCCESS || result.status == OcrResultStatus.EMPTY)
+            }
+        }
+    }
+
+    /** Saves separate outputs, preserving results from other engines and model choices. */
+    fun saveCachedResults(context: Context, uri: Uri, results: List<OcrLanguageResult>) {
+        if (results.isEmpty()) return
+        val existing = readCachedResults(context, uri)
+        val replacedIds = results.mapTo(HashSet()) { it.id }
+        val merged = existing.filterNot { it.id in replacedIds } + results
+        val target = cacheResultsFile(context, uri)
         val temporary = File(target.parentFile, "${target.name}.tmp")
         try {
-            temporary.writeText(text, Charsets.UTF_8)
+            val array = JSONArray()
+            merged.forEach { result ->
+                array.put(JSONObject()
+                    .put("languageCode", result.languageCode)
+                    .put("languageName", result.languageName)
+                    .put("engine", result.engine)
+                    .put("status", result.status.name)
+                    .put("text", result.text)
+                    .put("errorMessage", result.errorMessage)
+                    .put("modelId", result.modelId))
+            }
+            temporary.writeText(JSONObject().put("version", 2).put("results", array).toString(), Charsets.UTF_8)
             if (!temporary.renameTo(target)) {
                 temporary.copyTo(target, overwrite = true)
                 temporary.delete()
             }
+            cacheFile(context, uri).delete()
         } finally {
             temporary.delete()
         }
+        val searchableText = merged
+            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+            .joinToString("\n\n") { it.text }
         runCatching {
             val index = OcrSearchIndex(context)
-            try {
-                index.save(uri.toString(), text)
-            } finally {
-                index.close()
-            }
+            try { index.save(uri.toString(), searchableText) } finally { index.close() }
         }
     }
 
-    /** Returns media URIs whose already-recognized OCR text matches the query. */
+    /** Legacy wrapper for older callers. New OCR code should save language result records. */
+    fun saveCachedResult(context: Context, uri: Uri, text: String) {
+        saveCachedResults(context, uri, listOf(OcrLanguageResult(
+            languageCode = "legacy",
+            languageName = "Previous OCR result",
+            engine = "legacy",
+            status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+            text = text,
+            modelId = "legacy"
+        )))
+    }
+
+        /** Returns media URIs whose already-recognized OCR text matches the query. */
     fun searchCachedResults(context: Context, query: String, limit: Int? = null): Set<String> =
         runCatching {
             val index = OcrSearchIndex(context)
@@ -143,9 +238,8 @@ object TesseractOcr {
             var imported = 0
             pending.chunked(200).forEach { batch ->
                 val documents = batch.map { item ->
-                    val cachedFile = cacheFile(context, Uri.parse(item.uri))
                     val text = runCatching {
-                        cachedFile.takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+                        readCachedResult(context, Uri.parse(item.uri)).orEmpty()
                     }.getOrDefault("")
                     item.uri to text
                 }
@@ -158,6 +252,7 @@ object TesseractOcr {
     }
 
     val supportedLanguages = linkedMapOf(
+        // Existing
         "English" to "eng",
         "Hindi" to "hin",
         "Bengali" to "ben",
@@ -169,7 +264,32 @@ object TesseractOcr {
         "Portuguese" to "por",
         "Russian" to "rus",
         "Chinese (Simplified)" to "chi_sim",
-        "Japanese" to "jpn"
+        "Japanese" to "jpn",
+        // Indian and South Asian additions
+        "Assamese" to "asm",
+        "Gujarati" to "guj",
+        "Punjabi (Gurmukhi)" to "pan",
+        "Odia" to "ori",
+        "Tamil" to "tam",
+        "Telugu" to "tel",
+        "Kannada" to "kan",
+        "Malayalam" to "mal",
+        "Marathi" to "mar",
+        "Nepali" to "nep",
+        "Sanskrit" to "san",
+        "Sinhala" to "sin",
+        // International additions
+        "Italian" to "ita",
+        "Dutch" to "nld",
+        "Turkish" to "tur",
+        "Polish" to "pol",
+        "Indonesian" to "ind",
+        "Malay" to "msa",
+        "Vietnamese" to "vie",
+        "Greek" to "ell",
+        "Hebrew" to "heb",
+        "Thai" to "tha",
+        "Khmer" to "khm"
     )
 
     fun getBaseDir(context: Context, model: TesseractModel): File =
@@ -228,106 +348,111 @@ object TesseractOcr {
                 copyBundledTrainedData(context, code, model, destination)
             }
         }
-        // English is used as a fallback by the recognition engine.
-        val english = File(directory, "eng.traineddata")
-        if (!english.isFile || english.length() < 1024) {
-            copyBundledTrainedData(context, "eng", model, english)
-        }
     }
 
     fun cachedResultCount(context: Context): Int =
         File(context.filesDir, "ocr-results").listFiles()
-            ?.count { it.isFile && it.extension == "txt" } ?: 0
+            ?.mapNotNull { file -> if (file.extension == "txt" || file.extension == "json") file.nameWithoutExtension else null }
+            ?.distinct()?.size ?: 0
 
     fun clearCachedResults(context: Context): Int {
         val directory = File(context.filesDir, "ocr-results")
-        val files = directory.listFiles()?.filter { it.isFile && it.extension == "txt" }.orEmpty()
+        val files = directory.listFiles()?.filter {
+            it.isFile && (it.extension == "txt" || it.extension == "json")
+        }.orEmpty()
         var deleted = 0
         files.forEach { if (it.delete()) deleted++ }
+        runCatching {
+            val index = OcrSearchIndex(context)
+            try { index.clear() } finally { index.close() }
+        }
         return deleted
     }
 
-    fun deleteModelStorage(context: Context, model: TesseractModel): Boolean {
-        val dir = getTessdataDir(context, model)
-        return dir.deleteRecursively()
-    }
+    fun deleteModelStorage(context: Context, model: TesseractModel): Boolean =
+        getTessdataDir(context, model).deleteRecursively()
 
-    fun recognize(
+    /**
+     * Processes each selected Tesseract model separately against one decoded bitmap.
+     * Engines are created and recycled sequentially to constrain peak native memory.
+     */
+    fun recognizeResults(
         context: Context,
         uri: Uri,
         languageCodes: List<String>,
         model: TesseractModel = TesseractModel.FAST
-    ): String {
-        require(languageCodes.isNotEmpty()) { "Choose at least one OCR language." }
+    ): List<OcrLanguageResult> {
+        val validCodes = languageCodes.distinct().filter { it in supportedLanguages.values }
+        require(validCodes.isNotEmpty()) { "Choose at least one supported OCR language." }
         val baseDir = getBaseDir(context, model)
         val tessdataDir = getTessdataDir(context, model)
         if (!tessdataDir.exists() && !tessdataDir.mkdirs()) {
             error("Could not create OCR language-data directory for ${model.title}.")
         }
-
-        val validCodes = languageCodes.distinct().filter { it in supportedLanguages.values }
-        require(validCodes.isNotEmpty()) { "No supported OCR languages selected." }
-
-        validCodes.forEach { code ->
-            val destination = File(tessdataDir, "$code.traineddata")
-            if (!destination.exists() || destination.length() < 1024) {
-                copyBundledTrainedData(context, code, model, destination)
-            }
+        val bitmap = try {
+            decodeBitmap(context, uri)
+        } catch (error: Exception) {
+            val message = error.localizedMessage ?: error.message ?: "Could not decode image."
+            return validCodes.map { code -> OcrLanguageResult(
+                languageCode = code,
+                languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
+                engine = "tesseract",
+                status = OcrResultStatus.FAILED,
+                errorMessage = message,
+                modelId = model.id
+            ) }
         }
-
-        val englishData = File(tessdataDir, "eng.traineddata")
-        if (!englishData.exists() || englishData.length() < 1024) {
-            copyBundledTrainedData(context, "eng", model, englishData)
-        }
-
-        val bitmap = decodeBitmap(context, uri)
-        val combinedLangs = validCodes.joinToString("+")
-        val candidates = (listOf(combinedLangs) + validCodes + listOf("eng")).distinct()
-        var activeEngine: TessBaseAPI? = null
-        var lastInitError: String? = null
         try {
-            // Use a fresh native engine for every attempt. A failed init can leave
-            // the native instance unsuitable for another init call.
-            for (candidate in candidates) {
-                if (candidate.split("+").any { code ->
-                        val file = File(tessdataDir, "$code.traineddata")
-                        !file.isFile || file.length() < 1024
-                    }) {
-                    continue
-                }
-                val candidateEngine = TessBaseAPI()
-                val initialized = runCatching {
-                    // Both tessdata_fast and tessdata_best models are LSTM neural network models.
-                    // OEM_LSTM_ONLY instructs Tesseract to use the neural network engine.
-                    candidateEngine.init(
-                        baseDir.absolutePath,
-                        candidate,
-                        TessBaseAPI.OEM_LSTM_ONLY
+            return validCodes.map { code ->
+                var engine: TessBaseAPI? = null
+                try {
+                    val dataFile = File(tessdataDir, "$code.traineddata")
+                    if (!dataFile.isFile || dataFile.length() < 1024) {
+                        copyBundledTrainedData(context, code, model, dataFile)
+                    }
+                    val candidate = TessBaseAPI()
+                    engine = candidate
+                    val initialized = candidate.init(baseDir.absolutePath, code, TessBaseAPI.OEM_LSTM_ONLY)
+                    if (!initialized) error("Tesseract could not initialize the $code model.")
+                    candidate.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+                    candidate.setImage(bitmap)
+                    val text = candidate.getUTF8Text().orEmpty().trim()
+                    OcrLanguageResult(
+                        languageCode = code,
+                        languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
+                        engine = "tesseract",
+                        status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                        text = text,
+                        modelId = model.id
                     )
-                }.onFailure { error ->
-                    lastInitError = error.message ?: error.javaClass.simpleName
-                }.getOrDefault(false)
-                if (initialized) {
-                    activeEngine = candidateEngine
-                    break
+                } catch (error: Exception) {
+                    OcrLanguageResult(
+                        languageCode = code,
+                        languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
+                        engine = "tesseract",
+                        status = OcrResultStatus.FAILED,
+                        errorMessage = error.localizedMessage ?: error.message ?: "Tesseract recognition failed.",
+                        modelId = model.id
+                    )
+                } finally {
+                    engine?.recycle()
                 }
-                candidateEngine.recycle()
             }
-
-            val engine = activeEngine ?: error(
-                "Tesseract could not load ${model.title} OCR data ($combinedLangs). " +
-                    "The model files may be missing or corrupted. " +
-                    (lastInitError?.let { "Details: $it. " } ?: "") +
-                    "Please verify language files in OCR Settings and try again."
-            )
-            engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-            engine.setImage(bitmap)
-            return engine.getUTF8Text().orEmpty().trim()
         } finally {
-            activeEngine?.recycle()
             bitmap.recycle()
         }
     }
+
+    /** Compatibility accessor for older callers; results remain separate in the cache. */
+    fun recognize(
+        context: Context,
+        uri: Uri,
+        languageCodes: List<String>,
+        model: TesseractModel = TesseractModel.FAST
+    ): String =
+        recognizeResults(context, uri, languageCodes, model)
+            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+            .joinToString("\n\n") { it.text }
 
     private fun copyBundledTrainedData(
         context: Context,

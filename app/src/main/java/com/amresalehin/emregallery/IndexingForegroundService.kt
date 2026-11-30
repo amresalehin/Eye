@@ -171,7 +171,14 @@ class IndexingForegroundService : Service() {
         val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
         val photos = loadPhotos()
         if (rescanAll) withContext(Dispatchers.IO) { TesseractOcr.clearCachedResults(this@IndexingForegroundService) }
-        val pending = photos.filterNot { TesseractOcr.hasCachedResult(this, Uri.parse(it.uri)) }
+        val selectedCodes = if (isMlKit) mlKitLanguages else languages
+        val selectedEngineId = if (isMlKit) "google_mlkit" else "tesseract"
+        val selectedModelId = if (isMlKit) "" else model.id
+        val pending = photos.filterNot { item ->
+            TesseractOcr.hasCachedResultsForSelection(
+                this, Uri.parse(item.uri), selectedEngineId, selectedCodes, selectedModelId
+            )
+        }
         val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
         pauseSignal.value = initialPaused
         updateState(task = TASK_OCR, running = true, paused = initialPaused, processed = photos.size - pending.size, total = photos.size, error = null)
@@ -188,12 +195,12 @@ class IndexingForegroundService : Service() {
             currentCoroutineContext().ensureActive()
             try {
                 val mediaUri = Uri.parse(item.uri)
-                val text = if (isMlKit) {
-                    com.amresalehin.emregallery.ocr.MlKitOcr.recognize(this, mediaUri, mlKitLanguages)
+                val results = if (isMlKit) {
+                    com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
                 } else {
-                    TesseractOcr.recognize(this, mediaUri, languages, model)
+                    TesseractOcr.recognizeResults(this, mediaUri, languages, model)
                 }
-                TesseractOcr.saveCachedResult(this, mediaUri, text)
+                TesseractOcr.saveCachedResults(this, mediaUri, results)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

@@ -204,6 +204,19 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
+    fun clear() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (hasFullTextTable(db)) db.delete("ocr_search_fts", null, null)
+            db.delete("ocr_search_documents", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
     fun indexedUris(): Set<String> = indexedUris(readableDatabase)
 
     private fun indexedUris(db: SQLiteDatabase): Set<String> {

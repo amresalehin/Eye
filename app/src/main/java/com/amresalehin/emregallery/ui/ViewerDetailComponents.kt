@@ -1563,7 +1563,11 @@ fun ActionsTabContent(
 
                     // Language dropdown
                     val currentLangCode = detailsState.ocrLanguages.firstOrNull() ?: "eng"
-                    val currentLangName = TesseractOcr.supportedLanguages.entries.firstOrNull { it.value == currentLangCode }?.key ?: "English"
+                    val currentLangName = if (detailsState.ocrLanguages.size > 1) {
+                        "${detailsState.ocrLanguages.size} selected"
+                    } else {
+                        TesseractOcr.supportedLanguages.entries.firstOrNull { it.value == currentLangCode }?.key ?: "English"
+                    }
                     val currentMlKitLabel = remember(detailsState.mlKitLanguages.toList()) {
                         com.amresalehin.emregallery.ocr.MlKitLanguage.getDisplayLabel(detailsState.mlKitLanguages)
                     }
@@ -1595,12 +1599,16 @@ fun ActionsTabContent(
                         ) {
                             if (isTesseract) {
                                 TesseractOcr.supportedLanguages.forEach { (name, code) ->
+                                    val isSelected = code in detailsState.ocrLanguages
                                     DropdownMenuItem(
                                         text = { Text(name) },
+                                        trailingIcon = { Checkbox(checked = isSelected, onCheckedChange = null) },
                                         onClick = {
-                                            detailsState.ocrLanguages.clear()
-                                            detailsState.ocrLanguages.add(code)
-                                            langExpanded = false
+                                            if (isSelected) {
+                                                if (detailsState.ocrLanguages.size > 1) detailsState.ocrLanguages.remove(code)
+                                            } else {
+                                                detailsState.ocrLanguages.add(code)
+                                            }
                                         }
                                     )
                                 }
@@ -1703,35 +1711,68 @@ fun ActionsTabContent(
                     )
                 }
 
-                if (detailsState.ocrText.isNotBlank()) {
+                if (detailsState.ocrResults.isNotEmpty()) {
                     DetailCard(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Recognized Text",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                IconButton(
-                                    onClick = { detailsState.copyOcrText() },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.ContentCopy,
-                                        contentDescription = "Copy text",
-                                        modifier = Modifier.size(16.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Recognized Text", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${detailsState.ocrResults.size} independent result(s)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(
+                                    onClick = { detailsState.copyOcrText() },
+                                    enabled = detailsState.selectedOcrResult?.hasText == true,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected language text", modifier = Modifier.size(16.dp))
+                                }
                             }
-                            Text(
-                                text = detailsState.ocrText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                detailsState.ocrResults.forEach { result ->
+                                    val isSelected = detailsState.selectedOcrResult?.id == result.id
+                                    val engineLabel = when (result.engine) {
+                                        "google_mlkit" -> "ML Kit"
+                                        "tesseract" -> "Tesseract"
+                                        else -> "Previous"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                        modifier = Modifier.clickable { detailsState.selectOcrResult(result.id) }
+                                    ) {
+                                        Text(
+                                            "${result.languageName} · $engineLabel",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            val selectedResult = detailsState.selectedOcrResult
+                            when (selectedResult?.status) {
+                                com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ->
+                                    Text(selectedResult.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY ->
+                                    Text("No text detected by ${selectedResult.languageName}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED ->
+                                    Text(selectedResult.errorMessage ?: "Recognition failed for ${selectedResult.languageName}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                else ->
+                                    Text("Waiting for recognition…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }

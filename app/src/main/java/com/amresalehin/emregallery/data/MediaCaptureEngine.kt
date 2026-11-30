@@ -5,6 +5,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.net.URL
 import java.util.Locale
 
@@ -53,6 +54,8 @@ object MediaCaptureEngine {
 
                 function mimeFromHint(hint) {
                     var h = (hint || '').toLowerCase();
+                    if (/(mpegurl|mpeg-url|m3u8|hls|hls manifest|playlist)/.test(h)) return 'application/x-mpegURL';
+                    if (/(dash\\+xml|\\.mpd|dash manifest)/.test(h)) return 'application/dash+xml';
                     if (/(image|photo|picture|thumbnail|poster|cover|artwork)/.test(h)) return 'image/jpeg';
                     if (/(video|clip|movie|stream)/.test(h)) return 'video/mp4';
                     if (/(audio|music|sound|track)/.test(h)) return 'audio/mpeg';
@@ -62,12 +65,13 @@ object MediaCaptureEngine {
                 function isMediaMime(mime) {
                     return mime.indexOf('image/') === 0 ||
                         mime.indexOf('video/') === 0 ||
-                        mime.indexOf('audio/') === 0;
+                        mime.indexOf('audio/') === 0 ||
+                        /(?:mpegurl|mpeg-url|dash\\+xml)/i.test(mime);
                 }
 
                 function mediaUrlPattern(url) {
-                    return /\.(?:jpe?g|png|webp|gif|avif|bmp|svg|mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|m4s|ts)(?:[?#]|$)/i.test(url) ||
-                        /[?&](?:format|fmt|ext|mime)=(?:jpe?g|png|webp|gif|mp4|webm|mp3|m4a|m3u8|mpd)/i.test(url);
+                    return /\\.(?:jpe?g|png|webp|gif|avif|bmp|svg|mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|m4s|ts)(?:[?#]|$)/i.test(url) ||
+                        /[?&](?:format|fmt|ext|mime|type|response-content-type)=(?:jpe?g|png|webp|gif|mp4|webm|mp3|m4a|m3u8|mpd|hls|dash|video)/i.test(url);
                 }
 
                 function cleanApiUrlToken(raw) {
@@ -379,6 +383,108 @@ object MediaCaptureEngine {
                 } catch(e) {}
 
                 window.__emreScanBlobElements();
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * Starts only native HTML5 playback and well-known player controls. Muting and inline
+     * playback are limited to this hidden extraction WebView; no generic page buttons are clicked.
+     * This makes lazy HLS/DASH manifests observable without interacting with ads or navigation.
+     */
+    fun getPlayerActivationScript(): String {
+        return """
+            (function() {
+                var activated = 0;
+                var videos = document.querySelectorAll('video');
+                for (var i = 0; i < videos.length; i++) {
+                    var video = videos[i];
+                    try {
+                        video.muted = true;
+                        video.defaultMuted = true;
+                        video.playsInline = true;
+                        video.setAttribute('playsinline', '');
+                        video.preload = 'auto';
+                        if (video.readyState === 0 && typeof video.load === 'function') video.load();
+                        var result = video.play();
+                        if (result && typeof result.catch === 'function') result.catch(function() {});
+                        activated++;
+                    } catch(e) {}
+                }
+
+                // Fallback for common player libraries whose video element is created only
+                // after the explicit, semantically-labelled play control is activated.
+                var controls = document.querySelectorAll(
+                    '.vjs-big-play-button, .plyr__control[data-plyr="play"], ' +
+                    '.jw-icon-playback, [data-action="play"], button[aria-label*="play video" i]'
+                );
+                for (var j = 0; j < controls.length && j < 2; j++) {
+                    var control = controls[j];
+                    if (!control || control.disabled) continue;
+                    var marker = ((control.className || '') + ' ' +
+                        (control.getAttribute('aria-label') || '') + ' ' +
+                        (control.getAttribute('data-plyr') || '')).toLowerCase();
+                    if (marker.indexOf('play') === -1) continue;
+                    var parent = control.closest('[class*="ad"], [id*="ad"], [aria-label*="advert"]');
+                    if (parent) continue;
+                    try { control.click(); activated++; } catch(e) {}
+                }
+                return activated;
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * Returns only visible, player-like iframe document URLs. These are navigation targets,
+     * not media files: BrowserProvider opens them in a bounded secondary extraction pass.
+     */
+    fun getEmbeddedFrameScanScript(): String {
+        return """
+            (function() {
+                var candidates = [];
+                var seen = Object.create(null);
+                var frames = document.querySelectorAll('iframe[src]');
+                var adHost = /(^|\\.)(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google\\.com|adnxs\\.com|outbrain\\.com|taboola\\.com)$/i;
+                var adHint = /(^|[^a-z])(ad|ads|advert|banner|sponsor|tracking|analytics)([^a-z]|$)/i;
+                var playerHint = /(player|video|stream|embed|media|watch|movie|film)/i;
+
+                for (var i = 0; i < frames.length && candidates.length < 12; i++) {
+                    var frame = frames[i];
+                    var raw = frame.getAttribute('src') || frame.src || '';
+                    if (!raw || /^(?:about:|javascript:|data:|blob:)/i.test(raw)) continue;
+                    var resolved;
+                    try { resolved = new URL(raw, document.baseURI || window.location.href); }
+                    catch(e) { continue; }
+                    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
+                    if (adHost.test(resolved.hostname)) continue;
+
+                    var label = [
+                        frame.id || '', frame.className || '', frame.title || '',
+                        frame.name || '', frame.getAttribute('aria-label') || ''
+                    ].join(' ');
+                    if (adHint.test(label) && !playerHint.test(label)) continue;
+
+                    var rect = frame.getBoundingClientRect();
+                    var style = window.getComputedStyle(frame);
+                    var visible = rect.width >= 160 && rect.height >= 90 &&
+                        style.display !== 'none' && style.visibility !== 'hidden' &&
+                        Number(style.opacity || 1) > 0;
+                    var playerLike = playerHint.test(label) || playerHint.test(resolved.href);
+                    if (!visible && !playerLike) continue;
+                    if (resolved.href === window.location.href) continue;
+
+                    var key = resolved.href.split('#')[0];
+                    if (seen[key]) continue;
+                    seen[key] = true;
+                    candidates.push({
+                        url: key,
+                        score: (playerLike ? 100 : 0) + Math.min(40, Math.round(rect.width / 20)) +
+                            Math.min(40, Math.round(rect.height / 20))
+                    });
+                }
+
+                candidates.sort(function(a, b) { return b.score - a.score; });
+                return JSON.stringify(candidates.slice(0, 8).map(function(item) { return item.url; }));
             })();
         """.trimIndent()
     }
@@ -830,6 +936,98 @@ object MediaCaptureEngine {
      * Builds and validates a ScrapedMediaItem with provenance, clean titles,
      * download headers (User-Agent, Referer, Cookie), and thumbnail classification.
      */
+    private val DOWNLOAD_HEADER_NAMES = setOf(
+        "referer", "origin", "user-agent", "cookie", "authorization", "accept",
+        "x-requested-with", "x-csrf-token", "x-auth-token", "x-api-key"
+    )
+
+    /**
+     * Keeps only request headers that are useful to reproduce an authenticated media request.
+     * Range and Chromium navigation headers are intentionally excluded.
+     */
+    fun filterDownloadHeaders(requestHeaders: Map<String, String>): Map<String, String> {
+        val normalized = linkedMapOf<String, String>()
+        for ((name, value) in requestHeaders) {
+            val key = name.trim().lowercase(Locale.ROOT)
+            if (key !in DOWNLOAD_HEADER_NAMES || value.isBlank() || value.length > 2048) continue
+            val canonicalName = when (key) {
+                "referer" -> "Referer"
+                "origin" -> "Origin"
+                "user-agent" -> "User-Agent"
+                "cookie" -> "Cookie"
+                "authorization" -> "Authorization"
+                "accept" -> "Accept"
+                "x-requested-with" -> "X-Requested-With"
+                "x-csrf-token" -> "X-CSRF-Token"
+                "x-auth-token" -> "X-Auth-Token"
+                "x-api-key" -> "X-Api-Key"
+                else -> continue
+            }
+            normalized[canonicalName] = value.trim()
+        }
+        return normalized
+    }
+
+    /**
+     * Parses frame URLs returned by getEmbeddedFrameScanScript, resolving them against the
+     * document URL and rejecting non-web, duplicate, self-referential, and known ad targets.
+     */
+    fun parseEmbeddedFrameUrls(
+        resultJson: String?,
+        baseUrl: String,
+        maxResults: Int = 8
+    ): List<String> {
+        if (resultJson.isNullOrBlank() || resultJson == "null" || maxResults <= 0) return emptyList()
+        return runCatching {
+            val unescaped = if (resultJson.startsWith("\"") && resultJson.endsWith("\"")) {
+                org.json.JSONTokener(resultJson).nextValue().toString()
+            } else {
+                resultJson
+            }
+            val frames = JSONArray(unescaped)
+            val baseUri = URI(baseUrl.trim())
+            val baseKey = runCatching {
+                URI(baseUri.scheme, null, baseUri.host, baseUri.port, baseUri.path, baseUri.query, null)
+                    .normalize().toASCIIString()
+            }.getOrNull()
+            val results = LinkedHashMap<String, String>()
+            for (i in 0 until frames.length()) {
+                if (results.size >= maxResults) break
+                val raw = frames.optString(i, "").trim()
+                if (raw.isBlank()) continue
+                val resolved = resolveUrl(raw, baseUrl) ?: continue
+                val uri = runCatching { URI(resolved) }.getOrNull() ?: continue
+                val scheme = uri.scheme?.lowercase(Locale.ROOT)
+                val host = uri.host?.lowercase(Locale.ROOT)
+                if (scheme !in setOf("http", "https") || host.isNullOrBlank()) continue
+                val canonical = runCatching {
+                    URI(scheme, null, host, uri.port, uri.path, uri.query, null).normalize().toASCIIString()
+                }.getOrNull() ?: continue
+                if (canonical == baseKey || AdBlockEngine.isAdOrTracker(canonical, host)) continue
+                val lower = canonical.lowercase(Locale.ROOT)
+                if (lower.endsWith(".js") || lower.endsWith(".css") ||
+                    lower.contains("/analytics/") || lower.contains("/tracking/")
+                ) continue
+                results.putIfAbsent(canonical, canonical)
+            }
+            results.values.toList()
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Canonical page key keeps query tokens (which may identify a video) but ignores fragments.
+     */
+    fun canonicalWebPageKey(rawUrl: String): String? {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        return runCatching {
+            URI(scheme, null, host, uri.port, uri.path.ifEmpty { "/" }, uri.query, null)
+                .normalize().toASCIIString()
+        }.getOrNull()
+    }
+
     fun buildMediaItem(
         rawUrl: String,
         source: ExtractionSource,
@@ -839,7 +1037,8 @@ object MediaCaptureEngine {
         mimeHint: String? = null,
         indexHint: Int = 0,
         durationMillis: Long? = null,
-        precomputedCookieHeader: String? = null
+        precomputedCookieHeader: String? = null,
+        additionalHeaders: Map<String, String> = emptyMap()
     ): ScrapedMediaItem? {
         val trimmed = rawUrl.trim()
         if (trimmed.startsWith("blob:", ignoreCase = true)) return null
@@ -879,7 +1078,10 @@ object MediaCaptureEngine {
         val headers = mutableMapOf<String, String>()
         headers["Referer"] = baseUrl
         headers["User-Agent"] = OkHttpDownloader.DEFAULT_USER_AGENT
-        val cookieStr = precomputedCookieHeader ?: OkHttpDownloader.sharedCookieJar.getCookieString(baseUrl)
+        headers.putAll(filterDownloadHeaders(additionalHeaders))
+        val cookieStr = precomputedCookieHeader
+            ?: headers["Cookie"]
+            ?: OkHttpDownloader.sharedCookieJar.getCookieString(baseUrl)
         if (cookieStr.isNotBlank()) {
             headers["Cookie"] = cookieStr
         }
@@ -924,13 +1126,25 @@ object MediaCaptureEngine {
 
         val reqLower = reqUrl.lowercase()
         val cleanReqPath = reqLower.substringBefore("?").substringBefore("#")
+        val headers = request.requestHeaders ?: emptyMap()
+        fun header(name: String): String = headers.entries.firstOrNull {
+            it.key.equals(name, ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        val acceptHeader = header("Accept")
+        val destination = header("Sec-Fetch-Dest")
+        val looksLikeManifest = reqLower.contains(".m3u8") || reqLower.contains(".mpd") ||
+            reqLower.contains("chunklist") || reqLower.contains("manifest.mpd") ||
+            reqLower.contains("format=hls") || reqLower.contains("type=m3u8")
+        val videoRequestHint = acceptHeader.contains("video/") || destination == "video"
 
-        // Skip common non-media web documents, scripts, stylesheets, and telemetry before touching headers
-        if (cleanReqPath.endsWith(".html") || cleanReqPath.endsWith(".htm") ||
+        // Do not discard extensionless PHP/ASP playlist endpoints when their URL or request
+        // metadata explicitly identifies a media manifest or a native video resource.
+        if ((cleanReqPath.endsWith(".html") || cleanReqPath.endsWith(".htm") ||
             cleanReqPath.endsWith(".php") || cleanReqPath.endsWith(".js") || cleanReqPath.endsWith(".css") ||
             cleanReqPath.endsWith(".json") || cleanReqPath.endsWith(".xml") || cleanReqPath.endsWith(".txt") ||
             cleanReqPath.endsWith(".do") || cleanReqPath.endsWith(".asp") || cleanReqPath.endsWith(".aspx") ||
-            cleanReqPath.endsWith(".woff2") || cleanReqPath.endsWith(".woff") || cleanReqPath.endsWith(".ttf")
+            cleanReqPath.endsWith(".woff2") || cleanReqPath.endsWith(".woff") || cleanReqPath.endsWith(".ttf")) &&
+            !looksLikeManifest && !videoRequestHint
         ) {
             return null
         }
@@ -941,23 +1155,20 @@ object MediaCaptureEngine {
             cleanReqPath.contains("/ptracking") || cleanReqPath.contains("/beacon") ||
             cleanReqPath.contains("/telemetry") || cleanReqPath.contains("/metrics") ||
             cleanReqPath.contains("generate_204") || cleanReqPath.contains("/recaptcha") ||
-            cleanReqPath.contains("/embed/") || cleanReqPath.contains("play.google.com/log") ||
+            (cleanReqPath.contains("/embed/") && !looksLikeManifest && !videoRequestHint) ||
+            cleanReqPath.contains("play.google.com/log") ||
             cleanReqPath.contains("youtube.com/api/") || cleanReqPath.contains("/wiki/") ||
             cleanReqPath.contains("/geohack") || cleanReqPath.contains("centralautologin")
         ) {
             return null
         }
 
-        val headers = request.requestHeaders ?: emptyMap()
-        val acceptHeader = headers["Accept"]?.lowercase() ?: ""
-
-        val isStream = cleanReqPath.endsWith(".m3u8") || cleanReqPath.endsWith(".mpd") ||
-                cleanReqPath.contains("chunklist") || acceptHeader.contains("mpegurl") ||
-                acceptHeader.contains("dash+xml")
-
+        val isStream = looksLikeManifest || cleanReqPath.endsWith(".m3u8") ||
+                cleanReqPath.endsWith(".mpd") || cleanReqPath.contains("chunklist") ||
+                acceptHeader.contains("mpegurl") || acceptHeader.contains("dash+xml")
         val isVideo = isStream || cleanReqPath.endsWith(".mp4") || cleanReqPath.endsWith(".webm") ||
                 cleanReqPath.endsWith(".mov") || cleanReqPath.endsWith(".mkv") ||
-                acceptHeader.contains("video/")
+                videoRequestHint
 
         val isAudio = cleanReqPath.endsWith(".mp3") || cleanReqPath.endsWith(".m4a") ||
                 cleanReqPath.endsWith(".aac") || cleanReqPath.endsWith(".wav") ||

@@ -36,6 +36,17 @@ class ThumbnailPrewarmPolicyTest {
     }
 
     @Test
+    fun pausesPrewarmWhileSpeculativePrefetchIsRunning() {
+        assertFalse(
+            shouldAllowBackgroundThumbnailPreparation(
+                isScrolling = false,
+                activeVisibleRequests = 0,
+                activePrefetchRequests = 1
+            )
+        )
+    }
+
+    @Test
     fun pausesPrewarmWhileAnyVisibleFetchIsRunning() {
         assertFalse(shouldAllowBackgroundThumbnailPreparation(isScrolling = false, activeVisibleRequests = 1))
     }

@@ -59,8 +59,8 @@ import androidx.compose.runtime.withFrameNanos
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
-private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 40
-private const val PREFETCH_RAM_LOOK_AHEAD_ROWS = 6
+private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 12
+private const val PREFETCH_RAM_LOOK_AHEAD_ROWS = 4
 private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
 private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 
@@ -532,7 +532,7 @@ fun HomeScreen(
                         val key = ThumbnailUtils.mediaThumbnailKey(uri)
                         if (memoryCache?.get(MemoryCache.Key(key)) != null) continue
                         activeDisposables[uri] = imageLoader.enqueue(
-                            ThumbnailUtils.buildThumbnailRequest(appContext, uri)
+                            ThumbnailUtils.buildThumbnailRequest(appContext, uri, isPrefetch = true)
                         )
                     }
                 }

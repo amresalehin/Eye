@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.amresalehin.emregallery.data.ThumbnailRequestParameters
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -24,7 +25,8 @@ object ThumbnailUtils {
         uri: String,
         widthPx: Int = THUMBNAIL_DIMENSION,
         heightPx: Int = THUMBNAIL_DIMENSION,
-        useRgb565: Boolean = false
+        useRgb565: Boolean = false,
+        isPrefetch: Boolean = false
     ): ImageRequest {
         val builder = ImageRequest.Builder(context)
             .data(Uri.parse(uri))
@@ -42,6 +44,10 @@ object ThumbnailUtils {
 
         if (useRgb565) {
             builder.bitmapConfig(Bitmap.Config.RGB_565)
+        }
+        if (isPrefetch) {
+            // Null cache-key contribution keeps prefetch and visible requests cache-compatible.
+            builder.setParameter(ThumbnailRequestParameters.IS_PREFETCH, true, null)
         }
         return builder.build()
     }

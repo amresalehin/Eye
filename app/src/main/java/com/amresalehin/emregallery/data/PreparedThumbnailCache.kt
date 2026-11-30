@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.util.AtomicFile
 import android.util.Size
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,7 +52,7 @@ object PreparedThumbnailCache {
 
     // Dedicated low-concurrency scope for persisting newly decoded thumbnails to WebP
     // without blocking visible UI frames during scrolling.
-    private const val MAX_IN_FLIGHT_ASYNC_DISK_WRITES = 8
+    private const val MAX_IN_FLIGHT_ASYNC_DISK_WRITES = 2
     private val inFlightAsyncDiskWrites = AtomicInteger(0)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -99,7 +100,8 @@ object PreparedThumbnailCache {
         context: Context,
         uri: Uri,
         widthPx: Int,
-        heightPx: Int
+        heightPx: Int,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     ): Bitmap? {
         val appContext = context.applicationContext
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
@@ -114,13 +116,15 @@ object PreparedThumbnailCache {
             currentCoroutineContext().ensureActive()
             readPrepared(file)?.let { return@withLock it }
 
-            val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
+            val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight, ioDispatcher)
                 ?: return@withLock null
+            currentCoroutineContext().ensureActive()
             if (bitmap.width <= 0 || bitmap.height <= 0) {
                 return@withLock null
             }
 
-            if (hasStorageHeadroom(appContext) &&
+            if (ThumbnailPrewarmManager.shouldPersistDisplayThumbnail() &&
+                hasStorageHeadroom(appContext) &&
                 inFlightAsyncDiskWrites.get() < MAX_IN_FLIGHT_ASYNC_DISK_WRITES
             ) {
                 val copyConfig = bitmap.config?.takeIf { it != Bitmap.Config.HARDWARE } ?: Bitmap.Config.ARGB_8888
@@ -183,6 +187,7 @@ object PreparedThumbnailCache {
 
             val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
                 ?: return@withLock null
+            currentCoroutineContext().ensureActive()
             if (bitmap.width <= 0 || bitmap.height <= 0) {
                 return@withLock null
             }
@@ -317,8 +322,9 @@ object PreparedThumbnailCache {
         context: Context,
         uri: Uri,
         widthPx: Int,
-        heightPx: Int
-    ): Bitmap? = withContext(Dispatchers.IO) {
+        heightPx: Int,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    ): Bitmap? = withContext(ioDispatcher) {
         val targetWidth = widthPx.coerceIn(96, 512)
         val targetHeight = heightPx.coerceIn(96, 512)
 
@@ -399,6 +405,7 @@ object ThumbnailPrewarmManager {
     private var nextNaturalIndex = 0
     private var isScrolling = false
     private var activeVisibleRequests = 0
+    private var activePrefetchRequests = 0
     private var storageBlocked = false
 
     private val priorityQueue = java.util.ArrayDeque<MediaItem>()
@@ -473,7 +480,7 @@ object ThumbnailPrewarmManager {
     }
 
     private fun canRunLocked(): Boolean =
-        shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests)
+        shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests, activePrefetchRequests)
 
     private fun hasWorkLocked(): Boolean =
         priorityQueue.isNotEmpty() || nextNaturalIndex < activeMedia.size
@@ -511,6 +518,34 @@ object ThumbnailPrewarmManager {
                 ensureWorkerLocked()
             }
         }
+    }
+
+    /**
+     * Speculative Coil requests use a separate, single-lane dispatcher. They also pause the
+     * disk prewarmer so two background paths never decode/encode the same thumbnails at once.
+     */
+    suspend fun <T> withPrefetchRequest(block: suspend () -> T): T {
+        synchronized(lock) {
+            activePrefetchRequests++
+            worker?.cancel()
+        }
+        try {
+            return block()
+        } finally {
+            synchronized(lock) {
+                activePrefetchRequests = (activePrefetchRequests - 1).coerceAtLeast(0)
+                ensureWorkerLocked()
+            }
+        }
+    }
+
+    /**
+     * Visible thumbnails may be persisted asynchronously only while scrolling is idle.
+     * During a fling, the display bitmap is returned immediately and the idle prewarmer can
+     * create its disk copy later without WebP compression competing for CPU.
+     */
+    fun shouldPersistDisplayThumbnail(): Boolean = synchronized(lock) {
+        !isScrolling && activePrefetchRequests == 0
     }
 
     private const val PRIORITY_QUEUE_LIMIT = 120

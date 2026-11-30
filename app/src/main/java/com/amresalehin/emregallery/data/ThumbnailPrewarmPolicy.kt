@@ -1,13 +1,18 @@
 package com.amresalehin.emregallery.data
 
+internal object ThumbnailRequestParameters {
+    const val IS_PREFETCH = "emre.thumbnail.prefetch"
+}
+
 /**
  * Background thumbnail preparation is allowed only when the gallery is idle and no visible
  * MediaStore thumbnail fetch is active.
  */
 internal fun shouldAllowBackgroundThumbnailPreparation(
     isScrolling: Boolean,
-    activeVisibleRequests: Int
-): Boolean = !isScrolling && activeVisibleRequests == 0
+    activeVisibleRequests: Int,
+    activePrefetchRequests: Int = 0
+): Boolean = !isScrolling && activeVisibleRequests == 0 && activePrefetchRequests == 0
 
 
 /**

@@ -30,6 +30,7 @@ import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -70,18 +71,33 @@ fun OcrIndexingCard(
 
     var showActionMenu by remember { mutableStateOf(false) }
     var downloadingLanguageCode by remember { mutableStateOf<String?>(null) }
+    var readyTesseractLanguages by remember(context, activeTesseractModel) {
+        mutableStateOf<Set<String>?>(null)
+    }
 
-    fun downloadAndSelectLanguage(code: String) {
+    LaunchedEffect(context, activeTesseractModel) {
+        readyTesseractLanguages = withContext(Dispatchers.IO) {
+            TesseractOcr.supportedLanguages.values.filterTo(mutableSetOf()) { code ->
+                TesseractOcr.isLanguageInstalled(context, code, activeTesseractModel) ||
+                    TesseractOcr.isLanguageBundledInAssets(context, code, activeTesseractModel)
+            }
+        }
+    }
+
+    fun downloadAndSelectLanguage(code: String, shouldSelect: Boolean) {
         if (downloadingLanguageCode != null) return
         downloadingLanguageCode = code
-        scope.launch(Dispatchers.IO) {
+        scope.launch {
             val success = runCatching {
-                TesseractOcr.prepareLanguages(context, listOf(code), activeTesseractModel)
+                withContext(Dispatchers.IO) {
+                    TesseractOcr.prepareLanguages(context, listOf(code), activeTesseractModel)
+                }
                 true
             }.getOrDefault(false)
 
             if (success) {
-                onToggleLanguage(code)
+                readyTesseractLanguages = readyTesseractLanguages.orEmpty() + code
+                if (shouldSelect) onToggleLanguage(code)
             }
             downloadingLanguageCode = null
         }
@@ -424,19 +440,28 @@ fun OcrIndexingCard(
                     ) {
                         tesseractOptions.forEach { (code, label) ->
                             val isSelected = code in ocrLanguages
+                            val isReady = readyTesseractLanguages?.contains(code) == true
+                            val availability = when {
+                                downloadingLanguageCode == code -> LanguageChipAvailability.PREPARING
+                                readyTesseractLanguages == null || isReady -> LanguageChipAvailability.READY
+                                else -> LanguageChipAvailability.UNAVAILABLE
+                            }
                             LanguageChip(
                                 label = label,
                                 isSelected = isSelected,
                                 onClick = {
-                                    val isInstalled = TesseractOcr.isLanguageInstalled(context, code, activeTesseractModel) ||
-                                        TesseractOcr.isLanguageBundledInAssets(context, code, activeTesseractModel)
-                                    if (!isInstalled) {
-                                        downloadAndSelectLanguage(code)
-                                    } else {
+                                    if (downloadingLanguageCode != null) return@LanguageChip
+                                    if (isReady) {
                                         onToggleLanguage(code)
+                                    } else {
+                                        downloadAndSelectLanguage(
+                                            code = code,
+                                            shouldSelect = !isSelected
+                                        )
                                     }
                                 },
-                                testTag = "ocr_lang_$code"
+                                testTag = "ocr_lang_$code",
+                                availability = availability
                             )
                         }
                     }
@@ -496,25 +521,69 @@ internal fun SegmentOption(
     }
 }
 
+internal enum class LanguageChipAvailability {
+    UNAVAILABLE,
+    PREPARING,
+    READY
+}
+
 @Composable
 internal fun LanguageChip(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    availability: LanguageChipAvailability = LanguageChipAvailability.READY
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) colors.inverseSurface else colors.surfaceContainerHigh,
-        border = BorderStroke(
-            1.dp,
+    val glowStrength by animateFloatAsState(
+        targetValue = if (availability == LanguageChipAvailability.PREPARING) 1f else 0f,
+        label = "language_chip_glow_$testTag"
+    )
+    val shape = RoundedCornerShape(16.dp)
+
+    val containerColor = when (availability) {
+        LanguageChipAvailability.UNAVAILABLE ->
+            colors.surfaceVariant.copy(alpha = 0.32f)
+        LanguageChipAvailability.PREPARING ->
+            colors.primaryContainer.copy(alpha = 0.72f + 0.18f * glowStrength)
+        LanguageChipAvailability.READY ->
+            if (isSelected) colors.inverseSurface else colors.surfaceContainerHigh
+    }
+    val borderColor = when (availability) {
+        LanguageChipAvailability.UNAVAILABLE ->
+            colors.outlineVariant.copy(alpha = 0.28f)
+        LanguageChipAvailability.PREPARING ->
+            colors.primary.copy(alpha = 0.45f + 0.5f * glowStrength)
+        LanguageChipAvailability.READY ->
             if (isSelected) colors.inverseSurface else colors.outlineVariant.copy(alpha = 0.65f)
-        ),
+    }
+    val textColor = when (availability) {
+        LanguageChipAvailability.UNAVAILABLE ->
+            colors.onSurface.copy(alpha = 0.38f)
+        LanguageChipAvailability.PREPARING ->
+            colors.onPrimaryContainer
+        LanguageChipAvailability.READY ->
+            if (isSelected) colors.inverseOnSurface else colors.onSurfaceVariant
+    }
+
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = textColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (availability == LanguageChipAvailability.PREPARING) {
+            (2f + 4f * glowStrength).dp
+        } else {
+            0.dp
+        },
         modifier = Modifier
             .height(38.dp)
             .defaultMinSize(minWidth = 72.dp)
-            .clickable(onClick = onClick)
+            .clickable(
+                enabled = availability != LanguageChipAvailability.PREPARING,
+                onClick = onClick
+            )
             .testTag(testTag)
     ) {
         Box(
@@ -526,7 +595,7 @@ internal fun LanguageChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 12.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) colors.inverseOnSurface else colors.onSurfaceVariant
+                    color = textColor
                 )
             )
         }

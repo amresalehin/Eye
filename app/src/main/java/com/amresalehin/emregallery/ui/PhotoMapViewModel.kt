@@ -37,8 +37,8 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
 
     suspend fun getLocationForMedia(context: Context, item: MediaItem): GeoPoint? {
         return withContext(Dispatchers.IO) {
-            val cached = locationCache.get(item.uri)?.point
-            if (cached != null) return@withContext cached
+            val cachedLocation = locationCache.get(item.uri)
+            if (cachedLocation != null) return@withContext cachedLocation.point
             val extracted = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
             if (extracted != null) {
                 locationCache.save(item.uri, extracted)

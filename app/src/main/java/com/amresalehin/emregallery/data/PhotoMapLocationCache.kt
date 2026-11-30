@@ -153,10 +153,12 @@ class PhotoMapLocationCache(context: Context) :
                             GeoPoint(latitude, longitude)
                         } else {
                             // Invalid legacy coordinates are not a valid negative cache hit.
-                            continue
+                            null
                         }
                     }
-                    result[cursor.getString(uriColumn)] = CachedLocation(point)
+                    if (!hasCoordinates || point != null) {
+                        result[cursor.getString(uriColumn)] = CachedLocation(point)
+                    }
                 }
             }
         }

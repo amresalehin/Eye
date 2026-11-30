@@ -65,13 +65,34 @@ private data class FastScrollbarMetrics(
     val canScroll: Boolean = false
 )
 
+private fun findActiveFastScrollSection(
+    sections: List<FastScrollSection>,
+    firstVisibleItemIndex: Int
+): FastScrollSection? {
+    if (sections.isEmpty()) return null
+    var low = 0
+    var high = sections.lastIndex
+    var candidate = -1
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        if (sections[middle].itemIndex <= firstVisibleItemIndex) {
+            candidate = middle
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+    return if (candidate >= 0) sections[candidate] else sections.firstOrNull()
+}
+
 @Composable
 internal fun HomeFastScrollbar(
     listState: androidx.compose.foundation.lazy.LazyListState,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     thumbColor: Color,
-    sections: List<FastScrollSection> = emptyList()
+    sections: List<FastScrollSection> = emptyList(),
+    previewSections: List<FastScrollSection> = sections
 ) {
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
@@ -99,8 +120,12 @@ internal fun HomeFastScrollbar(
     )
     val activeSection by remember(listState, sections) {
         derivedStateOf {
-            val firstVisibleIndex = listState.firstVisibleItemIndex
-            sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
+            findActiveFastScrollSection(sections, listState.firstVisibleItemIndex)
+        }
+    }
+    val activePreviewSection by remember(listState, previewSections) {
+        derivedStateOf {
+            findActiveFastScrollSection(previewSections, listState.firstVisibleItemIndex)
         }
     }
 
@@ -254,7 +279,7 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val previewSection = activeSection
+            val previewSection = activePreviewSection
             if (metrics.canScroll && previewSection != null) {
                 val bubbleHeightPx = with(density) { 38.dp.toPx() }
                 val bubbleTopPx = (

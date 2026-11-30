@@ -120,10 +120,11 @@ fun PeopleScreen(
     var personMenuExpanded by remember { mutableStateOf(false) }
     var selectedMediaForAction by remember { mutableStateOf<MediaItem?>(null) }
 
-    fun reload(availableUris: Collection<String>) {
+    fun reload() {
         reloadGeneration += 1
         val request = reloadGeneration
         val engineId = selectedEngineId
+        val availableUris = mediaLookup?.photoByUri?.keys ?: emptySet<String>()
         reloadScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 PeopleScreenSnapshot(
@@ -150,10 +151,10 @@ fun PeopleScreen(
 
     LaunchedEffect(selectedEngineId, mediaLookup) {
         val lookup = mediaLookup ?: return@LaunchedEffect
-        reload(lookup.photoByUri.keys)
+        reload()
         kotlinx.coroutines.coroutineScope {
-            launch { FaceStoreEvents.peopleUpdates.collect { reload(lookup.photoByUri.keys) } }
-            launch { FaceStoreEvents.mediaUpdates.collect { reload(lookup.photoByUri.keys) } }
+            launch { FaceStoreEvents.peopleUpdates.collect { reload() } }
+            launch { FaceStoreEvents.mediaUpdates.collect { reload() } }
         }
     }
 

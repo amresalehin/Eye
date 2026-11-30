@@ -319,8 +319,8 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val previewDate = activeDateMarker
-            if (metrics.canScroll && !previewDate?.label.isNullOrBlank()) {
+            val previewDate = activeDateMarker?.label
+            if (metrics.canScroll && !previewDate.isNullOrBlank()) {
                 val bubbleHeightPx = with(density) { 38.dp.toPx() }
                 val bubbleTopPx = (
                     metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
@@ -341,7 +341,7 @@ internal fun HomeFastScrollbar(
                     shadowElevation = 4.dp
                 ) {
                     Text(
-                        text = previewDate!!.label,
+                        text = previewDate,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,

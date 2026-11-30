@@ -479,7 +479,7 @@ internal fun HomeFastScrollbar(
                                     val layout = listState.layoutInfo
                                     val totalItems = layout.totalItemsCount
                                     val visibleCount = layout.visibleItemsInfo.size
-                                    val trackHeight = size.height.toFloat()
+                                    val trackHeight = viewportHeightPx
                                     val current = metricsState.value
                                     if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
                                         val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)

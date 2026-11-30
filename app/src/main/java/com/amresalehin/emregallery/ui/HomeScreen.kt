@@ -34,7 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import coil.Coil
+import coil.memory.MemoryCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +58,7 @@ import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
 private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 12
+private const val PREFETCH_RAM_LOOK_AHEAD_ROWS = 4
 private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
 private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 
@@ -463,6 +467,50 @@ fun HomeScreen(
         }
     }
 
+    // Warm upcoming rows into Coil's RAM cache while scrolling so tiles render on their
+    // first visible frame without waiting on disk I/O + WebP decoding.
+    LaunchedEffect(isVisible, listState, predictivePrefetchRows, predictivePrefetchIndex) {
+        if (!isVisible || predictivePrefetchRows.isEmpty()) return@LaunchedEffect
+        val appContext = context.applicationContext
+        val imageLoader = Coil.imageLoader(appContext)
+        val recentlyEnqueued = LinkedHashSet<String>()
+        var previousFirst = listState.firstVisibleItemIndex
+
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { currentFirst ->
+                val forward = currentFirst >= previousFirst
+                if (currentFirst != previousFirst) {
+                    observedScrollDirection = if (forward) 1 else -1
+                    previousFirst = currentFirst
+                }
+                val visibleRows = listState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
+                val anchor = (if (forward) visibleRows.maxOrNull() else visibleRows.minOrNull())
+                    ?: return@collect
+
+                val lastRowIndex = predictivePrefetchRows.lastIndex
+                val rowRange = if (forward) {
+                    (anchor + 1)..(anchor + PREFETCH_RAM_LOOK_AHEAD_ROWS).coerceAtMost(lastRowIndex)
+                } else {
+                    (anchor - 1) downTo (anchor - PREFETCH_RAM_LOOK_AHEAD_ROWS).coerceAtLeast(0)
+                }
+                val memoryCache = imageLoader.memoryCache
+                for (rowIdx in rowRange) {
+                    val rowItems = predictivePrefetchRows[rowIdx].second
+                    for (item in rowItems) {
+                        val key = ThumbnailUtils.mediaThumbnailKey(item.uri)
+                        if (memoryCache?.get(MemoryCache.Key(key)) != null) continue
+                        if (!recentlyEnqueued.add(item.uri)) continue
+                        if (recentlyEnqueued.size > 160) {
+                            recentlyEnqueued.iterator().let { it.next(); it.remove() }
+                        }
+                        imageLoader.enqueue(ThumbnailUtils.buildThumbnailRequest(appContext, item.uri))
+                    }
+                }
+            }
+    }
+
     // Track scroll direction and queue look-ahead thumbnails once scrolling settles.
     LaunchedEffect(isVisible, listState, predictivePrefetchRows, predictivePrefetchIndex) {
         if (!isVisible || predictivePrefetchRows.isEmpty()) return@LaunchedEffect
@@ -521,10 +569,10 @@ fun HomeScreen(
             )
         }
     ) {
-        BoxWithConstraints(
+        val containerWidth = LocalConfiguration.current.screenWidthDp.dp - 24.dp
+        Box(
             modifier = Modifier.fillMaxSize()
         ) {
-        val containerWidth = maxWidth - 24.dp
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -718,7 +766,7 @@ fun HomeScreen(
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
-                            contentType = { "photo_row" }
+                            contentType = { rIdx -> "photo_row_${rowChunks[rIdx].size}" }
                         ) { rowIndex ->
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 JustifiedMosaicRow(

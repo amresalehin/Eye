@@ -1451,7 +1451,7 @@ private fun SubmittedResultsContent(
                             key = { rowIndex ->
                                 "search_masonry_${group.dayKey}_${rows[rowIndex].first().id}"
                             },
-                            contentType = { "search_masonry_row" }
+                            contentType = { rowIndex -> "search_masonry_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
                             AnimatedVisibility(
                                 visible = !isCollapsed,
@@ -1489,7 +1489,7 @@ private fun SubmittedResultsContent(
                             key = { rowIndex ->
                                 "search_square_${group.dayKey}_${rows[rowIndex].first().id}"
                             },
-                            contentType = { "search_square_row" }
+                            contentType = { rowIndex -> "search_square_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
                             AnimatedVisibility(
                                 visible = !isCollapsed,

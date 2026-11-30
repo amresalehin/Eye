@@ -14,6 +14,7 @@ import android.util.Size
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
@@ -47,6 +48,11 @@ object PreparedThumbnailCache {
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
     private val uriLocks = Array(256) { Mutex() }
 
+    // Dedicated low-concurrency scope for persisting newly decoded thumbnails to WebP
+    // without blocking visible UI frames during scrolling.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val asyncDiskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
+
     data class ThumbnailResult(val bitmap: Bitmap)
 
     fun hasPrepared(context: Context, uri: String, widthPx: Int = PREWARM_WIDTH, heightPx: Int = PREWARM_HEIGHT): Boolean {
@@ -66,6 +72,67 @@ object PreparedThumbnailCache {
      * would be violated. Per-URI/size locks prevent the UI request and background prewarmer from
      * generating the same thumbnail concurrently.
      */
+    /**
+     * Fast, read-only disk hit check for Coil's MediaStoreThumbnailFetcher.
+     * Returns the prepared WebP file if it already exists on disk, or null on a miss.
+     */
+    fun loadPreparedFileIfPresent(
+        context: Context,
+        uri: Uri,
+        widthPx: Int,
+        heightPx: Int
+    ): File? {
+        val file = cacheFile(context.applicationContext, uri.toString(), widthPx, heightPx)
+        return if (file.isFile && file.length() > 0L) file else null
+    }
+
+    /**
+     * Loads a thumbnail for immediate display without blocking on WebP compression or forcing
+     * a second disk decode. On a disk miss, decodes via MediaStore, returns the Bitmap
+     * immediately, and persists a WebP copy asynchronously in the background.
+     */
+    suspend fun loadOrCreateForDisplay(
+        context: Context,
+        uri: Uri,
+        widthPx: Int,
+        heightPx: Int
+    ): Bitmap? {
+        val appContext = context.applicationContext
+        val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
+        val key = cacheKey(uri.toString(), targetWidth, targetHeight)
+        val file = File(cacheDirectory(appContext), "$key.webp")
+
+        readPrepared(file)?.let { return it }
+
+        val stripeIndex = (key.hashCode() and Int.MAX_VALUE) % uriLocks.size
+        val mutex = uriLocks[stripeIndex]
+        return mutex.withLock {
+            currentCoroutineContext().ensureActive()
+            readPrepared(file)?.let { return@withLock it }
+
+            val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
+                ?: return@withLock null
+            if (bitmap.width <= 0 || bitmap.height <= 0) {
+                return@withLock null
+            }
+
+            if (hasStorageHeadroom(appContext)) {
+                val copyConfig = bitmap.config?.takeIf { it != Bitmap.Config.HARDWARE } ?: Bitmap.Config.ARGB_8888
+                val copyForDisk = runCatching { bitmap.copy(copyConfig, false) }.getOrNull()
+                if (copyForDisk != null) {
+                    asyncDiskWriteScope.launch {
+                        try {
+                            writePreparedIfSafe(appContext, file, copyForDisk)
+                        } finally {
+                            if (!copyForDisk.isRecycled) copyForDisk.recycle()
+                        }
+                    }
+                }
+            }
+            bitmap
+        }
+    }
+
     suspend fun loadOrCreateFile(
         context: Context,
         uri: Uri,

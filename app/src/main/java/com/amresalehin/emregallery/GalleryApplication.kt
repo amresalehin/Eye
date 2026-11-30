@@ -12,6 +12,7 @@ import com.amresalehin.emregallery.data.MediaStoreThumbnailFetcher
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
@@ -27,10 +28,14 @@ class GalleryApplication : Application() {
         // Low-RAM devices retain a smaller safety budget; Android memory callbacks trim this cache.
         val cachePercent = if (isLowRam) 0.30 else 0.45
 
-        // Let Coil use the shared dispatchers so visible thumbnail requests are not held behind
-        // an unnecessarily small decoder pool. Speculative prefetch is bounded separately.
-        val imageIoDispatcher = Dispatchers.IO
-        val imageComputeDispatcher = Dispatchers.Default
+        // Cap Coil's concurrent IO and decode parallelism so fast-fling bursts cannot
+        // saturate CPU cores and starve the Main/RenderThread.
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val imageIoDispatcher = Dispatchers.IO.limitedParallelism(4)
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val imageComputeDispatcher = Dispatchers.Default.limitedParallelism(
+            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 3)
+        )
 
         val imageLoader = ImageLoader.Builder(this)
             .okHttpClient { OkHttpDownloader.client }

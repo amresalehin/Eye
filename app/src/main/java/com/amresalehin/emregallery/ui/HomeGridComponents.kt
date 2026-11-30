@@ -57,11 +57,33 @@ import kotlin.math.roundToInt
  * section landing. The caller prepares section boundaries alongside its LazyColumn
  * data so no media collection work is performed in pointer or draw callbacks.
  */
+private val TileShape = RoundedCornerShape(10.dp)
+
 private data class FastScrollbarMetrics(
     val thumbTopPx: Float = 0f,
     val thumbHeightPx: Float = 0f,
     val canScroll: Boolean = false
 )
+
+private fun findActiveFastScrollSection(
+    sections: List<FastScrollSection>,
+    firstVisibleItemIndex: Int
+): FastScrollSection? {
+    if (sections.isEmpty()) return null
+    var low = 0
+    var high = sections.lastIndex
+    var candidate = -1
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        if (sections[middle].itemIndex <= firstVisibleItemIndex) {
+            candidate = middle
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+    return if (candidate >= 0) sections[candidate] else sections.firstOrNull()
+}
 
 @Composable
 internal fun HomeFastScrollbar(
@@ -99,17 +121,21 @@ internal fun HomeFastScrollbar(
             }
         }
     }
-    val scrollbarAlpha by animateFloatAsState(
+    val scrollbarAlphaState = animateFloatAsState(
         targetValue = if (scrollbarVisible) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "fast scrollbar visibility"
     )
-    val isOverlayActive = scrollbarVisible || scrollbarAlpha > 0f
+    val isOverlayActive by remember {
+        derivedStateOf { scrollbarVisible || scrollbarAlphaState.value > 0f }
+    }
+    val canScroll by remember(listState) {
+        derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+    }
 
     val activeSection by remember(listState, sections) {
         derivedStateOf {
-            val firstVisibleIndex = listState.firstVisibleItemIndex
-            sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
+            findActiveFastScrollSection(sections, listState.firstVisibleItemIndex)
         }
     }
     val activeYearMonth by remember(activeSection) {
@@ -136,7 +162,9 @@ internal fun HomeFastScrollbar(
         // sibling in this full-width parent so it can measure to the width of its text.
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            val metrics by remember(listState, viewportHeightPx, minThumbPx) {
+            // Keep as State and read only inside graphicsLayer / pointerInput lambdas so
+            // per-pixel scroll updates stay in the draw phase without recomposing the overlay.
+            val metricsState = remember(listState, viewportHeightPx, minThumbPx) {
                 derivedStateOf {
                     val layout = listState.layoutInfo
                     val totalItems = layout.totalItemsCount
@@ -163,8 +191,6 @@ internal fun HomeFastScrollbar(
                     }
                 }
             }
-
-            val latestMetrics by rememberUpdatedState(metrics)
 
             // Year labels are attached to actual year-boundary header items.
             // Only markers whose anchor is currently visible are rendered.
@@ -236,12 +262,12 @@ internal fun HomeFastScrollbar(
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .offset(
-                                    x = (-44).dp,
-                                    y = with(density) { markerTopPx.toDp() }
-                                )
+                                .offset(x = (-44).dp)
                                 .widthIn(min = 44.dp, max = 88.dp)
-                                .graphicsLayer { alpha = scrollbarAlpha },
+                                .graphicsLayer {
+                                    translationY = markerTopPx
+                                    alpha = scrollbarAlphaState.value
+                                },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -263,12 +289,12 @@ internal fun HomeFastScrollbar(
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .offset(
-                                    x = (-44).dp,
-                                    y = with(density) { markerTopPx.toDp() }
-                                )
+                                .offset(x = (-44).dp)
                                 .widthIn(min = 48.dp)
-                                .graphicsLayer { alpha = scrollbarAlpha },
+                                .graphicsLayer {
+                                    translationY = markerTopPx
+                                    alpha = scrollbarAlphaState.value
+                                },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -287,17 +313,19 @@ internal fun HomeFastScrollbar(
                 }
 
                 // Compact two-arrow fast-scroll grip at the current thumb position.
-                if (metrics.canScroll) {
-                    val handleTopPx = (
-                        metrics.thumbTopPx + metrics.thumbHeightPx / 2f - handleHeightPx / 2f
-                    ).coerceIn(0f, (viewportHeightPx - handleHeightPx).coerceAtLeast(0f))
+                if (canScroll) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(y = with(density) { handleTopPx.toDp() })
                             .width(34.dp)
                             .height(48.dp)
-                            .graphicsLayer { alpha = scrollbarAlpha },
+                            .graphicsLayer {
+                                val currentMetrics = metricsState.value
+                                translationY = (
+                                    currentMetrics.thumbTopPx + currentMetrics.thumbHeightPx / 2f - handleHeightPx / 2f
+                                ).coerceIn(0f, (viewportHeightPx - handleHeightPx).coerceAtLeast(0f))
+                                alpha = scrollbarAlphaState.value
+                            },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = thumbColor,
@@ -323,20 +351,20 @@ internal fun HomeFastScrollbar(
                 }
 
                 val previewDate = activeDateMarker?.label
-                if (metrics.canScroll && !previewDate.isNullOrBlank()) {
-                    val bubbleTopPx = (
-                        metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                    ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                if (canScroll && !previewDate.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(
-                                x = (-44).dp,
-                                y = with(density) { bubbleTopPx.toDp() }
-                            )
+                            .offset(x = (-44).dp)
                             .widthIn(max = 168.dp)
                             .wrapContentWidth()
-                            .graphicsLayer { alpha = scrollbarAlpha },
+                            .graphicsLayer {
+                                val currentMetrics = metricsState.value
+                                translationY = (
+                                    currentMetrics.thumbTopPx + currentMetrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                                ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                                alpha = scrollbarAlphaState.value
+                            },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -362,13 +390,13 @@ internal fun HomeFastScrollbar(
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(56.dp)
-                    .pointerInput(listState, sections) {
+                    .pointerInput(listState, sections, metricsState) {
                         var grabOffsetPx = 0f
                         var scrollJob: Job? = null
                         detectDragGestures(
                             onDragStart = { offset ->
                                 dragging = true
-                                val current = latestMetrics
+                                val current = metricsState.value
                                 val thumbBottom = current.thumbTopPx + current.thumbHeightPx
                                 grabOffsetPx = if (
                                     current.canScroll &&
@@ -394,7 +422,7 @@ internal fun HomeFastScrollbar(
                                 val totalItems = layout.totalItemsCount
                                 val visibleCount = layout.visibleItemsInfo.size
                                 val trackHeight = size.height.toFloat()
-                                val current = latestMetrics
+                                val current = metricsState.value
                                 if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
                                     val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
                                     val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
@@ -548,21 +576,28 @@ fun MosaicMediaItem(
         ThumbnailUtils.buildThumbnailRequest(context, item.uri)
     }
 
-    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val interactionSource = remember { MutableInteractionSource() }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tileRipple = remember(primaryColor) {
+        ripple(bounded = true, color = primaryColor.copy(alpha = 0.35f))
+    }
+    val isHiddenForViewer by remember(item.uri) {
+        derivedStateOf { ThumbnailBoundsTracker.activeViewerUri == item.uri }
+    }
 
     Box(
         modifier = modifier
             .trackThumbnailBounds(item.uri)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(TileShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(
                 width = 1.5.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(10.dp)
+                color = if (selected) primaryColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                shape = TileShape
             )
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                indication = tileRipple,
                 onClick = { if (selected) onToggleSelection() else onOpen(item) },
                 onLongClick = { onLongPress() }
             )
@@ -570,8 +605,10 @@ fun MosaicMediaItem(
         AsyncImage(
             model = imageRequest,
             contentDescription = item.name,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+            modifier = if (isHiddenForViewer) {
+                Modifier.fillMaxSize().graphicsLayer { alpha = 0f }
+            } else {
+                Modifier.fillMaxSize()
             },
             contentScale = ContentScale.Crop
         )
@@ -589,14 +626,11 @@ fun MosaicMediaItem(
                 Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.padding(4.dp))
             }
         }
-        if (item.isVideo) {
+        if (item.isVideo && !isHiddenForViewer) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .graphicsLayer {
-                        alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                    }
                     .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                     .padding(3.dp)
             ) {

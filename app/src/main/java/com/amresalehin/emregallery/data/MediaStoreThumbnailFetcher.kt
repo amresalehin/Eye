@@ -41,7 +41,7 @@ class MediaStoreThumbnailFetcher(
         val heightPx = heightDim.px
         if (widthPx > 1024 || heightPx > 1024) return@withContext null
 
-        val preparedFile = PreparedThumbnailCache.loadOrCreateFile(context, uri, widthPx, heightPx)
+        val preparedFile = PreparedThumbnailCache.loadPreparedFileIfPresent(context, uri, widthPx, heightPx)
         if (preparedFile != null) {
             return@withContext SourceResult(
                 source = ImageSource(file = preparedFile.toOkioPath()),
@@ -49,11 +49,11 @@ class MediaStoreThumbnailFetcher(
                 dataSource = DataSource.DISK
             )
         }
-        val prepared = PreparedThumbnailCache.loadOrCreate(context, uri, widthPx, heightPx)
+        val bitmap = PreparedThumbnailCache.loadOrCreateForDisplay(context, uri, widthPx, heightPx)
             ?: return@withContext null
 
         DrawableResult(
-            drawable = BitmapDrawable(context.resources, prepared.bitmap),
+            drawable = BitmapDrawable(context.resources, bitmap),
             isSampled = true,
             dataSource = DataSource.DISK
         )

@@ -434,18 +434,104 @@ object ThumbnailPrewarmManager {
         }
     }
 
+    private const val PRIORITY_QUEUE_LIMIT = 120
+
     /**
-     * Keep only the latest bounded look-ahead window. This also works during the initial
-     * MediaStore scan, before the full-library natural prewarm pass has started.
+     * Keep only the latest bounded look-ahead window. Deduplicates once, skips thumbnails that
+     * already exist on disk, and swaps the queue under [lock] in O(1).
      */
     fun prioritize(context: Context, items: List<MediaItem>) {
         if (items.isEmpty()) return
+        val appCtx = context.applicationContext
+        val capacity = minOf(items.size, PRIORITY_QUEUE_LIMIT)
+        val nextQueue = ArrayList<MediaItem>(capacity)
+        val nextUris = HashSet<String>(capacity)
+
+        for (item in items) {
+            if (!nextUris.add(item.uri)) continue
+            if (PreparedThumbnailCache.hasPrepared(appCtx, item.uri)) {
+                nextUris.remove(item.uri)
+                continue
+            }
+            nextQueue.add(item)
+            if (nextQueue.size >= PRIORITY_QUEUE_LIMIT) break
+        }
+
+        installPriorityQueue(appCtx, nextQueue, nextUris)
+    }
+
+    /**
+     * Builds the bounded look-ahead queue directly from grouped row slices without allocating
+     * intermediate flattened item lists.
+     */
+    fun prioritizeRows(
+        context: Context,
+        rows: List<Pair<String, List<MediaItem>>>,
+        anchorRow: Int,
+        forward: Boolean,
+        aheadRows: Int,
+        behindRows: Int
+    ) {
+        if (rows.isEmpty()) return
+        val appCtx = context.applicationContext
+        val lastRowIndex = rows.lastIndex
+        val clampedAnchor = anchorRow.coerceIn(0, lastRowIndex)
+        val nextQueue = ArrayList<MediaItem>(PRIORITY_QUEUE_LIMIT)
+        val nextUris = HashSet<String>(PRIORITY_QUEUE_LIMIT)
+
+        fun collectRow(rowIndex: Int): Boolean {
+            val rowItems = rows[rowIndex].second
+            for (item in rowItems) {
+                if (!nextUris.add(item.uri)) continue
+                if (PreparedThumbnailCache.hasPrepared(appCtx, item.uri)) {
+                    nextUris.remove(item.uri)
+                    continue
+                }
+                nextQueue.add(item)
+                if (nextQueue.size >= PRIORITY_QUEUE_LIMIT) return true
+            }
+            return false
+        }
+
+        if (forward) {
+            val aheadEnd = (clampedAnchor + aheadRows).coerceAtMost(lastRowIndex)
+            for (r in (clampedAnchor + 1)..aheadEnd) {
+                if (collectRow(r)) break
+            }
+            if (nextQueue.size < PRIORITY_QUEUE_LIMIT) {
+                val behindEnd = (clampedAnchor - behindRows).coerceAtLeast(0)
+                for (r in (clampedAnchor - 1) downTo behindEnd) {
+                    if (collectRow(r)) break
+                }
+            }
+        } else {
+            val aheadEnd = (clampedAnchor - aheadRows).coerceAtLeast(0)
+            for (r in (clampedAnchor - 1) downTo aheadEnd) {
+                if (collectRow(r)) break
+            }
+            if (nextQueue.size < PRIORITY_QUEUE_LIMIT) {
+                val behindEnd = (clampedAnchor + behindRows).coerceAtMost(lastRowIndex)
+                for (r in (clampedAnchor + 1)..behindEnd) {
+                    if (collectRow(r)) break
+                }
+            }
+        }
+
+        installPriorityQueue(appCtx, nextQueue, nextUris)
+    }
+
+    private fun installPriorityQueue(
+        appCtx: Context,
+        nextQueue: List<MediaItem>,
+        nextUris: Set<String>
+    ) {
         synchronized(lock) {
-            appContext = context.applicationContext
+            appContext = appCtx
             priorityQueue.clear()
             queuedPriorityUris.clear()
-            items.asSequence().distinctBy { it.uri }.take(120).forEach { item ->
-                if (queuedPriorityUris.add(item.uri)) priorityQueue.addLast(item)
+            if (nextQueue.isNotEmpty()) {
+                priorityQueue.addAll(nextQueue)
+                queuedPriorityUris.addAll(nextUris)
             }
             storageBlocked = false
             ensureWorkerLocked()

@@ -34,9 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
@@ -52,15 +49,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.yield
 import androidx.compose.runtime.withFrameNanos
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
-private const val PREFETCH_LOOK_AHEAD_ROWS = 36
 private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 12
-private const val PREFETCH_MAX_MEDIA_ITEMS = 120
 private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
 private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 
@@ -469,101 +463,41 @@ fun HomeScreen(
         }
     }
 
-    val predictivePrefetchConnection = remember(listState, predictivePrefetchRows, predictivePrefetchIndex) {
-        object : NestedScrollConnection {
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                ThumbnailPrewarmManager.setScrolling(context.applicationContext, true)
-                if (predictivePrefetchRows.isEmpty() || kotlin.math.abs(available.y) < 1200f) return Velocity.Zero
-
-                val forward = observedScrollDirection > 0
-                val visibleIndices = listState.layoutInfo.visibleItemsInfo.mapNotNull {
-                    predictivePrefetchIndex[it.key.toString()]
-                }
-                if (visibleIndices.isEmpty()) return Velocity.Zero
-
-                val anchor = (if (forward) visibleIndices.maxOrNull() else visibleIndices.minOrNull()) ?: return Velocity.Zero
-                val rowsSnapshot = predictivePrefetchRows
-                homeScope.launch(Dispatchers.Default) {
-                    val lastIndex = rowsSnapshot.lastIndex
-                    val predictedRows = (kotlin.math.abs(available.y) * 0.45f / 180f)
-                        .toInt().coerceIn(6, PREFETCH_LOOK_AHEAD_ROWS)
-                    val targetRange = if (forward) {
-                        (anchor + 1)..(anchor + predictedRows).coerceAtMost(lastIndex)
-                    } else {
-                        (anchor - 1) downTo (anchor - predictedRows).coerceAtLeast(0)
-                    }
-                    val lookAheadItems = targetRange.flatMap { rowsSnapshot[it].second }
-                        .asSequence().distinctBy { it.uri }.take(PREFETCH_MAX_MEDIA_ITEMS).toList()
-                    ThumbnailPrewarmManager.prioritize(
-                        context.applicationContext,
-                        lookAheadItems
-                    )
-                }
-                return Velocity.Zero
-            }
-        }
-    }
-
-    // Track only visible item index range so scroll-offset pixel changes never trigger work.
+    // Track scroll direction and queue look-ahead thumbnails once scrolling settles.
     LaunchedEffect(isVisible, listState, predictivePrefetchRows, predictivePrefetchIndex) {
-        if (!isVisible) return@LaunchedEffect
-        var previousFirstItem = -1
-        var previousAnchor = -1
-        var previousDirection = 1
+        if (!isVisible || predictivePrefetchRows.isEmpty()) return@LaunchedEffect
+        var previousFirstItem = listState.firstVisibleItemIndex
 
-        snapshotFlow {
-            val info = listState.layoutInfo.visibleItemsInfo
-            if (info.isEmpty()) -1 to -1 else info.first().index to info.last().index
-        }.distinctUntilChanged().debounce(32).collect { (firstItemIdx, lastItemIdx) ->
-            if (firstItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
-                previousFirstItem = firstItemIdx
-                return@collect
-            }
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                val currentFirst = listState.firstVisibleItemIndex
+                if (currentFirst != previousFirstItem) {
+                    observedScrollDirection = if (currentFirst > previousFirstItem) 1 else -1
+                    previousFirstItem = currentFirst
+                }
+                if (scrolling) return@collect
 
-            val visibleRows = listState.layoutInfo.visibleItemsInfo
-                .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
-                .distinct()
-                .sorted()
-            if (visibleRows.isEmpty()) {
-                previousFirstItem = firstItemIdx
-                return@collect
-            }
+                val visibleRows = listState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
+                if (visibleRows.isEmpty()) return@collect
 
-            val direction = when {
-                previousFirstItem < 0 -> 1
-                firstItemIdx > previousFirstItem -> 1
-                firstItemIdx < previousFirstItem -> -1
-                else -> previousDirection
-            }
-            observedScrollDirection = direction
-            val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
-            val movedEnough = previousAnchor < 0 || anchor != previousAnchor
-            if (movedEnough || direction != previousDirection) {
+                val direction = observedScrollDirection
+                val anchor = (if (direction > 0) visibleRows.maxOrNull() else visibleRows.minOrNull())
+                    ?: return@collect
                 val rowsSnapshot = predictivePrefetchRows
+                val appContext = context.applicationContext
                 withContext(Dispatchers.Default) {
-                    val lastIndex = rowsSnapshot.lastIndex
-                    val moving = listState.isScrollInProgress
-                    val forwardCount = if (moving) PREFETCH_LOOK_AHEAD_ROWS else PREFETCH_IDLE_LOOK_AHEAD_ROWS
-                    val backwardCount = if (moving) 4 else 6
-                    val targetIndices = if (direction > 0) {
-                        (anchor + 1..(anchor + forwardCount).coerceAtMost(lastIndex)).toList() +
-                            (anchor - 1 downTo (anchor - backwardCount).coerceAtLeast(0)).toList()
-                    } else {
-                        (anchor - 1 downTo (anchor - forwardCount).coerceAtLeast(0)).toList() +
-                            (anchor + 1..(anchor + backwardCount).coerceAtMost(lastIndex)).toList()
-                    }
-                    val lookAheadItems = targetIndices.flatMap { rowsSnapshot[it].second }
-                        .asSequence().distinctBy { it.uri }.take(PREFETCH_MAX_MEDIA_ITEMS).toList()
-                    ThumbnailPrewarmManager.prioritize(
-                        context.applicationContext,
-                        lookAheadItems
+                    ThumbnailPrewarmManager.prioritizeRows(
+                        context = appContext,
+                        rows = rowsSnapshot,
+                        anchorRow = anchor,
+                        forward = direction > 0,
+                        aheadRows = PREFETCH_IDLE_LOOK_AHEAD_ROWS,
+                        behindRows = 6
                     )
                 }
-                previousAnchor = anchor
-                previousDirection = direction
             }
-            previousFirstItem = firstItemIdx
-        }
     }
 
     val hapticFeedback = LocalHapticFeedback.current
@@ -588,7 +522,7 @@ fun HomeScreen(
         }
     ) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().nestedScroll(predictivePrefetchConnection)
+            modifier = Modifier.fillMaxSize()
         ) {
         val containerWidth = maxWidth - 24.dp
         LazyColumn(

@@ -257,18 +257,23 @@ internal fun buildFastScrollMonthMarkers(
     return markers
 }
 
+private val fastScrollCalendarLocal = ThreadLocal.withInitial { Calendar.getInstance() }
+
+internal fun resolveSectionYearMonth(activeSection: FastScrollSection?): Pair<Int, Int>? {
+    val timestamp = activeSection?.groupKey ?: return null
+    if (timestamp == 0L) return null
+    val calendar = fastScrollCalendarLocal.get() ?: Calendar.getInstance()
+    calendar.timeInMillis = timestamp
+    return calendar.get(Calendar.YEAR) to calendar.get(Calendar.MONTH)
+}
+
 /** The active month is already shown in the floating pill attached to the scrollbar grip. */
 internal fun isActiveMonthMarker(
     marker: FastScrollMonthMarker,
     activeSection: FastScrollSection?
 ): Boolean {
-    val timestamp = activeSection?.groupKey ?: return false
-    if (timestamp == 0L) return false
-
-    val calendar = Calendar.getInstance()
-    calendar.timeInMillis = timestamp
-    return marker.year == calendar.get(Calendar.YEAR) &&
-        marker.month == calendar.get(Calendar.MONTH)
+    val (activeYear, activeMonth) = resolveSectionYearMonth(activeSection) ?: return false
+    return marker.year == activeYear && marker.month == activeMonth
 }
 
 /**
@@ -279,13 +284,8 @@ internal fun isActiveYearMarker(
     marker: FastScrollYearMarker,
     activeSection: FastScrollSection?
 ): Boolean {
-    val timestamp = activeSection?.groupKey ?: return false
-    if (timestamp == 0L) return false
-
-    val activeYear = Calendar.getInstance().apply {
-        timeInMillis = timestamp
-    }.get(Calendar.YEAR).toString()
-    return marker.label == activeYear
+    val (activeYear, _) = resolveSectionYearMonth(activeSection) ?: return false
+    return marker.label == activeYear.toString()
 }
 
 /**

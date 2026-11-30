@@ -46,6 +46,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -1327,6 +1328,22 @@ private fun SubmittedResultsContent(
     // Share the same lazy-list state and fast scrollbar behaviour as Home.
     val resultsListState = rememberLazyListState()
     val resultsScope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // Pause background thumbnail preparation while scrolling Search results so visible
+    // Coil requests get exclusive access to MediaStore and disk I/O.
+    LaunchedEffect(resultsListState, context) {
+        val appContext = context.applicationContext
+        try {
+            snapshotFlow { resultsListState.isScrollInProgress }
+                .distinctUntilChanged()
+                .collect { scrolling ->
+                    ThumbnailPrewarmManager.setScrolling(appContext, scrolling)
+                }
+        } finally {
+            ThumbnailPrewarmManager.setScrolling(appContext, false)
+        }
+    }
     val showResultsBackToTop by remember(resultsListState) {
         derivedStateOf {
             resultsListState.firstVisibleItemIndex > 4 ||

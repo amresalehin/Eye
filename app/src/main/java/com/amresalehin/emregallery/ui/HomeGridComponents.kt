@@ -78,6 +78,13 @@ internal fun HomeFastScrollbar(
     var scrollbarVisible by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val markerHeightPx = remember(density) { with(density) { 26.dp.toPx() } }
+    val minGapPx = remember(density) { with(density) { 30.dp.toPx() } }
+    val handleHeightPx = remember(density) { with(density) { 48.dp.toPx() } }
+    val bubbleHeightPx = remember(density) { with(density) { 38.dp.toPx() } }
+    val topContentPaddingPx = remember(density, topContentPadding) {
+        with(density) { topContentPadding.toPx() }
+    }
     val sectionSnapshot by rememberUpdatedState(sections)
     val scrollInProgress = listState.isScrollInProgress
 
@@ -97,11 +104,16 @@ internal fun HomeFastScrollbar(
         animationSpec = tween(durationMillis = 180),
         label = "fast scrollbar visibility"
     )
+    val isOverlayActive = scrollbarVisible || scrollbarAlpha > 0f
+
     val activeSection by remember(listState, sections) {
         derivedStateOf {
             val firstVisibleIndex = listState.firstVisibleItemIndex
             sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
         }
+    }
+    val activeYearMonth by remember(activeSection) {
+        derivedStateOf { resolveSectionYearMonth(activeSection) }
     }
     val activeDateMarker by remember(listState, dateMarkers) {
         derivedStateOf {
@@ -109,12 +121,11 @@ internal fun HomeFastScrollbar(
         }
     }
     val yearMarkers = remember(sections) { buildFastScrollYearMarkers(sections) }
+    val yearMarkerByIndex = remember(yearMarkers) { yearMarkers.associateBy { it.itemIndex } }
     val monthMarkers = remember(sections, showMonthBoundaryLabels) {
         if (showMonthBoundaryLabels) buildFastScrollMonthMarkers(sections) else emptyList()
     }
-    val topContentPaddingPx = remember(density, topContentPadding) {
-        with(density) { topContentPadding.toPx() }
-    }
+    val monthMarkerByIndex = remember(monthMarkers) { monthMarkers.associateBy { it.itemIndex } }
 
     Box(
         modifier = Modifier
@@ -157,67 +168,29 @@ internal fun HomeFastScrollbar(
 
             // Year labels are attached to actual year-boundary header items.
             // Only markers whose anchor is currently visible are rendered.
-            val visibleYearMarkers by remember(listState, yearMarkers, viewportHeightPx) {
-                derivedStateOf {
-                    val offsetsByIndex = listState.layoutInfo.visibleItemsInfo
-                        .associate { item -> item.index to item.offset.toFloat() }
-                    val markerHeightPx = with(density) { 26.dp.toPx() }
-                    val minGapPx = with(density) { 30.dp.toPx() }
-                    val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
-                    val candidates = yearMarkers.mapNotNull { marker ->
-                        offsetsByIndex[marker.itemIndex]?.let { offset ->
-                            val markerTop = offset - topContentPaddingPx
-                            if (markerTop >= 0f && markerTop <= maxTop) marker to markerTop else null
-                        }
-                    }.sortedBy { it.second }
-
-                    // Keep labels readable in libraries with several sparse adjacent years.
-                    val spaced = ArrayList<Pair<FastScrollYearMarker, Float>>(candidates.size)
-                    candidates.forEach { candidate ->
-                        if (spaced.isEmpty() || candidate.second - spaced.last().second >= minGapPx) {
-                            spaced += candidate
-                        }
-                    }
-                    spaced
-                }
-            }
-
-            val visibleMonthBoundaryMarkers by remember(
+            val visibleYearMarkers by remember(
                 listState,
-                monthMarkers,
-                activeSection,
+                yearMarkerByIndex,
+                activeYearMonth,
                 viewportHeightPx,
-                topContentPaddingPx
+                topContentPaddingPx,
+                isOverlayActive
             ) {
                 derivedStateOf {
-                    if (!showMonthBoundaryLabels) {
+                    if (!isOverlayActive || yearMarkerByIndex.isEmpty()) {
                         emptyList()
                     } else {
-                        val offsetsByIndex = listState.layoutInfo.visibleItemsInfo
-                            .associate { item -> item.index to item.offset.toFloat() }
-                        val markerHeightPx = with(density) { 26.dp.toPx() }
-                        val minGapPx = with(density) { 30.dp.toPx() }
                         val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
-
-                        val candidates = monthMarkers.mapNotNull { marker ->
-                            val itemOffset = offsetsByIndex[marker.itemIndex] ?: return@mapNotNull null
-                            val markerTop = itemOffset - topContentPaddingPx
-                            if (
-                                markerTop < 0f ||
-                                markerTop > maxTop ||
-                                isActiveMonthMarker(marker, activeSection)
-                            ) {
-                                null
-                            } else {
-                                marker to markerTop
-                            }
-                        }.sortedBy { it.second }
-
-                        // Avoid stacking pills when several sparse month sections fit in one viewport.
-                        val spaced = ArrayList<Pair<FastScrollMonthMarker, Float>>(candidates.size)
-                        candidates.forEach { candidate ->
-                            if (spaced.isEmpty() || candidate.second - spaced.last().second >= minGapPx) {
-                                spaced += candidate
+                        val activeYearLabel = activeYearMonth?.first?.toString()
+                        val spaced = ArrayList<Pair<FastScrollYearMarker, Float>>()
+                        // visibleItemsInfo is already ordered top-to-bottom by viewport offset.
+                        for (item in listState.layoutInfo.visibleItemsInfo) {
+                            val marker = yearMarkerByIndex[item.index] ?: continue
+                            if (marker.label == activeYearLabel) continue
+                            val markerTop = item.offset.toFloat() - topContentPaddingPx
+                            if (markerTop < 0f || markerTop > maxTop) continue
+                            if (spaced.isEmpty() || markerTop - spaced.last().second >= minGapPx) {
+                                spaced += marker to markerTop
                             }
                         }
                         spaced
@@ -225,37 +198,68 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            if (showMonthBoundaryLabels) {
-                visibleMonthBoundaryMarkers.forEach { (marker, markerTopPx) ->
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(
-                                x = (-44).dp,
-                                y = with(density) { markerTopPx.toDp() }
-                            )
-                            .widthIn(min = 44.dp, max = 88.dp)
-                            .graphicsLayer { alpha = scrollbarAlpha },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        shadowElevation = 2.dp
-                    ) {
-                        Text(
-                            text = marker.label,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            val visibleMonthBoundaryMarkers by remember(
+                listState,
+                monthMarkerByIndex,
+                activeYearMonth,
+                viewportHeightPx,
+                topContentPaddingPx,
+                showMonthBoundaryLabels,
+                isOverlayActive
+            ) {
+                derivedStateOf {
+                    if (!isOverlayActive || !showMonthBoundaryLabels || monthMarkerByIndex.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
+                        val activeYear = activeYearMonth?.first
+                        val activeMonth = activeYearMonth?.second
+                        val spaced = ArrayList<Pair<FastScrollMonthMarker, Float>>()
+                        // visibleItemsInfo is already ordered top-to-bottom by viewport offset.
+                        for (item in listState.layoutInfo.visibleItemsInfo) {
+                            val marker = monthMarkerByIndex[item.index] ?: continue
+                            if (marker.year == activeYear && marker.month == activeMonth) continue
+                            val markerTop = item.offset.toFloat() - topContentPaddingPx
+                            if (markerTop < 0f || markerTop > maxTop) continue
+                            if (spaced.isEmpty() || markerTop - spaced.last().second >= minGapPx) {
+                                spaced += marker to markerTop
+                            }
+                        }
+                        spaced
                     }
                 }
-            } else {
-                visibleYearMarkers
-                    .filterNot { (marker, _) -> isActiveYearMarker(marker, activeSection) }
-                    .forEach { (marker, markerTopPx) ->
+            }
+
+            if (isOverlayActive) {
+                if (showMonthBoundaryLabels) {
+                    visibleMonthBoundaryMarkers.forEach { (marker, markerTopPx) ->
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(
+                                    x = (-44).dp,
+                                    y = with(density) { markerTopPx.toDp() }
+                                )
+                                .widthIn(min = 44.dp, max = 88.dp)
+                                .graphicsLayer { alpha = scrollbarAlpha },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowElevation = 2.dp
+                        ) {
+                            Text(
+                                text = marker.label,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    visibleYearMarkers.forEach { (marker, markerTopPx) ->
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -280,74 +284,73 @@ internal fun HomeFastScrollbar(
                             )
                         }
                     }
-            }
+                }
 
-            // Compact two-arrow fast-scroll grip at the current thumb position.
-            if (metrics.canScroll) {
-                val handleHeightPx = with(density) { 48.dp.toPx() }
-                val handleTopPx = (
-                    metrics.thumbTopPx + metrics.thumbHeightPx / 2f - handleHeightPx / 2f
-                ).coerceIn(0f, (viewportHeightPx - handleHeightPx).coerceAtLeast(0f))
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(y = with(density) { handleTopPx.toDp() })
-                        .width(34.dp)
-                        .height(48.dp)
-                        .graphicsLayer { alpha = scrollbarAlpha },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = thumbColor,
-                    shadowElevation = 4.dp
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                // Compact two-arrow fast-scroll grip at the current thumb position.
+                if (metrics.canScroll) {
+                    val handleTopPx = (
+                        metrics.thumbTopPx + metrics.thumbHeightPx / 2f - handleHeightPx / 2f
+                    ).coerceIn(0f, (viewportHeightPx - handleHeightPx).coerceAtLeast(0f))
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(y = with(density) { handleTopPx.toDp() })
+                            .width(34.dp)
+                            .height(48.dp)
+                            .graphicsLayer { alpha = scrollbarAlpha },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = thumbColor,
+                        shadowElevation = 4.dp
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowUp,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            val previewDate = activeDateMarker?.label
-            if (metrics.canScroll && !previewDate.isNullOrBlank()) {
-                val bubbleHeightPx = with(density) { 38.dp.toPx() }
-                val bubbleTopPx = (
-                    metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(
-                            x = (-44).dp,
-                            y = with(density) { bubbleTopPx.toDp() }
+                val previewDate = activeDateMarker?.label
+                if (metrics.canScroll && !previewDate.isNullOrBlank()) {
+                    val bubbleTopPx = (
+                        metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                    ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(
+                                x = (-44).dp,
+                                y = with(density) { bubbleTopPx.toDp() }
+                            )
+                            .widthIn(max = 168.dp)
+                            .wrapContentWidth()
+                            .graphicsLayer { alpha = scrollbarAlpha },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shadowElevation = 4.dp
+                    ) {
+                        Text(
+                            text = previewDate,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        .widthIn(max = 168.dp)
-                        .wrapContentWidth()
-                        .graphicsLayer { alpha = scrollbarAlpha },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 4.dp
-                ) {
-                    Text(
-                        text = previewDate,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    }
                 }
             }
 

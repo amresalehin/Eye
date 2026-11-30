@@ -192,8 +192,8 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            // Year labels are attached to actual year-boundary header items.
-            // Only markers whose anchor is currently visible are rendered.
+            // Year/month marker lists exclude pixel offsets so derivedStateOf only
+            // recomposes when a boundary header enters or leaves the viewport.
             val visibleYearMarkers by remember(
                 listState,
                 yearMarkerByIndex,
@@ -208,15 +208,17 @@ internal fun HomeFastScrollbar(
                     } else {
                         val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
                         val activeYearLabel = activeYearMonth?.first?.toString()
-                        val spaced = ArrayList<Pair<FastScrollYearMarker, Float>>()
+                        val spaced = ArrayList<FastScrollYearMarker>()
+                        var lastTop = Float.NEGATIVE_INFINITY
                         // visibleItemsInfo is already ordered top-to-bottom by viewport offset.
                         for (item in listState.layoutInfo.visibleItemsInfo) {
                             val marker = yearMarkerByIndex[item.index] ?: continue
                             if (marker.label == activeYearLabel) continue
                             val markerTop = item.offset.toFloat() - topContentPaddingPx
                             if (markerTop < 0f || markerTop > maxTop) continue
-                            if (spaced.isEmpty() || markerTop - spaced.last().second >= minGapPx) {
-                                spaced += marker to markerTop
+                            if (spaced.isEmpty() || markerTop - lastTop >= minGapPx) {
+                                spaced += marker
+                                lastTop = markerTop
                             }
                         }
                         spaced
@@ -240,15 +242,17 @@ internal fun HomeFastScrollbar(
                         val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
                         val activeYear = activeYearMonth?.first
                         val activeMonth = activeYearMonth?.second
-                        val spaced = ArrayList<Pair<FastScrollMonthMarker, Float>>()
+                        val spaced = ArrayList<FastScrollMonthMarker>()
+                        var lastTop = Float.NEGATIVE_INFINITY
                         // visibleItemsInfo is already ordered top-to-bottom by viewport offset.
                         for (item in listState.layoutInfo.visibleItemsInfo) {
                             val marker = monthMarkerByIndex[item.index] ?: continue
                             if (marker.year == activeYear && marker.month == activeMonth) continue
                             val markerTop = item.offset.toFloat() - topContentPaddingPx
                             if (markerTop < 0f || markerTop > maxTop) continue
-                            if (spaced.isEmpty() || markerTop - spaced.last().second >= minGapPx) {
-                                spaced += marker to markerTop
+                            if (spaced.isEmpty() || markerTop - lastTop >= minGapPx) {
+                                spaced += marker
+                                lastTop = markerTop
                             }
                         }
                         spaced
@@ -258,15 +262,24 @@ internal fun HomeFastScrollbar(
 
             if (isOverlayActive) {
                 if (showMonthBoundaryLabels) {
-                    visibleMonthBoundaryMarkers.forEach { (marker, markerTopPx) ->
+                    visibleMonthBoundaryMarkers.forEach { marker ->
+                        key(marker.itemIndex) {
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = (-44).dp)
                                 .widthIn(min = 44.dp, max = 88.dp)
                                 .graphicsLayer {
-                                    translationY = markerTopPx
-                                    alpha = scrollbarAlphaState.value
+                                    val visibleItem = listState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.index == marker.itemIndex }
+                                    if (visibleItem != null) {
+                                        val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
+                                        translationY = (visibleItem.offset.toFloat() - topContentPaddingPx)
+                                            .coerceIn(0f, maxTop)
+                                        alpha = scrollbarAlphaState.value
+                                    } else {
+                                        alpha = 0f
+                                    }
                                 },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -283,17 +296,27 @@ internal fun HomeFastScrollbar(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        }
                     }
                 } else {
-                    visibleYearMarkers.forEach { (marker, markerTopPx) ->
+                    visibleYearMarkers.forEach { marker ->
+                        key(marker.itemIndex) {
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = (-44).dp)
                                 .widthIn(min = 48.dp)
                                 .graphicsLayer {
-                                    translationY = markerTopPx
-                                    alpha = scrollbarAlphaState.value
+                                    val visibleItem = listState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.index == marker.itemIndex }
+                                    if (visibleItem != null) {
+                                        val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
+                                        translationY = (visibleItem.offset.toFloat() - topContentPaddingPx)
+                                            .coerceIn(0f, maxTop)
+                                        alpha = scrollbarAlphaState.value
+                                    } else {
+                                        alpha = 0f
+                                    }
                                 },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -308,6 +331,7 @@ internal fun HomeFastScrollbar(
                                 textAlign = TextAlign.Center,
                                 maxLines = 1
                             )
+                        }
                         }
                     }
                 }

@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import coil.Coil
 import coil.memory.MemoryCache
+import coil.request.Disposable
+import kotlin.math.abs
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,8 +59,8 @@ import androidx.compose.runtime.withFrameNanos
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
-private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 12
-private const val PREFETCH_RAM_LOOK_AHEAD_ROWS = 4
+private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 40
+private const val PREFETCH_RAM_LOOK_AHEAD_ROWS = 6
 private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
 private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 
@@ -467,48 +469,77 @@ fun HomeScreen(
         }
     }
 
-    // Warm upcoming rows into Coil's RAM cache while scrolling so tiles render on their
-    // first visible frame without waiting on disk I/O + WebP decoding.
+    // Warm upcoming rows into Coil's RAM cache during steady scrolling, cancelling stale
+    // requests outside the look-ahead window and skipping high-velocity jumps so landing
+    // rows never wait behind obsolete prefetches.
     LaunchedEffect(isVisible, listState, predictivePrefetchRows, predictivePrefetchIndex) {
         if (!isVisible || predictivePrefetchRows.isEmpty()) return@LaunchedEffect
         val appContext = context.applicationContext
         val imageLoader = Coil.imageLoader(appContext)
-        val recentlyEnqueued = LinkedHashSet<String>()
+        val activeDisposables = LinkedHashMap<String, Disposable>()
         var previousFirst = listState.firstVisibleItemIndex
 
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { currentFirst ->
-                val forward = currentFirst >= previousFirst
-                if (currentFirst != previousFirst) {
-                    observedScrollDirection = if (forward) 1 else -1
-                    previousFirst = currentFirst
-                }
-                val visibleRows = listState.layoutInfo.visibleItemsInfo
-                    .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
-                val anchor = (if (forward) visibleRows.maxOrNull() else visibleRows.minOrNull())
-                    ?: return@collect
+        try {
+            snapshotFlow { listState.firstVisibleItemIndex }
+                .distinctUntilChanged()
+                .collect { currentFirst ->
+                    val delta = currentFirst - previousFirst
+                    val forward = delta >= 0
+                    if (delta != 0) {
+                        observedScrollDirection = if (forward) 1 else -1
+                        previousFirst = currentFirst
+                    }
 
-                val lastRowIndex = predictivePrefetchRows.lastIndex
-                val rowRange = if (forward) {
-                    (anchor + 1)..(anchor + PREFETCH_RAM_LOOK_AHEAD_ROWS).coerceAtMost(lastRowIndex)
-                } else {
-                    (anchor - 1) downTo (anchor - PREFETCH_RAM_LOOK_AHEAD_ROWS).coerceAtLeast(0)
-                }
-                val memoryCache = imageLoader.memoryCache
-                for (rowIdx in rowRange) {
-                    val rowItems = predictivePrefetchRows[rowIdx].second
-                    for (item in rowItems) {
-                        val key = ThumbnailUtils.mediaThumbnailKey(item.uri)
-                        if (memoryCache?.get(MemoryCache.Key(key)) != null) continue
-                        if (!recentlyEnqueued.add(item.uri)) continue
-                        if (recentlyEnqueued.size > 160) {
-                            recentlyEnqueued.iterator().let { it.next(); it.remove() }
+                    // High-speed fling or fast-scrollbar scrub: cancel stale prefetches and
+                    // let visible tiles take exclusive decoder priority when scrolling settles.
+                    if (abs(delta) > 3) {
+                        activeDisposables.values.forEach { it.dispose() }
+                        activeDisposables.clear()
+                        return@collect
+                    }
+
+                    val visibleRows = listState.layoutInfo.visibleItemsInfo
+                        .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
+                    val anchor = (if (forward) visibleRows.maxOrNull() else visibleRows.minOrNull())
+                        ?: return@collect
+
+                    val lastRowIndex = predictivePrefetchRows.lastIndex
+                    val rowRange = if (forward) {
+                        (anchor + 1)..(anchor + PREFETCH_RAM_LOOK_AHEAD_ROWS).coerceAtMost(lastRowIndex)
+                    } else {
+                        (anchor - 1) downTo (anchor - PREFETCH_RAM_LOOK_AHEAD_ROWS).coerceAtLeast(0)
+                    }
+
+                    val desiredUris = LinkedHashSet<String>()
+                    for (rowIdx in rowRange) {
+                        for (item in predictivePrefetchRows[rowIdx].second) {
+                            desiredUris.add(item.uri)
                         }
-                        imageLoader.enqueue(ThumbnailUtils.buildThumbnailRequest(appContext, item.uri))
+                    }
+
+                    val iterator = activeDisposables.entries.iterator()
+                    while (iterator.hasNext()) {
+                        val entry = iterator.next()
+                        if (entry.key !in desiredUris) {
+                            entry.value.dispose()
+                            iterator.remove()
+                        }
+                    }
+
+                    val memoryCache = imageLoader.memoryCache
+                    for (uri in desiredUris) {
+                        if (uri in activeDisposables) continue
+                        val key = ThumbnailUtils.mediaThumbnailKey(uri)
+                        if (memoryCache?.get(MemoryCache.Key(key)) != null) continue
+                        activeDisposables[uri] = imageLoader.enqueue(
+                            ThumbnailUtils.buildThumbnailRequest(appContext, uri)
+                        )
                     }
                 }
-            }
+        } finally {
+            activeDisposables.values.forEach { it.dispose() }
+            activeDisposables.clear()
+        }
     }
 
     // Track scroll direction and queue look-ahead thumbnails once scrolling settles.

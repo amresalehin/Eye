@@ -27,6 +27,7 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Disk-backed thumbnail preparation for the gallery.
@@ -50,6 +51,9 @@ object PreparedThumbnailCache {
 
     // Dedicated low-concurrency scope for persisting newly decoded thumbnails to WebP
     // without blocking visible UI frames during scrolling.
+    private const val MAX_IN_FLIGHT_ASYNC_DISK_WRITES = 8
+    private val inFlightAsyncDiskWrites = AtomicInteger(0)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val asyncDiskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
 
@@ -116,16 +120,24 @@ object PreparedThumbnailCache {
                 return@withLock null
             }
 
-            if (hasStorageHeadroom(appContext)) {
+            if (hasStorageHeadroom(appContext) &&
+                inFlightAsyncDiskWrites.get() < MAX_IN_FLIGHT_ASYNC_DISK_WRITES
+            ) {
                 val copyConfig = bitmap.config?.takeIf { it != Bitmap.Config.HARDWARE } ?: Bitmap.Config.ARGB_8888
                 val copyForDisk = runCatching { bitmap.copy(copyConfig, false) }.getOrNull()
                 if (copyForDisk != null) {
-                    asyncDiskWriteScope.launch {
-                        try {
-                            writePreparedIfSafe(appContext, file, copyForDisk)
-                        } finally {
-                            if (!copyForDisk.isRecycled) copyForDisk.recycle()
+                    if (inFlightAsyncDiskWrites.incrementAndGet() <= MAX_IN_FLIGHT_ASYNC_DISK_WRITES) {
+                        asyncDiskWriteScope.launch {
+                            try {
+                                writePreparedIfSafe(appContext, file, copyForDisk)
+                            } finally {
+                                inFlightAsyncDiskWrites.decrementAndGet()
+                                if (!copyForDisk.isRecycled) copyForDisk.recycle()
+                            }
                         }
+                    } else {
+                        inFlightAsyncDiskWrites.decrementAndGet()
+                        if (!copyForDisk.isRecycled) copyForDisk.recycle()
                     }
                 }
             }
@@ -634,19 +646,28 @@ object ThumbnailPrewarmManager {
                 return
             }
 
+            val restoredIndex = if (isCompleteSnapshot && savedProgress != null) {
+                restoreThumbnailPrewarmIndex(
+                    mediaSize = media.size,
+                    savedNextIndex = savedProgress.nextIndex,
+                    savedCompleted = savedProgress.completed
+                )
+            } else {
+                null
+            }
             if (activeMediaIdentity != identity) {
                 worker?.cancel()
                 activeMediaIdentity = identity
                 activeMedia = media
                 activeMediaIsCompleteSnapshot = isCompleteSnapshot
-                nextNaturalIndex = savedProgress?.nextIndex ?: 0
-                completedMediaIdentity = if (savedProgress?.completed == true) identity else null
+                nextNaturalIndex = restoredIndex ?: 0
+                completedMediaIdentity = if (savedProgress?.completed == true && restoredIndex == media.size) identity else null
             } else {
                 activeMedia = media
                 if (isCompleteSnapshot) {
                     if (!activeMediaIsCompleteSnapshot) {
-                        nextNaturalIndex = savedProgress?.nextIndex ?: nextNaturalIndex
-                        completedMediaIdentity = if (savedProgress?.completed == true) identity else null
+                        nextNaturalIndex = restoredIndex ?: nextNaturalIndex
+                        completedMediaIdentity = if (savedProgress?.completed == true && restoredIndex == media.size) identity else null
                     }
                     activeMediaIsCompleteSnapshot = true
                 }

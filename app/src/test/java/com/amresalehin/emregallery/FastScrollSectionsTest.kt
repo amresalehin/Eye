@@ -5,6 +5,7 @@ import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollYearMarkers
 import com.amresalehin.emregallery.ui.groupMediaByYear
+import com.amresalehin.emregallery.ui.groupMediaByDay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,8 +91,15 @@ class FastScrollSectionsTest {
             dateTakenMillis = date(1930, Calendar.JANUARY, 3),
             dateAddedSeconds = 1_700_000_000L
         )
-        val groups = groupMediaByYear(listOf(historic))
+        val dayGroups = groupMediaByDay(listOf(historic))
+        assertTrue(dayGroups.single().dayLabel.endsWith("1930"))
+        val daySections = buildFastScrollSections(
+            groupedRows = dayGroups.map { group -> group to listOf(listOf(historic)) },
+            groupBy = "day"
+        )
+        assertEquals(listOf("1930"), buildFastScrollYearMarkers(daySections).map { it.label })
 
+        val groups = groupMediaByYear(listOf(historic))
         assertEquals(listOf("1930"), groups.map { it.dayLabel })
         val sections = buildFastScrollSections(
             groupedRows = groups.map { group -> group to listOf(listOf(historic)) },

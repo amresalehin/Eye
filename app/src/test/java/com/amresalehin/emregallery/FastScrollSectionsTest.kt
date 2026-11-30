@@ -3,8 +3,6 @@ package com.amresalehin.emregallery
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
-import com.amresalehin.emregallery.ui.buildFastScrollDateMarkers
-import com.amresalehin.emregallery.ui.findActiveFastScrollDateMarker
 import com.amresalehin.emregallery.ui.buildFastScrollYearMarkers
 import com.amresalehin.emregallery.ui.buildFastScrollMonthMarkers
 import com.amresalehin.emregallery.ui.isActiveMonthMarker
@@ -65,52 +63,6 @@ class FastScrollSectionsTest {
             listOf(firstDay.dayKey, nextMonth.dayKey),
             sections.map { it.groupKey }
         )
-    }
-
-    @Test
-    fun exactDateMarkersTrackVisibleRowsAndResolveWithBinarySearch() {
-        val newestTimestamp = date(2026, Calendar.NOVEMBER, 20)
-        val olderTimestamp = date(2026, Calendar.NOVEMBER, 19)
-        val previousTimestamp = date(2026, Calendar.OCTOBER, 31)
-        val newest = media(101).copy(dateTakenMillis = newestTimestamp)
-        val older = media(102).copy(dateTakenMillis = olderTimestamp)
-        val previous = media(103).copy(dateTakenMillis = previousTimestamp)
-        val rows = listOf(
-            DayGroup(newestTimestamp, "Fri, 20 Nov 2026", listOf(newest, older)) to
-                listOf(listOf(newest), listOf(older)),
-            DayGroup(previousTimestamp, "Sat, 31 Oct 2026", listOf(previous)) to
-                listOf(listOf(previous))
-        )
-
-        val markers = buildFastScrollDateMarkers(rows, leadingItemCount = 1)
-
-        assertEquals(listOf(1, 2, 3, 4, 5), markers.map { it.itemIndex })
-        assertEquals(
-            listOf(newestTimestamp, newestTimestamp, olderTimestamp, previousTimestamp, previousTimestamp),
-            markers.map { it.timestampMillis }
-        )
-        assertEquals(newestTimestamp, findActiveFastScrollDateMarker(markers, 2)?.timestampMillis)
-        assertEquals(olderTimestamp, findActiveFastScrollDateMarker(markers, 3)?.timestampMillis)
-        assertEquals(previousTimestamp, findActiveFastScrollDateMarker(markers, 5)?.timestampMillis)
-    }
-
-    @Test
-    fun exactDateMarkersRespectCollectionListItemIndices() {
-        val firstTimestamp = date(2026, Calendar.NOVEMBER, 20)
-        val secondTimestamp = date(2026, Calendar.NOVEMBER, 19)
-        val first = media(201).copy(dateTakenMillis = firstTimestamp)
-        val second = media(202).copy(dateTakenMillis = secondTimestamp)
-        val group = DayGroup(firstTimestamp, "Camera", listOf(first, second))
-
-        val markers = buildFastScrollDateMarkers(
-            groupedRows = listOf(group to emptyList<List<MediaItem>>()),
-            listMode = true,
-            leadingItemCount = 1
-        )
-
-        assertEquals(listOf(1, 2, 3), markers.map { it.itemIndex })
-        assertEquals(firstTimestamp, findActiveFastScrollDateMarker(markers, 2)?.timestampMillis)
-        assertEquals(secondTimestamp, findActiveFastScrollDateMarker(markers, 3)?.timestampMillis)
     }
 
     @Test

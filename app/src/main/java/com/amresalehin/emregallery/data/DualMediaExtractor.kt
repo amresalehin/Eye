@@ -182,6 +182,11 @@ class StaticHtmlProvider : ExtractionProvider {
 class BrowserProvider(private val context: Context) : ExtractionProvider {
     private val browserExtractor = BrowserMediaExtractor(context)
 
+    companion object {
+        private const val MAX_EMBEDDED_PAGES = 4
+        private const val MAX_EMBEDDED_FRAME_DEPTH = 2
+    }
+
     override fun isApplicable(context: MediaRequestContext): Boolean = true
 
     override suspend fun extract(
@@ -189,85 +194,134 @@ class BrowserProvider(private val context: Context) : ExtractionProvider {
         onItemDiscovered: (ScrapedMediaItem) -> Unit,
         onStatusUpdate: (String) -> Unit
     ): MediaExtractionResult {
-        // Prefer the user's already-open browser tab when it is displaying this exact page.
-        // The live path only observes its media pipeline; it never replaces browser clients,
-        // navigates the tab, changes its settings, or assumes ownership of its WebView.
+        // Reuse the visible browser tab first, but only treat it as authoritative when it
+        // actually found video/audio/stream media. A poster or unrelated page image must not
+        // prevent the isolated player-aware extraction fallback from running.
         val liveResult = LiveBrowserWebViewRegistry.captureIfAvailable(
             targetUrl = context.url,
             onItemDiscovered = onItemDiscovered,
             onStatusUpdate = onStatusUpdate
         )
-        if (liveResult != null) return liveResult
+        if (liveResult?.items?.any { it.isVideo || it.isAudio || it.isStream } == true) {
+            return liveResult
+        }
+        if (liveResult != null) {
+            onStatusUpdate("The open tab had no playable media; inspecting the page and embedded players…")
+        }
 
         return suspendCancellableCoroutine { continuation ->
-        continuation.invokeOnCancellation {
-            browserExtractor.cleanup()
-        }
-
-        val discoveredByUrl = LinkedHashMap<String, ScrapedMediaItem>()
-        fun startBrowserAttempt(attempt: Int) {
-            if (!continuation.isActive) {
+            continuation.invokeOnCancellation {
                 browserExtractor.cleanup()
-                return
             }
 
-            browserExtractor.startLiveExtraction(
-                targetUrl = context.url,
-                onStatusUpdate = onStatusUpdate,
-                onMediaDiscovered = { item ->
-                    val key = MediaClassifier.canonicalKey(item.url)
-                    val accepted = synchronized(discoveredByUrl) {
-                        val existing = discoveredByUrl[key]
-                        when {
-                            existing == null -> {
-                                discoveredByUrl[key] = item
-                                item
-                            }
-                            MediaClassifier.compareMediaQuality(item, existing) > 0 -> {
-                                val improved = item.copy(
-                                    id = existing.id,
-                                    thumbnailUrl = item.thumbnailUrl ?: existing.thumbnailUrl,
-                                    durationMillis = item.durationMillis ?: existing.durationMillis
-                                )
-                                discoveredByUrl[key] = improved
-                                improved
-                            }
-                            else -> null
-                        }
-                    }
-                    accepted?.let(onItemDiscovered)
-                },
-                onFinished = { failureReason ->
-                    val rendererCrashed = failureReason?.contains(
-                        "Browser renderer process crashed",
-                        ignoreCase = true
-                    ) == true
+            val discoveredByUrl = LinkedHashMap<String, ScrapedMediaItem>()
+            liveResult?.items?.forEach { item ->
+                discoveredByUrl[MediaClassifier.canonicalKey(item.url)] = item
+            }
 
-                    if (rendererCrashed && attempt == 0 && continuation.isActive) {
-                        onStatusUpdate("The page renderer stopped. Retrying live media extraction once…")
-                        // startLiveExtraction cleans up the dead WebView before constructing a new
-                        // one. The shared result map keeps media found before the crash.
-                        startBrowserAttempt(attempt = 1)
-                    } else {
-                        val results = synchronized(discoveredByUrl) {
-                            discoveredByUrl.values.toList()
-                        }
-                        if (continuation.isActive) {
-                            continuation.resume(
-                                MediaExtractionResult(
-                                    items = results,
-                                    errorMessage = if (results.isEmpty()) failureReason else null
-                                ),
-                                onCancellation = { browserExtractor.cleanup() }
-                            )
-                        }
-                        browserExtractor.cleanup()
+            // Each page gets one browser pass. The queue is deliberately small and depth-limited:
+            // it follows visible player frames without turning every ad/analytics iframe into a
+            // recursive crawl.
+            val pendingPages = java.util.ArrayDeque<Pair<String, Int>>()
+            val visitedPages = LinkedHashSet<String>()
+            val rootKey = MediaCaptureEngine.canonicalWebPageKey(context.url)
+            if (rootKey != null) visitedPages.add(rootKey)
+            var scheduledEmbeddedPages = 0
+            var pageTitle = liveResult?.pageTitle
+
+            fun enqueueEmbeddedPage(url: String, parentDepth: Int) {
+                if (parentDepth >= MAX_EMBEDDED_FRAME_DEPTH ||
+                    scheduledEmbeddedPages >= MAX_EMBEDDED_PAGES
+                ) return
+
+                val key = MediaCaptureEngine.canonicalWebPageKey(url) ?: return
+                if (AdBlockEngine.isAdOrTracker(url)) return
+                synchronized(pendingPages) {
+                    if (visitedPages.add(key) && scheduledEmbeddedPages < MAX_EMBEDDED_PAGES) {
+                        pendingPages.addLast(url to (parentDepth + 1))
+                        scheduledEmbeddedPages++
                     }
                 }
-            )
-        }
+            }
 
-        startBrowserAttempt(attempt = 0)
+            fun mergeDiscoveredItem(item: ScrapedMediaItem) {
+                val key = MediaClassifier.canonicalKey(item.url)
+                val accepted = synchronized(discoveredByUrl) {
+                    val existing = discoveredByUrl[key]
+                    when {
+                        existing == null -> {
+                            discoveredByUrl[key] = item
+                            item
+                        }
+                        else -> {
+                            val merged = MediaClassifier.mergeScrapedMediaItems(existing, item)
+                            if (merged == existing) null else {
+                                discoveredByUrl[key] = merged
+                                merged
+                            }
+                        }
+                    }
+                }
+                accepted?.let(onItemDiscovered)
+            }
+
+            fun nextPage(): Pair<String, Int>? = synchronized(pendingPages) {
+                if (pendingPages.isEmpty()) null else pendingPages.removeFirst()
+            }
+
+            lateinit var startPage: (String, Int, Int) -> Unit
+            startPage = { pageUrl, depth, attempt ->
+                if (!continuation.isActive) {
+                    browserExtractor.cleanup()
+                } else {
+                    if (depth > 0) {
+                        onStatusUpdate("Inspecting embedded video player ($scheduledEmbeddedPages/$MAX_EMBEDDED_PAGES)…")
+                    }
+                    browserExtractor.startLiveExtraction(
+                        targetUrl = pageUrl,
+                        onStatusUpdate = { status ->
+                            onStatusUpdate(if (depth > 0) "Embedded player: $status" else status)
+                        },
+                        onMediaDiscovered = ::mergeDiscoveredItem,
+                        onFinished = { failureReason ->
+                            val rendererCrashed = failureReason?.contains(
+                                "Browser renderer process crashed",
+                                ignoreCase = true
+                            ) == true
+
+                            if (rendererCrashed && attempt == 0 && continuation.isActive) {
+                                onStatusUpdate("The page renderer stopped. Retrying this extraction pass once…")
+                                startPage(pageUrl, depth, 1)
+                            } else {
+                                val next = nextPage()
+                                if (next != null && continuation.isActive) {
+                                    startPage(next.first, next.second, 0)
+                                } else {
+                                    val results = synchronized(discoveredByUrl) {
+                                        discoveredByUrl.values.toList()
+                                    }
+                                    if (continuation.isActive) {
+                                        continuation.resume(
+                                            MediaExtractionResult(
+                                                items = results,
+                                                pageTitle = pageTitle,
+                                                errorMessage = if (results.isEmpty()) failureReason else null
+                                            ),
+                                            onCancellation = { browserExtractor.cleanup() }
+                                        )
+                                    }
+                                    browserExtractor.cleanup()
+                                }
+                            }
+                        },
+                        onEmbeddedPageDiscovered = { frameUrl ->
+                            enqueueEmbeddedPage(frameUrl, depth)
+                        }
+                    )
+                }
+            }
+
+            startPage(context.url, 0, 0)
         }
     }
 

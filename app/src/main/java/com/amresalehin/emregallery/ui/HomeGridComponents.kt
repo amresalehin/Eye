@@ -335,6 +335,7 @@ internal fun HomeFastScrollbar(
                     )
                 }
             }
+        }
     }
 }
 

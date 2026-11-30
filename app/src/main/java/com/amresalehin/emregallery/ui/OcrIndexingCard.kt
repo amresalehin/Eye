@@ -318,8 +318,8 @@ fun OcrIndexingCard(
                 // Engine Segmented Buttons: ML Kit | Tess-Best | Tess-Fast
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
@@ -455,10 +455,11 @@ internal fun SegmentOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = MaterialTheme.colorScheme
     if (isSelected) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color(0xFF161A20),
+            color = colors.inverseSurface,
             modifier = modifier.fillMaxHeight()
         ) {
             Box(
@@ -470,7 +471,7 @@ internal fun SegmentOption(
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = colors.inverseOnSurface
                     )
                 )
             }
@@ -488,7 +489,7 @@ internal fun SegmentOption(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = colors.onSurfaceVariant
                 )
             )
         }
@@ -502,12 +503,13 @@ internal fun LanguageChip(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) colors.inverseSurface else colors.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
-            if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) colors.inverseSurface else colors.outlineVariant.copy(alpha = 0.65f)
         ),
         modifier = Modifier
             .height(38.dp)
@@ -524,7 +526,7 @@ internal fun LanguageChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 12.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                    color = if (isSelected) colors.inverseOnSurface else colors.onSurfaceVariant
                 )
             )
         }

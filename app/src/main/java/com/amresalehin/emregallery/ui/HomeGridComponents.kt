@@ -46,6 +46,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -406,82 +407,119 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            // Keep the drag target above the visual grip and date bubbles so the
-            // visible control always receives the initial touch. A 56.dp target is
-            // easier to grab than the 34.dp visual thumb.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(56.dp)
-                    .pointerInput(listState, sections, metricsState) {
-                        var grabOffsetPx = 0f
-                        var scrollJob: Job? = null
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                dragging = true
-                                val current = metricsState.value
-                                val thumbBottom = current.thumbTopPx + current.thumbHeightPx
-                                grabOffsetPx = if (
-                                    current.canScroll &&
-                                    offset.y >= current.thumbTopPx &&
-                                    offset.y <= thumbBottom
-                                ) {
-                                    offset.y - current.thumbTopPx
-                                } else {
-                                    current.thumbHeightPx / 2f
-                                }
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                scrollJob?.cancel()
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                scrollJob?.cancel()
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val layout = listState.layoutInfo
-                                val totalItems = layout.totalItemsCount
-                                val visibleCount = layout.visibleItemsInfo.size
-                                val trackHeight = size.height.toFloat()
-                                val current = metricsState.value
-                                if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
-                                    val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
-                                    val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
-                                    val desiredThumbTop = (change.position.y - grabOffsetPx)
-                                        .coerceIn(0f, maxThumbTravel)
-                                    val maxItemIndex = (totalItems - visibleCount).coerceAtLeast(1)
-                                    var targetIndex = (
-                                        desiredThumbTop / maxThumbTravel * maxItemIndex
-                                    ).roundToInt()
+            // Keep hit testing local to the visible grip. The empty track and the rest
+            // of the right edge must remain part of the gallery's normal touch surface.
+            val thumbTouchTargetHeightPx = remember(density) { with(density) { 56.dp.toPx() } }
+            val thumbTouchTargetTop: (FastScrollbarMetrics) -> Float = { current ->
+                val visualThumbTop = (
+                    current.thumbTopPx + current.thumbHeightPx / 2f - handleHeightPx / 2f
+                ).coerceIn(0f, (viewportHeightPx - handleHeightPx).coerceAtLeast(0f))
+                (
+                    visualThumbTop - (thumbTouchTargetHeightPx - handleHeightPx) / 2f
+                ).coerceIn(0f, (viewportHeightPx - thumbTouchTargetHeightPx).coerceAtLeast(0f))
+            }
 
-                                    // Magnetic landing: gently pull the thumb onto nearby section starts.
-                                    val magnetRadiusPx = with(density) { 22.dp.toPx() }
-                                    val nearestSection = sectionSnapshot.minByOrNull { section ->
-                                        val sectionTop = (
-                                            section.itemIndex.toFloat() / maxItemIndex.toFloat()
-                                        ).coerceIn(0f, 1f) * maxThumbTravel
-                                        abs(sectionTop - desiredThumbTop)
-                                    }
-                                    if (nearestSection != null) {
-                                        val sectionTop = (
-                                            nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()
-                                        ).coerceIn(0f, 1f) * maxThumbTravel
-                                        if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
-                                            targetIndex = nearestSection.itemIndex
+            if (isOverlayActive && canScroll) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .width(48.dp)
+                        .height(56.dp)
+                        .graphicsLayer {
+                            translationY = thumbTouchTargetTop(metricsState.value)
+                        }
+                        .pointerInput(
+                            listState,
+                            sections,
+                            metricsState,
+                            viewportHeightPx,
+                            handleHeightPx,
+                            thumbTouchTargetHeightPx
+                        ) {
+                            var grabOffsetPx = 0f
+                            var targetChannel: Channel<Int>? = null
+                            var scrollJob: Job? = null
+                            var lastQueuedTarget = Int.MIN_VALUE
+
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    dragging = true
+                                    val current = metricsState.value
+                                    val pointerTrackY = thumbTouchTargetTop(current) + offset.y
+                                    grabOffsetPx = (pointerTrackY - current.thumbTopPx)
+                                        .coerceIn(0f, current.thumbHeightPx)
+
+                                    // One conflated consumer handles the drag. Pointer updates
+                                    // replace stale targets instead of cancelling/restarting a
+                                    // scroll coroutine for every motion event.
+                                    val channel = Channel<Int>(capacity = Channel.CONFLATED)
+                                    targetChannel = channel
+                                    lastQueuedTarget = Int.MIN_VALUE
+                                    scrollJob = scope.launch {
+                                        for (target in channel) {
+                                            listState.scrollToItem(target)
                                         }
                                     }
-
-                                    val target = targetIndex.coerceIn(0, totalItems - 1)
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    targetChannel?.close()
+                                    targetChannel = null
+                                    scrollJob = null
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    targetChannel?.close()
+                                    targetChannel = null
                                     scrollJob?.cancel()
-                                    scrollJob = scope.launch { listState.scrollToItem(target) }
+                                    scrollJob = null
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val layout = listState.layoutInfo
+                                    val totalItems = layout.totalItemsCount
+                                    val visibleCount = layout.visibleItemsInfo.size
+                                    val trackHeight = size.height.toFloat()
+                                    val current = metricsState.value
+                                    if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
+                                        val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
+                                        val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
+                                        val pointerTrackY = thumbTouchTargetTop(current) + change.position.y
+                                        val desiredThumbTop = (pointerTrackY - grabOffsetPx)
+                                            .coerceIn(0f, maxThumbTravel)
+                                        val maxItemIndex = (totalItems - visibleCount).coerceAtLeast(1)
+                                        var targetIndex = (
+                                            desiredThumbTop / maxThumbTravel * maxItemIndex
+                                        ).roundToInt()
+
+                                        // Magnetic landing: gently pull the thumb onto nearby section starts.
+                                        val magnetRadiusPx = with(density) { 22.dp.toPx() }
+                                        val nearestSection = sectionSnapshot.minByOrNull { section ->
+                                            val sectionTop = (
+                                                section.itemIndex.toFloat() / maxItemIndex.toFloat()
+                                            ).coerceIn(0f, 1f) * maxThumbTravel
+                                            abs(sectionTop - desiredThumbTop)
+                                        }
+                                        if (nearestSection != null) {
+                                            val sectionTop = (
+                                                nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()
+                                            ).coerceIn(0f, 1f) * maxThumbTravel
+                                            if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
+                                                targetIndex = nearestSection.itemIndex
+                                            }
+                                        }
+
+                                        val target = targetIndex.coerceIn(0, totalItems - 1)
+                                        if (target != lastQueuedTarget) {
+                                            lastQueuedTarget = target
+                                            targetChannel?.trySend(target)
+                                        }
+                                    }
                                 }
-                            }
-                        )
-                    }
-            )
+                            )
+                        }
+                )
+            }
         }
     }
 }

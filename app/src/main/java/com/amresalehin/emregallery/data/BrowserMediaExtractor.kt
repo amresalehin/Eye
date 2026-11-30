@@ -637,7 +637,12 @@ class BrowserMediaExtractor(private val context: Context) {
                                         val finalReason = detectedProtectionReason
                                             ?: "No media discovered after dynamic page loading and auto-scrolling."
                                         onStatusUpdate(finalReason)
-                                        discoverEmbeddedPages(scanBaseUrl) { safeComplete(finalReason) }
+                                        val frameBaseUrl = wv.url?.takeIf {
+                                            it.startsWith("http://", true) || it.startsWith("https://", true)
+                                        } ?: url?.takeIf {
+                                            it.startsWith("http://", true) || it.startsWith("https://", true)
+                                        } ?: normalizedUrl
+                                        discoverEmbeddedPages(frameBaseUrl) { safeComplete(finalReason) }
                                     }, forceScroll = true)
                                 }
                                 pendingGracePeriodRunnable = graceRunnable

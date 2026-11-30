@@ -108,7 +108,17 @@ class FastScrollSectionsTest {
 
         val markers = buildFastScrollMonthMarkers(sections)
 
-        assertEquals(listOf("Nov", "Oct", "Jan", "Dec 2025"), markers.map { it.label })
+        val monthFormat = SimpleDateFormat("MMM", Locale.getDefault())
+        val monthYearFormat = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+        assertEquals(
+            listOf(
+                monthFormat.format(Date(november2026.dayKey)),
+                monthFormat.format(Date(october2026.dayKey)),
+                monthFormat.format(Date(january2026.dayKey)),
+                monthYearFormat.format(Date(december2025.dayKey))
+            ),
+            markers.map { it.label }
+        )
         assertEquals(sections.map { it.itemIndex }, markers.map { it.itemIndex })
         assertTrue(isActiveMonthMarker(markers[1], sections[1]))
         assertTrue(!isActiveMonthMarker(markers[0], sections[1]))

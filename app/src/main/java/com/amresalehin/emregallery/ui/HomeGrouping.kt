@@ -59,6 +59,15 @@ internal data class FastScrollYearMarker(
     val label: String
 )
 
+/** A visible month boundary, anchored to the exact LazyColumn header item. */
+@Immutable
+internal data class FastScrollMonthMarker(
+    val itemIndex: Int,
+    val label: String,
+    val year: Int,
+    val month: Int
+)
+
 /**
  * Builds one marker at each real calendar-year boundary in the timeline.
  * Synthetic keys from folder/initial groupings are intentionally ignored.
@@ -85,6 +94,60 @@ internal fun buildFastScrollYearMarkers(
         }
     }
     return markers
+}
+
+/**
+ * Creates one marker per calendar month in timeline order. The year is appended only
+ * when the timeline crosses into a different year, so year transitions stay attached
+ * to their month boundary instead of becoming a separate, duplicate year chip.
+ */
+internal fun buildFastScrollMonthMarkers(
+    sections: List<FastScrollSection>
+): List<FastScrollMonthMarker> {
+    val markers = ArrayList<FastScrollMonthMarker>()
+    val calendar = Calendar.getInstance()
+    val monthFormat = SimpleDateFormat("MMM", Locale.getDefault())
+    val monthYearFormat = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+    var previousYear: Int? = null
+    var previousMonth: Int? = null
+
+    sections.forEach { section ->
+        val timestamp = section.groupKey ?: return@forEach
+        if (timestamp == 0L) return@forEach
+
+        calendar.timeInMillis = timestamp
+        val year = calendar.get(Calendar.YEAR)
+        val month = calendar.get(Calendar.MONTH)
+        if (year != previousYear || month != previousMonth) {
+            markers += FastScrollMonthMarker(
+                itemIndex = section.itemIndex,
+                label = if (previousYear != null && year != previousYear) {
+                    monthYearFormat.format(Date(timestamp))
+                } else {
+                    monthFormat.format(Date(timestamp))
+                },
+                year = year,
+                month = month
+            )
+            previousYear = year
+            previousMonth = month
+        }
+    }
+    return markers
+}
+
+/** The active month is already shown in the floating pill attached to the scrollbar grip. */
+internal fun isActiveMonthMarker(
+    marker: FastScrollMonthMarker,
+    activeSection: FastScrollSection?
+): Boolean {
+    val timestamp = activeSection?.groupKey ?: return false
+    if (timestamp == 0L) return false
+
+    val calendar = Calendar.getInstance()
+    calendar.timeInMillis = timestamp
+    return marker.year == calendar.get(Calendar.YEAR) &&
+        marker.month == calendar.get(Calendar.MONTH)
 }
 
 /**

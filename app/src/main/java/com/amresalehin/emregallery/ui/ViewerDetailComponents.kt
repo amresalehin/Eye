@@ -53,6 +53,7 @@ import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.ocr.TesseractModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1397,6 +1398,46 @@ fun ActionsTabContent(
     var selectedEngine by remember { mutableStateOf("Tesseract") }
 
     val context = LocalContext.current
+    val viewerTesseractModel = if (detailsState.ocrModel.equals("best", ignoreCase = true)) {
+        TesseractModel.BEST
+    } else {
+        TesseractModel.FAST
+    }
+    var readyViewerTesseractLanguages by remember(context, viewerTesseractModel) {
+        mutableStateOf<Set<String>?>(null)
+    }
+    var preparingViewerTesseractLanguage by remember(context, viewerTesseractModel) {
+        mutableStateOf<String?>(null)
+    }
+
+    LaunchedEffect(context, viewerTesseractModel) {
+        readyViewerTesseractLanguages = withContext(Dispatchers.IO) {
+            TesseractOcr.supportedLanguages.values.filterTo(mutableSetOf()) { code ->
+                TesseractOcr.isLanguageInstalled(context, code, viewerTesseractModel) ||
+                    TesseractOcr.isLanguageBundledInAssets(context, code, viewerTesseractModel)
+            }
+        }
+    }
+
+    suspend fun prepareViewerTesseractLanguage(code: String): Boolean {
+        if (code in readyViewerTesseractLanguages.orEmpty()) return true
+        if (preparingViewerTesseractLanguage != null && preparingViewerTesseractLanguage != code) return false
+
+        preparingViewerTesseractLanguage = code
+        val success = runCatching {
+            withContext(Dispatchers.IO) {
+                TesseractOcr.prepareLanguages(context, listOf(code), viewerTesseractModel)
+            }
+        }.isSuccess
+
+        if (success) {
+            readyViewerTesseractLanguages = readyViewerTesseractLanguages.orEmpty() + code
+        }
+        if (preparingViewerTesseractLanguage == code) {
+            preparingViewerTesseractLanguage = null
+        }
+        return success
+    }
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
 
@@ -1456,12 +1497,21 @@ fun ActionsTabContent(
         item(key = "actions_ocr") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val isMlKit = selectedEngine == "Google ML Kit"
-                val canRunOcr = !item.isVideo && !detailsState.ocrBusy
+                val isPreparingLanguage = preparingViewerTesseractLanguage != null
+                val canRunOcr = !item.isVideo && !detailsState.ocrBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
-                    coroutineScope.launch {
-                        detailsState.runOcr(
-                            engine = if (isMlKit) "google_mlkit" else "tesseract"
-                        )
+                    if (canRunOcr) {
+                        coroutineScope.launch {
+                            if (!isMlKit) {
+                                val selectedLanguages = detailsState.ocrLanguages.toList()
+                                for (code in selectedLanguages) {
+                                    if (!prepareViewerTesseractLanguage(code)) return@launch
+                                }
+                            }
+                            detailsState.runOcr(
+                                engine = if (isMlKit) "google_mlkit" else "tesseract"
+                            )
+                        }
                     }
                 }
 
@@ -1486,7 +1536,7 @@ fun ActionsTabContent(
                             .testTag("viewer_ocr_action_button")
                     ) {
                         when {
-                            detailsState.ocrBusy -> CircularProgressIndicator(
+                            detailsState.ocrBusy || isPreparingLanguage -> CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
                             )
@@ -1597,7 +1647,8 @@ fun ActionsTabContent(
                                         }
                                     }
                                 },
-                                testTag = "viewer_ocr_lang_${language.code}"
+                                testTag = "viewer_ocr_lang_${language.code}",
+                                enabled = !detailsState.ocrBusy && !isPreparingLanguage
                             )
                         }
                     }
@@ -1611,11 +1662,17 @@ fun ActionsTabContent(
                     ) {
                         TesseractOcr.supportedLanguages.forEach { (name, code) ->
                             val selected = code in detailsState.ocrLanguages
+                            val isReady = readyViewerTesseractLanguages?.contains(code) == true
+                            val availability = when {
+                                preparingViewerTesseractLanguage == code -> LanguageChipAvailability.PREPARING
+                                readyViewerTesseractLanguages == null || isReady -> LanguageChipAvailability.READY
+                                else -> LanguageChipAvailability.UNAVAILABLE
+                            }
                             LanguageChip(
                                 label = name,
                                 isSelected = selected,
                                 onClick = {
-                                    if (!detailsState.ocrBusy) {
+                                    if (isReady) {
                                         if (selected) {
                                             if (detailsState.ocrLanguages.size > 1) {
                                                 detailsState.ocrLanguages.remove(code)
@@ -1623,9 +1680,19 @@ fun ActionsTabContent(
                                         } else {
                                             detailsState.ocrLanguages.add(code)
                                         }
+                                    } else if (preparingViewerTesseractLanguage == null) {
+                                        val selectAfterPreparation = !selected
+                                        coroutineScope.launch {
+                                            val prepared = prepareViewerTesseractLanguage(code)
+                                            if (prepared && selectAfterPreparation && code !in detailsState.ocrLanguages) {
+                                                detailsState.ocrLanguages.add(code)
+                                            }
+                                        }
                                     }
                                 },
-                                testTag = "viewer_ocr_lang_${code}"
+                                testTag = "viewer_ocr_lang_${code}",
+                                availability = availability,
+                                enabled = preparingViewerTesseractLanguage == null && !detailsState.ocrBusy
                             )
                         }
                     }

@@ -270,7 +270,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         cachedCount = result.ocrCached
                     ),
                     ai = state.ai.copy(
-                        processed = result.aiProcessed.coerceIn(0, aiPhotos.size),
+                        processed = result.aiProcessed.coerceIn(0, aiPhotoCount),
                         failedCount = result.aiFailedCount,
                         failedItems = result.aiFailedItems,
                         hasApiKey = result.aiConfigured,

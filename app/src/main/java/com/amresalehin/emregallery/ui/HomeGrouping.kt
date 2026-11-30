@@ -115,7 +115,7 @@ internal fun buildFastScrollSections(
                 sections += FastScrollSection(
                     itemIndex = itemIndex,
                     label = label,
-                    groupKey = group.dayKey.takeIf { groupBy !in setOf("folder", "initial", "none") }
+                    groupKey = group.dayKey.takeIf { groupBy != "folder" && groupBy != "initial" && groupBy != "none" }
                 )
             }
             if (label.isNotBlank()) previousLabel = label

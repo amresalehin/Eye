@@ -52,6 +52,41 @@ internal data class FastScrollSection(
     val groupKey: Long? = null
 )
 
+/** A year marker positioned at the first section belonging to that year. */
+@Immutable
+internal data class FastScrollYearMarker(
+    val itemIndex: Int,
+    val label: String
+)
+
+/**
+ * Builds one marker at each real calendar-year boundary in the timeline.
+ * Synthetic keys from folder/initial groupings are intentionally ignored.
+ */
+internal fun buildFastScrollYearMarkers(
+    sections: List<FastScrollSection>
+): List<FastScrollYearMarker> {
+    val markers = ArrayList<FastScrollYearMarker>()
+    val calendar = Calendar.getInstance()
+    var previousYear: Int? = null
+
+    sections.forEach { section ->
+        val timestamp = section.groupKey ?: return@forEach
+        if (timestamp in -100_000_000_000L..100_000_000_000L) return@forEach
+
+        calendar.timeInMillis = timestamp
+        val year = calendar.get(Calendar.YEAR)
+        if (year != previousYear) {
+            markers += FastScrollYearMarker(
+                itemIndex = section.itemIndex,
+                label = year.toString()
+            )
+            previousYear = year
+        }
+    }
+    return markers
+}
+
 /**
  * Builds fast-scroll anchors from the exact LazyColumn structure used by Home and Search.
  * Day grouping intentionally exposes one anchor per month (not one per day); other

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.getValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -119,7 +120,7 @@ fun LibraryOverviewScreen(
                     LibraryMetricCard("Videos", videoCount?.toString() ?: "…", Icons.Default.Videocam, Modifier.weight(1f))
                 }
             }
-            item { LibraryMetricCard("Storage represented by media", totalBytes?.let(::formatBytes) ?: "…", Icons.Default.Storage, Modifier.fillMaxWidth()) }
+            item { LibraryMetricCard("Storage represented by media", totalBytes?.let { formatBytes(it) } ?: "…", Icons.Default.Storage, Modifier.fillMaxWidth()) }
             item { LibraryMetricCard("Device folders", folderCount?.toString() ?: "…", Icons.Default.Folder, Modifier.fillMaxWidth()) }
             item { LibraryMetricCard("Items with date metadata", datedCount?.toString() ?: "…", Icons.Default.CalendarMonth, Modifier.fillMaxWidth()) }
             item {

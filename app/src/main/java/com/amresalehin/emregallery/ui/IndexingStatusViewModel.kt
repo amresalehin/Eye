@@ -27,6 +27,7 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +71,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     private var currentPhotos: List<MediaItem> = emptyList()
     private var currentPhotoUris: List<String> = emptyList()
+    private var mediaPreparationJob: Job? = null
+    private var countsRefreshJob: Job? = null
+    private var engineStateRefreshJob: Job? = null
     private var currentOcrLanguages: Set<String> = emptySet()
     private var currentMlKitLanguages: Set<String> = setOf("latin")
     private var currentOcrModel: String = "fast"
@@ -130,17 +134,27 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         ocrEngine: String = "tesseract",
         mlKitLanguages: Set<String> = setOf("latin")
     ) {
-        val photos = media.filterNot { it.isVideo }
-        val uris = photos.map { it.uri }
-        currentPhotos = photos
-        currentPhotoUris = uris
         currentOcrLanguages = ocrLanguages
         currentMlKitLanguages = mlKitLanguages
         currentOcrModel = ocrModel
         currentOcrEngine = ocrEngine
 
-        _uiState.update { it.copy(totalPhotos = photos.size, ocr = it.ocr.copy(model = ocrModel, engine = ocrEngine, mlKitLanguages = mlKitLanguages)) }
-        refreshCounts()
+        mediaPreparationJob?.cancel()
+        mediaPreparationJob = viewModelScope.launch {
+            val (photos, uris) = withContext(Dispatchers.Default) {
+                val photos = media.filterNot { it.isVideo }
+                photos to photos.map { it.uri }
+            }
+            currentPhotos = photos
+            currentPhotoUris = uris
+            _uiState.update {
+                it.copy(
+                    totalPhotos = photos.size,
+                    ocr = it.ocr.copy(model = ocrModel, engine = ocrEngine, mlKitLanguages = mlKitLanguages)
+                )
+            }
+            refreshCounts()
+        }
     }
 
     fun setOcrModel(modelId: String) {
@@ -159,39 +173,51 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun updateEngineState() {
-        val (buffaloName, buffaloFailure) = FaceIndexingRepository.queryEngineInfo(context, BuffaloLFaceEngineFactory)
-        val (_, enteFailure) = FaceIndexingRepository.queryEngineInfo(context, EnteFaceEngineFactory)
-        val buffaloInstalled = BuffaloLFaceEngine.isModelInstalled(context)
-        val enteInstalled = EnteFaceModelManager.isInstalled(context)
-
-        _uiState.update { state ->
-            state.copy(
-                engine = EngineState(
-                    isBuffaloLInstalled = buffaloInstalled,
-                    isEnteInstalled = enteInstalled,
+        engineStateRefreshJob?.cancel()
+        engineStateRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = runCatching {
+                val (buffaloName, buffaloFailure) =
+                    FaceIndexingRepository.queryEngineInfo(context, BuffaloLFaceEngineFactory)
+                val (_, enteFailure) =
+                    FaceIndexingRepository.queryEngineInfo(context, EnteFaceEngineFactory)
+                EngineState(
+                    isBuffaloLInstalled = BuffaloLFaceEngine.isModelInstalled(context),
+                    isEnteInstalled = EnteFaceModelManager.isInstalled(context),
                     activeEngineName = buffaloName,
                     activeEngineId = FaceEngineRegistry.activeId,
                     primaryModelFailure = buffaloFailure,
                     enteModelFailure = enteFailure
                 )
-            )
+            }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main.immediate) {
+                _uiState.update { it.copy(engine = snapshot) }
+            }
         }
     }
 
     fun refreshCounts() {
         updateEngineState()
-        viewModelScope.launch {
+        countsRefreshJob?.cancel()
+        countsRefreshJob = viewModelScope.launch {
+            // Coalesce bursts from progressive MediaStore updates and folder selection changes.
+            delay(180L)
             _uiState.update { it.copy(countsReady = false) }
             val photos = currentPhotos
             val isAll = FaceRecognitionSettings.isIndexAllFolders(context)
             val selectedFolders = FaceRecognitionSettings.getSelectedFolders(context)
-            val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, photos) { it.relativePath }
-            val facePhotoUris = facePhotos.map { it.uri }
-
             val aiIsAllFolders = AiIndexingSettings.isIndexAllFolders(context)
             val aiSelectedFolders = AiIndexingSettings.getSelectedFolders(context)
-            val aiPhotos = AiIndexingSettings.filterMediaForAiIndexing(context, photos) { it.relativePath }
-            val aiPhotoUris = aiPhotos.map { it.uri }
+            val (facePhotoCount, facePhotoUris, aiPhotoCount, aiPhotoUris) =
+                withContext(Dispatchers.Default) {
+                    val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, photos) { it.relativePath }
+                    val aiPhotos = AiIndexingSettings.filterMediaForAiIndexing(context, photos) { it.relativePath }
+                    arrayOf(
+                        facePhotos.size,
+                        facePhotos.map { it.uri },
+                        aiPhotos.size,
+                        aiPhotos.map { it.uri }
+                    )
+                }
 
             val result = withContext(Dispatchers.IO) {
                 val oCount = photos.count { item ->
@@ -236,7 +262,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
             _uiState.update { state ->
                 val totalPhotos = photos.size
-                val scopedFaceTotal = facePhotos.size
+                val scopedFaceTotal = facePhotoCount as Int
                 state.copy(
                     countsReady = true,
                     totalPhotos = totalPhotos,
@@ -253,7 +279,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         endpointLabel = result.aiEndpointLabel,
                         isAllFolders = aiIsAllFolders,
                         selectedFolders = aiSelectedFolders,
-                        scopedTotalPhotos = aiPhotos.size
+                        scopedTotalPhotos = aiPhotoCount as Int
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),

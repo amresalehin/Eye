@@ -3,7 +3,6 @@ package com.amresalehin.emregallery.ui
 import android.net.Uri
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +26,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -103,6 +101,7 @@ internal fun HomeFastScrollbar(
             sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
         }
     }
+    val yearMarkers = remember(sections) { buildFastScrollYearMarkers(sections) }
 
     Box(
         modifier = Modifier
@@ -213,26 +212,92 @@ internal fun HomeFastScrollbar(
                         )
                     }
             ) {
-                Canvas(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = scrollbarAlpha }
-                ) {
-                    val totalItems = listState.layoutInfo.totalItemsCount
-                    val visibleItems = listState.layoutInfo.visibleItemsInfo
-                    if (!metrics.canScroll || totalItems <= 0 || visibleItems.isEmpty()) return@Canvas
+            // Year labels are attached to actual year-boundary header items.
+            // Only markers whose anchor is currently visible are rendered.
+            val visibleYearMarkers by remember(listState, yearMarkers, viewportHeightPx) {
+                derivedStateOf {
+                    val offsetsByIndex = listState.layoutInfo.visibleItemsInfo
+                        .associate { item -> item.index to item.offset.toFloat() }
+                    val markerHeightPx = with(density) { 26.dp.toPx() }
+                    val minGapPx = with(density) { 30.dp.toPx() }
+                    val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
+                    val candidates = yearMarkers.mapNotNull { marker ->
+                        offsetsByIndex[marker.itemIndex]?.let { offset ->
+                            marker to offset.coerceIn(0f, maxTop)
+                        }
+                    }.sortedBy { it.second }
 
-                    // No always-visible dot rail: the thumb itself is the compact,
-                    // idle-hidden navigation affordance.
-                    val thumbWidth = if (dragging || scrollInProgress) 7.dp.toPx() else 4.dp.toPx()
-                    val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
-                    val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
-                    drawRoundRect(
-                        color = thumbColor.copy(alpha = if (dragging || scrollInProgress) 0.98f else 0.78f),
-                        topLeft = Offset(size.width - thumbWidth, thumbTop),
-                        size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
+                    // Keep labels readable in libraries with several sparse adjacent years.
+                    val spaced = ArrayList<Pair<FastScrollYearMarker, Float>>(candidates.size)
+                    candidates.forEach { candidate ->
+                        if (spaced.isEmpty() || candidate.second - spaced.last().second >= minGapPx) {
+                            spaced += candidate
+                        }
+                    }
+                    spaced
+                }
+            }
+
+            visibleYearMarkers.forEach { (marker, markerTopPx) ->
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(
+                            x = (-44).dp,
+                            y = with(density) { markerTopPx.toDp() }
+                        )
+                        .widthIn(min = 48.dp)
+                        .graphicsLayer { alpha = scrollbarAlpha },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shadowElevation = 2.dp
+                ) {
+                    Text(
+                        text = marker.label,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
                     )
+                }
+            }
+
+            // Compact two-arrow fast-scroll grip at the current thumb position.
+            if (metrics.canScroll) {
+                val handleHeightPx = with(density) { 48.dp.toPx() }
+                val handleTopPx = (
+                    metrics.thumbTopPx + metrics.thumbHeightPx / 2f - handleHeightPx / 2f
+                ).coerceIn(0f, (viewportHeightPx - handleHeightPx).coerceAtLeast(0f))
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(y = with(density) { handleTopPx.toDp() })
+                        .width(34.dp)
+                        .height(48.dp)
+                        .graphicsLayer { alpha = scrollbarAlpha },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = thumbColor,
+                    shadowElevation = 4.dp
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 

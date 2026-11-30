@@ -3,6 +3,7 @@ package com.amresalehin.emregallery
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
+import com.amresalehin.emregallery.ui.buildFastScrollYearMarkers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +56,45 @@ class FastScrollSectionsTest {
             listOf(firstDay.dayKey, nextMonth.dayKey),
             sections.map { it.groupKey }
         )
+    }
+
+    @Test
+    fun yearMarkersUseActualYearBoundariesInsteadOfEveryMonth() {
+        val nov2026 = DayGroup(date(2026, Calendar.NOVEMBER, 9), "Mon, 9 Nov 2026", listOf(media(21)))
+        val oct2026 = DayGroup(date(2026, Calendar.OCTOBER, 8), "Thu, 8 Oct 2026", listOf(media(22)))
+        val dec2025 = DayGroup(date(2025, Calendar.DECEMBER, 4), "Thu, 4 Dec 2025", listOf(media(23)))
+        val jan1930 = DayGroup(date(1930, Calendar.JANUARY, 3), "Fri, 3 Jan 1930", listOf(media(24)))
+        val sections = buildFastScrollSections(
+            groupedRows = listOf(
+                nov2026 to listOf(listOf(media(21))),
+                oct2026 to listOf(listOf(media(22))),
+                dec2025 to listOf(listOf(media(23))),
+                jan1930 to listOf(listOf(media(24)))
+            ),
+            groupBy = "day"
+        )
+
+        val markers = buildFastScrollYearMarkers(sections)
+
+        assertEquals(listOf("2026", "2025", "1930"), markers.map { it.label })
+        assertEquals(
+            listOf(sections[0].itemIndex, sections[2].itemIndex, sections[3].itemIndex),
+            markers.map { it.itemIndex }
+        )
+    }
+
+    @Test
+    fun syntheticFolderAnchorsDoNotBecomeYearMarkers() {
+        val sections = buildFastScrollSections(
+            groupedRows = listOf(
+                DayGroup(0L, "Camera", listOf(media(31))) to emptyList(),
+                DayGroup(1L, "Downloads", listOf(media(32))) to emptyList()
+            ),
+            groupBy = "folder",
+            listMode = true
+        )
+
+        assertTrue(buildFastScrollYearMarkers(sections).isEmpty())
     }
 
     @Test

@@ -48,6 +48,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -64,6 +65,15 @@ private data class FastScrollbarMetrics(
     val thumbHeightPx: Float = 0f,
     val canScroll: Boolean = false
 )
+
+// Ignore tiny touch/scroll nudges. Two list-item boundaries are a useful
+// threshold for meaningful movement without delaying the pill through a long fling.
+internal const val NORMAL_SCROLL_DATE_PILL_REVEAL_ITEM_DELTA = 2
+
+internal fun hasReachedNormalScrollDatePillThreshold(
+    startingItemIndex: Int,
+    currentItemIndex: Int
+): Boolean = abs(currentItemIndex - startingItemIndex) >= NORMAL_SCROLL_DATE_PILL_REVEAL_ITEM_DELTA
 
 private fun findActiveFastScrollSection(
     sections: List<FastScrollSection>,
@@ -97,6 +107,7 @@ internal fun HomeFastScrollbar(
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
     var scrollbarVisible by remember { mutableStateOf(false) }
+    var normalScrollPillVisible by remember(listState) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
     val sectionSnapshot by rememberUpdatedState(sections)
@@ -113,6 +124,33 @@ internal fun HomeFastScrollbar(
             }
         }
     }
+
+    // Dragging reveals the date pill immediately. During ordinary scrolling,
+    // wait for two list-item boundaries so tiny touch corrections do not flash it.
+    LaunchedEffect(dragging, scrollInProgress, listState) {
+        when {
+            dragging -> normalScrollPillVisible = false
+            scrollInProgress -> {
+                normalScrollPillVisible = false
+                val startingItemIndex = listState.firstVisibleItemIndex
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .first { currentItemIndex ->
+                        hasReachedNormalScrollDatePillThreshold(
+                            startingItemIndex,
+                            currentItemIndex
+                        )
+                    }
+                normalScrollPillVisible = true
+            }
+            else -> {
+                if (normalScrollPillVisible) {
+                    delay(300)
+                    normalScrollPillVisible = false
+                }
+            }
+        }
+    }
+
     val scrollbarAlpha by animateFloatAsState(
         targetValue = if (scrollbarVisible) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
@@ -280,7 +318,7 @@ internal fun HomeFastScrollbar(
             }
 
             val previewSection = activePreviewSection
-            if (dragging && metrics.canScroll && previewSection != null) {
+            if ((dragging || normalScrollPillVisible) && metrics.canScroll && previewSection != null) {
                 val bubbleHeightPx = with(density) { 38.dp.toPx() }
                 val bubbleTopPx = (
                     metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f

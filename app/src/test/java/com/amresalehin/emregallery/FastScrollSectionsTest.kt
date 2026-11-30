@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollPreviewSections
+import com.amresalehin.emregallery.ui.hasReachedNormalScrollDatePillThreshold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +33,14 @@ class FastScrollSectionsTest {
             set(year, month, day, 12, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+
+    @Test
+    fun normalScrollDatePillWaitsForTwoItemBoundaries() {
+        assertEquals(false, hasReachedNormalScrollDatePillThreshold(10, 10))
+        assertEquals(false, hasReachedNormalScrollDatePillThreshold(10, 11))
+        assertEquals(true, hasReachedNormalScrollDatePillThreshold(10, 12))
+        assertEquals(true, hasReachedNormalScrollDatePillThreshold(10, 8))
+    }
 
     @Test
     fun dayGroupingCreatesOneMagneticAnchorPerMonth() {

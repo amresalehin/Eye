@@ -1,8 +1,9 @@
 package com.amresalehin.emregallery
 
 import com.amresalehin.emregallery.ocr.MlKitLanguage
-import com.amresalehin.emregallery.ocr.MlKitOcr
 import com.amresalehin.emregallery.ocr.OcrEngine
+import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ui.OcrState
 import org.junit.Assert.assertEquals
@@ -80,28 +81,41 @@ class OcrEngineTest {
     }
 
     @Test
-    fun testMlKitMergeRecognizedTexts() {
-        assertEquals("", MlKitOcr.mergeRecognizedTexts(emptyList()))
-        assertEquals("Single Text Line", MlKitOcr.mergeRecognizedTexts(listOf("Single Text Line")))
+    fun testOcrResultsKeepLanguageAndEngineIdentitySeparate() {
+        val latin = OcrLanguageResult(
+            languageCode = "latin",
+            languageName = "Latin",
+            engine = "google_mlkit",
+            status = OcrResultStatus.SUCCESS,
+            text = "Coffee Shop"
+        )
+        val english = OcrLanguageResult(
+            languageCode = "eng",
+            languageName = "English",
+            engine = "tesseract",
+            status = OcrResultStatus.SUCCESS,
+            text = "Coffee Shop",
+            modelId = "fast"
+        )
+        val bengali = OcrLanguageResult(
+            languageCode = "ben",
+            languageName = "Bengali",
+            engine = "tesseract",
+            status = OcrResultStatus.EMPTY,
+            modelId = "fast"
+        )
 
-        val latinText = "Coffee Shop\nOpen 08:00 - 20:00"
-        val japaneseText = "コーヒーショップ\nOpen 08:00 - 20:00\n営業時間"
-
-        val merged = MlKitOcr.mergeRecognizedTexts(listOf(latinText, japaneseText))
-        val lines = merged.split('\n')
-
-        assertTrue(lines.contains("Coffee Shop"))
-        assertTrue(lines.contains("Open 08:00 - 20:00"))
-        assertTrue(lines.contains("コーヒーショップ"))
-        assertTrue(lines.contains("営業時間"))
-        // Deduplicated: "Open 08:00 - 20:00" appears once
-        assertEquals(1, lines.count { it == "Open 08:00 - 20:00" })
+        assertTrue(latin.id != english.id)
+        assertTrue(english.id != bengali.id)
+        assertTrue(latin.hasText)
+        assertFalse(bengali.hasText)
+        assertEquals(OcrResultStatus.EMPTY, bengali.status)
     }
 
     @Test
     fun testTesseractSupportedLanguages() {
         val supported = TesseractOcr.supportedLanguages
-        assertTrue(supported.size >= 12)
+        assertEquals(35, supported.size)
         assertTrue(supported.containsKey("English"))
         assertTrue(supported.containsKey("Spanish"))
         assertTrue(supported.containsKey("French"))
@@ -114,6 +128,29 @@ class OcrEngineTest {
         assertTrue(supported.containsKey("Russian"))
         assertTrue(supported.containsKey("Chinese (Simplified)"))
         assertTrue(supported.containsKey("Japanese"))
+        assertTrue(supported.containsKey("Assamese"))
+        assertTrue(supported.containsKey("Gujarati"))
+        assertTrue(supported.containsKey("Punjabi (Gurmukhi)"))
+        assertTrue(supported.containsKey("Odia"))
+        assertTrue(supported.containsKey("Tamil"))
+        assertTrue(supported.containsKey("Telugu"))
+        assertTrue(supported.containsKey("Kannada"))
+        assertTrue(supported.containsKey("Malayalam"))
+        assertTrue(supported.containsKey("Marathi"))
+        assertTrue(supported.containsKey("Nepali"))
+        assertTrue(supported.containsKey("Sanskrit"))
+        assertTrue(supported.containsKey("Sinhala"))
+        assertTrue(supported.containsKey("Italian"))
+        assertTrue(supported.containsKey("Dutch"))
+        assertTrue(supported.containsKey("Turkish"))
+        assertTrue(supported.containsKey("Polish"))
+        assertTrue(supported.containsKey("Indonesian"))
+        assertTrue(supported.containsKey("Malay"))
+        assertTrue(supported.containsKey("Vietnamese"))
+        assertTrue(supported.containsKey("Greek"))
+        assertTrue(supported.containsKey("Hebrew"))
+        assertTrue(supported.containsKey("Thai"))
+        assertTrue(supported.containsKey("Khmer"))
 
         // Ensure language codes map properly
         assertEquals("eng", supported["English"])

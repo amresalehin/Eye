@@ -3,6 +3,7 @@ package com.amresalehin.emregallery
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
+import com.amresalehin.emregallery.ui.buildFastScrollPreviewSections
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +55,29 @@ class FastScrollSectionsTest {
         assertEquals(
             listOf(firstDay.dayKey, nextMonth.dayKey),
             sections.map { it.groupKey }
+        )
+    }
+
+    @Test
+    fun dayGroupingProvidesFullDatePillLabelsForEveryDayWithoutChangingMonthlyDots() {
+        val firstDay = DayGroup(date(2026, Calendar.NOVEMBER, 30), "Today", listOf(media(1)))
+        val secondDay = DayGroup(date(2026, Calendar.NOVEMBER, 29), "Sun, 29 Nov", listOf(media(2)))
+        val nextMonth = DayGroup(date(2026, Calendar.OCTOBER, 31), "Sat, 31 Oct", listOf(media(3)))
+        val rows = listOf(
+            firstDay to listOf(listOf(media(1))),
+            secondDay to listOf(listOf(media(2))),
+            nextMonth to listOf(listOf(media(3)))
+        )
+
+        val dotSections = buildFastScrollSections(rows, groupBy = "day", leadingItemCount = 1)
+        val previewSections = buildFastScrollPreviewSections(rows, groupBy = "day", leadingItemCount = 1)
+        val formatter = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+
+        assertEquals(2, dotSections.size)
+        assertEquals(listOf(1, 3, 5), previewSections.map { it.itemIndex })
+        assertEquals(
+            listOf(firstDay, secondDay, nextMonth).map { formatter.format(Date(it.dayKey)) },
+            previewSections.map { it.label }
         )
     }
 

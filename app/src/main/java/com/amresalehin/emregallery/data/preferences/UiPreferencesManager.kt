@@ -10,6 +10,15 @@ import kotlinx.coroutines.flow.map
 /**
  * Manages UI layout, theming, scrolling, and onboarding preferences.
  */
+/**
+ * Maps the legacy Home grouping value to the current Day option identifier.
+ * Older installs may still have stored "date", while the UI exposes "day".
+ */
+internal fun normalizeGroupByPreference(value: String?): String = when (value) {
+    null, "date" -> "day"
+    else -> value
+}
+
 class UiPreferencesManager(private val context: Context) {
 
     private val themeKey = stringPreferencesKey("theme")
@@ -88,11 +97,11 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val groupBy: Flow<String> = context.galleryDataStore.data.map {
-        it[groupByKey] ?: "date"
+        normalizeGroupByPreference(it[groupByKey])
     }.distinctUntilChanged()
 
     suspend fun setGroupBy(value: String) {
-        context.galleryDataStore.edit { it[groupByKey] = value }
+        context.galleryDataStore.edit { it[groupByKey] = normalizeGroupByPreference(value) }
     }
 
     val gridColumns: Flow<Int> = context.galleryDataStore.data.map {

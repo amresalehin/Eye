@@ -107,7 +107,8 @@ internal data class HomeGridData(
     val viewerOrderedMedia: List<MediaItem> = emptyList(),
     val groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>> = emptyList(),
     val predictivePrefetchRows: List<Pair<String, List<MediaItem>>> = emptyList(),
-    val predictivePrefetchIndex: Map<String, Int> = emptyMap()
+    val predictivePrefetchIndex: Map<String, Int> = emptyMap(),
+    val fastScrollDateMarkers: List<FastScrollDateMarker> = emptyList()
 )
 
 class HomeScreenGridState internal constructor() {
@@ -139,7 +140,9 @@ private fun buildHomeGridData(
     grouped: HomeGroupedData,
     groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
     listView: Boolean = false,
-    viewerOrderedMedia: List<MediaItem>? = null
+    viewerOrderedMedia: List<MediaItem>? = null,
+    groupBy: String,
+    dateMarkerLeadingItemCount: Int = 0
 ): HomeGridData {
     val predictivePrefetchRows = groupedRows.flatMap { (group, rowChunks) ->
         rowChunks.map { row ->
@@ -155,7 +158,13 @@ private fun buildHomeGridData(
         viewerOrderedMedia = viewerOrderedMedia ?: if (listView) grouped.groups.flatMap { it.items } else flattenHomeGridRows(groupedRows),
         groupedRows = groupedRows,
         predictivePrefetchRows = predictivePrefetchRows,
-        predictivePrefetchIndex = predictivePrefetchIndex
+        predictivePrefetchIndex = predictivePrefetchIndex,
+        fastScrollDateMarkers = buildFastScrollDateMarkers(
+            groupedRows = groupedRows,
+            groupBy = groupBy,
+            listMode = listView,
+            leadingItemCount = dateMarkerLeadingItemCount
+        )
     )
 }
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -394,7 +403,10 @@ fun HomeScreen(
                 grouped = grouped,
                 groupedRows = completeRows,
                 listView = useListView,
-                viewerOrderedMedia = viewerOrderedMedia
+                viewerOrderedMedia = viewerOrderedMedia,
+                groupBy = groupBy,
+                dateMarkerLeadingItemCount =
+                    if (!isCollectionMediaView && albumTitle != null) 1 else 0
             )
         }
         gridData = completedGrid
@@ -431,20 +443,10 @@ fun HomeScreen(
             leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
         )
     }
-    val scrollbarDateMarkers = remember(
-        groupedRows,
-        groupBy,
-        isCollectionMediaView,
-        collectionListView,
-        albumTitle
-    ) {
-        buildFastScrollDateMarkers(
-            groupedRows = groupedRows,
-            groupBy = groupBy,
-            listMode = isCollectionMediaView && collectionListView,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
-        )
-    }
+    // Date anchors are prepared once with the complete grid on Dispatchers.Default.
+    // Progressive grid publications keep this empty instead of rescanning an ever-growing
+    // row list during composition.
+    val scrollbarDateMarkers = gridData.fastScrollDateMarkers
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
     var observedScrollDirection by remember(listState) { mutableIntStateOf(1) }

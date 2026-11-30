@@ -495,7 +495,9 @@ class IndexingForegroundService : Service() {
         val photos = loadPhotos()
         val cache = com.amresalehin.emregallery.data.PhotoMapLocationCache(applicationContext)
         if (rescanAll) withContext(Dispatchers.IO) { cache.clearAll() }
-        val cached = withContext(Dispatchers.IO) { cache.loadAll() }
+        val cached = withContext(Dispatchers.IO) {
+            cache.loadForUris(photos.map { it.uri })
+        }
         val pending = if (rescanAll) photos else photos.filterNot { cached.containsKey(it.uri) }
         var locatedCount = cached.values.count { it.point != null }
         val doneCount = photos.size - pending.size

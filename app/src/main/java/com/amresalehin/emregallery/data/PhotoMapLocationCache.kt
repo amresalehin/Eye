@@ -85,6 +85,84 @@ class PhotoMapLocationCache(context: Context) :
         return result
     }
 
+    /**
+     * Returns a single cached row. A row with NULL coordinates is a negative cache hit;
+     * invalid legacy coordinates are treated as a miss so the source can be re-read.
+     */
+    @Synchronized
+    fun get(uri: String): CachedLocation? =
+        readableDatabase.rawQuery(
+            "SELECT latitude, longitude FROM photo_locations WHERE uri = ? LIMIT 1",
+            arrayOf(uri)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val hasCoordinates = !cursor.isNull(0) && !cursor.isNull(1)
+            val point = if (!hasCoordinates) {
+                null
+            } else {
+                val latitude = cursor.getDouble(0)
+                val longitude = cursor.getDouble(1)
+                if (
+                    latitude.isFinite() && longitude.isFinite() &&
+                    latitude in -90.0..90.0 && longitude in -180.0..180.0 &&
+                    !(latitude == 0.0 && longitude == 0.0)
+                ) {
+                    GeoPoint(latitude, longitude)
+                } else {
+                    return@use null
+                }
+            }
+            CachedLocation(point)
+        }
+
+    /**
+     * Loads only cache rows belonging to the requested media set, avoiding unrelated/stale
+     * location rows and bounding each SQL IN clause below SQLite's bind-parameter limit.
+     */
+    @Synchronized
+    fun loadForUris(uris: Collection<String>): Map<String, CachedLocation> {
+        val requestedUris = uris.asSequence()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+        if (requestedUris.isEmpty()) return emptyMap()
+
+        val result = LinkedHashMap<String, CachedLocation>()
+        for (batch in requestedUris.chunked(800)) {
+            val placeholders = List(batch.size) { "?" }.joinToString(",")
+            readableDatabase.rawQuery(
+                "SELECT uri, latitude, longitude FROM photo_locations WHERE uri IN ($placeholders)",
+                batch.toTypedArray()
+            ).use { cursor ->
+                val uriColumn = cursor.getColumnIndexOrThrow("uri")
+                val latitudeColumn = cursor.getColumnIndexOrThrow("latitude")
+                val longitudeColumn = cursor.getColumnIndexOrThrow("longitude")
+                while (cursor.moveToNext()) {
+                    val hasCoordinates =
+                        !cursor.isNull(latitudeColumn) && !cursor.isNull(longitudeColumn)
+                    val point = if (!hasCoordinates) {
+                        null
+                    } else {
+                        val latitude = cursor.getDouble(latitudeColumn)
+                        val longitude = cursor.getDouble(longitudeColumn)
+                        if (
+                            latitude.isFinite() && longitude.isFinite() &&
+                            latitude in -90.0..90.0 && longitude in -180.0..180.0 &&
+                            !(latitude == 0.0 && longitude == 0.0)
+                        ) {
+                            GeoPoint(latitude, longitude)
+                        } else {
+                            // Invalid legacy coordinates are not a valid negative cache hit.
+                            continue
+                        }
+                    }
+                    result[cursor.getString(uriColumn)] = CachedLocation(point)
+                }
+            }
+        }
+        return result
+    }
+
     @Synchronized
     fun save(uri: String, point: GeoPoint?) {
         val values = ContentValues().apply {
@@ -120,7 +198,7 @@ class PhotoMapLocationCache(context: Context) :
         if (forceRescan) {
             clearAll()
         }
-        val scannedUris = if (forceRescan) emptySet() else loadScannedUris()
+        val scannedUris = if (forceRescan) emptySet() else loadForUris(items.map { it.uri }).keys
         val pending = if (forceRescan) items else items.filterNot { it.uri in scannedUris }
         if (pending.isEmpty()) return 0
 
@@ -165,20 +243,6 @@ class PhotoMapLocationCache(context: Context) :
             onProgress?.invoke(newlyLocated, pending.size, totalLocated)
         }
         return newlyLocated
-    }
-
-    @Synchronized
-    private fun loadScannedUris(): Set<String> {
-        val uris = HashSet<String>()
-        readableDatabase.rawQuery(
-            "SELECT uri FROM photo_locations WHERE latitude IS NULL OR (latitude BETWEEN -90.0 AND 90.0 AND longitude BETWEEN -180.0 AND 180.0 AND NOT (latitude = 0.0 AND longitude = 0.0))",
-            null
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                uris.add(cursor.getString(0))
-            }
-        }
-        return uris
     }
 
     @Synchronized

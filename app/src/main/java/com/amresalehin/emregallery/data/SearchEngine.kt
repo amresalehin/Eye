@@ -334,8 +334,11 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // 2. Real Places from PhotoMapLocationCache & folder locations
-        val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
+        // 2. Real Places from PhotoMapLocationCache & folder locations. Restrict
+        // the query to the active library instead of materializing unrelated cache rows.
+        val cachedLocations = runCatching {
+            locationCache.loadForUris(nonTrashMedia.map { it.uri })
+        }.getOrDefault(emptyMap())
         val locatedMedia = nonTrashMedia.filter { item -> cachedLocations[item.uri]?.point != null }
         val placeItems = mutableListOf<DiscoveryEntityItem>()
 
@@ -1011,29 +1014,33 @@ class SearchEngine(private val context: Context) {
         // Filter by GPS
         candidateList = when (filter.gpsFilter) {
             GpsFilter.ALL -> candidateList
-            GpsFilter.HAS_GPS -> {
-                val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
+            GpsFilter.HAS_GPS -> withContext(Dispatchers.IO) {
+                val cachedLocations = runCatching {
+                    locationCache.loadForUris(candidateList.map { it.uri })
+                }.getOrDefault(emptyMap())
                 candidateList.filter { item ->
                     val cached = cachedLocations[item.uri]
                     if (cached != null) {
                         cached.point != null
                     } else {
-                        val pt = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
-                        runCatching { locationCache.save(item.uri, pt) }
-                        pt != null
+                        val point = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
+                        runCatching { locationCache.save(item.uri, point) }
+                        point != null
                     }
                 }
             }
-            GpsFilter.NO_GPS -> {
-                val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
+            GpsFilter.NO_GPS -> withContext(Dispatchers.IO) {
+                val cachedLocations = runCatching {
+                    locationCache.loadForUris(candidateList.map { it.uri })
+                }.getOrDefault(emptyMap())
                 candidateList.filter { item ->
                     val cached = cachedLocations[item.uri]
                     if (cached != null) {
                         cached.point == null
                     } else {
-                        val pt = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
-                        runCatching { locationCache.save(item.uri, pt) }
-                        pt == null
+                        val point = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
+                        runCatching { locationCache.save(item.uri, point) }
+                        point == null
                     }
                 }
             }
@@ -1042,16 +1049,20 @@ class SearchEngine(private val context: Context) {
         // Filter by OCR Text
         candidateList = when (filter.ocrTextFilter) {
             OcrTextFilter.ALL -> candidateList
-            OcrTextFilter.HAS_TEXT -> candidateList.filter { item ->
-                if (item.isVideo) false else {
-                    val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
-                    !ocrText.isNullOrBlank()
+            OcrTextFilter.HAS_TEXT -> withContext(Dispatchers.IO) {
+                candidateList.filter { item ->
+                    if (item.isVideo) false else {
+                        val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
+                        !ocrText.isNullOrBlank()
+                    }
                 }
             }
-            OcrTextFilter.NO_TEXT -> candidateList.filter { item ->
-                if (item.isVideo) false else {
-                    val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
-                    ocrText.isNullOrBlank()
+            OcrTextFilter.NO_TEXT -> withContext(Dispatchers.IO) {
+                candidateList.filter { item ->
+                    if (item.isVideo) false else {
+                        val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
+                        ocrText.isNullOrBlank()
+                    }
                 }
             }
         }
@@ -1060,17 +1071,19 @@ class SearchEngine(private val context: Context) {
         candidateList = when (filter.faceFilter) {
             FaceFilter.ALL -> candidateList
             FaceFilter.HAS_FACE -> {
-                val mediaWithFaces = runCatching {
-                    faceStore.getMediaUrisWithFaces(faceEngineId)
-                }.getOrDefault(emptySet())
+                val mediaWithFaces = withContext(Dispatchers.IO) {
+                    runCatching { faceStore.getMediaUrisWithFaces(faceEngineId) }
+                        .getOrDefault(emptySet())
+                }
                 candidateList.filter { item ->
                     item.uri in mediaWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
                 }
             }
             FaceFilter.NO_FACE -> {
-                val mediaWithFaces = runCatching {
-                    faceStore.getMediaUrisWithFaces(faceEngineId)
-                }.getOrDefault(emptySet())
+                val mediaWithFaces = withContext(Dispatchers.IO) {
+                    runCatching { faceStore.getMediaUrisWithFaces(faceEngineId) }
+                        .getOrDefault(emptySet())
+                }
                 candidateList.filter { item ->
                     item.uri !in mediaWithFaces && customPeopleMap[item.uri].isNullOrEmpty()
                 }
@@ -1082,7 +1095,9 @@ class SearchEngine(private val context: Context) {
         val aiAnalysesForFilters = if (
             filter.selectedAiCollection != null || filter.aiFilter != AiFilter.ALL
         ) {
-            runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+            withContext(Dispatchers.IO) {
+                runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+            }
         } else {
             emptyMap()
         }

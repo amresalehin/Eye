@@ -37,7 +37,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
 
     suspend fun getLocationForMedia(context: Context, item: MediaItem): GeoPoint? {
         return withContext(Dispatchers.IO) {
-            val cached = locationCache.loadAll()[item.uri]?.point
+            val cached = locationCache.get(item.uri)?.point
             if (cached != null) return@withContext cached
             val extracted = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
             if (extracted != null) {
@@ -81,7 +81,9 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
             }
 
             val items = media
-            val cached = withContext(Dispatchers.IO) { locationCache.loadAll() }
+            val cached = withContext(Dispatchers.IO) {
+                locationCache.loadForUris(items.map { it.uri })
+            }
             // This pair of transforms scans the whole library; keep it off Main.
             val (cachedLocated, uncachedItems) = withContext(Dispatchers.Default) {
                 val located = ArrayList<Pair<MediaItem, GeoPoint>>()

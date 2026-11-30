@@ -1743,7 +1743,7 @@ fun ActionsTabContent(
                                     val isSelected = detailsState.selectedOcrResult?.id == result.id
                                     val engineLabel = when (result.engine) {
                                         "google_mlkit" -> "ML Kit"
-                                        "tesseract" -> "Tesseract"
+                                        "tesseract" -> "Tesseract ${result.modelId.uppercase()}"
                                         else -> "Previous"
                                     }
                                     Surface(

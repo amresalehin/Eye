@@ -267,7 +267,7 @@ fun OcrSettingsScreen(
                                 }
                             }
                             Text(
-                                "Recognizes text across multiple languages and writing systems simultaneously. Select one or more scripts below to enable multi-script recognition during photo indexing and inspection.",
+                                "Each selected script is recognized independently. Eye keeps each output separate so you can switch between language results in the viewer detail drawer.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -461,13 +461,13 @@ fun OcrSettingsScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Simultaneous Multi-Language Recognition",
+                                    "Independent Language Results",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                             Text(
-                                "When multiple scripts are active, Emre Gallery runs dedicated on-device neural recognition for each writing system and intelligently merges the results without duplicates. Non-Latin models also natively recognize embedded Latin characters and numerals.",
+                                "Each selected ML Kit recognizer produces its own result. Select a language result in the viewer detail drawer to inspect or copy it; outputs are never merged. Non-Latin models can also recognize embedded Latin characters and numerals.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -239,7 +239,9 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            visibleYearMarkers.forEach { (marker, markerTopPx) ->
+            visibleYearMarkers
+                .filterNot { (marker, _) -> isActiveYearMarker(marker, activeSection) }
+                .forEach { (marker, markerTopPx) ->
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)

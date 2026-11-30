@@ -54,6 +54,10 @@ private data class PeopleScreenSnapshot(
     val mediaIndex: Map<String, com.amresalehin.emregallery.face.PersonMediaIndex>
 )
 
+private data class PeopleMediaLookup(
+    val photoByUri: Map<String, MediaItem>
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PeopleScreen(
@@ -66,7 +70,21 @@ fun PeopleScreen(
 ) {
     val context = LocalContext.current
     val store = remember { FaceClusterStore(context.applicationContext) }
-    val photoByUri = remember(media) { media.filterNot { it.isVideo }.associateBy { it.uri } }
+    // A library-sized associateBy must not run during composition. Keep the lookup stable
+    // for all People UI derivations and rebuild it on Default when the media snapshot changes.
+    val mediaLookup by produceState<PeopleMediaLookup?>(
+        initialValue = null,
+        media
+    ) {
+        value = withContext(Dispatchers.Default) {
+            PeopleMediaLookup(
+                photoByUri = media.asSequence()
+                    .filterNot { it.isVideo }
+                    .associateBy { it.uri }
+            )
+        }
+    }
+    val photoByUri = mediaLookup?.photoByUri.orEmpty()
 
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
     var allPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }
@@ -102,11 +120,10 @@ fun PeopleScreen(
     var personMenuExpanded by remember { mutableStateOf(false) }
     var selectedMediaForAction by remember { mutableStateOf<MediaItem?>(null) }
 
-    fun reload() {
+    fun reload(availableUris: Collection<String>) {
         reloadGeneration += 1
         val request = reloadGeneration
         val engineId = selectedEngineId
-        val availableUris = photoByUri.keys.toList()
         reloadScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 PeopleScreenSnapshot(
@@ -131,11 +148,12 @@ fun PeopleScreen(
         }
     }
 
-    LaunchedEffect(selectedEngineId, photoByUri) {
-        reload()
+    LaunchedEffect(selectedEngineId, mediaLookup) {
+        val lookup = mediaLookup ?: return@LaunchedEffect
+        reload(lookup.photoByUri.keys)
         kotlinx.coroutines.coroutineScope {
-            launch { FaceStoreEvents.peopleUpdates.collect { reload() } }
-            launch { FaceStoreEvents.mediaUpdates.collect { reload() } }
+            launch { FaceStoreEvents.peopleUpdates.collect { reload(lookup.photoByUri.keys) } }
+            launch { FaceStoreEvents.mediaUpdates.collect { reload(lookup.photoByUri.keys) } }
         }
     }
 
@@ -153,21 +171,34 @@ fun PeopleScreen(
             .thenBy { it.displayName.lowercase(Locale.getDefault()) })
     }
 
-    val selectedPerson = remember(visiblePeople, allPeople, selectedPersonId) {
-        selectedPersonId?.let { id ->
-            allPeople.firstOrNull { it.id == id } ?: visiblePeople.firstOrNull { it.id == id }
-                ?: run {
-                    val pName = store.getPersonName(id)
-                    val sampleUri = store.facesForCluster(id, selectedEngineId).firstOrNull()?.mediaUri
+    val selectedPerson by produceState<PersonSummary?>(
+        initialValue = null,
+        visiblePeople,
+        allPeople,
+        selectedPersonId,
+        selectedEngineId
+    ) {
+        val id = selectedPersonId
+        if (id == null) {
+            value = null
+        } else {
+            val cached = allPeople.firstOrNull { it.id == id }
+                ?: visiblePeople.firstOrNull { it.id == id }
+            value = cached
+            if (cached == null) {
+                value = withContext(Dispatchers.IO) {
+                    val name = store.getPersonName(id)
+                    val sampleUri = store.mediaUrisForPersonOrCluster(id, selectedEngineId).firstOrNull()
                     PersonSummary(
                         id = id,
-                        displayName = pName,
-                        isNamed = pName.isNotBlank() && !pName.equals("Unknown", ignoreCase = true),
+                        displayName = name,
+                        isNamed = name.isNotBlank() && !name.equals("Unknown", ignoreCase = true),
                         faceCount = 0,
                         sampleUri = sampleUri,
                         engineId = selectedEngineId
                     )
                 }
+            }
         }
     }
 
@@ -185,22 +216,44 @@ fun PeopleScreen(
         }
     }
 
-    val detailMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
-        selectedPersonId?.let { id ->
-            val urisFromIndex = personMediaIndex[id]?.mediaUris.orEmpty()
-            val uris = if (urisFromIndex.isNotEmpty()) {
-                urisFromIndex
+    val detailMedia by produceState(
+        initialValue = emptyList<MediaItem>(),
+        selectedPersonId,
+        photoByUri,
+        personMediaIndex,
+        selectedEngineId,
+        reloadGeneration
+    ) {
+        val id = selectedPersonId
+        if (id == null || photoByUri.isEmpty()) {
+            value = emptyList()
+        } else {
+            val indexedUris = personMediaIndex[id]?.mediaUris.orEmpty()
+            val mediaUris = if (indexedUris.isNotEmpty()) {
+                indexedUris
             } else {
-                store.facesForCluster(id, selectedEngineId).map { it.mediaUri }.toSet()
+                // The fallback reads only media_uri values; facesForCluster would also
+                // materialize every embedding BLOB for no benefit to this screen.
+                withContext(Dispatchers.IO) {
+                    store.mediaUrisForPersonOrCluster(id, selectedEngineId)
+                }
             }
-            uris.mapNotNull { photoByUri[it] }
-                .distinctBy { it.uri }
-                .sortedByDescending { it.dateTakenMillis.takeIf { d -> d > 0 } ?: it.dateAddedSeconds * 1000L }
-        }.orEmpty()
+            value = withContext(Dispatchers.Default) {
+                mediaUris.mapNotNull { photoByUri[it] }
+                    .sortedByDescending {
+                        it.dateTakenMillis.takeIf { date -> date > 0 } ?: it.dateAddedSeconds * 1000L
+                    }
+            }
+        }
     }
 
-    val dayGroups = remember(detailMedia) {
-        groupMediaByDay(detailMedia)
+    val dayGroups by produceState<List<DayGroup>>(
+        initialValue = emptyList(),
+        detailMedia
+    ) {
+        value = withContext(Dispatchers.Default) {
+            groupMediaByDay(detailMedia)
+        }
     }
 
     val collapsedDayKeys = remember(selectedPersonId) { mutableStateListOf<Long>() }
@@ -933,7 +986,7 @@ private fun PersonAvatar(
                 val parsed = runCatching { Uri.parse(targetUri) }.getOrNull() ?: return@withContext null
                 val fIdx = person.portraitFaceIndex ?: run {
                     val st = FaceClusterStore(context.applicationContext)
-                    st.facesForCluster(person.id, person.engineId).firstOrNull()?.faceIndex ?: 0
+                    st.firstFaceIndexForPersonOrCluster(person.id, person.engineId) ?: 0
                 }
                 FaceThumbnailHelper.getFaceCrop(context, parsed, fIdx, person.engineId)
             }

@@ -1294,6 +1294,43 @@ class FaceClusterStore(context: Context) :
         return counts.mapValues { (id, count) -> PersonMediaIndex(count, uris[id].orEmpty().toSet()) }
     }
 
+    /**
+     * Returns only distinct media URIs for a person/cluster. UI callers that need to build
+     * a media list must not load full StoredFace rows (including embedding BLOBs) just to
+     * discover which photos belong to the person.
+     */
+    @Synchronized
+    fun mediaUrisForPersonOrCluster(
+        personOrClusterId: String,
+        engineId: String
+    ): Set<String> {
+        val result = LinkedHashSet<String>()
+        readableDatabase.rawQuery(
+            """SELECT DISTINCT media_uri FROM faces
+               WHERE (person_id=? OR cluster_id=?) AND engine_id=?""".trimIndent(),
+            arrayOf(personOrClusterId, personOrClusterId, engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let(result::add)
+            }
+        }
+        return result
+    }
+
+    /** Reads one face index without materializing or decoding the person's embeddings. */
+    @Synchronized
+    fun firstFaceIndexForPersonOrCluster(
+        personOrClusterId: String,
+        engineId: String
+    ): Int? = readableDatabase.rawQuery(
+        """SELECT face_index FROM faces
+           WHERE (person_id=? OR cluster_id=?) AND engine_id=?
+           LIMIT 1""".trimIndent(),
+        arrayOf(personOrClusterId, personOrClusterId, engineId)
+    ).use { cursor ->
+        if (cursor.moveToFirst()) cursor.getInt(0) else null
+    }
+
     @Synchronized
     fun facesForCluster(clusterOrPersonId: String, engineId: String? = null): List<StoredFace> {
         val result = mutableListOf<StoredFace>()

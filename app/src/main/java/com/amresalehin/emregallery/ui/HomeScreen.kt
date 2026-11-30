@@ -50,6 +50,8 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.MediaTypeFilter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
@@ -222,11 +224,20 @@ fun HomeScreen(
     var collectionFilterState by remember(collectionMediaType, albumTitle) { mutableStateOf(SearchFilterState()) }
     var showCollectionViewOptions by remember { mutableStateOf(false) }
     val collectionSearchFocusRequester = remember(collectionMediaType, albumTitle) { FocusRequester() }
-    val collectionDisplayMedia = remember(media, collectionSearchQuery, collectionFilterState, isCollectionMediaView) {
-        if (!isCollectionMediaView) media else {
+    val collectionDisplayMedia by produceState(
+        initialValue = media,
+        media,
+        collectionSearchQuery,
+        collectionFilterState,
+        isCollectionMediaView
+    ) {
+        if (!isCollectionMediaView) {
+            value = media
+        } else {
             val query = collectionSearchQuery.trim()
-            media.filter { item ->
-                val matchesQuery = query.isBlank() || item.name.contains(query, ignoreCase = true) ||
+            fun matches(item: MediaItem): Boolean {
+                val matchesQuery = query.isBlank() ||
+                    item.name.contains(query, ignoreCase = true) ||
                     item.relativePath.contains(query, ignoreCase = true)
                 val matchesType = when (collectionFilterState.mediaType) {
                     MediaTypeFilter.ALL -> true
@@ -234,7 +245,20 @@ fun HomeScreen(
                     MediaTypeFilter.VIDEOS -> item.isVideo
                     MediaTypeFilter.GIFS -> item.name.endsWith(".gif", ignoreCase = true)
                 }
-                matchesQuery && matchesType
+                return matchesQuery && matchesType
+            }
+
+            value = if (media.size <= 150) {
+                media.filter(::matches)
+            } else {
+                withContext(Dispatchers.Default) {
+                    val filtered = ArrayList<MediaItem>()
+                    media.forEachIndexed { index, item ->
+                        if (index % 256 == 0) currentCoroutineContext().ensureActive()
+                        if (matches(item)) filtered.add(item)
+                    }
+                    filtered
+                }
             }
         }
     }

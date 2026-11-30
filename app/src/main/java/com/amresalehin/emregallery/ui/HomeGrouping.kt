@@ -58,6 +58,62 @@ internal data class FastScrollSection(
  * grouping modes use their real section labels. Item counts differ between grid and list
  * presentations, and callers can account for fixed content before the grouped media.
  */
+/**
+ * Builds fine-grained labels for the floating date pill without changing the coarser
+ * monthly/section anchors used for scrollbar dots and magnetic drag snapping.
+ */
+internal fun buildFastScrollPreviewSections(
+    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    groupBy: String,
+    listMode: Boolean = false,
+    leadingItemCount: Int = 0
+): List<FastScrollSection> {
+    val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+    val sections = ArrayList<FastScrollSection>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+
+    groupedRows.forEach { (group, rows) ->
+        val hasHeader = group.dayLabel.isNotBlank()
+
+        if (groupBy == "day" && hasHeader) {
+            sections += FastScrollSection(
+                itemIndex = itemIndex,
+                label = dateFormat.format(Date(group.dayKey)),
+                groupKey = group.dayKey
+            )
+        }
+
+        if (hasHeader) itemIndex += 1 // The visible group header.
+
+        if (groupBy == "day") {
+            itemIndex += if (listMode) group.items.size else rows.size
+        } else if (listMode) {
+            group.items.forEach { item ->
+                val timestamp = item.dateTakenMillis.takeIf { it > 0L }
+                    ?: item.dateAddedSeconds.takeIf { it > 0L }?.times(1_000L)
+                val label = timestamp?.let { dateFormat.format(Date(it)) } ?: group.dayLabel
+                if (label.isNotBlank()) {
+                    sections += FastScrollSection(itemIndex, label, group.dayKey)
+                }
+                itemIndex += 1
+            }
+        } else {
+            rows.forEach { row ->
+                val item = row.firstOrNull()
+                val timestamp = item?.dateTakenMillis?.takeIf { it > 0L }
+                    ?: item?.dateAddedSeconds?.takeIf { it > 0L }?.times(1_000L)
+                val label = timestamp?.let { dateFormat.format(Date(it)) } ?: group.dayLabel
+                if (label.isNotBlank()) {
+                    sections += FastScrollSection(itemIndex, label, group.dayKey)
+                }
+                itemIndex += 1
+            }
+        }
+    }
+
+    return sections
+}
+
 internal fun buildFastScrollSections(
     groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
     groupBy: String,

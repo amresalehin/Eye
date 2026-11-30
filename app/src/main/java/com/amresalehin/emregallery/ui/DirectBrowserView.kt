@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -249,6 +250,7 @@ fun DirectBrowserView(
     val clipboardManager = LocalClipboardManager.current
     val historyManager = remember { BrowserHistoryManager(context) }
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
+    var sitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
     val currentSiteDomain = remember(currentUrl) {
         runCatching { URL(currentUrl).host.removePrefix("www.").lowercase() }.getOrDefault("")
     }
@@ -2694,67 +2696,44 @@ fun BrowserEmptyHomePage(
                 }
 
                 androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     items(savedSites, key = { it.domain }) { site ->
-                        Surface(
-                            onClick = { onNavigate(site.url) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            ),
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .widthIn(min = 148.dp, max = 196.dp)
+                                .width(68.dp)
+                                .combinedClickable(
+                                    onClick = { onNavigate(site.url) },
+                                    onLongClick = { sitePendingRemoval = site },
+                                    onLongClickLabel = "Remove saved site"
+                                )
                                 .testTag("browser_saved_site_${site.domain}")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    BrowserHomeFavicon(
-                                        site = site,
-                                        modifier = Modifier.fillMaxSize(),
-                                        iconPadding = 5.dp
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        site.title.ifBlank { site.domain },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        site.domain,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onRemoveSavedSite(site) },
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .testTag("browser_remove_saved_${site.domain}")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Remove ${site.domain} from saved shortcuts",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
+                                BrowserHomeFavicon(
+                                    site = site,
+                                    modifier = Modifier.fillMaxSize(),
+                                    iconPadding = 8.dp
+                                )
                             }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                site.title.ifBlank { site.domain },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }
@@ -2873,5 +2852,33 @@ fun BrowserEmptyHomePage(
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    sitePendingRemoval?.let { site ->
+        AlertDialog(
+            onDismissRequest = { sitePendingRemoval = null },
+            title = { Text("Remove saved site?") },
+            text = {
+                Text(
+                    "Remove ${site.title.ifBlank { site.domain }} from Saved? " +
+                        "This will not delete its browsing history."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRemoveSavedSite(site)
+                        sitePendingRemoval = null
+                    }
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { sitePendingRemoval = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

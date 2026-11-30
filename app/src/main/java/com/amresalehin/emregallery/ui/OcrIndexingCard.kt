@@ -449,7 +449,7 @@ fun OcrIndexingCard(
 }
 
 @Composable
-private fun SegmentOption(
+internal fun SegmentOption(
     text: String,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -496,7 +496,7 @@ private fun SegmentOption(
 }
 
 @Composable
-private fun LanguageChip(
+internal fun LanguageChip(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,

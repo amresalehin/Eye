@@ -793,7 +793,8 @@ fun HomeScreen(
             topContentPadding = listTopContentPadding,
             bottomContentPadding = bottomContentPadding,
             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            sections = scrollbarSections
+            sections = scrollbarSections,
+            showMonthBoundaryLabels = groupBy == "day" || groupBy == "month"
         )
 
         AnimatedVisibility(

@@ -52,6 +52,13 @@ internal data class FastScrollSection(
     val groupKey: Long? = null
 )
 
+/** Exact capture-date anchor for the currently visible media row. */
+@Immutable
+internal data class FastScrollDateMarker(
+    val itemIndex: Int,
+    val timestampMillis: Long
+)
+
 /** A year marker positioned at the first section belonging to that year. */
 @Immutable
 internal data class FastScrollYearMarker(
@@ -204,6 +211,72 @@ internal fun buildFastScrollSections(
         itemIndex += if (listMode) group.items.size else rows.size
     }
     return sections
+}
+
+/**
+ * Precomputes date anchors in the same LazyColumn item-index space used by Home.
+ * Each group header and each rendered media row/item gets an anchor. This lets the
+ * floating date pill follow the actual visible media without scanning the media list
+ * during scrolling.
+ */
+internal fun buildFastScrollDateMarkers(
+    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    listMode: Boolean = false,
+    leadingItemCount: Int = 0
+): List<FastScrollDateMarker> {
+    val markers = ArrayList<FastScrollDateMarker>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+
+    fun addMarker(item: MediaItem) {
+        val timestamp = item.dateTakenMillis.takeIf { it > 0L }
+            ?: (item.dateAddedSeconds * 1_000L).takeIf { it > 0L }
+        if (timestamp != null) {
+            markers += FastScrollDateMarker(itemIndex = itemIndex, timestampMillis = timestamp)
+        }
+    }
+
+    groupedRows.forEach { (group, rows) ->
+        if (group.dayLabel.isNotBlank()) {
+            group.items.firstOrNull()?.let(::addMarker)
+            itemIndex += 1 // Group header.
+        }
+
+        if (listMode) {
+            group.items.forEach { item ->
+                addMarker(item)
+                itemIndex += 1
+            }
+        } else {
+            rows.forEach { row ->
+                row.firstOrNull()?.let(::addMarker)
+                itemIndex += 1
+            }
+        }
+    }
+
+    return markers
+}
+
+/** Binary-searches the precomputed date anchors; this stays O(log n) during scrolling. */
+internal fun findActiveFastScrollDateMarker(
+    markers: List<FastScrollDateMarker>,
+    firstVisibleItemIndex: Int
+): FastScrollDateMarker? {
+    if (markers.isEmpty()) return null
+
+    var low = 0
+    var high = markers.lastIndex
+    var activeIndex = 0
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        if (markers[middle].itemIndex <= firstVisibleItemIndex) {
+            activeIndex = middle
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+    return markers[activeIndex]
 }
 
 fun groupMediaByDay(media: List<MediaItem>): List<DayGroup> {

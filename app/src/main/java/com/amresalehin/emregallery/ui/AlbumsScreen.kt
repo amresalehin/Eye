@@ -808,21 +808,6 @@ fun AlbumsScreen(
             }
         }
     }
-        HomeFastScrollbar(
-            listState = listState,
-            topContentPadding = topContentPadding,
-            bottomContentPadding = bottomContentPadding,
-            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            sections = remember {
-                listOf(
-                    FastScrollSection(0, "Collections"),
-                    FastScrollSection(1, "People"),
-                    FastScrollSection(2, "Albums"),
-                    FastScrollSection(3, "Folders"),
-                    FastScrollSection(4, "Places")
-                )
-            }
-        )
     }
 }
 

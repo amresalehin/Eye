@@ -69,7 +69,8 @@ internal fun HomeFastScrollbar(
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     thumbColor: Color,
-    sections: List<FastScrollSection> = emptyList()
+    sections: List<FastScrollSection> = emptyList(),
+    showMonthBoundaryLabels: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
@@ -102,6 +103,12 @@ internal fun HomeFastScrollbar(
         }
     }
     val yearMarkers = remember(sections) { buildFastScrollYearMarkers(sections) }
+    val monthMarkers = remember(sections, showMonthBoundaryLabels) {
+        if (showMonthBoundaryLabels) buildFastScrollMonthMarkers(sections) else emptyList()
+    }
+    val topContentPaddingPx = remember(density, topContentPadding) {
+        with(density) { topContentPadding.toPx() }
+    }
 
     Box(
         modifier = Modifier
@@ -153,7 +160,8 @@ internal fun HomeFastScrollbar(
                     val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
                     val candidates = yearMarkers.mapNotNull { marker ->
                         offsetsByIndex[marker.itemIndex]?.let { offset ->
-                            marker to offset.coerceIn(0f, maxTop)
+                            val markerTop = offset - topContentPaddingPx
+                            if (markerTop >= 0f && markerTop <= maxTop) marker to markerTop else null
                         }
                     }.sortedBy { it.second }
 
@@ -168,32 +176,104 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            visibleYearMarkers
-                .filterNot { (marker, _) -> isActiveYearMarker(marker, activeSection) }
-                .forEach { (marker, markerTopPx) ->
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(
-                            x = (-44).dp,
-                            y = with(density) { markerTopPx.toDp() }
-                        )
-                        .widthIn(min = 48.dp)
-                        .graphicsLayer { alpha = scrollbarAlpha },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 2.dp
-                ) {
-                    Text(
-                        text = marker.label,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
+            val visibleMonthBoundaryMarkers by remember(
+                listState,
+                monthMarkers,
+                activeSection,
+                viewportHeightPx,
+                topContentPaddingPx
+            ) {
+                derivedStateOf {
+                    if (!showMonthBoundaryLabels) {
+                        emptyList()
+                    } else {
+                        val offsetsByIndex = listState.layoutInfo.visibleItemsInfo
+                            .associate { item -> item.index to item.offset.toFloat() }
+                        val markerHeightPx = with(density) { 26.dp.toPx() }
+                        val minGapPx = with(density) { 30.dp.toPx() }
+                        val maxTop = (viewportHeightPx - markerHeightPx).coerceAtLeast(0f)
+
+                        val candidates = monthMarkers.mapNotNull { marker ->
+                            val itemOffset = offsetsByIndex[marker.itemIndex] ?: return@mapNotNull null
+                            val markerTop = itemOffset - topContentPaddingPx
+                            if (
+                                markerTop < 0f ||
+                                markerTop > maxTop ||
+                                isActiveMonthMarker(marker, activeSection)
+                            ) {
+                                null
+                            } else {
+                                marker to markerTop
+                            }
+                        }.sortedBy { it.second }
+
+                        // Avoid stacking pills when several sparse month sections fit in one viewport.
+                        val spaced = ArrayList<Pair<FastScrollMonthMarker, Float>>(candidates.size)
+                        candidates.forEach { candidate ->
+                            if (spaced.isEmpty() || candidate.second - spaced.last().second >= minGapPx) {
+                                spaced += candidate
+                            }
+                        }
+                        spaced
+                    }
                 }
+            }
+
+            if (showMonthBoundaryLabels) {
+                visibleMonthBoundaryMarkers.forEach { (marker, markerTopPx) ->
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(
+                                x = (-44).dp,
+                                y = with(density) { markerTopPx.toDp() }
+                            )
+                            .widthIn(min = 44.dp, max = 88.dp)
+                            .graphicsLayer { alpha = scrollbarAlpha },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shadowElevation = 2.dp
+                    ) {
+                        Text(
+                            text = marker.label,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                visibleYearMarkers
+                    .filterNot { (marker, _) -> isActiveYearMarker(marker, activeSection) }
+                    .forEach { (marker, markerTopPx) ->
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(
+                                    x = (-44).dp,
+                                    y = with(density) { markerTopPx.toDp() }
+                                )
+                                .widthIn(min = 48.dp)
+                                .graphicsLayer { alpha = scrollbarAlpha },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowElevation = 2.dp
+                        ) {
+                            Text(
+                                text = marker.label,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        }
+                    }
             }
 
             // Compact two-arrow fast-scroll grip at the current thumb position.

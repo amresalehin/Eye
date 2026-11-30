@@ -48,7 +48,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -126,26 +126,59 @@ internal fun HomeFastScrollbar(
     }
 
     // Dragging reveals the date pill immediately. During ordinary scrolling,
-    // wait for two list-item boundaries so tiny touch corrections do not flash it.
-    LaunchedEffect(dragging, scrollInProgress, listState) {
-        when {
-            dragging -> normalScrollPillVisible = false
-            scrollInProgress -> {
-                normalScrollPillVisible = false
-                val startingItemIndex = listState.firstVisibleItemIndex
-                snapshotFlow { listState.firstVisibleItemIndex }
-                    .first { currentItemIndex ->
+    // wait for two item boundaries. Keep the same scroll session across brief idle
+    // gaps so a short pause/resume cannot hide and flash the pill again.
+    LaunchedEffect(dragging, listState) {
+        var sessionStartItemIndex: Int? = null
+        var pillRevealedForSession = false
+        var hideJob: Job? = null
+
+        snapshotFlow {
+            listState.isScrollInProgress to listState.firstVisibleItemIndex
+        }.collect { (isScrolling, currentItemIndex) ->
+            when {
+                dragging -> {
+                    hideJob?.cancel()
+                    hideJob = null
+                    normalScrollPillVisible = false
+                    sessionStartItemIndex = null
+                    pillRevealedForSession = false
+                }
+
+                isScrolling -> {
+                    // Cancel a pending hide, but preserve the session's original
+                    // starting index and reveal state across brief interruptions.
+                    hideJob?.cancel()
+                    hideJob = null
+                    if (sessionStartItemIndex == null) {
+                        sessionStartItemIndex = currentItemIndex
+                        pillRevealedForSession = false
+                    }
+                    val startingItemIndex = sessionStartItemIndex
+                    if (
+                        !pillRevealedForSession &&
+                        startingItemIndex != null &&
                         hasReachedNormalScrollDatePillThreshold(
                             startingItemIndex,
                             currentItemIndex
                         )
+                    ) {
+                        normalScrollPillVisible = true
+                        pillRevealedForSession = true
                     }
-                normalScrollPillVisible = true
-            }
-            else -> {
-                if (normalScrollPillVisible) {
-                    delay(300)
-                    normalScrollPillVisible = false
+                }
+
+                else -> {
+                    // Only a full 300 ms idle period ends the current session.
+                    hideJob?.cancel()
+                    hideJob = launch {
+                        delay(300)
+                        if (!dragging && !listState.isScrollInProgress) {
+                            normalScrollPillVisible = false
+                            sessionStartItemIndex = null
+                            pillRevealedForSession = false
+                        }
+                    }
                 }
             }
         }

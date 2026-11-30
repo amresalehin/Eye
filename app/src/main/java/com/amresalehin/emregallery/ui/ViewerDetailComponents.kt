@@ -1478,38 +1478,27 @@ fun ActionsTabContent(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = runOcr,
-                            enabled = canRunOcr,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("viewer_ocr_run_button")
-                        ) {
-                            if (detailsState.ocrBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "Run OCR",
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = runOcr,
-                            enabled = canRunOcr && detailsState.ocrResults.isNotEmpty(),
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("viewer_ocr_rerun_button")
-                        ) {
-                            Icon(
+                    IconButton(
+                        onClick = runOcr,
+                        enabled = canRunOcr,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("viewer_ocr_action_button")
+                    ) {
+                        when {
+                            detailsState.ocrBusy -> CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            detailsState.ocrResults.isNotEmpty() -> Icon(
                                 Icons.Default.Refresh,
                                 contentDescription = "Re-run OCR",
                                 modifier = Modifier.size(18.dp)
+                            )
+                            else -> Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = "Run OCR",
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -1518,10 +1507,10 @@ fun ActionsTabContent(
                 // Reuse the exact segmented-pill treatment from the OCR Indexing card.
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1677,7 +1666,7 @@ fun ActionsTabContent(
                                         Surface(
                                             shape = RoundedCornerShape(18.dp),
                                             color = if (isSelected) {
-                                                MaterialTheme.colorScheme.secondaryContainer
+                                                MaterialTheme.colorScheme.inverseSurface
                                             } else {
                                                 MaterialTheme.colorScheme.surfaceContainerHigh
                                             },
@@ -1697,7 +1686,7 @@ fun ActionsTabContent(
                                                 text = "${result.languageName} · $engineLabel",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = if (isSelected) {
-                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                    MaterialTheme.colorScheme.inverseOnSurface
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                 },

@@ -431,18 +431,6 @@ fun HomeScreen(
             leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
         )
     }
-    val fastScrollDateMarkers = remember(
-        groupedRows,
-        isCollectionMediaView,
-        collectionListView,
-        albumTitle
-    ) {
-        buildFastScrollDateMarkers(
-            groupedRows = groupedRows,
-            listMode = isCollectionMediaView && collectionListView,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
-        )
-    }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
     var observedScrollDirection by remember(listState) { mutableIntStateOf(1) }
@@ -806,8 +794,7 @@ fun HomeScreen(
             bottomContentPadding = bottomContentPadding,
             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
             sections = scrollbarSections,
-            showMonthBoundaryLabels = groupBy == "day" || groupBy == "month",
-            dateMarkers = fastScrollDateMarkers
+            showMonthBoundaryLabels = groupBy == "day" || groupBy == "month"
         )
 
         AnimatedVisibility(

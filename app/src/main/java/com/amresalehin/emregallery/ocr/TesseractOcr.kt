@@ -300,8 +300,13 @@ object TesseractOcr {
 
     /** Checks whether a traineddata binary is bundled directly in APK assets for the given model. */
     fun isLanguageBundledInAssets(context: Context, code: String, model: TesseractModel): Boolean {
-        return runCatching {
+        val modelSpecificAsset = runCatching {
             context.assets.open("${model.assetFolder}/$code.traineddata").use { true }
+        }.getOrDefault(false)
+        if (modelSpecificAsset) return true
+
+        return runCatching {
+            context.assets.open("tessdata/$code.traineddata").use { true }
         }.getOrDefault(false)
     }
 

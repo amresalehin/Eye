@@ -72,7 +72,7 @@ internal fun buildFastScrollYearMarkers(
 
     sections.forEach { section ->
         val timestamp = section.groupKey ?: return@forEach
-        if (timestamp in -100_000_000_000L..100_000_000_000L) return@forEach
+        if (timestamp in -1_000_000L..1_000_000L) return@forEach
 
         calendar.timeInMillis = timestamp
         val year = calendar.get(Calendar.YEAR)

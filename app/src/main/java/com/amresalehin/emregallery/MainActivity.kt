@@ -3,7 +3,6 @@ package com.amresalehin.emregallery
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Build
 import android.content.res.Configuration
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
@@ -27,9 +26,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Keep this window on a stable refresh-rate policy. Android 15 QPR1+
-        // enables adaptive refresh rate and touch boost by default on supported devices.
-        applyMaximumRefreshRate()
+        // Let Android select the display mode dynamically. Forcing the panel's maximum
+        // refresh rate while the app is idle increases sustained GPU/display work and heat;
+        // the platform can raise refresh automatically during scrolling and touch input.
         handleBrowserOpenIntent(intent)
 
         val preferences = PreferencesRepository(applicationContext)
@@ -62,58 +61,6 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        applyMaximumRefreshRate()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyMaximumRefreshRate()
-    }
-
-    /**
-     * Requests the fastest refresh mode supported at the display's current resolution.
-     * Android retains final control and may reject the preference for system-level reasons.
-     */
-    private fun applyMaximumRefreshRate() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            // Prevent Android's adaptive power-saving policy and touch boost
-            // from varying the refresh rate while this app's window is visible.
-            window.setFrameRatePowerSavingsBalanced(false)
-            window.setFrameRateBoostOnTouchEnabled(false)
-        }
-
-        val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        } ?: return
-
-        val supportedModes = currentDisplay.supportedModes
-        val currentMode = currentDisplay.mode
-        val sameResolutionModes = supportedModes.filter { mode ->
-            mode.physicalWidth == currentMode.physicalWidth &&
-                mode.physicalHeight == currentMode.physicalHeight
-        }
-        val candidateModes = sameResolutionModes.ifEmpty { supportedModes.toList() }
-        val maximumMode = candidateModes.maxByOrNull { it.refreshRate } ?: return
-
-        // Avoid repeatedly updating identical window attributes on focus changes.
-        val params = window.attributes
-        if (params.preferredDisplayModeId == maximumMode.modeId) return
-
-        params.preferredDisplayModeId = maximumMode.modeId
-        window.attributes = params
-
-        Log.i(
-            "MainActivity",
-            "Requested maximum refresh mode: ${maximumMode.refreshRate}Hz " +
-                "(${maximumMode.physicalWidth}x${maximumMode.physicalHeight}, modeId=${maximumMode.modeId})"
-        )
     }
 
     override fun onNewIntent(intent: Intent) {

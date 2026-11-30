@@ -263,6 +263,7 @@ internal fun HomeFastScrollbar(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
 
             // Keep the drag target above the visual grip and date bubbles so the
             // visible control always receives the initial touch. A 56.dp target is
@@ -340,7 +341,6 @@ internal fun HomeFastScrollbar(
                         )
                     }
             )
-            }
         }
     }
 }

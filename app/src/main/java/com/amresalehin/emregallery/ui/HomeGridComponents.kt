@@ -211,7 +211,8 @@ internal fun HomeFastScrollbar(
                             }
                         )
                     }
-            ) {
+            )
+
             // Year labels are attached to actual year-boundary header items.
             // Only markers whose anchor is currently visible are rendered.
             val visibleYearMarkers by remember(listState, yearMarkers, viewportHeightPx) {
@@ -332,7 +333,6 @@ internal fun HomeFastScrollbar(
                     )
                 }
             }
-        }
     }
 }
 

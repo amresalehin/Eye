@@ -319,7 +319,7 @@ internal fun HomeFastScrollbar(
 
             val previewSection = activePreviewSection
             if ((dragging || normalScrollPillVisible) && metrics.canScroll && previewSection != null) {
-                val bubbleHeightPx = with(density) { 38.dp.toPx() }
+                val bubbleHeightPx = with(density) { 42.dp.toPx() }
                 val bubbleTopPx = (
                     metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
                 ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))

@@ -1372,13 +1372,6 @@ private fun SubmittedResultsContent(
             leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
         )
     }
-    val fastScrollDateMarkers = remember(groupedRows, listView) {
-        buildFastScrollDateMarkers(
-            groupedRows = groupedRows,
-            listMode = listView,
-            leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
-        )
-    }
     val viewMode = when {
         listView -> SearchViewMode.LIST
         gridStyle == "square" -> SearchViewMode.GRID
@@ -1529,8 +1522,7 @@ private fun SubmittedResultsContent(
                 bottomContentPadding = 32.dp,
                 thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 sections = scrollbarSections,
-                showMonthBoundaryLabels = groupBy == "day" || groupBy == "month",
-                dateMarkers = fastScrollDateMarkers
+                showMonthBoundaryLabels = groupBy == "day" || groupBy == "month"
             )
         }
 

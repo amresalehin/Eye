@@ -70,7 +70,8 @@ internal fun HomeFastScrollbar(
     bottomContentPadding: Dp,
     thumbColor: Color,
     sections: List<FastScrollSection> = emptyList(),
-    showMonthBoundaryLabels: Boolean = false
+    showMonthBoundaryLabels: Boolean = false,
+    dateMarkers: List<FastScrollDateMarker> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
@@ -100,6 +101,11 @@ internal fun HomeFastScrollbar(
         derivedStateOf {
             val firstVisibleIndex = listState.firstVisibleItemIndex
             sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
+        }
+    }
+    val activeDateMarker by remember(listState, dateMarkers) {
+        derivedStateOf {
+            findActiveFastScrollDateMarker(dateMarkers, listState.firstVisibleItemIndex)
         }
     }
     val yearMarkers = remember(sections) { buildFastScrollYearMarkers(sections) }
@@ -313,8 +319,8 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val previewSection = activeSection
-            if (metrics.canScroll && previewSection != null) {
+            val previewDate = activeDateMarker
+            if (metrics.canScroll && !previewDate?.label.isNullOrBlank()) {
                 val bubbleHeightPx = with(density) { 38.dp.toPx() }
                 val bubbleTopPx = (
                     metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
@@ -335,7 +341,7 @@ internal fun HomeFastScrollbar(
                     shadowElevation = 4.dp
                 ) {
                     Text(
-                        text = previewSection.label,
+                        text = previewDate!!.label,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,

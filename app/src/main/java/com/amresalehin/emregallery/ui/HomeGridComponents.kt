@@ -330,8 +330,8 @@ internal fun HomeFastScrollbar(
                             x = (-44).dp,
                             y = with(density) { bubbleTopPx.toDp() }
                         )
-                        .widthIn(max = 168.dp)
-                        .wrapContentWidth()
+                        .widthIn(min = 112.dp, max = 184.dp)
+                        .heightIn(min = 42.dp)
                         .graphicsLayer { alpha = scrollbarAlpha },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -340,9 +340,13 @@ internal fun HomeFastScrollbar(
                 ) {
                     Text(
                         text = previewSection.label,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
-                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp
+                        ),
                         fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

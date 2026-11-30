@@ -431,6 +431,20 @@ fun HomeScreen(
             leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
         )
     }
+    val scrollPreviewSections = remember(
+        groupedRows,
+        groupBy,
+        isCollectionMediaView,
+        collectionListView,
+        albumTitle
+    ) {
+        buildFastScrollPreviewSections(
+            groupedRows = groupedRows,
+            groupBy = groupBy,
+            listMode = isCollectionMediaView && collectionListView,
+            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
+        )
+    }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
     var observedScrollDirection by remember(listState) { mutableIntStateOf(1) }
@@ -793,7 +807,8 @@ fun HomeScreen(
             topContentPadding = listTopContentPadding,
             bottomContentPadding = bottomContentPadding,
             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            sections = scrollbarSections
+            sections = scrollbarSections,
+            previewSections = scrollPreviewSections
         )
 
         AnimatedVisibility(

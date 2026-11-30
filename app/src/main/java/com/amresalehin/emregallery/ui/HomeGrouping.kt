@@ -79,7 +79,6 @@ internal fun buildFastScrollDateMarkers(
     val calendar = Calendar.getInstance()
     val currentYear = calendar.get(Calendar.YEAR)
     val fallbackNow = System.currentTimeMillis()
-    val usesCalendarGrouping = groupBy == "day" || groupBy == "month" || groupBy == "year"
     val markers = ArrayList<FastScrollDateMarker>()
     var itemIndex = leadingItemCount.coerceAtLeast(0)
     var previousDateKey: Int? = null

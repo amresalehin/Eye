@@ -222,10 +222,28 @@ internal fun HomeFastScrollbar(
                     val visibleItems = listState.layoutInfo.visibleItemsInfo
                     if (!metrics.canScroll || totalItems <= 0 || visibleItems.isEmpty()) return@Canvas
 
-                    // No always-visible dot rail: the thumb itself is the compact,
-                    // idle-hidden navigation affordance.
-                    val thumbWidth = if (dragging || scrollInProgress) 7.dp.toPx() else 4.dp.toPx()
+                    // Show section dots only while the scrollbar is visible.
+                    // Their positions use the same normalized list geometry as the thumb.
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
+                    val maxThumbTravel = (size.height - thumbHeight).coerceAtLeast(1f)
+                    val maxItemIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
+                    val markerX = size.width - 4.dp.toPx()
+                    sectionSnapshot.forEach { section ->
+                        if (section.itemIndex in 0 until totalItems) {
+                            val markerTop = (
+                                section.itemIndex.toFloat() / maxItemIndex
+                            ).coerceIn(0f, 1f) * maxThumbTravel
+                            val markerY = (markerTop + thumbHeight / 2f).coerceIn(0f, size.height)
+                            val isActive = activeSection?.itemIndex == section.itemIndex
+                            drawCircle(
+                                color = thumbColor.copy(alpha = if (isActive) 0.98f else 0.58f),
+                                radius = if (isActive) 2.25.dp.toPx() else 1.6.dp.toPx(),
+                                center = Offset(markerX, markerY)
+                            )
+                        }
+                    }
+
+                    val thumbWidth = if (dragging || scrollInProgress) 7.dp.toPx() else 4.dp.toPx()
                     val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
                         color = thumbColor.copy(alpha = if (dragging || scrollInProgress) 0.98f else 0.78f),

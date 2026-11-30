@@ -165,6 +165,15 @@ class FastScrollSectionsTest {
             groupBy = "day"
         )
         assertEquals(listOf("1930"), buildFastScrollYearMarkers(daySections).map { it.label })
+        val historicDateMarker = buildFastScrollDateMarkers(
+            groupedRows = dayGroups.map { group -> group to listOf(listOf(historic)) },
+            groupBy = "day"
+        ).single()
+        assertEquals(
+            SimpleDateFormat("d MMM yyyy, EEEE", Locale.getDefault())
+                .format(Date(historic.dateTakenMillis)),
+            historicDateMarker.label
+        )
 
         val groups = groupMediaByYear(listOf(historic))
         assertEquals(listOf("1930"), groups.map { it.dayLabel })

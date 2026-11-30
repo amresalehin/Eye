@@ -1284,7 +1284,8 @@ private data class PreparedSearchGridData(
     val columnCount: Int,
     val groupBy: String,
     val listMode: Boolean,
-    val groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>
+    val groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    val fastScrollDateMarkers: List<FastScrollDateMarker>
 )
 
 /**
@@ -1345,12 +1346,19 @@ private fun SubmittedResultsContent(
             } else {
                 buildGroupedRows(groups, homeGridColumns)
             }
+            val dateMarkers = buildFastScrollDateMarkers(
+                groupedRows = rows,
+                groupBy = groupBy,
+                listMode = listView,
+                leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
+            )
             PreparedSearchGridData(
                 sourceItems = results,
                 columnCount = homeGridColumns,
                 groupBy = groupBy,
                 listMode = listView,
-                groupedRows = rows
+                groupedRows = rows,
+                fastScrollDateMarkers = dateMarkers
             )
         }
         preparedGrid = nextGrid
@@ -1372,14 +1380,7 @@ private fun SubmittedResultsContent(
             leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
         )
     }
-    val scrollbarDateMarkers = remember(groupedRows, groupBy, listView) {
-        buildFastScrollDateMarkers(
-            groupedRows = groupedRows,
-            groupBy = groupBy,
-            listMode = listView,
-            leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
-        )
-    }
+    val scrollbarDateMarkers = currentGrid.fastScrollDateMarkers
     val viewMode = when {
         listView -> SearchViewMode.LIST
         gridStyle == "square" -> SearchViewMode.GRID

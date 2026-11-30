@@ -4,6 +4,8 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollYearMarkers
+import com.amresalehin.emregallery.ui.buildFastScrollMonthMarkers
+import com.amresalehin.emregallery.ui.isActiveMonthMarker
 import com.amresalehin.emregallery.ui.FastScrollSection
 import com.amresalehin.emregallery.ui.FastScrollYearMarker
 import com.amresalehin.emregallery.ui.isActiveYearMarker
@@ -86,6 +88,30 @@ class FastScrollSectionsTest {
             listOf(sections[0].itemIndex, sections[2].itemIndex, sections[3].itemIndex),
             markers.map { it.itemIndex }
         )
+    }
+
+    @Test
+    fun monthBoundaryMarkersUseActualSectionsAndAddYearAtYearTransition() {
+        val november2026 = DayGroup(date(2026, Calendar.NOVEMBER, 9), "Mon, 9 Nov 2026", listOf(media(21)))
+        val october2026 = DayGroup(date(2026, Calendar.OCTOBER, 8), "Thu, 8 Oct 2026", listOf(media(22)))
+        val january2026 = DayGroup(date(2026, Calendar.JANUARY, 8), "Thu, 8 Jan 2026", listOf(media(23)))
+        val december2025 = DayGroup(date(2025, Calendar.DECEMBER, 4), "Thu, 4 Dec 2025", listOf(media(24)))
+        val sections = buildFastScrollSections(
+            groupedRows = listOf(
+                november2026 to listOf(listOf(media(21))),
+                october2026 to listOf(listOf(media(22))),
+                january2026 to listOf(listOf(media(23))),
+                december2025 to listOf(listOf(media(24)))
+            ),
+            groupBy = "day"
+        )
+
+        val markers = buildFastScrollMonthMarkers(sections)
+
+        assertEquals(listOf("Nov", "Oct", "Jan", "Dec 2025"), markers.map { it.label })
+        assertEquals(sections.map { it.itemIndex }, markers.map { it.itemIndex })
+        assertTrue(isActiveMonthMarker(markers[1], sections[1]))
+        assertTrue(!isActiveMonthMarker(markers[0], sections[1]))
     }
 
     @Test

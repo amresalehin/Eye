@@ -68,18 +68,26 @@ fun IndexingStatusScreen(
     var showComparisonDialog by remember { mutableStateOf(false) }
     var comparisonResult by remember { mutableStateOf<EngineComparisonResult?>(null) }
 
-    val availableFolders = remember(media) {
-        media.filterNot { it.isVideo }
-            .groupBy { FaceRecognitionSettings.normalizeFolderPath(it.relativePath) }
-            .map { (path, items) ->
+    val availableFolders by produceState(emptyList<FaceFolderInfo>(), media) {
+        value = withContext(Dispatchers.Default) {
+            data class FolderAccumulator(var photoCount: Int = 0, var coverUri: String? = null)
+            val folders = LinkedHashMap<String, FolderAccumulator>()
+            media.forEach { item ->
+                if (item.isVideo) return@forEach
+                val path = FaceRecognitionSettings.normalizeFolderPath(item.relativePath)
+                val folder = folders.getOrPut(path) { FolderAccumulator() }
+                folder.photoCount++
+                if (folder.coverUri == null) folder.coverUri = item.uri
+            }
+            folders.map { (path, folder) ->
                 FaceFolderInfo(
                     path = path,
                     name = path.substringAfterLast('/').ifBlank { "Internal storage" },
-                    photoCount = items.size,
-                    coverUri = items.firstOrNull()?.uri
+                    photoCount = folder.photoCount,
+                    coverUri = folder.coverUri
                 )
-            }
-            .sortedByDescending { it.photoCount }
+            }.sortedByDescending { it.photoCount }
+        }
     }
 
     // Request notification permission on Android 13+ (POST_NOTIFICATIONS)

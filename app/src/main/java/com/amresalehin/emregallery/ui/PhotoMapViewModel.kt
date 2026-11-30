@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -80,11 +82,21 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
 
             val items = media
             val cached = withContext(Dispatchers.IO) { locationCache.loadAll() }
-            val cachedLocated = items.mapNotNull { item ->
-                cached[item.uri]?.point?.let { item to it }
+            // This pair of transforms scans the whole library; keep it off Main.
+            val (cachedLocated, uncachedItems) = withContext(Dispatchers.Default) {
+                val located = ArrayList<Pair<MediaItem, GeoPoint>>()
+                val uncached = ArrayList<MediaItem>()
+                items.forEachIndexed { index, item ->
+                    if (index % 256 == 0) currentCoroutineContext().ensureActive()
+                    val cachedLocation = cached[item.uri]
+                    if (forceRescan || cachedLocation == null) {
+                        uncached.add(item)
+                    } else {
+                        cachedLocation.point?.let { located.add(item to it) }
+                    }
+                }
+                located to uncached
             }
-
-            val uncachedItems = if (forceRescan) items else items.filterNot { cached.containsKey(it.uri) }
             _uiState.update {
                 it.copy(
                     locatedMedia = cachedLocated,
@@ -111,7 +123,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
                         result.add(item to point)
                     }
                     scanned++
-                    if (scanned % 128 == 0 || scanned == uncachedItems.size) {
+                    if (scanned % 256 == 0 || scanned == uncachedItems.size) {
                         val currentList = result.toList()
                         val currentScanned = scanned
                         _uiState.update {

@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
@@ -232,6 +234,23 @@ fun GalleryApp(
 
     var isRefreshing by remember { mutableStateOf(false) }
     var mediaLoadError by remember { mutableStateOf(false) }
+
+    // Build shared destination lists once, off the UI thread, instead of re-filtering
+    // the complete media library independently in each destination composition.
+    val libraryMediaSlices by produceState(
+        initialValue = LibraryMediaSlices(),
+        media,
+        hidden,
+        inBin,
+        archive,
+        favourites
+    ) {
+        val now = System.currentTimeMillis()
+        value = withContext(Dispatchers.Default) {
+            currentCoroutineContext().ensureActive()
+            buildLibraryMediaSlices(media, hidden, inBin, archive, favourites, now)
+        }
+    }
 
     fun refreshMedia(
         userInitiated: Boolean = false,
@@ -1570,9 +1589,7 @@ fun GalleryApp(
                     Destination.HOME -> Unit
                     Destination.ALBUMS -> Unit
                     Destination.FAVOURITES -> {
-                        val favouriteItems = remember(media, favourites, hidden, inBin, archive) {
-                            media.filter { it.uri in favourites && it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive }
-                        }
+                        val favouriteItems = libraryMediaSlices.favourites
                         FavouritesScreen(
                             items = favouriteItems,
                             isRefreshing = isRefreshing,
@@ -1583,9 +1600,7 @@ fun GalleryApp(
                         )
                     }
                     Destination.BIN -> {
-                        val binItems = remember(media, inBin) {
-                            media.filter { it.isTrashed || it.uri in inBin }
-                        }
+                        val binItems = libraryMediaSlices.bin
                         BinScreen(
                             items = binItems,
                             isRefreshing = isRefreshing,
@@ -1600,9 +1615,7 @@ fun GalleryApp(
                         )
                     }
                     Destination.VIDEOS -> {
-                        val videoItems = remember(media, hidden, inBin, archive) {
-                            media.filter { it.isVideo && it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive }
-                        }
+                        val videoItems = libraryMediaSlices.videos
                         HomeScreen(
                             media = videoItems,
                             loading = loading,
@@ -1627,12 +1640,7 @@ fun GalleryApp(
                         )
                     }
                     Destination.RECENTLY_ADDED -> {
-                        val recentItems = remember(media, hidden, inBin, archive) {
-                            media.filter { item ->
-                                item.uri !in hidden && !item.isTrashed && item.uri !in inBin && item.uri !in archive &&
-                                    item.dateAddedSeconds * 1000L > System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
-                            }
-                        }
+                        val recentItems = libraryMediaSlices.recentlyAdded
                         HomeScreen(
                             media = recentItems,
                             loading = loading,
@@ -1657,15 +1665,13 @@ fun GalleryApp(
                         )
                     }
                     Destination.LOCKED_FOLDER -> {
-                        val legacyLocked = remember(media, hidden, inBin) {
-                            media.filter { it.uri in hidden && !it.isTrashed && it.uri !in inBin }
-                        }
+                        val legacyLocked = libraryMediaSlices.locked
                         val allLockedItems = remember(lockedVaultItems, legacyLocked) {
                             (lockedVaultItems + legacyLocked).distinctBy { it.id }
                         }
                         LockedFolderScreen(
                             items = allLockedItems,
-                            availableGalleryMedia = media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive },
+                            availableGalleryMedia = libraryMediaSlices.available,
                             isUnlocked = isLockedFolderUnlocked,
                             hasPinSet = !lockedFolderPinHash.isNullOrBlank(),
                             onBack = {
@@ -1712,9 +1718,7 @@ fun GalleryApp(
                         )
                     }
                     Destination.ARCHIVE -> {
-                        val archiveItems = remember(media, archive, inBin, hidden) {
-                            media.filter { it.uri in archive && !it.isTrashed && it.uri !in inBin && it.uri !in hidden }
-                        }
+                        val archiveItems = libraryMediaSlices.archived
                         ArchiveScreen(
                             items = archiveItems,
                             isRefreshing = isRefreshing,
@@ -1726,9 +1730,7 @@ fun GalleryApp(
                     }
                     Destination.PEOPLE -> Unit
                     Destination.MAP -> {
-                        val mapMedia = remember(media, hidden, inBin, archive) {
-                            media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive }
-                        }
+                        val mapMedia = libraryMediaSlices.available
                         PhotoMapScreen(
                             media = mapMedia,
                             focusItem = mapFocusItem,
@@ -1739,7 +1741,7 @@ fun GalleryApp(
                         )
                     }
                     Destination.DEVICE_FOLDERS -> DeviceFoldersScreen(
-                        media = media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive },
+                        media = libraryMediaSlices.available,
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },
                         onBack = { performBackNavigation() },
@@ -1781,14 +1783,14 @@ fun GalleryApp(
                         onPermissionSettings = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
                     )
                     Destination.LIBRARY_OVERVIEW -> LibraryOverviewScreen(
-                        media = media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive },
+                        media = libraryMediaSlices.available,
                         loading = loading,
                         isRefreshing = isRefreshing,
                         onBack = { performBackNavigation() },
                         onRefresh = { refreshMedia(userInitiated = true) }
                     )
                     Destination.INDEXING_STATUS -> IndexingStatusScreen(
-                        media = media.filter { it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive },
+                        media = libraryMediaSlices.available,
                         ocrLanguages = ocrLanguagesPref,
                         ocrModel = ocrModelPref,
                         ocrEngine = ocrEnginePref,
@@ -1948,11 +1950,7 @@ fun GalleryApp(
                         }
                     )
                     Destination.SEARCH -> {
-                        val searchScopeMedia = remember(media, hidden, inBin, archive) {
-                            media.filter {
-                                it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive
-                            }
-                        }
+                        val searchScopeMedia = libraryMediaSlices.available
                         SearchScreen(
                             query = searchQuery,
                             sortOrder = searchSortOrderPref,

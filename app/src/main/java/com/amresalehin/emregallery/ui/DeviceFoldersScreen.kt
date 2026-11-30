@@ -17,7 +17,10 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +34,13 @@ import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
 import java.util.Locale
 
+private data class DeviceFolderSummary(
+    val path: String,
+    val itemCount: Int,
+    val videoCount: Int,
+    val coverUri: String?
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeviceFoldersScreen(
@@ -40,10 +50,21 @@ fun DeviceFoldersScreen(
     onBack: () -> Unit,
     onOpenFolder: (String) -> Unit
 ) {
-    val folders = remember(media) {
-        media.groupBy { item ->
-            item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
-        }.toList().sortedBy { it.first.lowercase(Locale.getDefault()) }
+    val folders by produceState(emptyList<DeviceFolderSummary>(), media) {
+        value = withContext(Dispatchers.Default) {
+            data class MutableFolder(var itemCount: Int = 0, var videoCount: Int = 0, var coverUri: String? = null)
+            val grouped = LinkedHashMap<String, MutableFolder>()
+            media.forEach { item ->
+                val path = item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
+                val folder = grouped.getOrPut(path) { MutableFolder() }
+                folder.itemCount++
+                if (item.isVideo) folder.videoCount++
+                if (folder.coverUri == null) folder.coverUri = item.uri
+            }
+            grouped.map { (path, summary) ->
+                DeviceFolderSummary(path, summary.itemCount, summary.videoCount, summary.coverUri)
+            }.sortedBy { it.path.lowercase(Locale.getDefault()) }
+        }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -104,8 +125,9 @@ fun DeviceFoldersScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(folders, key = { it.first }) { (path, itemsInFolder) ->
-                        val cover = itemsInFolder.firstOrNull()
+                    items(folders, key = { it.path }) { folder ->
+                        val path = folder.path
+                        val coverUri = folder.coverUri
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable { onOpenFolder(path) },
                             shape = RoundedCornerShape(16.dp),
@@ -120,11 +142,11 @@ fun DeviceFoldersScreen(
                                     Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                 ) {
-                                    if (cover != null) {
+                                    if (coverUri != null) {
                                         val context = LocalContext.current
                                         AsyncImage(
-                                            model = remember(cover.uri, context) {
-                                                ThumbnailUtils.buildThumbnailRequest(context, cover.uri, 240, 240)
+                                            model = remember(coverUri, context) {
+                                                ThumbnailUtils.buildThumbnailRequest(context, coverUri, 240, 240)
                                             },
                                             contentDescription = "Folder preview",
                                             modifier = Modifier.fillMaxSize(),
@@ -147,7 +169,7 @@ fun DeviceFoldersScreen(
                                     Text(path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "${itemsInFolder.size} ${if (itemsInFolder.size == 1) "item" else "items"} · ${itemsInFolder.count { it.isVideo }} videos",
+                                        "${folder.itemCount} ${if (folder.itemCount == 1) "item" else "items"} · ${folder.videoCount} videos",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

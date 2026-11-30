@@ -14,13 +14,23 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.data.MediaItem
+
+private data class LibraryOverviewStats(
+    val imageCount: Int,
+    val videoCount: Int,
+    val totalBytes: Long,
+    val folderCount: Int,
+    val datedCount: Int
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -31,11 +41,27 @@ fun LibraryOverviewScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    val imageCount = remember(media) { media.count { !it.isVideo } }
-    val videoCount = remember(media) { media.count { it.isVideo } }
-    val totalBytes = remember(media) { media.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
-    val folderCount = remember(media) { media.map { it.relativePath.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" } }.distinct().size }
-    val datedCount = remember(media) { media.count { it.dateTakenMillis > 0L || it.dateAddedSeconds > 0L } }
+    val stats by produceState<LibraryOverviewStats?>(null, media) {
+        value = withContext(Dispatchers.Default) {
+            var images = 0
+            var videos = 0
+            var bytes = 0L
+            var dated = 0
+            val folders = HashSet<String>()
+            media.forEach { item ->
+                if (item.isVideo) videos++ else images++
+                bytes += item.sizeBytes.coerceAtLeast(0L)
+                if (item.dateTakenMillis > 0L || item.dateAddedSeconds > 0L) dated++
+                folders.add(item.relativePath.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" })
+            }
+            LibraryOverviewStats(images, videos, bytes, folders.size, dated)
+        }
+    }
+    val imageCount = stats?.imageCount
+    val videoCount = stats?.videoCount
+    val totalBytes = stats?.totalBytes
+    val folderCount = stats?.folderCount
+    val datedCount = stats?.datedCount
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -89,13 +115,13 @@ fun LibraryOverviewScreen(
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LibraryMetricCard("Photos", imageCount.toString(), Icons.Default.Photo, Modifier.weight(1f))
-                    LibraryMetricCard("Videos", videoCount.toString(), Icons.Default.Videocam, Modifier.weight(1f))
+                    LibraryMetricCard("Photos", imageCount?.toString() ?: "…", Icons.Default.Photo, Modifier.weight(1f))
+                    LibraryMetricCard("Videos", videoCount?.toString() ?: "…", Icons.Default.Videocam, Modifier.weight(1f))
                 }
             }
-            item { LibraryMetricCard("Storage represented by media", formatBytes(totalBytes), Icons.Default.Storage, Modifier.fillMaxWidth()) }
-            item { LibraryMetricCard("Device folders", folderCount.toString(), Icons.Default.Folder, Modifier.fillMaxWidth()) }
-            item { LibraryMetricCard("Items with date metadata", datedCount.toString(), Icons.Default.CalendarMonth, Modifier.fillMaxWidth()) }
+            item { LibraryMetricCard("Storage represented by media", totalBytes?.let(::formatBytes) ?: "…", Icons.Default.Storage, Modifier.fillMaxWidth()) }
+            item { LibraryMetricCard("Device folders", folderCount?.toString() ?: "…", Icons.Default.Folder, Modifier.fillMaxWidth()) }
+            item { LibraryMetricCard("Items with date metadata", datedCount?.toString() ?: "…", Icons.Default.CalendarMonth, Modifier.fillMaxWidth()) }
             item {
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {

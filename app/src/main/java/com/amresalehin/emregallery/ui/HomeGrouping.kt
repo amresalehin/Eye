@@ -90,13 +90,13 @@ internal fun buildFastScrollDateMarkers(
         groupFallbackTimestamp: Long
     ) {
         val timestamp = when {
-            item.dateTakenMillis > 0L -> item.dateTakenMillis
-            item.dateAddedSeconds > 0L -> item.dateAddedSeconds * 1_000L
-            groupFallbackTimestamp > 0L -> groupFallbackTimestamp
+            item.dateTakenMillis != 0L -> item.dateTakenMillis
+            item.dateAddedSeconds != 0L -> item.dateAddedSeconds * 1_000L
+            groupFallbackTimestamp != 0L -> groupFallbackTimestamp
             else -> 0L
         }
 
-        if (timestamp <= 0L) {
+        if (timestamp == 0L) {
             if (!hasPreviousEntry || previousDateKey != null) {
                 markers += FastScrollDateMarker(anchorIndex, "")
             }

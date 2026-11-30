@@ -2266,4 +2266,82 @@ class MediaDownloaderTest {
         assertEquals("3:05", com.amresalehin.emregallery.ui.formatDuration(185_000L))
         assertEquals("1:02:03", com.amresalehin.emregallery.ui.formatDuration(3_723_000L))
     }
+
+    @Test
+    fun embeddedPlayerFrameParserKeepsCrossOriginVideoFramesAndRejectsNoise() {
+        val frames = org.json.JSONArray()
+            .put("//player.example.net/embed/clip-7?token=abc#player")
+            .put("https://player.example.net/embed/clip-7?token=abc#duplicate")
+            .put("javascript:alert(1)")
+            .put("https://doubleclick.net/player?video=1")
+            .put("https://lplaygo.com/6s7g5qzp7ssw#self")
+            .put("https://cdn.example.net/player/runtime.js")
+
+        val parsed = com.amresalehin.emregallery.data.MediaCaptureEngine.parseEmbeddedFrameUrls(
+            frames.toString(),
+            "https://lplaygo.com/6s7g5qzp7ssw"
+        )
+
+        assertEquals(
+            listOf("https://player.example.net/embed/clip-7?token=abc"),
+            parsed
+        )
+    }
+
+    @Test
+    fun extensionlessHlsResponseAndPlayerAuthenticationHeadersArePreserved() {
+        val requestHeaders = mapOf(
+            "referer" to "https://player.example.net/embed/clip-7",
+            "origin" to "https://player.example.net",
+            "User-Agent" to "PlayerWebView/1.0",
+            "Cookie" to "player_session=abc123",
+            "Authorization" to "Bearer player-token",
+            "Range" to "bytes=0-1023",
+            "Sec-Fetch-Site" to "cross-site"
+        )
+        val safeHeaders = com.amresalehin.emregallery.data.MediaCaptureEngine
+            .filterDownloadHeaders(requestHeaders)
+
+        assertEquals("https://player.example.net/embed/clip-7", safeHeaders["Referer"])
+        assertEquals("https://player.example.net", safeHeaders["Origin"])
+        assertEquals("PlayerWebView/1.0", safeHeaders["User-Agent"])
+        assertEquals("player_session=abc123", safeHeaders["Cookie"])
+        assertEquals("Bearer player-token", safeHeaders["Authorization"])
+        assertFalse(safeHeaders.containsKey("Range"))
+        assertFalse(safeHeaders.containsKey("Sec-Fetch-Site"))
+
+        val item = com.amresalehin.emregallery.data.MediaCaptureEngine.buildMediaItem(
+            rawUrl = "https://cdn.example.net/delivery/manifest?token=stream-token",
+            source = com.amresalehin.emregallery.data.ExtractionSource.NETWORK_INTERCEPT,
+            baseUrl = "https://lplaygo.com/6s7g5qzp7ssw",
+            mimeHint = "application/vnd.apple.mpegurl",
+            precomputedCookieHeader = safeHeaders["Cookie"],
+            additionalHeaders = safeHeaders
+        )
+
+        assertNotNull(item)
+        assertTrue(item!!.isVideo)
+        assertTrue(item.isStream)
+        assertEquals("HLS (m3u8)", item.format)
+        assertEquals("https://player.example.net/embed/clip-7", item.downloadHeaders["Referer"])
+        assertEquals("https://player.example.net", item.downloadHeaders["Origin"])
+        assertEquals("player_session=abc123", item.downloadHeaders["Cookie"])
+        assertEquals("Bearer player-token", item.downloadHeaders["Authorization"])
+    }
+
+    @Test
+    fun embeddedPlayerScriptsContainSafePlaybackAndFrameDiscoveryHooks() {
+        val playerScript = com.amresalehin.emregallery.data.MediaCaptureEngine.getPlayerActivationScript()
+        val frameScript = com.amresalehin.emregallery.data.MediaCaptureEngine.getEmbeddedFrameScanScript()
+        val dynamicScript = com.amresalehin.emregallery.data.MediaCaptureEngine.getDynamicMediaCaptureScript()
+
+        assertTrue(playerScript.contains("video.play()"))
+        assertTrue(playerScript.contains("video.muted = true"))
+        assertTrue(playerScript.contains(".vjs-big-play-button"))
+        assertTrue(frameScript.contains("document.querySelectorAll('iframe[src]')"))
+        assertTrue(frameScript.contains("playerHint"))
+        assertTrue(dynamicScript.contains("application/x-mpegURL"))
+        assertTrue(dynamicScript.contains("application/dash+xml"))
+    }
+
 }

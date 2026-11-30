@@ -253,8 +253,8 @@ internal fun HomeFastScrollbar(
                         .wrapContentWidth()
                         .graphicsLayer { alpha = scrollbarAlpha },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     shadowElevation = 4.dp
                 ) {
                     Text(
@@ -280,8 +280,8 @@ internal fun TimelineSectionBadge(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.94f),
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 4.dp
     ) {
         Text(

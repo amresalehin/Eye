@@ -72,7 +72,7 @@ internal fun buildFastScrollSections(
     groupedRows.forEach { (group, rows) ->
         if (group.dayLabel.isNotBlank()) {
             val label = when (groupBy) {
-                "day" -> monthFormat.format(Date(group.dayKey))
+                "day", "month" -> monthFormat.format(Date(group.dayKey))
                 "none" -> ""
                 else -> group.dayLabel
             }

@@ -58,6 +58,25 @@ class FastScrollSectionsTest {
     }
 
     @Test
+    fun monthGroupingKeepsTheYearInItsTimelineLabel() {
+        val february = DayGroup(
+            dayKey = date(2026, Calendar.FEBRUARY, 1),
+            dayLabel = "February",
+            items = listOf(media(10))
+        )
+        val sections = buildFastScrollSections(
+            groupedRows = listOf(february to listOf(listOf(media(10)))),
+            groupBy = "month"
+        )
+
+        assertEquals(
+            SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(february.dayKey)),
+            sections.single().label
+        )
+        assertEquals(february.dayKey, sections.single().groupKey)
+    }
+
+    @Test
     fun listModeCountsMediaItemsInsteadOfGridRows() {
         val camera = DayGroup(1L, "Camera", listOf(media(1), media(2)))
         val downloads = DayGroup(2L, "Downloads", listOf(media(3)))

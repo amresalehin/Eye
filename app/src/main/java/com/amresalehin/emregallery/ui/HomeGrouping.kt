@@ -52,6 +52,128 @@ internal data class FastScrollSection(
     val groupKey: Long? = null
 )
 
+/** A precomputed exact-date label anchored to the first visible row for that date. */
+@Immutable
+internal data class FastScrollDateMarker(
+    val itemIndex: Int,
+    val label: String
+)
+
+/**
+ * Builds exact-date anchors in the same absolute LazyColumn index space as Home/Search.
+ * Grid mode uses each rendered row's first item; list mode uses each media row. The
+ * first date in a group is anchored to its header so the label is correct while that
+ * header is at the top of the viewport.
+ */
+internal fun buildFastScrollDateMarkers(
+    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    groupBy: String,
+    listMode: Boolean = false,
+    leadingItemCount: Int = 0
+): List<FastScrollDateMarker> {
+    if (groupedRows.isEmpty()) return emptyList()
+
+    val locale = Locale.getDefault()
+    val dateFormat = SimpleDateFormat("d MMM, EEEE", locale)
+    val dateFormatWithYear = SimpleDateFormat("d MMM yyyy, EEEE", locale)
+    val calendar = Calendar.getInstance()
+    val currentYear = calendar.get(Calendar.YEAR)
+    val fallbackNow = System.currentTimeMillis()
+    val usesCalendarGrouping = groupBy == "day" || groupBy == "month" || groupBy == "year"
+    val markers = ArrayList<FastScrollDateMarker>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+    var previousDateKey: Int? = null
+    var hasPreviousEntry = false
+
+    fun appendDateMarker(
+        anchorIndex: Int,
+        item: MediaItem,
+        groupFallbackTimestamp: Long
+    ) {
+        val timestamp = when {
+            item.dateTakenMillis > 0L -> item.dateTakenMillis
+            item.dateAddedSeconds > 0L -> item.dateAddedSeconds * 1_000L
+            groupFallbackTimestamp > 0L -> groupFallbackTimestamp
+            else -> 0L
+        }
+
+        if (timestamp <= 0L) {
+            if (!hasPreviousEntry || previousDateKey != null) {
+                markers += FastScrollDateMarker(anchorIndex, "")
+            }
+            previousDateKey = null
+            hasPreviousEntry = true
+            return
+        }
+
+        calendar.timeInMillis = timestamp
+        val year = calendar.get(Calendar.YEAR)
+        val dateKey = year * 10_000 +
+            (calendar.get(Calendar.MONTH) + 1) * 100 +
+            calendar.get(Calendar.DAY_OF_MONTH)
+        if (!hasPreviousEntry || dateKey != previousDateKey) {
+            val format = if (year == currentYear) dateFormat else dateFormatWithYear
+            markers += FastScrollDateMarker(anchorIndex, format.format(Date(timestamp)))
+        }
+        previousDateKey = dateKey
+        hasPreviousEntry = true
+    }
+
+    groupedRows.forEach { (group, rows) ->
+        val headerIndex = if (group.dayLabel.isNotBlank()) itemIndex else null
+        if (headerIndex != null) itemIndex++
+
+        val groupFallbackTimestamp = when (groupBy) {
+            "day" -> group.dayKey
+            "month", "year" -> fallbackNow
+            else -> 0L
+        }
+
+        if (groupBy == "day") {
+            group.items.firstOrNull()?.let { item ->
+                appendDateMarker(headerIndex ?: itemIndex, item, groupFallbackTimestamp)
+            }
+            itemIndex += if (listMode) group.items.size else rows.size
+        } else if (listMode) {
+            group.items.forEachIndexed { entryIndex, item ->
+                val anchorIndex = if (entryIndex == 0) headerIndex ?: itemIndex else itemIndex
+                appendDateMarker(anchorIndex, item, groupFallbackTimestamp)
+                itemIndex++
+            }
+        } else {
+            rows.forEachIndexed { rowIndex, row ->
+                row.firstOrNull()?.let { item ->
+                    val anchorIndex = if (rowIndex == 0) headerIndex ?: itemIndex else itemIndex
+                    appendDateMarker(anchorIndex, item, groupFallbackTimestamp)
+                }
+                itemIndex++
+            }
+        }
+    }
+
+    return markers
+}
+
+/** Finds the last date anchor at or before the current first-visible LazyColumn item. */
+internal fun findActiveFastScrollDateMarker(
+    markers: List<FastScrollDateMarker>,
+    firstVisibleItemIndex: Int
+): FastScrollDateMarker? {
+    var low = 0
+    var high = markers.lastIndex
+    var candidate = -1
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        if (markers[middle].itemIndex <= firstVisibleItemIndex) {
+            candidate = middle
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+    return markers.getOrNull(candidate)
+}
+
 /** A year marker positioned at the first section belonging to that year. */
 @Immutable
 internal data class FastScrollYearMarker(

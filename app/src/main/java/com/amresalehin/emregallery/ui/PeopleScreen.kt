@@ -255,6 +255,8 @@ fun PeopleScreen(
             groupMediaByDay(detailMedia)
         }
     }
+    // Capture the delegated state once so Kotlin can safely smart-cast within UI lambdas.
+    val currentSelectedPerson = currentSelectedPerson
 
     val collapsedDayKeys = remember(selectedPersonId) { mutableStateListOf<Long>() }
 
@@ -525,7 +527,7 @@ fun PeopleScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Search in ${if (selectedPerson?.isNamed == true) selectedPerson.displayName else "Person"}",
+                            text = "Search in ${if (currentSelectedPerson?.isNamed == true) currentSelectedPerson.displayName else "Person"}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -548,25 +550,25 @@ fun PeopleScreen(
                             leadingIcon = { Icon(Icons.Default.MergeType, contentDescription = null) },
                             onClick = {
                                 personMenuExpanded = false
-                                personToMerge = selectedPerson
+                                personToMerge = currentSelectedPerson
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text(if (selectedPerson?.isHidden == true) "Restore person" else "Hide person") },
+                            text = { Text(if (currentSelectedPerson?.isHidden == true) "Restore person" else "Hide person") },
                             leadingIcon = {
                                 Icon(
-                                    if (selectedPerson?.isHidden == true) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    if (currentSelectedPerson?.isHidden == true) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                     contentDescription = null
                                 )
                             },
                             onClick = {
                                 personMenuExpanded = false
-                                if (selectedPerson != null) {
+                                if (currentSelectedPerson != null) {
                                     reloadScope.launch(Dispatchers.IO) {
-                                        store.setPersonHidden(selectedPerson.id, !selectedPerson.isHidden)
+                                        store.setPersonHidden(currentSelectedPerson.id, !currentSelectedPerson.isHidden)
                                         reload()
                                     }
-                                    if (!selectedPerson.isHidden) selectedPersonId = null
+                                    if (!currentSelectedPerson.isHidden) selectedPersonId = null
                                 }
                             }
                         )
@@ -575,7 +577,7 @@ fun PeopleScreen(
             }
 
             // Person Profile Header (Matching Image 2)
-            if (selectedPerson != null) {
+            if (currentSelectedPerson != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -584,7 +586,7 @@ fun PeopleScreen(
                 ) {
                     // Circular avatar with camera picker badge
                     Box(contentAlignment = Alignment.BottomEnd) {
-                        PersonAvatar(person = selectedPerson, size = 90.dp)
+                        PersonAvatar(person = currentSelectedPerson, size = 90.dp)
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -612,22 +614,22 @@ fun PeopleScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = if (selectedPerson.isNamed) selectedPerson.displayName else "Add name",
+                                text = if (currentSelectedPerson.isNamed) currentSelectedPerson.displayName else "Add name",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selectedPerson.isNamed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                                color = if (currentSelectedPerson.isNamed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.clickable {
-                                    renamePersonId = selectedPerson.id
-                                    renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
+                                    renamePersonId = currentSelectedPerson.id
+                                    renameValue = if (currentSelectedPerson.isNamed) currentSelectedPerson.displayName else ""
                                 }
                             )
                             Spacer(Modifier.width(6.dp))
                             IconButton(
                                 onClick = {
-                                    renamePersonId = selectedPerson.id
-                                    renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
+                                    renamePersonId = currentSelectedPerson.id
+                                    renameValue = if (currentSelectedPerson.isNamed) currentSelectedPerson.displayName else ""
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -740,7 +742,7 @@ fun PeopleScreen(
     }
 
     // Avatar Picker Modal Bottom Sheet
-    if (showAvatarPicker && selectedPerson != null) {
+    if (showAvatarPicker && currentSelectedPerson != null) {
         ModalBottomSheet(
             onDismissRequest = { showAvatarPicker = false },
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -783,7 +785,7 @@ fun PeopleScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     reloadScope.launch(Dispatchers.IO) {
-                                        store.setPersonCover(selectedPerson.id, mediaItem.uri)
+                                        store.setPersonCover(currentSelectedPerson.id, mediaItem.uri)
                                         reload()
                                     }
                                     showAvatarPicker = false

@@ -85,37 +85,6 @@ class PhotoMapLocationCache(context: Context) :
         return result
     }
 
-    /**
-     * Reads one cached item without materializing the entire location table.
-     * A row with NULL coordinates means this item was already checked and has no GPS.
-     */
-    @Synchronized
-    fun get(uri: String): CachedLocation? =
-        readableDatabase.rawQuery(
-            "SELECT latitude, longitude FROM photo_locations WHERE uri = ? LIMIT 1",
-            arrayOf(uri)
-        ).use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
-            val hasCoordinates = !cursor.isNull(0) && !cursor.isNull(1)
-            val point = if (!hasCoordinates) {
-                null
-            } else {
-                val latitude = cursor.getDouble(0)
-                val longitude = cursor.getDouble(1)
-                if (
-                    latitude.isFinite() && longitude.isFinite() &&
-                    latitude in -90.0..90.0 && longitude in -180.0..180.0 &&
-                    !(latitude == 0.0 && longitude == 0.0)
-                ) {
-                    GeoPoint(latitude, longitude)
-                } else {
-                    // Invalid legacy coordinates are not treated as a valid negative cache hit.
-                    return@use null
-                }
-            }
-            CachedLocation(point)
-        }
-
     @Synchronized
     fun save(uri: String, point: GeoPoint?) {
         val values = ContentValues().apply {

@@ -55,7 +55,7 @@ object MediaCaptureEngine {
                 function mimeFromHint(hint) {
                     var h = (hint || '').toLowerCase();
                     if (/(mpegurl|mpeg-url|m3u8|hls|hls manifest|playlist)/.test(h)) return 'application/x-mpegURL';
-                    if (/(dash\\+xml|\\.mpd|dash manifest)/.test(h)) return 'application/dash+xml';
+                    if (/(dash\+xml|\.mpd|dash manifest)/.test(h)) return 'application/dash+xml';
                     if (/(image|photo|picture|thumbnail|poster|cover|artwork)/.test(h)) return 'image/jpeg';
                     if (/(video|clip|movie|stream)/.test(h)) return 'video/mp4';
                     if (/(audio|music|sound|track)/.test(h)) return 'audio/mpeg';
@@ -66,11 +66,11 @@ object MediaCaptureEngine {
                     return mime.indexOf('image/') === 0 ||
                         mime.indexOf('video/') === 0 ||
                         mime.indexOf('audio/') === 0 ||
-                        /(?:mpegurl|mpeg-url|dash\\+xml)/i.test(mime);
+                        /(?:mpegurl|mpeg-url|dash\+xml)/i.test(mime);
                 }
 
                 function mediaUrlPattern(url) {
-                    return /\\.(?:jpe?g|png|webp|gif|avif|bmp|svg|mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|m4s|ts)(?:[?#]|$)/i.test(url) ||
+                    return /\.(?:jpe?g|png|webp|gif|avif|bmp|svg|mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|m4s|ts)(?:[?#]|$)/i.test(url) ||
                         /[?&](?:format|fmt|ext|mime|type|response-content-type)=(?:jpe?g|png|webp|gif|mp4|webm|mp3|m4a|m3u8|mpd|hls|dash|video)/i.test(url);
                 }
 
@@ -444,7 +444,7 @@ object MediaCaptureEngine {
                 var candidates = [];
                 var seen = Object.create(null);
                 var frames = document.querySelectorAll('iframe[src]');
-                var adHost = /(^|\\.)(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google\\.com|adnxs\\.com|outbrain\\.com|taboola\\.com)$/i;
+                var adHost = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|adnxs\.com|outbrain\.com|taboola\.com)$/i;
                 var adHint = /(^|[^a-z])(ad|ads|advert|banner|sponsor|tracking|analytics)([^a-z]|$)/i;
                 var playerHint = /(player|video|stream|embed|media|watch|movie|film)/i;
 

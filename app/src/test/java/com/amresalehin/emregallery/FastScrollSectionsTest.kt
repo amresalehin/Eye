@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollYearMarkers
+import com.amresalehin.emregallery.ui.groupMediaByYear
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,6 +82,22 @@ class FastScrollSectionsTest {
             listOf(sections[0].itemIndex, sections[2].itemIndex, sections[3].itemIndex),
             markers.map { it.itemIndex }
         )
+    }
+
+    @Test
+    fun preEpochCaptureDatesRemainInTheirActualYear() {
+        val historic = media(40).copy(
+            dateTakenMillis = date(1930, Calendar.JANUARY, 3),
+            dateAddedSeconds = 1_700_000_000L
+        )
+        val groups = groupMediaByYear(listOf(historic))
+
+        assertEquals(listOf("1930"), groups.map { it.dayLabel })
+        val sections = buildFastScrollSections(
+            groupedRows = groups.map { group -> group to listOf(listOf(historic)) },
+            groupBy = "year"
+        )
+        assertEquals(listOf("1930"), buildFastScrollYearMarkers(sections).map { it.label })
     }
 
     @Test

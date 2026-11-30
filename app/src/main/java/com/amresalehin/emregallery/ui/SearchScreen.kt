@@ -1521,7 +1521,8 @@ private fun SubmittedResultsContent(
                 topContentPadding = 4.dp,
                 bottomContentPadding = 32.dp,
                 thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                sections = scrollbarSections
+                sections = scrollbarSections,
+                showMonthBoundaryLabels = groupBy == "day" || groupBy == "month"
             )
         }
 

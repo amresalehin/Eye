@@ -207,17 +207,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val selectedFolders = FaceRecognitionSettings.getSelectedFolders(context)
             val aiIsAllFolders = AiIndexingSettings.isIndexAllFolders(context)
             val aiSelectedFolders = AiIndexingSettings.getSelectedFolders(context)
-            val (facePhotoCount, facePhotoUris, aiPhotoCount, aiPhotoUris) =
-                withContext(Dispatchers.Default) {
-                    val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, photos) { it.relativePath }
-                    val aiPhotos = AiIndexingSettings.filterMediaForAiIndexing(context, photos) { it.relativePath }
-                    arrayOf(
-                        facePhotos.size,
-                        facePhotos.map { it.uri },
-                        aiPhotos.size,
-                        aiPhotos.map { it.uri }
-                    )
-                }
+            val (faceUriAndCount, aiUriAndCount) = withContext(Dispatchers.Default) {
+                val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, photos) { it.relativePath }
+                val aiPhotos = AiIndexingSettings.filterMediaForAiIndexing(context, photos) { it.relativePath }
+                (facePhotos.map { it.uri } to facePhotos.size) to
+                    (aiPhotos.map { it.uri } to aiPhotos.size)
+            }
+            val facePhotoUris = faceUriAndCount.first
+            val facePhotoCount = faceUriAndCount.second
+            val aiPhotoUris = aiUriAndCount.first
+            val aiPhotoCount = aiUriAndCount.second
 
             val result = withContext(Dispatchers.IO) {
                 val oCount = photos.count { item ->
@@ -262,7 +261,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
             _uiState.update { state ->
                 val totalPhotos = photos.size
-                val scopedFaceTotal = facePhotoCount as Int
+                val scopedFaceTotal = facePhotoCount
                 state.copy(
                     countsReady = true,
                     totalPhotos = totalPhotos,
@@ -279,7 +278,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         endpointLabel = result.aiEndpointLabel,
                         isAllFolders = aiIsAllFolders,
                         selectedFolders = aiSelectedFolders,
-                        scopedTotalPhotos = aiPhotoCount as Int
+                        scopedTotalPhotos = aiPhotoCount
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),

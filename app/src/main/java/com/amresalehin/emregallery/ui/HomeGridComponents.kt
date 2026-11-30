@@ -86,7 +86,7 @@ internal fun HomeFastScrollbar(
         if (dragging || scrollInProgress) {
             scrollbarVisible = true
         } else {
-            delay(900)
+            delay(300)
             if (!dragging && !listState.isScrollInProgress) {
                 scrollbarVisible = false
             }
@@ -268,30 +268,6 @@ internal fun HomeFastScrollbar(
                 }
             }
         }
-    }
-}
-
-/** A compact timeline marker over the first media row of each major section. */
-@Composable
-internal fun TimelineSectionBadge(
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 4.dp
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

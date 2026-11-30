@@ -70,7 +70,8 @@ class BrowserMediaExtractor(private val context: Context) {
         targetUrl: String,
         onStatusUpdate: (String) -> Unit,
         onMediaDiscovered: (ScrapedMediaItem) -> Unit,
-        onFinished: (failureReason: String?) -> Unit
+        onFinished: (failureReason: String?) -> Unit,
+        onEmbeddedPageDiscovered: (String) -> Unit = {}
     ) {
         val runGeneration = extractionGeneration.incrementAndGet()
         mainHandler.post {
@@ -222,12 +223,16 @@ class BrowserMediaExtractor(private val context: Context) {
                     }
                 }
 
-                fun processDomScanResult(scanJson: String?, onProcessed: (Int) -> Unit) {
+                fun processDomScanResult(
+                    scanJson: String?,
+                    baseUrl: String = normalizedUrl,
+                    onProcessed: (Int) -> Unit
+                ) {
                     // evaluateJavascript callbacks execute on Main. Parsing the returned
                     // DOM JSON, canonicalizing URLs and merging metadata must not.
                     domProcessingExecutor.execute {
                         if (!isCurrentRun()) return@execute
-                        val entries = MediaCaptureEngine.parseJsDomScanResult(scanJson, normalizedUrl)
+                        val entries = MediaCaptureEngine.parseJsDomScanResult(scanJson, baseUrl)
                         val acceptedItems = ArrayList<ScrapedMediaItem>(entries.size)
                         for (item in entries) {
                             if (!isCurrentRun()) return@execute
@@ -277,18 +282,27 @@ class BrowserMediaExtractor(private val context: Context) {
                     source: ExtractionSource,
                     poster: String? = null,
                     resolution: String? = null,
-                    mimeHint: String? = null
+                    mimeHint: String? = null,
+                    baseUrlOverride: String? = null,
+                    requestHeaders: Map<String, String> = emptyMap()
                 ) {
                     if (!isCurrentRun()) return
                     val currentCount = synchronized(seenMap) { seenMap.size }
+                    val safeHeaders = MediaCaptureEngine.filterDownloadHeaders(requestHeaders)
+                    val cookieHeader = safeHeaders["Cookie"] ?: runCatching {
+                        CookieManager.getInstance().getCookie(rawUrl)
+                    }.getOrNull()
                     val candidateItem = MediaCaptureEngine.buildMediaItem(
                         rawUrl = rawUrl,
                         source = source,
-                        baseUrl = normalizedUrl,
+                        baseUrl = baseUrlOverride?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                            ?: normalizedUrl,
                         poster = poster,
                         resolutionHint = resolution,
                         mimeHint = mimeHint,
-                        indexHint = currentCount
+                        indexHint = currentCount,
+                        precomputedCookieHeader = cookieHeader,
+                        additionalHeaders = safeHeaders
                     ) ?: return
 
                     val key = MediaClassifier.canonicalKey(candidateItem.url)
@@ -342,7 +356,12 @@ class BrowserMediaExtractor(private val context: Context) {
                             if (isCurrentRun() && seenCandidateUrls.size < 2500 && seenCandidateUrls.add(rawUrl)) {
                                 mediaProcessingExecutor.execute {
                                     if (isCurrentRun()) {
-                                        dispatchMediaItem(rawUrl, ExtractionSource.DOM_SCRAPE, mimeHint = mimeHint)
+                                        dispatchMediaItem(
+                                            rawUrl,
+                                            ExtractionSource.DOM_SCRAPE,
+                                            mimeHint = mimeHint,
+                                            baseUrlOverride = normalizedUrl
+                                        )
                                     }
                                 }
                             }
@@ -392,9 +411,16 @@ class BrowserMediaExtractor(private val context: Context) {
                         }
                         val candidateUrl = MediaCaptureEngine.matchCandidateMediaUrl(request)
                         if (candidateUrl != null && seenCandidateUrls.size < 2500 && seenCandidateUrls.add(candidateUrl)) {
+                            val requestHeaders = MediaCaptureEngine.filterDownloadHeaders(request.requestHeaders ?: emptyMap())
+                            val requestReferer = requestHeaders["Referer"] ?: normalizedUrl
                             mediaProcessingExecutor.execute {
                                 if (isCurrentRun()) {
-                                    dispatchMediaItem(candidateUrl, ExtractionSource.NETWORK_INTERCEPT)
+                                    dispatchMediaItem(
+                                        candidateUrl,
+                                        ExtractionSource.NETWORK_INTERCEPT,
+                                        baseUrlOverride = requestReferer,
+                                        requestHeaders = requestHeaders
+                                    )
                                 }
                             }
                         }
@@ -517,10 +543,42 @@ class BrowserMediaExtractor(private val context: Context) {
                         wv.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
                         wv.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
 
+                        // Native media elements are muted and started inside this private extraction
+                        // WebView so player libraries request their lazy manifests and media segments.
+                        wv.evaluateJavascript(MediaCaptureEngine.getPlayerActivationScript(), null)
+
+                        fun discoverEmbeddedPages(onComplete: () -> Unit) {
+                            if (!isCurrentRun() || isExtractionCompleted) return
+                            wv.evaluateJavascript(MediaCaptureEngine.getEmbeddedFrameScanScript()) { frameJson ->
+                                if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
+                                val frameBaseUrl = url?.takeIf {
+                                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                                } ?: wv.url?.takeIf {
+                                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                                } ?: normalizedUrl
+                                val frames = MediaCaptureEngine.parseEmbeddedFrameUrls(
+                                    frameJson,
+                                    frameBaseUrl,
+                                    maxResults = 8
+                                )
+                                for (frameUrl in frames) {
+                                    if (!isCurrentRun()) break
+                                    runCatching { onEmbeddedPageDiscovered(frameUrl) }
+                                        .onFailure { error ->
+                                            Log.w("BrowserMediaExtractor", "Failed to enqueue embedded player page", error)
+                                        }
+                                }
+                                onComplete()
+                            }
+                        }
+
                         fun performScanAndScroll(onComplete: () -> Unit, forceScroll: Boolean = false) {
                             wv.evaluateJavascript(MediaCaptureEngine.getJsDomScanScript()) { scanJson ->
                                 if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
-                                processDomScanResult(scanJson) { initialCount ->
+                                val scanBaseUrl = url?.takeIf {
+                                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                                } ?: normalizedUrl
+                                processDomScanResult(scanJson, scanBaseUrl) { initialCount ->
                                     if (initialCount > 0 || forceScroll) {
                                         onStatusUpdate(
                                             if (initialCount > 0) {
@@ -533,9 +591,11 @@ class BrowserMediaExtractor(private val context: Context) {
                                             if (!isCurrentRun() || isExtractionCompleted) return@executeAdaptiveScrollSequence
                                             wv.evaluateJavascript(MediaCaptureEngine.getJsDomScanScript()) { postScrollJson ->
                                                 if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
-                                                processDomScanResult(postScrollJson) { totalCount ->
+                                                processDomScanResult(postScrollJson, scanBaseUrl) { totalCount ->
                                                     onStatusUpdate("Live browser extraction completed ($totalCount items).")
-                                                    if (totalCount == 0) onComplete() else safeComplete(null)
+                                                    discoverEmbeddedPages {
+                                                        if (totalCount == 0) onComplete() else safeComplete(null)
+                                                    }
                                                 }
                                             }
                                         }
@@ -582,7 +642,7 @@ class BrowserMediaExtractor(private val context: Context) {
                                         val finalReason = detectedProtectionReason
                                             ?: "No media discovered after dynamic page loading and auto-scrolling."
                                         onStatusUpdate(finalReason)
-                                        safeComplete(finalReason)
+                                        discoverEmbeddedPages { safeComplete(finalReason) }
                                     }, forceScroll = true)
                                 }
                                 pendingGracePeriodRunnable = graceRunnable
@@ -599,12 +659,15 @@ class BrowserMediaExtractor(private val context: Context) {
                         onStatusUpdate("Completing page scan...")
                         wv.evaluateJavascript(MediaCaptureEngine.getJsDomScanScript()) { fallbackJson ->
                             if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
-                            processDomScanResult(fallbackJson) {
+                            val scanBaseUrl = wv.url?.takeIf {
+                                it.startsWith("http://", true) || it.startsWith("https://", true)
+                            } ?: normalizedUrl
+                            processDomScanResult(fallbackJson, scanBaseUrl) {
                                 val isSeenEmpty = synchronized(seenMap) { seenMap.isEmpty() }
                                 val finalReason = if (isSeenEmpty) {
                                     detectedProtectionReason ?: "Page scan timed out (anti-bot protection or dynamic content failed to render)"
                                 } else null
-                                safeComplete(finalReason)
+                                discoverEmbeddedPages { safeComplete(finalReason) }
                             }
                         }
                     }

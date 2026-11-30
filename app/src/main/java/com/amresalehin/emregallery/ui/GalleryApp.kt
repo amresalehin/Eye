@@ -490,7 +490,8 @@ fun GalleryApp(
             // the saved sync state is missing or no longer trustworthy.
             refreshMedia()
         }
-    } It starts scanning only after the
+    }
+    // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the
     // user opens the Map destination; a second app-wide scan on every non-Home screen
     // duplicated EXIF reads and SQLite writes while Albums and other screens were active.
 

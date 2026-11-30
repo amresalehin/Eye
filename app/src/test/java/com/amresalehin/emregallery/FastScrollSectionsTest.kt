@@ -277,7 +277,8 @@ class FastScrollSectionsTest {
 
     @Test
     fun historicalDateMarkerIncludesItsYear() {
-        val historicDate = date(2025, Calendar.JANUARY, 20)
+        val previousYear = Calendar.getInstance().get(Calendar.YEAR) - 1
+        val historicDate = date(previousYear, Calendar.JANUARY, 20)
         val historic = media(71).copy(dateTakenMillis = historicDate, dateAddedSeconds = 0L)
         val group = DayGroup(0L, "Camera", listOf(historic))
 

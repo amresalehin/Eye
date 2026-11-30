@@ -431,6 +431,11 @@ fun HomeScreen(
             leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
         )
     }
+    val timelineLabelsByGroupKey = remember(scrollbarSections) {
+        scrollbarSections.mapNotNull { section ->
+            section.groupKey?.let { groupKey -> groupKey to section.label }
+        }.toMap()
+    }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
     var observedScrollDirection by remember(listState) { mutableIntStateOf(1) }
@@ -738,6 +743,7 @@ fun HomeScreen(
                 }
             } else if (sortedMedia.isNotEmpty()) {
                 groupedRows.forEach { (group, rowChunks) ->
+                    val timelineLabel = timelineLabelsByGroupKey[group.dayKey]
                     if (group.dayLabel.isNotBlank()) {
                         item(key = "header_${group.dayKey}", contentType = "header") {
                             HomeGroupHeader(group)
@@ -770,16 +776,26 @@ fun HomeScreen(
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
                             contentType = { "photo_row" }
                         ) { rowIndex ->
-                            JustifiedMosaicRow(
-                                items = rowChunks[rowIndex],
-                                containerWidth = containerWidth,
-                                rowIndex = rowIndex,
-                                isSquare = (gridStyle == "square"),
-                                selectedUris = selectedUris,
-                                onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
-                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                JustifiedMosaicRow(
+                                    items = rowChunks[rowIndex],
+                                    containerWidth = containerWidth,
+                                    rowIndex = rowIndex,
+                                    isSquare = (gridStyle == "square"),
+                                    selectedUris = selectedUris,
+                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                )
+                                if (rowIndex == 0 && timelineLabel != null) {
+                                    TimelineSectionBadge(
+                                        label = timelineLabel,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(start = 10.dp, top = 10.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

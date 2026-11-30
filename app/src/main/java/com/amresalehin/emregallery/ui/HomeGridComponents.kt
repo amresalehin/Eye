@@ -81,7 +81,7 @@ internal fun HomeFastScrollbar(
     val sectionSnapshot by rememberUpdatedState(sections)
     val scrollInProgress = listState.isScrollInProgress
 
-    // Stay visible through the fling/settle phase, then disappear completely when idle.
+    // Keep the control visible through the fling/settle phase, then fade it away when idle.
     LaunchedEffect(dragging, scrollInProgress) {
         if (dragging || scrollInProgress) {
             scrollbarVisible = true
@@ -109,12 +109,9 @@ internal fun HomeFastScrollbar(
             .fillMaxSize()
             .padding(top = topContentPadding, bottom = bottomContentPadding)
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .width(36.dp)
-        ) {
+        // The interaction rail remains narrow, but the floating section label is a
+        // sibling in this full-width parent so it can measure to the width of its text.
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val viewportHeightPx = with(density) { maxHeight.toPx() }
             val metrics by remember(listState, viewportHeightPx, minThumbPx) {
                 derivedStateOf {
@@ -146,7 +143,9 @@ internal fun HomeFastScrollbar(
 
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(36.dp)
                     .pointerInput(listState, sections) {
                         var grabOffsetPx = 0f
                         var scrollJob: Job? = null
@@ -189,9 +188,7 @@ internal fun HomeFastScrollbar(
                                         desiredThumbTop / maxThumbTravel * maxItemIndex
                                     ).roundToInt()
 
-                                    // Magnetic landing: when the thumb comes close to a section
-                                    // boundary, pull it onto that boundary. The magnet radius is
-                                    // deliberately small so users can still pass between sections.
+                                    // Magnetic landing: gently pull the thumb onto nearby section starts.
                                     val magnetRadiusPx = with(density) { 22.dp.toPx() }
                                     val nearestSection = sectionSnapshot.minByOrNull { section ->
                                         val sectionTop = (
@@ -221,77 +218,80 @@ internal fun HomeFastScrollbar(
                         .fillMaxSize()
                         .graphicsLayer { alpha = scrollbarAlpha }
                 ) {
-                    val layout = listState.layoutInfo
-                    val totalItems = layout.totalItemsCount
-                    val visibleItems = layout.visibleItemsInfo
+                    val totalItems = listState.layoutInfo.totalItemsCount
+                    val visibleItems = listState.layoutInfo.visibleItemsInfo
                     if (!metrics.canScroll || totalItems <= 0 || visibleItems.isEmpty()) return@Canvas
 
+                    // No always-visible dot rail: the thumb itself is the compact,
+                    // idle-hidden navigation affordance.
+                    val thumbWidth = if (dragging || scrollInProgress) 7.dp.toPx() else 4.dp.toPx()
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
-                    val maxThumbTravel = (size.height - thumbHeight).coerceAtLeast(1f)
-                    val maxItemIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
-                    val markerX = size.width - 4.dp.toPx()
-
-                    sectionSnapshot.forEach { section ->
-                        if (section.itemIndex in 0 until totalItems) {
-                            val markerTop = (
-                                section.itemIndex.toFloat() / maxItemIndex
-                            ).coerceIn(0f, 1f) * maxThumbTravel
-                            val markerY = (markerTop + thumbHeight / 2f).coerceIn(0f, size.height)
-                            val isActive = activeSection?.itemIndex == section.itemIndex
-                            drawCircle(
-                                color = thumbColor.copy(alpha = if (isActive) 0.98f else 0.58f),
-                                radius = if (isActive) 2.25.dp.toPx() else 1.6.dp.toPx(),
-                                center = Offset(markerX, markerY)
-                            )
-                        }
-                    }
-
-                    val thumbWidth = if (dragging || scrollInProgress) 6.dp.toPx() else 2.5.dp.toPx()
                     val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
-                        color = thumbColor.copy(alpha = if (dragging || scrollInProgress) 0.98f else 0.72f),
+                        color = thumbColor.copy(alpha = if (dragging || scrollInProgress) 0.98f else 0.78f),
                         topLeft = Offset(size.width - thumbWidth, thumbTop),
                         size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
                     )
                 }
+            }
 
-                val previewSection = activeSection
-                if (scrollbarVisible && metrics.canScroll && previewSection != null) {
-                    val bubbleHeightPx = with(density) { 40.dp.toPx() }
-                    val bubbleTopPx = (
-                        metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                    ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(
-                                x = (-40).dp,
-                                y = with(density) { bubbleTopPx.toDp() }
-                            )
-                            .widthIn(max = 136.dp)
-                            .graphicsLayer { alpha = scrollbarAlpha },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        ),
-                        shadowElevation = 4.dp
-                    ) {
-                        Text(
-                            text = previewSection.label,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            val previewSection = activeSection
+            if (metrics.canScroll && previewSection != null) {
+                val bubbleHeightPx = with(density) { 38.dp.toPx() }
+                val bubbleTopPx = (
+                    metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(
+                            x = (-44).dp,
+                            y = with(density) { bubbleTopPx.toDp() }
                         )
-                    }
+                        .widthIn(max = 168.dp)
+                        .wrapContentWidth()
+                        .graphicsLayer { alpha = scrollbarAlpha },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = previewSection.label,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
+    }
+}
+
+/** A compact timeline marker over the first media row of each major section. */
+@Composable
+internal fun TimelineSectionBadge(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.94f),
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 4.dp
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

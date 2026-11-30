@@ -48,7 +48,8 @@ fun buildGroupedRows(
 @Immutable
 internal data class FastScrollSection(
     val itemIndex: Int,
-    val label: String
+    val label: String,
+    val groupKey: Long? = null
 )
 
 /**
@@ -76,7 +77,11 @@ internal fun buildFastScrollSections(
                 else -> group.dayLabel
             }
             if (label.isNotBlank() && label != previousLabel) {
-                sections += FastScrollSection(itemIndex = itemIndex, label = label)
+                sections += FastScrollSection(
+                    itemIndex = itemIndex,
+                    label = label,
+                    groupKey = group.dayKey
+                )
             }
             if (label.isNotBlank()) previousLabel = label
             itemIndex += 1 // This group contributes its visible header.

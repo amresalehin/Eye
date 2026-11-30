@@ -51,6 +51,10 @@ class FastScrollSectionsTest {
             listOf(formatter.format(Date(firstDay.dayKey)), formatter.format(Date(nextMonth.dayKey))),
             sections.map { it.label }
         )
+        assertEquals(
+            listOf(firstDay.dayKey, nextMonth.dayKey),
+            sections.map { it.groupKey }
+        )
     }
 
     @Test

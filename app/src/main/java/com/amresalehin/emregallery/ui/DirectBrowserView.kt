@@ -20,6 +20,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -683,9 +686,10 @@ fun DirectBrowserView(
                                     .testTag("browser_close_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.PowerSettingsNew,
+                                    imageVector = Icons.Default.Close,
                                     contentDescription = "Close browser",
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         } else {
@@ -839,6 +843,13 @@ fun DirectBrowserView(
                             onDismissRequest = { browserMenuExpanded = false },
                             modifier = Modifier.testTag("browser_dropdown_menu")
                         ) {
+                            Text(
+                                "Navigation",
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             DropdownMenuItem(
                                 text = { Text("Back") },
                                 leadingIcon = {
@@ -986,6 +997,13 @@ fun DirectBrowserView(
                                 modifier = Modifier.testTag("browser_menu_scan_page")
                             )
 
+                            Text(
+                                "Eye media tools",
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1158,6 +1176,13 @@ fun DirectBrowserView(
 
                             HorizontalDivider()
 
+                            Text(
+                                "Browser",
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             DropdownMenuItem(
                                 text = { Text("Browser settings") },
                                 leadingIcon = {
@@ -1839,11 +1864,14 @@ fun DirectBrowserView(
                         Text("New tab")
                     }
 
-                    LazyColumn(
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 520.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .heightIn(max = 520.dp)
+                            .testTag("browser_tabs_grid"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(browserTabs, key = { it.id }) { tab ->
                             val displayTitle = tab.title.ifBlank {
@@ -1851,61 +1879,88 @@ fun DirectBrowserView(
                                 else runCatching { URL(tab.url).host }.getOrDefault(tab.url)
                             }
                             val displayAddress = tab.url.ifBlank { "Start page" }
+                            val tabDomain = remember(tab.url) {
+                                runCatching { URL(tab.url).host.removePrefix("www.") }
+                                    .getOrDefault("")
+                            }
+                            val tabSite = remember(tab.url, displayTitle, tabDomain) {
+                                BrowserSite(
+                                    url = tab.url,
+                                    title = displayTitle,
+                                    domain = tabDomain
+                                )
+                            }
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 142.dp)
                                     .clickable { activateBrowserTab(tab.id) }
                                     .testTag("browser_tab_${tab.id}"),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = if (tab.id == activeBrowserTabId) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerLow
                                 },
-                                tonalElevation = if (tab.id == activeBrowserTabId) 2.dp else 0.dp
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (tab.id == activeBrowserTabId) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    }
+                                ),
+                                tonalElevation = if (tab.id == activeBrowserTabId) 1.dp else 0.dp
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Language,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            BrowserHomeFavicon(
+                                                site = tabSite,
+                                                modifier = Modifier.fillMaxSize(),
+                                                iconPadding = 7.dp
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { closeBrowserTab(tab.id) },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("browser_close_tab_${tab.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Close ${displayTitle} tab",
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        displayTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (tab.id == activeBrowserTabId) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            displayTitle,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (tab.id == activeBrowserTabId) FontWeight.SemiBold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            displayAddress,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { closeBrowserTab(tab.id) },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .testTag("browser_close_tab_${tab.id}")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Close ${displayTitle} tab",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    Text(
+                                        displayAddress,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -2467,6 +2522,7 @@ private fun BrowserHomeFavicon(
 
 /**
  * Browser home content. The fixed toolbar above this page is the single URL/search field.
+ * Each site is assigned to one home section only: saved, then frequent, then recent.
  */
 @Composable
 fun BrowserEmptyHomePage(
@@ -2481,18 +2537,41 @@ fun BrowserEmptyHomePage(
     val allHistorySites by historyManager.allSites.collectAsState(initial = emptyList())
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
 
-    val shortcutSites = remember(allHistorySites, showShortcuts) {
+    val savedDomains = remember(savedSites) {
+        savedSites.mapTo(HashSet()) { it.domain.lowercase().removePrefix("www.") }
+    }
+    val shortcutSites = remember(allHistorySites, savedDomains, showShortcuts) {
         if (showShortcuts) {
-            allHistorySites.sortedWith(
-                compareByDescending<BrowserSite> { it.visitCount }
-                    .thenByDescending { it.lastVisitedMillis }
-            ).take(5)
+            allHistorySites
+                .asSequence()
+                .filterNot { it.domain.lowercase().removePrefix("www.") in savedDomains }
+                .sortedWith(
+                    compareByDescending<BrowserSite> { it.visitCount }
+                        .thenByDescending { it.lastVisitedMillis }
+                )
+                .take(5)
+                .toList()
         } else {
             emptyList()
         }
     }
-    val recentSites = remember(allHistorySites, showRecentlyVisited) {
-        if (showRecentlyVisited) allHistorySites.sortedByDescending { it.lastVisitedMillis }.take(8) else emptyList()
+    val shortcutDomains = remember(shortcutSites) {
+        shortcutSites.mapTo(HashSet()) { it.domain.lowercase().removePrefix("www.") }
+    }
+    val recentSites = remember(allHistorySites, savedDomains, shortcutDomains, showShortcuts, showRecentlyVisited) {
+        if (showRecentlyVisited) {
+            allHistorySites
+                .asSequence()
+                .filterNot { it.domain.lowercase().removePrefix("www.") in savedDomains }
+                .filterNot {
+                    showShortcuts && it.domain.lowercase().removePrefix("www.") in shortcutDomains
+                }
+                .sortedByDescending { it.lastVisitedMillis }
+                .take(8)
+                .toList()
+        } else {
+            emptyList()
+        }
     }
 
     Column(
@@ -2500,9 +2579,61 @@ fun BrowserEmptyHomePage(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
         horizontalAlignment = Alignment.Start
     ) {
+        if (shortcutSites.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Shortcuts",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                androidx.compose.foundation.lazy.LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    items(shortcutSites, key = { it.domain }) { site ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(68.dp)
+                                .clickable { onNavigate(site.url) }
+                                .testTag("browser_shortcut_${site.domain}")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                BrowserHomeFavicon(
+                                    site = site,
+                                    modifier = Modifier.fillMaxSize(),
+                                    iconPadding = 8.dp
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                site.title.ifBlank { site.domain },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (savedSites.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -2520,7 +2651,7 @@ fun BrowserEmptyHomePage(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "${savedSites.size}",
+                        savedSites.size.toString(),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2536,7 +2667,7 @@ fun BrowserEmptyHomePage(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                             ),
                             modifier = Modifier
                                 .widthIn(min = 148.dp, max = 196.dp)
@@ -2576,7 +2707,9 @@ fun BrowserEmptyHomePage(
                                 }
                                 IconButton(
                                     onClick = { onRemoveSavedSite(site) },
-                                    modifier = Modifier.size(28.dp).testTag("browser_remove_saved_${site.domain}")
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("browser_remove_saved_${site.domain}")
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
@@ -2592,75 +2725,29 @@ fun BrowserEmptyHomePage(
             }
         }
 
-        if (showShortcuts) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (shortcutSites.isNotEmpty()) {
-                androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    items(shortcutSites, key = { it.domain }) { site ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(68.dp)
-                                .clickable { onNavigate(site.url) }
-                                .testTag("browser_shortcut_${site.domain}")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                ),
-                                shadowElevation = 1.dp,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                BrowserHomeFavicon(
-                                    site = site,
-                                    modifier = Modifier.fillMaxSize(),
-                                    iconPadding = 8.dp
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                site.title.ifBlank { site.domain },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        }
-        if (showRecentlyVisited) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
+        if (recentSites.isNotEmpty()) {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (recentSites.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        "${recentSites.size}",
+                        "Recently visited",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        recentSites.size.toString(),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
 
-            if (recentSites.isNotEmpty()) {
                 recentSites.forEachIndexed { index, site ->
                     Surface(
                         onClick = { onNavigate(site.url) },
@@ -2719,6 +2806,34 @@ fun BrowserEmptyHomePage(
                 }
             }
         }
+
+        if (allHistorySites.isEmpty() && savedSites.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 36.dp, bottom = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Default.Language,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(36.dp)
+                )
+                Text(
+                    "Your browsing starts here",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "Websites you visit will appear here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))

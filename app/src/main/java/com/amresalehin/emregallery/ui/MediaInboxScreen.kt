@@ -2210,7 +2210,6 @@ fun FullScreenBrowserView(
                 onSwitchToMediaTab = {
                     showDiscoveredMediaSheet = true
                 },
-                onOpenSidePanel = onOpenMenu,
                 isActive = isActive,
                 onAddressBarFocusChanged = { isAddressBarFocused = it },
                 modifier = Modifier.fillMaxSize()

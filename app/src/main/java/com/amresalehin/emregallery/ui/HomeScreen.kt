@@ -454,6 +454,7 @@ fun HomeScreen(
     // Background thumbnail preparation must never compete with active gallery scrolling.
     // The manager also pauses whenever Coil starts a visible MediaStore thumbnail request.
     LaunchedEffect(isVisible, listState, context) {
+        ThumbnailPrewarmManager.setGalleryVisible(context.applicationContext, isVisible)
         if (!isVisible) {
             ThumbnailPrewarmManager.setScrolling(context.applicationContext, false)
             return@LaunchedEffect

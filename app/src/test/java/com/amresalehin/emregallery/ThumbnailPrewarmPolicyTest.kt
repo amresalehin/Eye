@@ -55,4 +55,16 @@ class ThumbnailPrewarmPolicyTest {
     fun pausesPrewarmWhenScrollingAndVisibleFetchesOverlap() {
         assertFalse(shouldAllowBackgroundThumbnailPreparation(isScrolling = true, activeVisibleRequests = 3))
     }
+
+    @Test
+    fun pausesPrewarmWhenNoMediaGridIsVisible() {
+        assertFalse(
+            shouldAllowBackgroundThumbnailPreparation(
+                isScrolling = false,
+                activeVisibleRequests = 0,
+                activePrefetchRequests = 0,
+                isGalleryVisible = false
+            )
+        )
+    }
 }

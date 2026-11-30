@@ -375,8 +375,18 @@ fun GalleryApp(
                         withContext(Dispatchers.IO) {
                             MediaSnapshotCache.writeRecent(mediaSnapshotContext, loadedMedia)
                         }
-                        scope.launch(Dispatchers.Default) {
-                            ThumbnailPrewarmManager.start(context.applicationContext, loadedMedia)
+                        // Keep cold-start and refresh work away from the visible grid.
+                        // Viewport-driven Coil prefetch handles the rows the user can see now.
+                        scope.launch(Dispatchers.IO) {
+                            delay(1_500L)
+                            val recentItems = withContext(Dispatchers.Default) {
+                                MediaSnapshotCache.mostRecent(loadedMedia).take(24)
+                            }
+                            ThumbnailPrewarmManager.start(
+                                context.applicationContext,
+                                recentItems,
+                                isCompleteSnapshot = false
+                            )
                         }
                     }
                 } else {
@@ -433,48 +443,54 @@ fun GalleryApp(
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
         }
         if (hasMediaPermission(context)) {
-            val hasCompleteIndex = withContext(Dispatchers.IO) {
-                mediaRepository.hasIndexedSnapshot()
-            }
-
-            // Publish the bounded recent-media snapshot first, even when a complete SQLite
-            // index exists. This gives Home real media to render while the full index is read.
+            // Restore the tiny recent snapshot first so Home can paint without waiting for
+            // SQLite/index checks or a complete library read.
             val startupSnapshot = withContext(Dispatchers.IO) {
                 MediaSnapshotCache.read(mediaSnapshotContext).orEmpty()
             }
             if (startupSnapshot.isNotEmpty()) {
                 media = startupSnapshot
-                if (!hasCompleteIndex) {
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailPrewarmManager.start(
-                            context.applicationContext,
-                            startupSnapshot.take(36),
-                            isCompleteSnapshot = false
-                        )
-                    }
-                }
             }
 
+            val hasCompleteIndex = withContext(Dispatchers.IO) {
+                mediaRepository.hasIndexedSnapshot()
+            }
             if (hasCompleteIndex) {
-                // Replace the quick first-page snapshot with the complete indexed collection.
-                // The checkpoint-based MediaStore sync below then applies only pending changes.
+                // Do not hash or prewarm the entire library during launch. Only a bounded,
+                // recent window is eligible after the initial UI has had time to settle.
                 val indexedMedia = withContext(Dispatchers.IO) {
                     mediaRepository.loadIndexedMedia()
                 }
                 media = indexedMedia
                 if (indexedMedia.isNotEmpty()) {
-                    // Fingerprinting and checkpoint I/O must not delay the first Home frame.
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailPrewarmManager.start(context.applicationContext, indexedMedia)
+                    scope.launch(Dispatchers.IO) {
+                        delay(1_500L)
+                        val recentItems = withContext(Dispatchers.Default) {
+                            MediaSnapshotCache.mostRecent(indexedMedia).take(24)
+                        }
+                        ThumbnailPrewarmManager.start(
+                            context.applicationContext,
+                            recentItems,
+                            isCompleteSnapshot = false
+                        )
                     }
                 }
+            } else if (startupSnapshot.isNotEmpty()) {
+                scope.launch(Dispatchers.IO) {
+                    delay(1_500L)
+                    ThumbnailPrewarmManager.start(
+                        context.applicationContext,
+                        startupSnapshot.take(24),
+                        isCompleteSnapshot = false
+                    )
+                }
             }
-            // Use generation checkpoints on relaunch; the repository falls back to a
-            // full scan only when its saved sync state is missing or no longer trustworthy.
+
+            // Use generation checkpoints on relaunch; perform a full scan only when
+            // the saved sync state is missing or no longer trustworthy.
             refreshMedia()
         }
-    }
-    // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the
+    } It starts scanning only after the
     // user opens the Map destination; a second app-wide scan on every non-Home screen
     // duplicated EXIF reads and SQLite writes while Albums and other screens were active.
 

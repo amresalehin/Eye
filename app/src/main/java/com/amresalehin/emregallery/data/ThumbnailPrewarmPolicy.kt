@@ -5,14 +5,18 @@ internal object ThumbnailRequestParameters {
 }
 
 /**
- * Background thumbnail preparation is allowed only when the gallery is idle and no visible
- * MediaStore thumbnail fetch is active.
+ * Background thumbnail preparation is allowed only while a media grid is visible and idle,
+ * with no visible MediaStore thumbnail fetch or speculative Coil request active.
  */
 internal fun shouldAllowBackgroundThumbnailPreparation(
     isScrolling: Boolean,
     activeVisibleRequests: Int,
-    activePrefetchRequests: Int = 0
-): Boolean = !isScrolling && activeVisibleRequests == 0 && activePrefetchRequests == 0
+    activePrefetchRequests: Int = 0,
+    isGalleryVisible: Boolean = true
+): Boolean = isGalleryVisible &&
+    !isScrolling &&
+    activeVisibleRequests == 0 &&
+    activePrefetchRequests == 0
 
 
 /**

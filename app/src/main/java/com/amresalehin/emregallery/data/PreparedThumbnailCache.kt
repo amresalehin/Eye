@@ -403,6 +403,7 @@ object ThumbnailPrewarmManager {
     private var activeMedia: List<MediaItem> = emptyList()
     private var activeMediaIsCompleteSnapshot = false
     private var nextNaturalIndex = 0
+    private var isGalleryVisible = false
     private var isScrolling = false
     private var activeVisibleRequests = 0
     private var activePrefetchRequests = 0
@@ -480,7 +481,25 @@ object ThumbnailPrewarmManager {
     }
 
     private fun canRunLocked(): Boolean =
-        shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests, activePrefetchRequests)
+        shouldAllowBackgroundThumbnailPreparation(
+            isScrolling = isScrolling,
+            activeVisibleRequests = activeVisibleRequests,
+            activePrefetchRequests = activePrefetchRequests,
+            isGalleryVisible = isGalleryVisible
+        )
+
+    /** Prevent background preparation from treating a hidden Home screen as idle time. */
+    fun setGalleryVisible(context: Context, visible: Boolean) {
+        synchronized(lock) {
+            appContext = context.applicationContext
+            isGalleryVisible = visible
+            if (visible) {
+                ensureWorkerLocked()
+            } else {
+                worker?.cancel()
+            }
+        }
+    }
 
     private fun hasWorkLocked(): Boolean =
         priorityQueue.isNotEmpty() || nextNaturalIndex < activeMedia.size

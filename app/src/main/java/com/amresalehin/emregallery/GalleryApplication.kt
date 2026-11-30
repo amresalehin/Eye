@@ -64,10 +64,10 @@ class GalleryApplication : Application() {
         // Deterministic registration of both face recognition engines
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.BuffaloLFaceEngineFactory)
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.EnteFaceEngineFactory)
-        // Restore face coordinator state and download history off the startup main thread.
+        // Restore only lightweight face-processing state off the startup main thread.
+        // Download history and retry recovery are initialized when the downloader is opened.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
-            com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
         }
 
     }

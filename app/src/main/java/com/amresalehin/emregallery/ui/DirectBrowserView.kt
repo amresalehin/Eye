@@ -201,6 +201,7 @@ fun DirectBrowserView(
     var isLoading by remember { mutableStateOf(false) }
     val loadingProgressState = remember { mutableFloatStateOf(0f) }
     var browserMenuExpanded by remember { mutableStateOf(false) }
+    var browserNavigationMenuExpanded by remember { mutableStateOf(false) }
     var showBrowserSettings by remember { mutableStateOf(false) }
     var pageZoomPercent by remember { mutableIntStateOf(100) }
     var isDesktopMode by remember(browserDesktopSiteByDefault) {
@@ -550,6 +551,24 @@ fun DirectBrowserView(
         focusManager.clearFocus()
     }
 
+    fun navigateHome() {
+        browserNavigationMenuExpanded = false
+        if (browserHomepageUrl.isNotBlank()) {
+            navigateToUrl(browserHomepageUrl)
+        } else {
+            currentUrl = ""
+            addressInput = ""
+            pageTitle = ""
+            pageTitleRef.set("")
+            lastRecordedHistoryUrl = ""
+            pendingDomScanJob?.cancel()
+            lastScannedDomUrl = ""
+            seenRawUrls.clear()
+            notifyUrlIfChanged("")
+            webViewInstance?.loadUrl("about:blank")
+        }
+    }
+
     LaunchedEffect(initialUrl, navigationRequestId, defaultSearchEngine) {
         val requested = initialUrl.trim()
         if (requested.isBlank()) return@LaunchedEffect
@@ -641,6 +660,12 @@ fun DirectBrowserView(
         }
     }
 
+    val browserLeadingAction = resolveBrowserLeadingAction(
+        hasCloseAction = onClose != null,
+        canGoBack = canGoBack,
+        currentUrl = currentUrl
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -675,32 +700,83 @@ fun DirectBrowserView(
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (onClose != null) {
+                        Box {
+                            val leadingIcon = when (browserLeadingAction) {
+                                BrowserLeadingAction.CLOSE_BROWSER -> Icons.Default.PowerSettingsNew
+                                BrowserLeadingAction.BACK -> Icons.AutoMirrored.Filled.ArrowBack
+                                BrowserLeadingAction.HOME -> Icons.Default.Home
+                                BrowserLeadingAction.MENU -> Icons.Default.Menu
+                            }
+                            val leadingDescription = when (browserLeadingAction) {
+                                BrowserLeadingAction.CLOSE_BROWSER -> "Close browser"
+                                BrowserLeadingAction.BACK -> "Back"
+                                BrowserLeadingAction.HOME -> "Go to browser home"
+                                BrowserLeadingAction.MENU -> "Open browser navigation menu"
+                            }
+                            val leadingTestTag = when (browserLeadingAction) {
+                                BrowserLeadingAction.CLOSE_BROWSER -> "browser_close_btn"
+                                BrowserLeadingAction.BACK -> "browser_back_btn"
+                                BrowserLeadingAction.HOME -> "browser_home_btn"
+                                BrowserLeadingAction.MENU -> "browser_menu_btn"
+                            }
+
                             IconButton(
-                                onClick = onClose,
+                                onClick = {
+                                    when (browserLeadingAction) {
+                                        BrowserLeadingAction.CLOSE_BROWSER -> onClose?.invoke()
+                                        BrowserLeadingAction.BACK -> webViewInstance?.goBack()
+                                        BrowserLeadingAction.HOME -> navigateHome()
+                                        BrowserLeadingAction.MENU -> browserNavigationMenuExpanded = true
+                                    }
+                                },
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .testTag("browser_close_btn")
+                                    .testTag(leadingTestTag)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.PowerSettingsNew,
-                                    contentDescription = "Close browser",
+                                    imageVector = leadingIcon,
+                                    contentDescription = leadingDescription,
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                        } else {
-                            IconButton(
-                                onClick = { webViewInstance?.goBack() },
-                                enabled = canGoBack,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("browser_back_btn")
+
+                            DropdownMenu(
+                                expanded = browserNavigationMenuExpanded,
+                                onDismissRequest = { browserNavigationMenuExpanded = false },
+                                modifier = Modifier.testTag("browser_navigation_menu")
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = if (canGoBack) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                DropdownMenuItem(
+                                    text = { Text("New tab") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Add, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        browserNavigationMenuExpanded = false
+                                        createBrowserTab()
+                                    },
+                                    modifier = Modifier.testTag("browser_navigation_new_tab")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Browser settings") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Settings, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        browserNavigationMenuExpanded = false
+                                        showBrowserSettings = true
+                                    },
+                                    modifier = Modifier.testTag("browser_navigation_settings")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Discovered media") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.PermMedia, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        browserNavigationMenuExpanded = false
+                                        onSwitchToMediaTab()
+                                    },
+                                    modifier = Modifier.testTag("browser_navigation_discovered_media")
                                 )
                             }
                         }
@@ -1040,23 +1116,7 @@ fun DirectBrowserView(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
-                                onClick = {
-                                    browserMenuExpanded = false
-                                    if (browserHomepageUrl.isNotBlank()) {
-                                        navigateToUrl(browserHomepageUrl)
-                                    } else {
-                                        currentUrl = ""
-                                        addressInput = ""
-                                        pageTitle = ""
-                                        pageTitleRef.set("")
-                                        lastRecordedHistoryUrl = ""
-                                        pendingDomScanJob?.cancel()
-                                        lastScannedDomUrl = ""
-                                        seenRawUrls.clear()
-                                        notifyUrlIfChanged("")
-                                        webViewInstance?.loadUrl("about:blank")
-                                    }
-                                },
+                                onClick = { navigateHome() },
                                 modifier = Modifier.testTag("browser_menu_home")
                             )
 

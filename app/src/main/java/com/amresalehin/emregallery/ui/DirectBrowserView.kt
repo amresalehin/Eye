@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -250,7 +251,6 @@ fun DirectBrowserView(
     val clipboardManager = LocalClipboardManager.current
     val historyManager = remember { BrowserHistoryManager(context) }
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
-    var sitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
     val currentSiteDomain = remember(currentUrl) {
         runCatching { URL(currentUrl).host.removePrefix("www.").lowercase() }.getOrDefault("")
     }
@@ -2562,6 +2562,7 @@ private fun BrowserHomeFavicon(
  * Browser home content. The fixed toolbar above this page is the single URL/search field.
  * Each site is assigned to one home section only: saved, then frequent, then recent.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrowserEmptyHomePage(
     onNavigate: (String) -> Unit,
@@ -2574,6 +2575,7 @@ fun BrowserEmptyHomePage(
     val historyManager = remember { BrowserHistoryManager(context) }
     val allHistorySites by historyManager.allSites.collectAsState(initial = emptyList())
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
+    var sitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
 
     val savedDomains = remember(savedSites) {
         savedSites.mapTo(HashSet()) { it.domain.lowercase().removePrefix("www.") }

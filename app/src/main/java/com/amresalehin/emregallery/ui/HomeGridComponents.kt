@@ -277,7 +277,7 @@ internal fun HomeFastScrollbar(
                 ) {
                     Text(
                         text = previewSection.label,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,

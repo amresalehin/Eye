@@ -1395,9 +1395,6 @@ fun ActionsTabContent(
     val hasPeople = detectedFaces.isNotEmpty()
 
     var selectedEngine by remember { mutableStateOf("Tesseract") }
-    var engineExpanded by remember { mutableStateOf(false) }
-    var modeExpanded by remember { mutableStateOf(false) }
-    var langExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
@@ -1457,321 +1454,304 @@ fun ActionsTabContent(
 
         // 3. OCR Section
         item(key = "actions_ocr") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Plain Extract text heading without leading icon
-                Text(
-                    text = "Extract text",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                // Full-width Engine dropdown on its own row
-                ExposedDropdownMenuBox(
-                    expanded = engineExpanded,
-                    onExpandedChange = { engineExpanded = it },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = selectedEngine,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Engine") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    )
-                    ExposedDropdownMenu(
-                        expanded = engineExpanded,
-                        onDismissRequest = { engineExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Tesseract") },
-                            onClick = {
-                                selectedEngine = "Tesseract"
-                                engineExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Google ML Kit") },
-                            onClick = {
-                                selectedEngine = "Google ML Kit"
-                                engineExpanded = false
-                            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val isMlKit = selectedEngine == "Google ML Kit"
+                val canRunOcr = !item.isVideo && !detailsState.ocrBusy
+                val runOcr: () -> Unit = {
+                    coroutineScope.launch {
+                        detailsState.runOcr(
+                            engine = if (isMlKit) "google_mlkit" else "tesseract"
                         )
                     }
                 }
 
-                // Mode and Language dropdowns side-by-side
+                // Match the drawer's other section headers: title on the left,
+                // compact 32 dp icon actions on the right.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val isTesseract = selectedEngine == "Tesseract"
-                    val isBest = detailsState.ocrModel.equals("best", ignoreCase = true)
-
-                    // Mode dropdown
-                    ExposedDropdownMenuBox(
-                        expanded = modeExpanded,
-                        onExpandedChange = { if (isTesseract) modeExpanded = it },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        OutlinedTextField(
-                            value = if (isTesseract) (if (isBest) "Best" else "Fast") else "Multi-Script",
-                            onValueChange = {},
-                            readOnly = true,
-                            enabled = isTesseract,
-                            label = { Text("Mode") },
-                            trailingIcon = { if (isTesseract) ExposedDropdownMenuDefaults.TrailingIcon(expanded = modeExpanded) },
+                    Text(
+                        text = "Extract text",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = runOcr,
+                            enabled = canRunOcr,
                             modifier = Modifier
-                                .menuAnchor()
-                                .fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            )
-                        )
-                        if (isTesseract) {
-                            ExposedDropdownMenu(
-                                expanded = modeExpanded,
-                                onDismissRequest = { modeExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Fast") },
-                                    onClick = {
-                                        detailsState.ocrModel = "fast"
-                                        modeExpanded = false
-                                    }
+                                .size(32.dp)
+                                .testTag("viewer_ocr_run_button")
+                        ) {
+                            if (detailsState.ocrBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Best") },
-                                    onClick = {
-                                        detailsState.ocrModel = "best"
-                                        modeExpanded = false
-                                    }
+                            } else {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = "Run OCR",
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
-                    }
-
-                    // Language dropdown
-                    val currentLangCode = detailsState.ocrLanguages.firstOrNull() ?: "eng"
-                    val currentLangName = if (detailsState.ocrLanguages.size > 1) {
-                        "${detailsState.ocrLanguages.size} selected"
-                    } else {
-                        TesseractOcr.supportedLanguages.entries.firstOrNull { it.value == currentLangCode }?.key ?: "English"
-                    }
-                    val currentMlKitLabel = remember(detailsState.mlKitLanguages.toList()) {
-                        com.amresalehin.emregallery.ocr.MlKitLanguage.getDisplayLabel(detailsState.mlKitLanguages)
-                    }
-
-                    ExposedDropdownMenuBox(
-                        expanded = langExpanded,
-                        onExpandedChange = { langExpanded = it },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        OutlinedTextField(
-                            value = if (isTesseract) currentLangName else currentMlKitLabel,
-                            onValueChange = {},
-                            readOnly = true,
-                            enabled = true,
-                            label = { Text("Language") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = langExpanded) },
+                        IconButton(
+                            onClick = runOcr,
+                            enabled = canRunOcr && detailsState.ocrResults.isNotEmpty(),
                             modifier = Modifier
-                                .menuAnchor()
-                                .fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            )
-                        )
-                        ExposedDropdownMenu(
-                            expanded = langExpanded,
-                            onDismissRequest = { langExpanded = false }
+                                .size(32.dp)
+                                .testTag("viewer_ocr_rerun_button")
                         ) {
-                            if (isTesseract) {
-                                TesseractOcr.supportedLanguages.forEach { (name, code) ->
-                                    val isSelected = code in detailsState.ocrLanguages
-                                    DropdownMenuItem(
-                                        text = { Text(name) },
-                                        trailingIcon = { Checkbox(checked = isSelected, onCheckedChange = null) },
-                                        onClick = {
-                                            if (isSelected) {
-                                                if (detailsState.ocrLanguages.size > 1) detailsState.ocrLanguages.remove(code)
-                                            } else {
-                                                detailsState.ocrLanguages.add(code)
-                                            }
-                                        }
-                                    )
-                                }
-                            } else {
-                                val allSelected = detailsState.mlKitLanguages.containsAll(com.amresalehin.emregallery.ocr.MlKitLanguage.ALL_CODES)
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text("All Scripts (${com.amresalehin.emregallery.ocr.MlKitLanguage.entries.size})", fontWeight = FontWeight.SemiBold)
-                                            Text("Latin, Chinese, Devanagari, Japanese, Korean", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    },
-                                    trailingIcon = {
-                                        if (allSelected) {
-                                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                        }
-                                    },
-                                    onClick = {
-                                        detailsState.mlKitLanguages.clear()
-                                        if (allSelected) {
-                                            detailsState.mlKitLanguages.add("latin")
-                                        } else {
-                                            detailsState.mlKitLanguages.addAll(com.amresalehin.emregallery.ocr.MlKitLanguage.ALL_CODES)
-                                        }
-                                        langExpanded = false
-                                    }
-                                )
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                                com.amresalehin.emregallery.ocr.MlKitLanguage.entries.forEach { lang ->
-                                    val isSelected = lang.code in detailsState.mlKitLanguages
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(lang.title, fontWeight = FontWeight.SemiBold)
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("(${lang.sampleText})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                                }
-                                                Text(lang.nativeScript, style = MaterialTheme.typography.labelSmall)
-                                            }
-                                        },
-                                        trailingIcon = {
-                                            Checkbox(
-                                                checked = isSelected,
-                                                onCheckedChange = null
-                                            )
-                                        },
-                                        onClick = {
-                                            if (isSelected) {
-                                                if (detailsState.mlKitLanguages.size > 1) {
-                                                    detailsState.mlKitLanguages.remove(lang.code)
-                                                }
-                                            } else {
-                                                detailsState.mlKitLanguages.add(lang.code)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = "Re-run OCR",
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
 
-                // Compact Run OCR button below dropdowns, aligned to the right
-                Row(
+                // Reuse the exact segmented-pill treatment from the OCR Indexing card.
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.End
+                        .height(44.dp)
+                        .testTag("viewer_ocr_engine_selector")
                 ) {
-                    Button(
-                        onClick = {
-                            coroutineScope.launch {
-                                detailsState.runOcr(engine = if (selectedEngine == "Google ML Kit") "google_mlkit" else "tesseract")
-                            }
-                        },
-                        enabled = !item.isVideo && !detailsState.ocrBusy,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (detailsState.ocrBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                        SegmentOption(
+                            text = "ML Kit",
+                            isSelected = isMlKit,
+                            onClick = { if (!detailsState.ocrBusy) selectedEngine = "Google ML Kit" },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("viewer_ocr_engine_mlkit")
+                        )
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxHeight(0.6f)
+                                .width(1.dp)
+                        )
+                        SegmentOption(
+                            text = "Tess-Best",
+                            isSelected = !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
+                            onClick = {
+                                if (!detailsState.ocrBusy) {
+                                    selectedEngine = "Tesseract"
+                                    detailsState.ocrModel = "best"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("viewer_ocr_engine_tess_best")
+                        )
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxHeight(0.6f)
+                                .width(1.dp)
+                        )
+                        SegmentOption(
+                            text = "Tess-Fast",
+                            isSelected = !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
+                            onClick = {
+                                if (!detailsState.ocrBusy) {
+                                    selectedEngine = "Tesseract"
+                                    detailsState.ocrModel = "fast"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("viewer_ocr_engine_tess_fast")
+                        )
+                    }
+                }
+
+                // Language chips use the same size, shape, and selected state as Index Status.
+                if (isMlKit) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("viewer_ocr_languages_mlkit_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.amresalehin.emregallery.ocr.MlKitLanguage.entries.forEach { language ->
+                            val selected = language.code in detailsState.mlKitLanguages
+                            LanguageChip(
+                                label = language.title,
+                                isSelected = selected,
+                                onClick = {
+                                    if (!detailsState.ocrBusy) {
+                                        if (selected) {
+                                            if (detailsState.mlKitLanguages.size > 1) {
+                                                detailsState.mlKitLanguages.remove(language.code)
+                                            }
+                                        } else {
+                                            detailsState.mlKitLanguages.add(language.code)
+                                        }
+                                    }
+                                },
+                                testTag = "viewer_ocr_lang_${language.code}"
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Running...")
-                        } else {
-                            Text("Run OCR")
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("viewer_ocr_languages_tesseract_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TesseractOcr.supportedLanguages.forEach { (name, code) ->
+                            val selected = code in detailsState.ocrLanguages
+                            LanguageChip(
+                                label = name,
+                                isSelected = selected,
+                                onClick = {
+                                    if (!detailsState.ocrBusy) {
+                                        if (selected) {
+                                            if (detailsState.ocrLanguages.size > 1) {
+                                                detailsState.ocrLanguages.remove(code)
+                                            }
+                                        } else {
+                                            detailsState.ocrLanguages.add(code)
+                                        }
+                                    }
+                                },
+                                testTag = "viewer_ocr_lang_${code}"
+                            )
                         }
                     }
                 }
 
-                if (detailsState.ocrError != null) {
+                detailsState.ocrError?.let { error ->
                     Text(
-                        text = detailsState.ocrError.orEmpty(),
+                        text = error,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
 
                 if (detailsState.ocrResults.isNotEmpty()) {
-                    DetailCard(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    DetailCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp)
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Recognized Text", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "${detailsState.ocrResults.size} independent result(s)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    detailsState.ocrResults.forEach { result ->
+                                        val isSelected = detailsState.selectedOcrResult?.id == result.id
+                                        val engineLabel = when (result.engine) {
+                                            "google_mlkit" -> "ML Kit"
+                                            "tesseract" -> "Tesseract ${result.modelId.uppercase()}"
+                                            else -> "Previous"
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                                }
+                                            ),
+                                            modifier = Modifier.clickable {
+                                                detailsState.selectOcrResult(result.id)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "${result.languageName} · $engineLabel",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(
+                                                    horizontal = 11.dp,
+                                                    vertical = 7.dp
+                                                ),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
                                 IconButton(
                                     onClick = { detailsState.copyOcrText() },
                                     enabled = detailsState.selectedOcrResult?.hasText == true,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .testTag("viewer_ocr_copy_button")
                                 ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected language text", modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        contentDescription = "Copy selected language text",
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                detailsState.ocrResults.forEach { result ->
-                                    val isSelected = detailsState.selectedOcrResult?.id == result.id
-                                    val engineLabel = when (result.engine) {
-                                        "google_mlkit" -> "ML Kit"
-                                        "tesseract" -> "Tesseract ${result.modelId.uppercase()}"
-                                        else -> "Previous"
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                        modifier = Modifier.clickable { detailsState.selectOcrResult(result.id) }
-                                    ) {
-                                        Text(
-                                            "${result.languageName} · $engineLabel",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
+
                             val selectedResult = detailsState.selectedOcrResult
                             when (selectedResult?.status) {
                                 com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ->
-                                    Text(selectedResult.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        selectedResult.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY ->
-                                    Text("No text detected by ${selectedResult.languageName}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "No text detected by ${selectedResult.languageName}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED ->
-                                    Text(selectedResult.errorMessage ?: "Recognition failed for ${selectedResult.languageName}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    Text(
+                                        selectedResult.errorMessage
+                                            ?: "Recognition failed for ${selectedResult.languageName}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
                                 else ->
-                                    Text("Waiting for recognition…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "Waiting for recognition…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                             }
                         }
                     }

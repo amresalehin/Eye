@@ -995,7 +995,7 @@ object MediaCaptureEngine {
                 if (results.size >= maxResults) break
                 val raw = frames.optString(i, "").trim()
                 if (raw.isBlank()) continue
-                val resolved = resolveUrl(raw, baseUrl) ?: continue
+                val resolved = MediaClassifier.resolveUrl(raw, baseUrl) ?: continue
                 val uri = runCatching { URI(resolved) }.getOrNull() ?: continue
                 val scheme = uri.scheme?.lowercase(Locale.ROOT)
                 val host = uri.host?.lowercase(Locale.ROOT)

@@ -88,6 +88,23 @@ internal fun buildFastScrollYearMarkers(
 }
 
 /**
+ * The floating active month pill already communicates its calendar year. Suppress
+ * the matching right-edge year chip so the same year is never shown twice.
+ */
+internal fun isActiveYearMarker(
+    marker: FastScrollYearMarker,
+    activeSection: FastScrollSection?
+): Boolean {
+    val timestamp = activeSection?.groupKey ?: return false
+    if (timestamp == 0L) return false
+
+    val activeYear = Calendar.getInstance().apply {
+        timeInMillis = timestamp
+    }.get(Calendar.YEAR).toString()
+    return marker.label == activeYear
+}
+
+/**
  * Builds fast-scroll anchors from the exact LazyColumn structure used by Home and Search.
  * Day grouping intentionally exposes one anchor per month (not one per day); other
  * grouping modes use their real section labels. Item counts differ between grid and list

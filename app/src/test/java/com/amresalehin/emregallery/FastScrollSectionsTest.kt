@@ -4,6 +4,9 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollYearMarkers
+import com.amresalehin.emregallery.ui.FastScrollSection
+import com.amresalehin.emregallery.ui.FastScrollYearMarker
+import com.amresalehin.emregallery.ui.isActiveYearMarker
 import com.amresalehin.emregallery.ui.groupMediaByYear
 import com.amresalehin.emregallery.ui.groupMediaByDay
 import org.junit.Assert.assertEquals
@@ -83,6 +86,32 @@ class FastScrollSectionsTest {
             listOf(sections[0].itemIndex, sections[2].itemIndex, sections[3].itemIndex),
             markers.map { it.itemIndex }
         )
+    }
+
+    @Test
+    fun activeMonthYearSuppressesOnlyItsDuplicateYearMarker() {
+        val activeNovember = FastScrollSection(
+            itemIndex = 12,
+            label = "Nov 2025",
+            groupKey = date(2025, Calendar.NOVEMBER, 9)
+        )
+        val currentYear = FastScrollYearMarker(itemIndex = 12, label = "2025")
+        val previousYear = FastScrollYearMarker(itemIndex = 80, label = "2024")
+
+        assertTrue(isActiveYearMarker(currentYear, activeNovember))
+        assertTrue(!isActiveYearMarker(previousYear, activeNovember))
+    }
+
+    @Test
+    fun syntheticActiveSectionsDoNotSuppressCalendarYearMarkers() {
+        val folderSection = FastScrollSection(
+            itemIndex = 4,
+            label = "Camera",
+            groupKey = null
+        )
+        val yearMarker = FastScrollYearMarker(itemIndex = 4, label = "2025")
+
+        assertTrue(!isActiveYearMarker(yearMarker, folderSection))
     }
 
     @Test

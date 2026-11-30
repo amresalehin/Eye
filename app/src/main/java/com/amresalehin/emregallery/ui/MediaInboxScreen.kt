@@ -111,8 +111,16 @@ fun MediaInboxScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val inboxRepo = remember { MediaInboxRepository.getInstance(context) }
-    val stacks by inboxRepo.stacks.collectAsState()
+    // Repository construction parses the saved Inbox JSON. Restore it away from Main.
+    val inboxRepo by produceState<MediaInboxRepository?>(null, context.applicationContext) {
+        value = withContext(Dispatchers.IO) {
+            MediaInboxRepository.getInstance(context.applicationContext)
+        }
+    }
+    val stacks by produceState<List<MediaInboxStack>>(emptyList(), inboxRepo) {
+        val repository = inboxRepo ?: return@produceState
+        repository.stacks.collect { value = it }
+    }
     val workInfos by remember(context) {
         DownloadQueueManager.getActiveDownloadsFlow(context)
     }.collectAsState(initial = emptyList())
@@ -561,7 +569,9 @@ fun MediaInboxScreen(
                                             }
                                         },
                                         onDelete = {
-                                            inboxRepo.deleteStack(stack.id)
+                                            scope.launch(Dispatchers.IO) {
+                                                inboxRepo?.deleteStack(stack.id)
+                                            }
                                             scope.launch {
                                                 snackbarHostState.showSnackbar("Stack removed from Inbox")
                                             }
@@ -608,8 +618,9 @@ fun MediaInboxScreen(
                         val idsToDelete = selectedStackIds.toList()
                         showDeleteConfirmationDialog = false
                         selectedStackIds = emptySet()
-                        idsToDelete.forEach { id ->
-                            inboxRepo.deleteStack(id)
+                        scope.launch(Dispatchers.IO) {
+                            val repository = inboxRepo ?: return@launch
+                            idsToDelete.forEach(repository::deleteStack)
                         }
                         scope.launch {
                             snackbarHostState.showSnackbar(
@@ -671,8 +682,10 @@ fun MediaInboxScreen(
                 if (stacks.isNotEmpty()) {
                     TextButton(
                         onClick = {
-                            inboxRepo.clearAll()
                             showFilterSheet = false
+                            scope.launch(Dispatchers.IO) {
+                                inboxRepo?.clearAll()
+                            }
                             scope.launch { snackbarHostState.showSnackbar("All inbox stacks cleared") }
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -715,7 +728,9 @@ fun MediaInboxScreen(
                     }
                 },
                 onDeleteStack = {
-                    inboxRepo.deleteStack(stack.id)
+                    scope.launch(Dispatchers.IO) {
+                        inboxRepo?.deleteStack(stack.id)
+                    }
                     selectedStackForDetail = null
                     scope.launch {
                         snackbarHostState.showSnackbar("Stack removed from Inbox")
@@ -2062,7 +2077,6 @@ fun FullScreenBrowserView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val inboxRepo = remember { MediaInboxRepository.getInstance(context) }
     val scope = rememberCoroutineScope()
 
     var currentUrl by remember(initialUrl, navigationRequestId) { mutableStateOf(initialUrl) }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,41 +72,60 @@ object DownloadActivityManager {
     private val _activities = MutableStateFlow<List<DownloadActivityItem>>(emptyList())
     val activities: StateFlow<List<DownloadActivityItem>> = _activities.asStateFlow()
 
+    @Volatile
     private var appContext: Context? = null
+    @Volatile
+    private var initializationStarted = false
+    @Volatile
+    private var initialRestoreComplete = false
+    private var persistenceJob: Job? = null
+    private var inboxSyncJob: Job? = null
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeRetryJobs = ConcurrentHashMap<String, Job>()
 
+    @Synchronized
     fun initialize(context: Context) {
-        if (appContext == null) {
-            appContext = context.applicationContext
+        val app = context.applicationContext
+        appContext = app
+        if (initializationStarted) return
+        initializationStarted = true
+
+        // This entry point is called by Compose and queue actions. Restore persistent state
+        // asynchronously and merge it with any items queued while the restore is in flight.
+        scope.launch {
             loadPersistedActivities()
-            // 1. Sanitize any stale false 4K labels from persisted items
-            // 2. Ensure any items marked failed prematurely from temporary 429 errors resume as RETRYING under downloading filter
-            val cleaned = _activities.value.map { item ->
-                var updated = item
-                if (!item.isVideo && item.format.contains("4K", ignoreCase = true)) {
-                    val clean = if (item.mediaUrl.lowercase().contains(".png") || item.title.lowercase().endsWith(".png")) "PNG" else "JPG"
-                    updated = updated.copy(format = clean)
+            _activities.update { current ->
+                current.map { item ->
+                    var updated = item
+                    if (!item.isVideo && item.format.contains("4K", ignoreCase = true)) {
+                        val clean = if (item.mediaUrl.lowercase().contains(".png") ||
+                            item.title.lowercase().endsWith(".png")
+                        ) "PNG" else "JPG"
+                        updated = updated.copy(format = clean)
+                    }
+                    if (updated.status == DownloadActivityStatus.FAILED &&
+                        isTemporaryFailure(-1, updated.errorMessage) &&
+                        updated.retryCount < updated.maxRetries
+                    ) {
+                        val nextAttempt = updated.retryCount + 1
+                        val delaySec = calculateRetryDelaySeconds(nextAttempt, null)
+                        updated = updated.copy(
+                            status = DownloadActivityStatus.RETRYING,
+                            retryCount = nextAttempt,
+                            maxRetries = 5,
+                            nextRetryTimestampMillis = System.currentTimeMillis() + (delaySec * 1000L),
+                            retryDelaySeconds = delaySec,
+                            errorMessage = null
+                        )
+                    }
+                    updated
                 }
-                if (updated.status == DownloadActivityStatus.FAILED && isTemporaryFailure(-1, updated.errorMessage) && updated.retryCount < updated.maxRetries) {
-                    val nextAttempt = updated.retryCount + 1
-                    val delaySec = calculateRetryDelaySeconds(nextAttempt, null)
-                    updated = updated.copy(
-                        status = DownloadActivityStatus.RETRYING,
-                        retryCount = nextAttempt,
-                        maxRetries = 5,
-                        nextRetryTimestampMillis = System.currentTimeMillis() + (delaySec * 1000L),
-                        retryDelaySeconds = delaySec,
-                        errorMessage = null
-                    )
-                }
-                updated
             }
-            _activities.value = cleaned
+            initialRestoreComplete = true
             persistActivities()
             syncWithInboxRepository()
-            resumePersistedRetries(context.applicationContext)
+            resumePersistedRetries(app)
         }
     }
 
@@ -128,46 +148,55 @@ object DownloadActivityManager {
         return appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    @Synchronized
     private fun persistActivities() {
-        val prefs = getPrefs() ?: return
-        try {
-            val jsonArray = JSONArray()
-            // Only persist active, paused, retrying, or failed items (finished are in repository)
-            val toSave = _activities.value.filter { it.status != DownloadActivityStatus.FINISHED }.take(500)
-            for (item in toSave) {
-                val obj = JSONObject().apply {
-                    put("id", item.id)
-                    put("workId", item.workId ?: "")
-                    put("title", item.title)
-                    put("mediaUrl", item.mediaUrl)
-                    put("thumbnailUrl", item.thumbnailUrl ?: "")
-                    put("localUri", item.localUri ?: "")
-                    put("isVideo", item.isVideo)
-                    put("isAudio", item.isAudio)
-                    put("isStream", item.isStream)
-                    put("format", item.format)
-                    put("status", item.status.name)
-                    put("progress", item.progress.toDouble())
-                    put("bytesRead", item.bytesRead)
-                    put("totalBytes", item.totalBytes)
-                    put("speedBytesPerSec", item.speedBytesPerSec)
-                    put("errorMessage", item.errorMessage ?: "")
-                    put("timestampMillis", item.timestampMillis)
-                    put("durationHint", item.durationHint ?: "")
-                    put("retryCount", item.retryCount)
-                    put("maxRetries", item.maxRetries)
-                    put("nextRetryTimestampMillis", item.nextRetryTimestampMillis ?: -1L)
-                    put("retryDelaySeconds", item.retryDelaySeconds ?: -1L)
-                    put("stackId", item.stackId ?: "")
-                    put("stackTitle", item.stackTitle ?: "")
-                    put("sourceDomain", item.sourceDomain ?: "")
-                    put("sourceUrl", item.sourceUrl ?: "")
-                }
-                jsonArray.put(obj)
-            }
-            prefs.edit().putString(KEY_ACTIVITIES_JSON, jsonArray.toString()).apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error persisting download activities", e)
+        persistenceJob?.cancel()
+        persistenceJob = scope.launch {
+            // Do not let an early queue event overwrite the persisted snapshot before restore.
+            while (!initialRestoreComplete && initializationStarted) delay(50L)
+            delay(80L)
+            
+                    val prefs = getPrefs() ?: return@launch
+                    try {
+                        val jsonArray = JSONArray()
+                        // Only persist active, paused, retrying, or failed items (finished are in repository)
+                        val toSave = _activities.value.filter { it.status != DownloadActivityStatus.FINISHED }.take(500)
+                        for (item in toSave) {
+                            val obj = JSONObject().apply {
+                                put("id", item.id)
+                                put("workId", item.workId ?: "")
+                                put("title", item.title)
+                                put("mediaUrl", item.mediaUrl)
+                                put("thumbnailUrl", item.thumbnailUrl ?: "")
+                                put("localUri", item.localUri ?: "")
+                                put("isVideo", item.isVideo)
+                                put("isAudio", item.isAudio)
+                                put("isStream", item.isStream)
+                                put("format", item.format)
+                                put("status", item.status.name)
+                                put("progress", item.progress.toDouble())
+                                put("bytesRead", item.bytesRead)
+                                put("totalBytes", item.totalBytes)
+                                put("speedBytesPerSec", item.speedBytesPerSec)
+                                put("errorMessage", item.errorMessage ?: "")
+                                put("timestampMillis", item.timestampMillis)
+                                put("durationHint", item.durationHint ?: "")
+                                put("retryCount", item.retryCount)
+                                put("maxRetries", item.maxRetries)
+                                put("nextRetryTimestampMillis", item.nextRetryTimestampMillis ?: -1L)
+                                put("retryDelaySeconds", item.retryDelaySeconds ?: -1L)
+                                put("stackId", item.stackId ?: "")
+                                put("stackTitle", item.stackTitle ?: "")
+                                put("sourceDomain", item.sourceDomain ?: "")
+                                put("sourceUrl", item.sourceUrl ?: "")
+                            }
+                            jsonArray.put(obj)
+                        }
+                        prefs.edit().putString(KEY_ACTIVITIES_JSON, jsonArray.toString()).apply()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error persisting download activities", e)
+                    }
+                
         }
     }
 
@@ -233,7 +262,14 @@ object DownloadActivityManager {
                     Log.w(TAG, "Error parsing persisted item index $i", e)
                 }
             }
-            _activities.value = list.distinctBy { it.id }
+            val restored = list.distinctBy { it.id }
+            _activities.update { current ->
+                val merged = LinkedHashMap<String, DownloadActivityItem>()
+                restored.forEach { merged[it.id] = it }
+                // In-memory queue events are newer than the persisted snapshot.
+                current.forEach { merged[it.id] = it }
+                merged.values.toList()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error loading persisted download activities", e)
         }
@@ -244,62 +280,67 @@ object DownloadActivityManager {
      */
     fun syncWithInboxRepository() {
         val ctx = appContext ?: return
-        val repo = MediaInboxRepository.getInstance(ctx)
-        val stacks = repo.stacks.value
-        val finishedItems = mutableListOf<DownloadActivityItem>()
-        val seenIds = mutableSetOf<String>()
-
-        for (stack in stacks) {
-            for (item in stack.items) {
-                val candidateId = item.id.ifBlank { "${stack.id}_${item.localUri.hashCode()}" }
-                val uniqueId = if (seenIds.add(candidateId)) {
-                    candidateId
-                } else {
-                    val fallback = "${stack.id}_${candidateId}_${item.localUri.hashCode()}"
-                    seenIds.add(fallback)
-                    fallback
-                }
-
-                finishedItems.add(
-                    DownloadActivityItem(
-                        id = uniqueId,
-                        title = item.title,
-                        mediaUrl = item.sourceUrl,
-                        thumbnailUrl = item.localUri,
-                        localUri = item.localUri,
-                        isVideo = item.isVideo,
-                        isAudio = item.isAudio,
-                        isStream = item.isStream,
-                        format = item.format.ifBlank { if (item.isVideo) "MP4" else "JPEG" },
-                        status = DownloadActivityStatus.FINISHED,
-                        progress = 1.0f,
-                        bytesRead = item.sizeBytes,
-                        totalBytes = item.sizeBytes,
-                        timestampMillis = item.dateAddedMillis,
-                        durationHint = if (item.isVideo) "HD" else null,
-                        stackId = stack.id,
-                        stackTitle = stack.title
+        inboxSyncJob?.cancel()
+        inboxSyncJob = scope.launch {
+                        val repo = MediaInboxRepository.getInstance(ctx)
+                    val stacks = repo.stacks.value
+                    val finishedItems = mutableListOf<DownloadActivityItem>()
+                    val seenIds = mutableSetOf<String>()
+            
+                    for (stack in stacks) {
+                        for (item in stack.items) {
+                            val candidateId = item.id.ifBlank { "${stack.id}_${item.localUri.hashCode()}" }
+                            val uniqueId = if (seenIds.add(candidateId)) {
+                                candidateId
+                            } else {
+                                val fallback = "${stack.id}_${candidateId}_${item.localUri.hashCode()}"
+                                seenIds.add(fallback)
+                                fallback
+                            }
+            
+                            finishedItems.add(
+                                DownloadActivityItem(
+                                    id = uniqueId,
+                                    title = item.title,
+                                    mediaUrl = item.sourceUrl,
+                                    thumbnailUrl = item.localUri,
+                                    localUri = item.localUri,
+                                    isVideo = item.isVideo,
+                                    isAudio = item.isAudio,
+                                    isStream = item.isStream,
+                                    format = item.format.ifBlank { if (item.isVideo) "MP4" else "JPEG" },
+                                    status = DownloadActivityStatus.FINISHED,
+                                    progress = 1.0f,
+                                    bytesRead = item.sizeBytes,
+                                    totalBytes = item.sizeBytes,
+                                    timestampMillis = item.dateAddedMillis,
+                                    durationHint = if (item.isVideo) "HD" else null,
+                                    stackId = stack.id,
+                                    stackTitle = stack.title
+                                )
+                            )
+                        }
+                    }
+            
+                        _activities.update { current ->
+                            val activeOrFailed = current.filter { it.status != DownloadActivityStatus.FINISHED }
+                            val activeIds = activeOrFailed.map { it.id }.toSet()
+                            val uniqueFinished = finishedItems.filter { it.id !in activeIds }.distinctBy { it.id }
+            
+                            // Preserve active work first, then finished items newest-first.
+                            (activeOrFailed + uniqueFinished).distinctBy { it.id }.sortedWith(
+                        compareBy<DownloadActivityItem> {
+                            when (it.status) {
+                                DownloadActivityStatus.DOWNLOADING -> 0
+                                DownloadActivityStatus.RETRYING -> 1
+                                DownloadActivityStatus.PAUSED -> 2
+                                DownloadActivityStatus.FAILED -> 3
+                                DownloadActivityStatus.FINISHED -> 4
+                            }
+                        }.thenByDescending { it.timestampMillis }
                     )
-                )
-            }
+                
         }
-
-        val activeOrFailed = _activities.value.filter { it.status != DownloadActivityStatus.FINISHED }
-        val activeIds = activeOrFailed.map { it.id }.toSet()
-        val uniqueFinished = finishedItems.filter { it.id !in activeIds }.distinctBy { it.id }
-
-        // Combined ordered: downloading first, retrying second, paused third, failed fourth, then finished newest first
-        _activities.value = (activeOrFailed + uniqueFinished).distinctBy { it.id }.sortedWith(
-            compareBy<DownloadActivityItem> {
-                when (it.status) {
-                    DownloadActivityStatus.DOWNLOADING -> 0
-                    DownloadActivityStatus.RETRYING -> 1
-                    DownloadActivityStatus.PAUSED -> 2
-                    DownloadActivityStatus.FAILED -> 3
-                    DownloadActivityStatus.FINISHED -> 4
-                }
-            }.thenByDescending { it.timestampMillis }
-        )
     }
 
     fun recordQueued(

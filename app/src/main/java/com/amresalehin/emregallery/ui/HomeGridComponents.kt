@@ -48,8 +48,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -72,8 +70,7 @@ internal fun HomeFastScrollbar(
     bottomContentPadding: Dp,
     thumbColor: Color,
     sections: List<FastScrollSection> = emptyList(),
-    showMonthBoundaryLabels: Boolean = false,
-    dateMarkers: List<FastScrollDateMarker> = emptyList()
+    showMonthBoundaryLabels: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
@@ -103,16 +100,6 @@ internal fun HomeFastScrollbar(
         derivedStateOf {
             val firstVisibleIndex = listState.firstVisibleItemIndex
             sections.lastOrNull { it.itemIndex <= firstVisibleIndex } ?: sections.firstOrNull()
-        }
-    }
-    val activeDateMarker by remember(listState, dateMarkers) {
-        derivedStateOf {
-            findActiveFastScrollDateMarker(dateMarkers, listState.firstVisibleItemIndex)
-        }
-    }
-    val activeDateLabel = remember(activeDateMarker?.timestampMillis) {
-        activeDateMarker?.timestampMillis?.let { timestamp ->
-            SimpleDateFormat("d MMM, EEEE", Locale.getDefault()).format(Date(timestamp))
         }
     }
     val yearMarkers = remember(sections) { buildFastScrollYearMarkers(sections) }
@@ -287,29 +274,6 @@ internal fun HomeFastScrollbar(
                             )
                         }
                     }
-            }
-
-            // A separate top-centre date pill provides exact temporal context while
-            // scrolling. It shares the existing visibility lifecycle, so idle stays clean.
-            if (metrics.canScroll && activeDateLabel != null) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 8.dp)
-                        .graphicsLayer { alpha = scrollbarAlpha },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 3.dp
-                ) {
-                    Text(
-                        text = activeDateLabel,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
             }
 
             // Compact two-arrow fast-scroll grip at the current thumb position.

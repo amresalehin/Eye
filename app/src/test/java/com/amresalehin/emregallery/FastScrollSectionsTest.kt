@@ -8,6 +8,8 @@ import com.amresalehin.emregallery.ui.buildFastScrollMonthMarkers
 import com.amresalehin.emregallery.ui.isActiveMonthMarker
 import com.amresalehin.emregallery.ui.FastScrollSection
 import com.amresalehin.emregallery.ui.FastScrollYearMarker
+import com.amresalehin.emregallery.ui.buildFastScrollDateMarkers
+import com.amresalehin.emregallery.ui.findActiveFastScrollDateMarker
 import com.amresalehin.emregallery.ui.isActiveYearMarker
 import com.amresalehin.emregallery.ui.groupMediaByYear
 import com.amresalehin.emregallery.ui.groupMediaByDay
@@ -221,6 +223,86 @@ class FastScrollSectionsTest {
 
         assertEquals(listOf(1, 4), sections.map { it.itemIndex })
         assertEquals(listOf("Camera", "Downloads"), sections.map { it.label })
+    }
+
+    @Test
+    fun dateMarkersFollowRenderedGridRowsAndTrackDayChangesWithinAMonth() {
+        val nov20 = date(2026, Calendar.NOVEMBER, 20)
+        val nov19 = date(2026, Calendar.NOVEMBER, 19)
+        val first = media(51).copy(dateTakenMillis = nov20, dateAddedSeconds = 0L)
+        val second = media(52).copy(dateTakenMillis = nov20, dateAddedSeconds = 0L)
+        val third = media(53).copy(dateTakenMillis = nov19, dateAddedSeconds = 0L)
+        val fourth = media(54).copy(dateTakenMillis = nov19, dateAddedSeconds = 0L)
+        val month = DayGroup(
+            dayKey = date(2026, Calendar.NOVEMBER, 1),
+            dayLabel = "November",
+            items = listOf(first, second, third, fourth)
+        )
+
+        val markers = buildFastScrollDateMarkers(
+            groupedRows = listOf(month to listOf(listOf(first, second), listOf(third, fourth))),
+            groupBy = "month"
+        )
+
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val format = SimpleDateFormat(
+            if (currentYear == 2026) "d MMM, EEEE" else "d MMM yyyy, EEEE",
+            Locale.getDefault()
+        )
+        assertEquals(listOf(0, 2), markers.map { it.itemIndex })
+        assertEquals(
+            listOf(format.format(Date(nov20)), format.format(Date(nov19))),
+            markers.map { it.label }
+        )
+    }
+
+    @Test
+    fun listDateMarkersUseMediaItemIndicesAndAnchorFirstDateToItsHeader() {
+        val nov20 = date(2026, Calendar.NOVEMBER, 20)
+        val nov19 = date(2026, Calendar.NOVEMBER, 19)
+        val first = media(61).copy(dateTakenMillis = nov20, dateAddedSeconds = 0L)
+        val second = media(62).copy(dateTakenMillis = nov20, dateAddedSeconds = 0L)
+        val third = media(63).copy(dateTakenMillis = nov19, dateAddedSeconds = 0L)
+        val folder = DayGroup(0L, "Camera", listOf(first, second, third))
+
+        val markers = buildFastScrollDateMarkers(
+            groupedRows = listOf(folder to emptyList()),
+            groupBy = "folder",
+            listMode = true,
+            leadingItemCount = 2
+        )
+
+        assertEquals(listOf(2, 5), markers.map { it.itemIndex })
+    }
+
+    @Test
+    fun historicalDateMarkerIncludesItsYear() {
+        val historicDate = date(2025, Calendar.JANUARY, 20)
+        val historic = media(71).copy(dateTakenMillis = historicDate, dateAddedSeconds = 0L)
+        val group = DayGroup(0L, "Camera", listOf(historic))
+
+        val marker = buildFastScrollDateMarkers(
+            groupedRows = listOf(group to listOf(listOf(historic))),
+            groupBy = "folder"
+        ).single()
+
+        val expected = SimpleDateFormat("d MMM yyyy, EEEE", Locale.getDefault())
+            .format(Date(historicDate))
+        assertEquals(expected, marker.label)
+    }
+
+    @Test
+    fun activeDateLookupUsesLastAnchorAtOrBeforeVisibleItem() {
+        val markers = listOf(
+            com.amresalehin.emregallery.ui.FastScrollDateMarker(2, "20 Nov, Sunday"),
+            com.amresalehin.emregallery.ui.FastScrollDateMarker(5, "19 Nov, Saturday"),
+            com.amresalehin.emregallery.ui.FastScrollDateMarker(9, "18 Nov, Friday")
+        )
+
+        assertEquals(null, findActiveFastScrollDateMarker(markers, 1))
+        assertEquals(markers[0], findActiveFastScrollDateMarker(markers, 4))
+        assertEquals(markers[1], findActiveFastScrollDateMarker(markers, 8))
+        assertEquals(markers[2], findActiveFastScrollDateMarker(markers, 9))
     }
 
     @Test

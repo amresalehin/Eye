@@ -461,7 +461,8 @@ fun OcrIndexingCard(
                                     }
                                 },
                                 testTag = "ocr_lang_$code",
-                                availability = availability
+                                availability = availability,
+                                enabled = downloadingLanguageCode == null
                             )
                         }
                     }
@@ -533,7 +534,8 @@ internal fun LanguageChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    availability: LanguageChipAvailability = LanguageChipAvailability.READY
+    availability: LanguageChipAvailability = LanguageChipAvailability.READY,
+    enabled: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val glowStrength by animateFloatAsState(
@@ -581,7 +583,7 @@ internal fun LanguageChip(
             .height(38.dp)
             .defaultMinSize(minWidth = 72.dp)
             .clickable(
-                enabled = availability != LanguageChipAvailability.PREPARING,
+                enabled = enabled && availability != LanguageChipAvailability.PREPARING,
                 onClick = onClick
             )
             .testTag(testTag)

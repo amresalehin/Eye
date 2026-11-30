@@ -342,6 +342,7 @@ object DownloadActivityManager {
                 
         }
     }
+    }
 
     fun recordQueued(
         id: String,

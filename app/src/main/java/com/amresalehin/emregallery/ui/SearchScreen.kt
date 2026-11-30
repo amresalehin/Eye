@@ -1372,6 +1372,14 @@ private fun SubmittedResultsContent(
             leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
         )
     }
+    val scrollPreviewSections = remember(groupedRows, groupBy, listView) {
+        buildFastScrollPreviewSections(
+            groupedRows = groupedRows,
+            groupBy = groupBy,
+            listMode = listView,
+            leadingItemCount = 1
+        )
+    }
     val viewMode = when {
         listView -> SearchViewMode.LIST
         gridStyle == "square" -> SearchViewMode.GRID
@@ -1521,7 +1529,8 @@ private fun SubmittedResultsContent(
                 topContentPadding = 4.dp,
                 bottomContentPadding = 32.dp,
                 thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                sections = scrollbarSections
+                sections = scrollbarSections,
+                previewSections = scrollPreviewSections
             )
         }
 

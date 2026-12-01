@@ -143,6 +143,7 @@ fun ViewerScreen(
         showControls = showControls,
         isAudio = isAudioItem,
         sessionPlayIntent = sessionPlayIntent,
+        initialDurationMs = item.durationMillis,
         onPlayIntentChange = { sessionPlayIntent = it }
     )
 

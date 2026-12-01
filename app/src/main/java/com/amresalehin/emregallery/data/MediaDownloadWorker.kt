@@ -106,8 +106,11 @@ class MediaDownloadWorker(
         val cookieString = if (mediaUrl.startsWith("file:", ignoreCase = true)) {
             null
         } else {
-            OkHttpDownloader.sharedCookieJar.getCookieString(mediaUrl).takeIf { it.isNotBlank() }
-                ?: downloadHeaders["Cookie"]
+            // Prefer the cookie captured from the actual browser request. The shared
+            // jar can contain older cookies for the same CDN host and must not override the
+            // authenticated session that produced this signed HLS manifest.
+            downloadHeaders["Cookie"]?.takeIf { it.isNotBlank() }
+                ?: OkHttpDownloader.sharedCookieJar.getCookieString(mediaUrl).takeIf { it.isNotBlank() }
         }
         val resolvedSubfolder = com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager.resolveSubfolderName(
             context = applicationContext,

@@ -1513,6 +1513,17 @@ private fun ZoomableMediaItem(
                             } else {
                                 null
                             },
+                            onEnterPictureInPicture = if (
+                                isVideo &&
+                                mainActivity?.supportsPictureInPicture() == true &&
+                                !videoState.isPreparing &&
+                                !videoState.isHighResolutionPlaybackBlocked &&
+                                !videoState.manualTranscodeInProgress
+                            ) {
+                                enterPictureInPicture
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

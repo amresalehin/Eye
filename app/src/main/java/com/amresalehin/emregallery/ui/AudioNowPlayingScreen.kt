@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ButtonDefaults
@@ -68,7 +70,8 @@ fun AudioNowPlayingScreen(
     playbackState: ViewerVideoState,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    onReturnToVideo: (() -> Unit)? = null
+    onReturnToVideo: (() -> Unit)? = null,
+    onEnterPictureInPicture: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -127,25 +130,36 @@ fun AudioNowPlayingScreen(
         return
     }
 
-    Column(
+    val topReservedSpace = if (playbackState.isFullscreen) 20.dp else 120.dp
+    val bottomReservedSpace = if (playbackState.isFullscreen) 24.dp else 156.dp
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
-            .verticalScroll(rememberScrollState())
-            // Keep the player clear of the viewer's existing top and bottom action bars.
             .padding(
-                start = 26.dp,
-                end = 26.dp,
-                top = if (playbackState.isFullscreen) 16.dp else 76.dp,
-                bottom = if (playbackState.isFullscreen) 36.dp else 112.dp
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+                top = topReservedSpace,
+                bottom = bottomReservedSpace
+            )
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        // The content is centered only in the usable player area, not underneath
+        // the top action strip or the gallery's fixed bottom action bar.
+        val usableHeight = maxHeight.coerceAtLeast(1.dp)
+        val artworkSide = minOf(
+            maxWidth * 0.90f,
+            300.dp,
+            usableHeight * 0.44f
+        ).coerceAtLeast(180.dp)
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .heightIn(max = usableHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "NOW PLAYING",
@@ -154,178 +168,193 @@ fun AudioNowPlayingScreen(
                 letterSpacing = 2.4.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            if (!playbackState.isFullscreen) {
-                IconButton(
-                    onClick = { playbackState.toggleFullscreen() },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(colors.surfaceVariant, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Fullscreen,
-                        contentDescription = "Enter fullscreen audio player",
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val artworkSide = minOf(maxWidth, 320.dp)
             AudioArtwork(
                 artworkModel = artworkModel,
                 title = title,
-                modifier = Modifier
-                    .size(artworkSide)
-                    .align(Alignment.Center),
+                modifier = Modifier.size(artworkSide),
                 compact = false
             )
-        }
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = title.ifBlank { "Untitled audio" },
-                color = colors.onBackground,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = subtitle,
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        val duration = playbackState.durationMs.coerceAtLeast(0L)
-        val seekRange = duration.coerceAtLeast(1L).toFloat()
-        Slider(
-            value = playbackState.positionMs.coerceIn(0L, duration).toFloat(),
-            onValueChange = { playbackState.positionMs = it.toLong() },
-            onValueChangeFinished = { playbackState.seekTo(playbackState.positionMs) },
-            enabled = duration > 0L && playbackState.isPlayable,
-            valueRange = 0f..seekRange,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.onSurface,
-                activeTrackColor = colors.onSurface,
-                inactiveTrackColor = colors.onSurface.copy(alpha = 0.20f),
-                disabledThumbColor = colors.onSurfaceVariant,
-                disabledActiveTrackColor = colors.onSurfaceVariant
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = formatAudioTime(playbackState.positionMs),
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall
-            )
-            Text(
-                text = if (duration > 0L) formatAudioTime(duration) else "--:--",
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { playbackState.seekBy(-10_000L) },
-                enabled = playbackState.isPlayable,
-                modifier = Modifier.size(54.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Replay10,
-                    contentDescription = "Rewind 10 seconds",
-                    tint = colors.onSurface,
-                    modifier = Modifier.size(30.dp)
+                Text(
+                    text = title.ifBlank { "Untitled audio" },
+                    color = colors.onBackground,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = subtitle,
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-            Spacer(Modifier.width(22.dp))
-            IconButton(
-                onClick = { playbackState.togglePlayPause() },
-                enabled = playbackState.isPlayable,
+
+            val duration = playbackState.durationMs.coerceAtLeast(0L)
+            val seekRange = duration.coerceAtLeast(1L).toFloat()
+            Slider(
+                value = playbackState.positionMs.coerceIn(0L, duration).toFloat(),
+                onValueChange = { playbackState.positionMs = it.toLong() },
+                onValueChangeFinished = { playbackState.seekTo(playbackState.positionMs) },
+                enabled = duration > 0L && playbackState.isPlayable,
+                valueRange = 0f..seekRange,
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.onSurface,
+                    activeTrackColor = colors.onSurface,
+                    inactiveTrackColor = colors.onSurface.copy(alpha = 0.20f),
+                    disabledThumbColor = colors.onSurfaceVariant,
+                    disabledActiveTrackColor = colors.onSurfaceVariant
+                ),
                 modifier = Modifier
-                    .size(76.dp)
-                    .background(colors.onSurface, CircleShape)
+                    .fillMaxWidth()
+                    .height(24.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (playbackState.isPlaying) "Pause audio" else "Play audio",
-                    tint = colors.surface,
-                    modifier = Modifier.size(38.dp)
+                Text(
+                    text = formatAudioTime(playbackState.positionMs),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(
+                    text = if (duration > 0L) formatAudioTime(duration) else "--:--",
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall
                 )
             }
-            Spacer(Modifier.width(22.dp))
-            IconButton(
-                onClick = { playbackState.seekBy(10_000L) },
-                enabled = playbackState.isPlayable,
-                modifier = Modifier.size(54.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Forward10,
-                    contentDescription = "Forward 10 seconds",
-                    tint = colors.onSurface,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { playbackState.toggleMute() },
-                enabled = playbackState.isPlayable
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (playbackState.isMuted) {
-                        Icons.AutoMirrored.Filled.VolumeOff
-                    } else {
-                        Icons.AutoMirrored.Filled.VolumeUp
-                    },
-                    contentDescription = if (playbackState.isMuted) "Unmute audio" else "Mute audio",
-                    tint = colors.onSurfaceVariant
-                )
-            }
-            if (onReturnToVideo != null) {
-                OutlinedButton(
-                    onClick = onReturnToVideo,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = colors.onSurface
-                    ),
-                    shape = RoundedCornerShape(24.dp)
+                IconButton(
+                    onClick = { playbackState.seekBy(-10_000L) },
+                    enabled = playbackState.isPlayable,
+                    modifier = Modifier.size(54.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Videocam,
-                        contentDescription = "Play as video",
-                        modifier = Modifier.size(18.dp)
+                        imageVector = Icons.Default.Replay10,
+                        contentDescription = "Rewind 10 seconds",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(30.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Play as video")
+                }
+                Spacer(Modifier.width(22.dp))
+                IconButton(
+                    onClick = { playbackState.togglePlayPause() },
+                    enabled = playbackState.isPlayable,
+                    modifier = Modifier
+                        .size(76.dp)
+                        .background(colors.onSurface, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (playbackState.isPlaying) "Pause audio" else "Play audio",
+                        tint = colors.surface,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+                Spacer(Modifier.width(22.dp))
+                IconButton(
+                    onClick = { playbackState.seekBy(10_000L) },
+                    enabled = playbackState.isPlayable,
+                    modifier = Modifier.size(54.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Forward10,
+                        contentDescription = "Forward 10 seconds",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { playbackState.toggleMute() },
+                    enabled = playbackState.isPlayable,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.isMuted) {
+                            Icons.AutoMirrored.Filled.VolumeOff
+                        } else {
+                            Icons.AutoMirrored.Filled.VolumeUp
+                        },
+                        contentDescription = if (playbackState.isMuted) "Unmute audio" else "Mute audio",
+                        tint = colors.onSurfaceVariant
+                    )
+                }
+                if (onReturnToVideo != null) {
+                    OutlinedButton(
+                        onClick = onReturnToVideo,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = colors.onSurface
+                        ),
+                        shape = RoundedCornerShape(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Videocam,
+                            contentDescription = "Play as video",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Play as video")
+                    }
+                }
+                if (onEnterPictureInPicture != null) {
+                    IconButton(
+                        onClick = onEnterPictureInPicture,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PictureInPictureAlt,
+                            contentDescription = "Enter picture-in-picture",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { playbackState.toggleFullscreen() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.isFullscreen) {
+                            Icons.Default.Fullscreen
+                        } else {
+                            Icons.Default.Fullscreen
+                        },
+                        contentDescription = if (playbackState.isFullscreen) {
+                            "Exit fullscreen"
+                        } else {
+                            "Enter fullscreen"
+                        },
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

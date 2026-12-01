@@ -106,12 +106,12 @@ class PlayerPipActivity : FragmentActivity() {
         if (pipEntryAttempted || isFinishing || isDestroyed || isInPictureInPictureMode) return
         val state = playbackState ?: return
         pipEntryAttempted = true
+
         runCatching {
             val (numerator, denominator) = safePictureInPictureAspectRatio(
-            intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
-            intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
-        )
-        runCatching {
+                intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
+                intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
+            )
             val entered = enterPictureInPictureMode(
                 PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(numerator, denominator))

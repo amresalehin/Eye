@@ -302,6 +302,9 @@ class ViewerVideoState(
 
         isPreparing = true
         val targetPosition = currentPositionMs()
+        // Swap the surface to the VLC loading state immediately. This also prevents
+        // a failed Media3 frame from remaining visible while the native engine starts.
+        activeEngine = PlaybackEngine.LIBVLC
         player?.pause()
 
         // Reuse an already-created LibVLC instance when the user switches back to it.
@@ -318,6 +321,7 @@ class ViewerVideoState(
                 if (playIntent) existingPlayer.play() else existingPlayer.pause()
                 refreshTrackOptions()
             }.onFailure {
+                isPreparing = false
                 playbackError = "LibVLC could not resume this item."
                 return false
             }

@@ -50,6 +50,7 @@ object PlaybackSourceResolver {
      * playback path, not merely a fallback after Media3 fails.
      */
     fun isLocalMediaUri(uri: String): Boolean {
+        if (uri.isBlank()) return false
         val scheme = uri.substringBefore(':', missingDelimiterValue = "")
             .trim()
             .lowercase(Locale.ROOT)

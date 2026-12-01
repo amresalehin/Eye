@@ -109,7 +109,12 @@ class PlayerPipActivity : FragmentActivity() {
                                 )
                             },
                             playbackState = state,
-                            compact = true,
+                            compact = isInPip,
+                            onReturnToVideo = if (!isInPip) {
+                                { state.setAudioOnlyMode(false) }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -118,7 +123,7 @@ class PlayerPipActivity : FragmentActivity() {
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (!isInPip) {
+                    if (!isInPip && !state.isAudioOnly) {
                         VideoPlayerControlsBar(
                             videoState = state,
                             onEnterPictureInPicture = null,

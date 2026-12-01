@@ -172,6 +172,34 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun videoCanSwitchBetweenAudioOnlyAndVisualPlaybackWithoutReplacingState() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        assertFalse(state.isAudioOnly)
+        state.setAudioOnlyMode(true)
+        assertTrue(state.isAudioOnly)
+        state.setAudioOnlyMode(false)
+        assertFalse(state.isAudioOnly)
+    }
+
+    @Test
+    fun nonVideoMediaCannotEnterVideoAudioOnlyMode() {
+        val audioState = ViewerVideoState(
+            isVideo = false,
+            isAudio = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        audioState.setAudioOnlyMode(true)
+        assertFalse(audioState.isAudioOnly)
+    }
+
+    @Test
     fun audioItemsUsePlaybackStateButStillImagesDoNot() {
         val audioState = ViewerVideoState(
             isVideo = false,

@@ -219,6 +219,7 @@ fun ViewerScreen(
     val shouldAutoEnterPictureInPicture by rememberUpdatedState(
         item.isVideo &&
             mainActivity?.supportsPictureInPicture() == true &&
+            !videoState.isAudioOnly &&
             videoState.isPlaying &&
             videoState.isFirstFrameRendered &&
             !videoState.isPreparing &&
@@ -774,6 +775,7 @@ fun ViewerScreen(
                             videoState = videoState,
                             onEnterPictureInPicture = if (
                                 item.isVideo &&
+                                !videoState.isAudioOnly &&
                                 mainActivity?.supportsPictureInPicture() == true &&
                                 videoState.isFirstFrameRendered &&
                                 !videoState.isPreparing &&
@@ -1452,9 +1454,52 @@ private fun ZoomableMediaItem(
                             contentScale = ContentScale.Fit
                         )
 
-                        // Video Surface when current item is a video
+                        // Video output can be switched off while keeping the same
+                        // LibVLC audio decoder and playback timeline alive.
                         if (isVideo && videoState != null) {
-                            VideoPlayerSurface(videoState = videoState)
+                            if (videoState.isAudioOnly) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        modifier = Modifier.padding(horizontal = 32.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.48f),
+                                            contentColor = Color.White,
+                                            modifier = Modifier.size(112.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Audiotrack,
+                                                    contentDescription = "Audio-only playback",
+                                                    modifier = Modifier.size(54.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Playing as audio",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                            } else {
+                                VideoPlayerSurface(videoState = videoState)
+                            }
                         }
                     }
                 }

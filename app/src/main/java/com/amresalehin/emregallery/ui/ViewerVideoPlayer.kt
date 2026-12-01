@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Replay10
@@ -142,6 +144,8 @@ class ViewerVideoState(
     var durationMs by mutableLongStateOf(initialDurationMs.coerceAtLeast(0L))
     var isMuted by mutableStateOf(false)
     var isFullscreen by mutableStateOf(false)
+    var isAudioOnly by mutableStateOf(false)
+        private set
     var isSpeedBoostActive by mutableStateOf(false)
     var seekFeedback by mutableStateOf<String?>(null)
         private set
@@ -898,7 +902,23 @@ class ViewerVideoState(
         }
     }
 
+    /**
+     * Switches a video between visual playback and audio-only playback without
+     * restarting LibVLC. Detaching the VLC views disables its video output while
+     * leaving the audio decoder and playback timeline running.
+     */
+    fun setAudioOnlyMode(enabled: Boolean) {
+        if (!isVideo || isAudioOnly == enabled) return
+        isAudioOnly = enabled
+        if (enabled) {
+            isFullscreen = false
+            isSpeedBoostActive = false
+            detachLibVlcViews()
+        }
+    }
+
     fun toggleFullscreen() {
+        if (isAudioOnly) return
         isFullscreen = !isFullscreen
     }
 }
@@ -1347,16 +1367,18 @@ fun VideoPlayerControlsBar(
                         }
                     }
 
-                    IconButton(
-                        onClick = { videoState.toggleFullscreen() },
-                        modifier = Modifier.size(40.dp)
-                    ) {
+                    if (!videoState.isAudioOnly) {
+                        IconButton(
+                            onClick = { videoState.toggleFullscreen() },
+                            modifier = Modifier.size(40.dp)
+                        ) {
                         Icon(
                             imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                            tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
+                                tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             } else {
@@ -1379,6 +1401,21 @@ fun VideoPlayerControlsBar(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
+                    if (videoState.isVideo) {
+                        DropdownMenuItem(
+                            text = { Text(if (videoState.isAudioOnly) "Play as video" else "Play as audio") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (videoState.isAudioOnly) Icons.Default.Videocam else Icons.Default.Audiotrack,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                videoState.setAudioOnlyMode(!videoState.isAudioOnly)
+                            }
+                        )
+                    }
                     DropdownMenuItem(
                         text = {
                             Text(

@@ -34,8 +34,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -636,6 +639,23 @@ fun DownloaderActivityPage(
 }
 
 /**
+ * Removes short-lived signatures and tokens from diagnostics before they are displayed or copied.
+ * The host, media path, HTTP status, and yt-dlp error text remain available for troubleshooting.
+ */
+private fun redactDownloadDiagnostic(message: String): String {
+    val queryUrl = Regex(
+        """(?i)(https?://[^\\s?#]+|[a-z0-9._/-]+\\.(?:m3u8|mpd|mp4|webm|ts))\\?[^\\s]+"""
+    )
+    return queryUrl.replace(message) { match ->
+        val raw = match.value
+        val trimmed = raw.trimEnd('.', ',', ';', ':', ')', ']', '}')
+        val trailing = raw.substring(trimmed.length)
+        val path = trimmed.substringBefore('?')
+        "$path?[signed query redacted]$trailing"
+    }.take(12_000)
+}
+
+/**
  * Row displaying an active downloading item matching image_ae11436d.png
  */
 @Composable
@@ -793,6 +813,42 @@ private fun FailedDownloadRow(
     modifier: Modifier = Modifier,
     currentTimeMillis: Long = System.currentTimeMillis()
 ) {
+    var showErrorDetails by remember(item.id, item.errorMessage) { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
+    val diagnostic = remember(item.errorMessage) {
+        redactDownloadDiagnostic(item.errorMessage ?: "Network error")
+    }
+
+    if (showErrorDetails) {
+        AlertDialog(
+            onDismissRequest = { showErrorDetails = false },
+            title = { Text("Download error details") },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = diagnostic,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(diagnostic))
+                        showErrorDetails = false
+                    }
+                ) {
+                    Text("Copy diagnostic")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showErrorDetails = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -861,12 +917,13 @@ private fun FailedDownloadRow(
             } else {
                 val errorMsg = item.errorMessage ?: "Network error"
                 Text(
-                    text = "Failed • $errorMsg",
+                    text = "Failed • ${redactDownloadDiagnostic(errorMsg)}  ·  Tap for details",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 11.5.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { showErrorDetails = true }
                 )
             }
         }

@@ -41,6 +41,15 @@ class PlaybackSourceResolverTest {
     }
 
     @Test
+    fun routesVlcNativeNetworkProtocolsToLibVlc() {
+        assertTrue(PlaybackSourceResolver.prefersLibVlc("rtsp://camera.example/live"))
+        assertTrue(PlaybackSourceResolver.prefersLibVlc("rtmp://stream.example/app/key"))
+        assertTrue(PlaybackSourceResolver.prefersLibVlc("smb://server.example/share/video.mkv"))
+        assertFalse(PlaybackSourceResolver.prefersLibVlc("https://cdn.example/video.m3u8"))
+        assertFalse(PlaybackSourceResolver.prefersLibVlc("content://media/external/video/123"))
+    }
+
+    @Test
     fun wordsInQueryParametersDoNotMisclassifyProgressiveVideo() {
         assertEquals(
             PlaybackSourceType.PROGRESSIVE,

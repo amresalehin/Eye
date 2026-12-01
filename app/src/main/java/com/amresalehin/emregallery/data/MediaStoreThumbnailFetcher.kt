@@ -54,15 +54,23 @@ class MediaStoreThumbnailFetcher(
 
     class Factory(private val context: Context) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
-            if (data.scheme == "content" &&
-                (data.authority == "media" || data.authority == MediaStore.AUTHORITY)
-            ) {
-                val widthDim = options.size.width
-                val heightDim = options.size.height
-                if (widthDim is Dimension.Pixels && heightDim is Dimension.Pixels &&
-                    widthDim.px <= 1024 && heightDim.px <= 1024
-                ) {
-                    return MediaStoreThumbnailFetcher(context, data, options)
+            if (data.scheme == "content") {
+                val isMediaStoreUri =
+                    data.authority == "media" || data.authority == MediaStore.AUTHORITY
+                val isVideoUri = runCatching {
+                    context.contentResolver.getType(data)?.startsWith("video/", ignoreCase = true) == true
+                }.getOrDefault(false) || data.path.orEmpty().contains("/video/", ignoreCase = true)
+
+                // Keep using the prepared MediaStore path for the main gallery, and extend the
+                // same video recovery path to document/download providers that expose video MIME.
+                if (isMediaStoreUri || isVideoUri) {
+                    val widthDim = options.size.width
+                    val heightDim = options.size.height
+                    if (widthDim is Dimension.Pixels && heightDim is Dimension.Pixels &&
+                        widthDim.px <= 1024 && heightDim.px <= 1024
+                    ) {
+                        return MediaStoreThumbnailFetcher(context, data, options)
+                    }
                 }
             }
             return null

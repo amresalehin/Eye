@@ -418,7 +418,7 @@ fun ViewerDetailsDrawer(
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId
             )
-            mediaIndexInfo?.status == "indexed" -> ViewerFaceUiState(
+            mediaIndexInfo?.status == "done" && mediaIndexInfo.faceCount == 0 -> ViewerFaceUiState(
                 state = ViewerFaceState.COMPLETED_NO_FACES,
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId

@@ -110,7 +110,11 @@ class ViewerVideoState(
 
     // All potentially blocking LibVLC calls run on one serialized native worker.
     // Android surface attach/detach and Compose state publication stay on the main thread.
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // Keep Android Looper access lazy: pure JVM state tests construct this
+    // holder without a mocked Android main looper.
+    private val mainHandler by lazy(LazyThreadSafetyMode.NONE) {
+        Handler(Looper.getMainLooper())
+    }
     private val playbackHandlerLock = Any()
     @Volatile private var playbackThread: HandlerThread? = null
     @Volatile private var playbackWorker: Handler? = null

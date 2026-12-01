@@ -39,7 +39,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amresalehin.emregallery.data.OkHttpDownloader
-import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media as VlcMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
@@ -109,7 +108,6 @@ class ViewerVideoState(
     var subtitleTrackOptions by mutableStateOf<List<PlaybackTrackOption>>(emptyList())
         private set
 
-    private var libVlc: LibVLC? = null
     private var localAssetDescriptor: AssetFileDescriptor? = null
     private var libVlcViewsAttached = false
     private var softwareFallbackAttempted = false
@@ -120,7 +118,7 @@ class ViewerVideoState(
     @Volatile private var forceHighResolutionPlayback = false
     private var localVideoFormat: LocalVideoFormat? = null
     private var localVideoTranscoder: LocalVideoTranscoder? = null
-    private var playIntent = initialPlayIntent
+    @Volatile private var playIntent = initialPlayIntent
     private var fallbackStartPositionMs = 0L
 
     // All potentially blocking LibVLC calls run on one serialized native worker.
@@ -155,12 +153,11 @@ class ViewerVideoState(
 
     private fun releaseNativeResources(
         player: VlcMediaPlayer?,
-        vlc: LibVLC?,
         descriptor: AssetFileDescriptor?
     ) {
+        // The shared LibVLC core remains alive for the next video.
         runCatching { player?.stop() }
         runCatching { player?.release() }
-        runCatching { vlc?.release() }
         runCatching { descriptor?.close() }
     }
 
@@ -384,19 +381,13 @@ class ViewerVideoState(
         if (existingPlayer != null) releaseLibVlcBlocking()
 
         var descriptor: AssetFileDescriptor? = null
-        var instance: LibVLC? = null
         var fallbackPlayer: VlcMediaPlayer? = null
 
         return try {
             fallbackStartPositionMs = targetPosition
-            val vlcInstance = LibVLC(
-                context,
-                arrayListOf(
-                    "--no-video-title-show",
-                    "--network-caching=1000"
-                )
-            )
-            instance = vlcInstance
+            // Reuse the engine warmed during application startup. Only the per-video
+            // MediaPlayer and Media are created when a user opens a file.
+            val vlcInstance = SharedLibVlcEngine.get(context)
             val vlcPlayer = VlcMediaPlayer(vlcInstance)
             fallbackPlayer = vlcPlayer
 
@@ -493,18 +484,20 @@ class ViewerVideoState(
                 // than dropping every frame marked corrupt by the elementary stream.
                 media.addOption(":avcodec-corrupted=true")
                 if (isLocalMediaUri(mediaUri)) {
-                    media.addOption(":file-caching=1000")
+                    // Avoid the previous 1-second buffer target for ordinary local files.
+                    media.addOption(":file-caching=${SharedLibVlcEngine.LOCAL_FILE_CACHING_MS}")
+                } else {
+                    media.addOption(":network-caching=${SharedLibVlcEngine.NETWORK_CACHING_MS}")
+                    media.addOption(":http-user-agent=${OkHttpDownloader.DEFAULT_USER_AGENT}")
+                    media.addOption(":http-forward-cookies")
+                    val cookies = runCatching {
+                        OkHttpDownloader.sharedCookieJar.getCookieString(mediaUri)
+                    }.getOrDefault("")
+                    if (cookies.isNotBlank()) media.addOption(":http-cookie=$cookies")
                 }
                 if (forceAvFormatDemux) {
                     media.addOption(":demux=avformat")
                 }
-                media.addOption(":http-user-agent=${OkHttpDownloader.DEFAULT_USER_AGENT}")
-                media.addOption(":network-caching=1000")
-                media.addOption(":http-forward-cookies")
-                val cookies = runCatching {
-                    OkHttpDownloader.sharedCookieJar.getCookieString(mediaUri)
-                }.getOrDefault("")
-                if (cookies.isNotBlank()) media.addOption(":http-cookie=$cookies")
                 vlcPlayer.media = media
             } finally {
                 media.release()
@@ -519,13 +512,12 @@ class ViewerVideoState(
                     false
                 } else {
                     localAssetDescriptor = descriptor
-                    libVlc = vlcInstance
                     initializationInFlight = false
                     true
                 }
             }
             if (!accepted) {
-                releaseNativeResources(vlcPlayer, vlcInstance, descriptor)
+                releaseNativeResources(vlcPlayer, descriptor)
                 initializationInFlight = false
                 return false
             }
@@ -533,7 +525,7 @@ class ViewerVideoState(
             mainHandler.post {
                 if (playbackReleased || requestGeneration != playerGeneration) {
                     postPlayback {
-                        releaseNativeResources(vlcPlayer, vlcInstance, descriptor)
+                        releaseNativeResources(vlcPlayer, descriptor)
                     }
                     return@post
                 }
@@ -544,27 +536,23 @@ class ViewerVideoState(
                 positionMs = targetPosition
                 isPreparing = true
 
-                // Start audio and video immediately after publishing the player. Surface
-                // attachment is now only responsible for rendering, not for activating VLC.
-                postPlayback {
-                    if (vlcPlayer === libVlcPlayer) {
-                        runCatching {
-                            vlcPlayer.setVolume(if (isMuted) 0 else 100)
-                            if (playIntent) vlcPlayer.play() else vlcPlayer.pause()
-                        }.onFailure {
-                            mainHandler.post {
-                                if (!playbackReleased && vlcPlayer === libVlcPlayer) {
-                                    isPreparing = false
-                                    playbackError = "LibVLC could not start this file."
-                                }
-                            }
+                // Start on the native worker immediately after queuing Compose publication.
+                // This removes an unnecessary main-thread -> worker round trip from startup.
+                runCatching {
+                    vlcPlayer.setVolume(if (isMuted) 0 else 100)
+                    if (playIntent) vlcPlayer.play() else vlcPlayer.pause()
+                }.onFailure {
+                    mainHandler.post {
+                        if (!playbackReleased && vlcPlayer === libVlcPlayer) {
+                            isPreparing = false
+                            playbackError = "LibVLC could not start this file."
                         }
                     }
                 }
             }
             true
         } catch (_: Throwable) {
-            releaseNativeResources(fallbackPlayer, instance, descriptor)
+            releaseNativeResources(fallbackPlayer, descriptor)
             initializationInFlight = false
             isPreparing = false
             playbackError = "LibVLC could not initialise a decoder for this file."
@@ -779,12 +767,6 @@ class ViewerVideoState(
                 }
             libVlcViewsAttached = true
         }
-        val shouldPlay = playIntent
-        postPlayback {
-            if (vlc === libVlcPlayer) {
-                runCatching { if (shouldPlay) vlc.play() else vlc.pause() }
-            }
-        }
     }
 
     fun detachLibVlcViews() {
@@ -795,12 +777,10 @@ class ViewerVideoState(
 
     private fun releaseLibVlcBlocking() {
         val player = libVlcPlayer
-        val vlc = libVlc
         val descriptor = localAssetDescriptor
         libVlcPlayer = null
-        libVlc = null
         localAssetDescriptor = null
-        releaseNativeResources(player, vlc, descriptor)
+        releaseNativeResources(player, descriptor)
     }
 
     fun releaseLibVlc() {
@@ -814,17 +794,14 @@ class ViewerVideoState(
         localVideoTranscoder = null
 
         var player: VlcMediaPlayer? = null
-        var vlc: LibVLC? = null
         var descriptor: AssetFileDescriptor? = null
         synchronized(playbackHandlerLock) {
             if (playbackReleased) return
             playbackReleased = true
             playerGeneration++
             player = libVlcPlayer
-            vlc = libVlc
             descriptor = localAssetDescriptor
             libVlcPlayer = null
-            libVlc = null
             localAssetDescriptor = null
             isPlaying = false
             audioTrackOptions = emptyList()
@@ -835,7 +812,7 @@ class ViewerVideoState(
         val thread = synchronized(playbackHandlerLock) { playbackThread }
         if (worker != null) {
             worker.post {
-                releaseNativeResources(player, vlc, descriptor)
+                releaseNativeResources(player, descriptor)
                 thread?.quitSafely()
                 synchronized(playbackHandlerLock) {
                     if (playbackThread === thread) {
@@ -845,7 +822,7 @@ class ViewerVideoState(
                 }
             }
         } else {
-            releaseNativeResources(player, vlc, descriptor)
+            releaseNativeResources(player, descriptor)
         }
     }
 

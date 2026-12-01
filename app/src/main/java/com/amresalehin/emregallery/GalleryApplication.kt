@@ -64,6 +64,12 @@ class GalleryApplication : Application() {
         // Deterministic registration of both face recognition engines
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.BuffaloLFaceEngineFactory)
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.EnteFaceEngineFactory)
+        // Warm the shared native video engine off the main thread. This keeps app launch
+        // responsive while allowing the first video to avoid native VLC module discovery.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication)
+        }
+
         // Restore face coordinator state and download history off the startup main thread.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)

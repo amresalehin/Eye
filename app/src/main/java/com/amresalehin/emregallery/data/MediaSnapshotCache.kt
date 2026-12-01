@@ -19,7 +19,7 @@ import java.util.PriorityQueue
 object MediaSnapshotCache {
     private const val FILE_NAME = "recent_media_snapshot.bin"
     private const val MAGIC = 0x454D5245 // EMRE
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_ITEMS = 180
     private const val TAG = "MediaSnapshotCache"
 
@@ -33,6 +33,7 @@ object MediaSnapshotCache {
             hash = hash * 31L + item.dateAddedSeconds
             hash = hash * 31L + item.dateTakenMillis
             if (item.isTrashed) hash += 1L
+            hash = hash * 31L + item.orientationDegrees
         }
         return hash
     }
@@ -84,8 +85,12 @@ object MediaSnapshotCache {
         return runCatching {
             val stream = AtomicFile(file).openRead()
             DataInputStream(BufferedInputStream(stream)).use { input ->
-                if (input.readInt() != MAGIC || input.readInt() != VERSION) {
+                if (input.readInt() != MAGIC) {
                     throw IllegalStateException("Unsupported media snapshot")
+                }
+                val storedVersion = input.readInt()
+                if (storedVersion !in 1..VERSION) {
+                    throw IllegalStateException("Unsupported media snapshot version")
                 }
                 val count = input.readInt()
                 if (count !in 0..MAX_ITEMS) {
@@ -107,6 +112,7 @@ object MediaSnapshotCache {
                         val isVideo = input.readBoolean()
                         val durationMillis = input.readLong()
                         val isTrashed = input.readBoolean()
+                        val orientationDegrees = if (storedVersion >= 2) input.readInt() else 0
                         add(
                             MediaItem(
                                 id = id,
@@ -121,7 +127,8 @@ object MediaSnapshotCache {
                                 relativePath = relativePath,
                                 isVideo = isVideo,
                                 durationMillis = durationMillis,
-                                isTrashed = isTrashed
+                                isTrashed = isTrashed,
+                                orientationDegrees = orientationDegrees
                             )
                         )
                     }
@@ -171,6 +178,7 @@ object MediaSnapshotCache {
                     output.writeBoolean(item.isVideo)
                     output.writeLong(item.durationMillis)
                     output.writeBoolean(item.isTrashed)
+                    output.writeInt(item.orientationDegrees)
                 }
                 output.flush()
                 atomicFile.finishWrite(stream)

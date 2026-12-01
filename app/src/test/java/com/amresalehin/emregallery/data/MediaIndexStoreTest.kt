@@ -220,6 +220,42 @@ class MediaIndexStoreTest {
     }
 
     @Test
+    fun videoRotationMetadataSurvivesStagedCommitAndIndexReload() {
+        val video = record(
+            id = 39L,
+            uri = "content://media/external/video/media/39",
+            volume = "external_primary"
+        ).copy(
+            item = record(
+                id = 39L,
+                uri = "content://media/external/video/media/39",
+                volume = "external_primary"
+            ).item.copy(
+                isVideo = true,
+                width = 1920,
+                height = 1080,
+                orientationDegrees = 90
+            )
+        )
+
+        store.stageFullSyncBatch("rotation-sync", listOf(video))
+        store.commitFullSync(
+            volumeName = "external_primary",
+            syncToken = "rotation-sync",
+            version = "version-1",
+            generation = 39L,
+            permissionScope = "all",
+            auditMillis = 100L
+        )
+
+        assertEquals(90, store.loadAllMedia().single().orientationDegrees)
+
+        val changed = video.copy(item = video.item.copy(orientationDegrees = 270))
+        store.applyIncrementalBatch(listOf(changed))
+        assertEquals(270, store.loadAllMedia().single().orientationDegrees)
+    }
+
+    @Test
     fun membershipReconciliationRemovesMissingRowsAndRecordsAuditTime() {
         val first = record(1L, "content://media/external/images/media/1", "external_primary")
         val second = record(2L, "content://media/external/images/media/2", "external_primary")

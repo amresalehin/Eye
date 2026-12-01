@@ -380,7 +380,9 @@ class ViewerVideoState(
                             isPlaying = false
                             if (!recoverLibVlcPlayback()) {
                                 isPreparing = false
-                                playbackError = "LibVLC could not decode this file, even after compatibility retries."
+                                if (playbackError == null) {
+                                    playbackError = "LibVLC could not decode this file, even after compatibility retries."
+                                }
                             }
                         }
                     }
@@ -644,6 +646,11 @@ class ViewerVideoState(
         libVlcPlaybackStarted = false
     }
 
+    fun markMedia3Ready() {
+        isPreparing = false
+        playbackError = null
+    }
+
     fun toggleFullscreen() {
         isFullscreen = !isFullscreen
     }
@@ -745,6 +752,7 @@ fun rememberViewerVideoState(
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 state.isFirstFrameRendered = true
+                state.markMedia3Ready()
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -754,6 +762,7 @@ fun rememberViewerVideoState(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     state.durationMs = player?.duration?.takeIf { it > 0L } ?: 0L
+                    state.markMedia3Ready()
                     state.refreshTrackOptions()
                 }
             }

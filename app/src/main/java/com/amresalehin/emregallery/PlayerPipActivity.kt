@@ -8,14 +8,23 @@ import android.util.Rational
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
@@ -80,10 +89,34 @@ class PlayerPipActivity : FragmentActivity() {
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    VideoPlayerSurface(
-                        videoState = state,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    // Never attach a VLC video surface when the user selected audio-only.
+                    // The same player instance and :no-video media option remain active.
+                    if (state.isAudioOnly) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                                .padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Audiotrack,
+                                contentDescription = "Audio-only playback",
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Text(
+                                text = "Playing as audio",
+                                color = Color.White
+                            )
+                        }
+                    } else {
+                        VideoPlayerSurface(
+                            videoState = state,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     if (!isInPip) {
                         VideoPlayerControlsBar(
                             videoState = state,

@@ -10,6 +10,7 @@ import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
 import com.amresalehin.emregallery.ui.shouldBlockHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
+import com.amresalehin.emregallery.ui.shouldRenderVideoSurface
 import com.amresalehin.emregallery.displayOrientedVideoDimensions
 import org.junit.Assert.*
 import org.junit.Before
@@ -55,6 +56,14 @@ class ViewerPlaybackStateTest {
         assertEquals(crop.scaleY, beforeStart.scaleY, 0.001f)
         assertEquals(fit.scaleX, afterEnd.scaleX, 0.001f)
         assertEquals(fit.scaleY, afterEnd.scaleY, 0.001f)
+    }
+
+    @Test
+    fun audioOnlyPlaybackNeverAttachesVideoSurfaceIncludingInPip() {
+        assertTrue(shouldRenderVideoSurface(isVideo = true, isAudioOnly = false))
+        assertFalse(shouldRenderVideoSurface(isVideo = true, isAudioOnly = true))
+        assertFalse(shouldRenderVideoSurface(isVideo = false, isAudioOnly = false))
+        assertFalse(shouldRenderVideoSurface(isVideo = false, isAudioOnly = true))
     }
 
     @Test

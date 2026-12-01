@@ -69,6 +69,12 @@ private fun isLocalMediaUri(uri: String): Boolean {
     return scheme.isBlank() || scheme in setOf("content", "file", "android.resource")
 }
 
+/**
+ * Audio-only playback must never attach a VLC video output, including during PiP handoff.
+ */
+internal fun shouldRenderVideoSurface(isVideo: Boolean, isAudioOnly: Boolean): Boolean =
+    isVideo && !isAudioOnly
+
 enum class PlaybackDecoderPreference { AUTOMATIC, HARDWARE, SOFTWARE }
 
 enum class PlaybackTrackType { AUDIO, SUBTITLE }
@@ -1047,7 +1053,7 @@ fun VideoPlayerSurface(
     videoState: ViewerVideoState,
     modifier: Modifier = Modifier
 ) {
-    if (!videoState.isVideo) return
+    if (!shouldRenderVideoSurface(videoState.isVideo, videoState.isAudioOnly)) return
 
     var showTranscodeOptions by remember(videoState) { mutableStateOf(false) }
     var requestedTranscodeHeight by remember(videoState) { mutableIntStateOf(1080) }

@@ -113,6 +113,7 @@ fun GalleryApp(
     var media by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var lockedVaultItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(hasMediaPermission(context)) }
+    var isIndexRestoring by remember { mutableStateOf(false) }
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
     var viewerMediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var viewerStoryTitle by remember { mutableStateOf<String?>(null) }
@@ -381,6 +382,7 @@ fun GalleryApp(
                     mediaLoadError = media.isEmpty()
                     if (media.isNotEmpty()) loading = false
                 }
+                if (isIndexRestoring) isIndexRestoring = false
             }
             if (userInitiated) {
                 val elapsed = System.currentTimeMillis() - startTime
@@ -430,6 +432,7 @@ fun GalleryApp(
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
         }
         if (hasMediaPermission(context)) {
+            isIndexRestoring = true
             val hasCompleteIndex = withContext(Dispatchers.IO) {
                 mediaRepository.hasIndexedSnapshot()
             }
@@ -438,37 +441,35 @@ fun GalleryApp(
                 // Restore directly from SQLite. The first cursor batch is published immediately;
                 // the remaining rows continue loading on IO while Home prepares its first grid.
                 val indexedItems = ArrayList<MediaItem>()
-                var lastPublishedCount = 0
+                var isFirstBatch = true
                 mediaRepository.loadIndexedMediaBatches().collect { batch ->
                     if (batch.isNotEmpty()) {
                         indexedItems.addAll(batch)
-                        val isFirstBatch = lastPublishedCount == 0
-                        val hasEnoughNewItems = indexedItems.size - lastPublishedCount >= 8_192
-                        if (isFirstBatch || hasEnoughNewItems) {
-                            media = indexedItems.toList()
-                            lastPublishedCount = indexedItems.size
-                            if (isFirstBatch) {
-                                loading = false
-                                mediaLoadError = false
-                                // Ensure the first real-media state reaches a display frame
-                                // before the cursor continues through the remaining index.
-                                withFrameNanos { }
-                            }
+                        // Publish every cursor batch. There is no 8,192-item publication
+                        // threshold: Home can keep exposing already-restored media while
+                        // the remaining index is still being read.
+                        val indexedSnapshot = indexedItems.toList()
+                        media = indexedSnapshot
+                        if (isFirstBatch) {
+                            isFirstBatch = false
+                            loading = false
+                            mediaLoadError = false
                         }
+                        // Let Compose observe each publication before the next cursor batch.
+                        withFrameNanos { }
                     }
                 }
 
                 if (indexedItems.isNotEmpty()) {
-                    // Publish the final remainder exactly once; Home then progressively prepares
-                    // rows for the complete collection without repeated snapshot-cache handoffs.
                     val indexedMedia = indexedItems.toList()
-                    if (indexedMedia.size != lastPublishedCount) media = indexedMedia
                     loading = false
                     mediaLoadError = false
                     scope.launch(Dispatchers.Default) {
                         ThumbnailPrewarmManager.start(context.applicationContext, indexedMedia)
                     }
                 }
+                // Stop the glow only after the complete committed index has been read.
+                isIndexRestoring = false
             }
             // Use generation checkpoints on relaunch; the repository falls back to a
             // full scan only when its saved sync state is missing or no longer trustworthy.
@@ -2219,6 +2220,7 @@ fun GalleryApp(
                             else -> "Search photos, people, places…"
                         },
                         showMoreOptions = returnDestination == Destination.HOME,
+                        isIndexLoading = isIndexRestoring,
                         onMenuClick = { showSidePanel = true },
                         onOptionsClick = { showHomeViewOptionsSheet = true },
                         onClick = {

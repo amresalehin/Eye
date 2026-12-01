@@ -6,6 +6,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -32,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -47,19 +51,47 @@ fun FloatingSearchPill(
     label: String,
     onClick: () -> Unit,
     showMoreOptions: Boolean = false,
+    isIndexLoading: Boolean = false,
     onMenuClick: () -> Unit = {},
     onOptionsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val glowTransition = rememberInfiniteTransition(label = "index_restore_search_glow")
+    val glowIntensity by glowTransition.animateFloat(
+        initialValue = 0.16f,
+        targetValue = 0.34f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "index_restore_search_glow_intensity"
+    )
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val glowColor = primaryColor.copy(alpha = if (isIndexLoading) glowIntensity else 0f)
+
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shadowElevation = if (isIndexLoading) 12.dp else 8.dp,
+        border = BorderStroke(
+            if (isIndexLoading) 1.25.dp else 1.dp,
+            if (isIndexLoading) glowColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
+            .then(
+                if (isIndexLoading) {
+                    Modifier.shadow(
+                        elevation = 18.dp,
+                        shape = CircleShape,
+                        clip = false,
+                        ambientColor = glowColor,
+                        spotColor = glowColor
+                    )
+                } else Modifier
+            )
             .testTag("floating_search_pill")
     ) {
         Row(

@@ -321,11 +321,11 @@ fun AudioNowPlayingScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Videocam,
-                        contentDescription = null,
+                        contentDescription = "Play as video",
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Return to video")
+                    Text("Play as video")
                 }
             }
         }
@@ -360,9 +360,14 @@ private fun AudioArtwork(
             AsyncImage(
                 model = artworkModel,
                 contentDescription = "$title artwork",
-                contentScale = ContentScale.Crop,
+                // Keep the cached poster inside the artwork card instead of stretching
+                // it edge-to-edge. Fit preserves the original frame's full composition.
+                contentScale = ContentScale.Fit,
                 onError = { artworkFailed = true },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(if (compact) 0.dp else 14.dp)
+                    .clip(RoundedCornerShape(if (compact) 12.dp else 20.dp))
             )
         }
     }

@@ -1355,7 +1355,7 @@ fun VideoPlayerTopActions(
     videoState: ViewerVideoState,
     modifier: Modifier = Modifier
 ) {
-    if (!videoState.isVideo || videoState.isAudioOnly || !videoState.isPlayable) return
+    if (!videoState.isVideo || !videoState.isPlayable) return
 
     var menuExpanded by remember { mutableStateOf(false) }
     var trackDialog by remember { mutableStateOf<PlaybackTrackType?>(null) }
@@ -1373,12 +1373,16 @@ fun VideoPlayerTopActions(
             modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
         ) {
             IconButton(
-                onClick = { videoState.setAudioOnlyMode(true) },
+                onClick = { videoState.setAudioOnlyMode(!videoState.isAudioOnly) },
                 modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Headphones,
-                    contentDescription = "Play as audio",
+                    imageVector = if (videoState.isAudioOnly) {
+                        Icons.Default.Videocam
+                    } else {
+                        Icons.Default.Headphones
+                    },
+                    contentDescription = if (videoState.isAudioOnly) "Play as video" else "Play as audio",
                     tint = Color.White,
                     modifier = Modifier.size(21.dp)
                 )

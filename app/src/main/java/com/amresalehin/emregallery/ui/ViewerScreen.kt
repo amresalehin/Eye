@@ -610,6 +610,7 @@ fun ViewerScreen(
                     onToggleControls = {
                         if (!showDetails) onToggleControls()
                     },
+                    showControls = showControls,
                     onLongPress = {
                         if (!showDetails && !videoState.isFullscreen) showMore = true
                     },
@@ -759,9 +760,7 @@ fun ViewerScreen(
 
             // Keep all fullscreen actions in one top-right row. Audio mode uses a dedicated
             // fullscreen-exit icon here instead of the standard top-left back button.
-            if (videoState.isFullscreen && (showControls || videoState.isAudioOnly || isAudioItem) &&
-                !isInPictureInPictureMode
-            ) {
+            if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
@@ -1053,6 +1052,7 @@ private fun ZoomableMediaItem(
     touchSlop: Float,
     minFlingVelocity: Float,
     onToggleControls: () -> Unit,
+    showControls: Boolean = true,
     onLongPress: () -> Unit,
     onSwipeUp: () -> Unit,
     onSwipeDownDelta: (Float) -> Unit,
@@ -1509,6 +1509,8 @@ private fun ZoomableMediaItem(
                             subtitle = audioMediaSubtitle(item, isVideo),
                             artworkModel = imageRequest,
                             playbackState = videoState,
+                            showControls = showControls,
+                            onToggleControls = onToggleControls,
                             onReturnToVideo = if (isVideo && videoState.isAudioOnly) {
                                 { videoState.setAudioOnlyMode(false) }
                             } else {

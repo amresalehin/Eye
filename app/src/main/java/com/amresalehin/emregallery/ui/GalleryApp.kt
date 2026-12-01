@@ -450,6 +450,9 @@ fun GalleryApp(
                             if (isFirstBatch) {
                                 loading = false
                                 mediaLoadError = false
+                                // Ensure the first real-media state reaches a display frame
+                                // before the cursor continues through the remaining index.
+                                withFrameNanos { }
                             }
                         }
                     }

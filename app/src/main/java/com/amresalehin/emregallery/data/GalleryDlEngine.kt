@@ -286,6 +286,12 @@ object GalleryDlEngine {
             val normalizedMimeType = when {
                 deliveryProtocol == DeliveryProtocol.HLS -> "application/x-mpegURL"
                 deliveryProtocol == DeliveryProtocol.DASH -> "application/dash+xml"
+                isVideo -> rawMimeType.takeIf { it.startsWith("video/", ignoreCase = true) }
+                    ?: inferred.mimeType.takeIf { it.startsWith("video/", ignoreCase = true) }
+                    ?: "video/mp4"
+                isAudio -> rawMimeType.takeIf { it.startsWith("audio/", ignoreCase = true) }
+                    ?: inferred.mimeType.takeIf { it.startsWith("audio/", ignoreCase = true) }
+                    ?: "audio/mpeg"
                 rawMimeType.isNotBlank() -> rawMimeType
                 else -> inferred.mimeType
             }

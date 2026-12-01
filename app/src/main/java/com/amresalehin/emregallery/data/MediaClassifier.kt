@@ -41,10 +41,12 @@ enum class MediaKind(val label: String, val singularLabel: String) {
         }
         fun infer(url: String, mimeType: String? = null, isVideo: Boolean = false,
                   isAudio: Boolean = false, isStream: Boolean = false, legacyCategory: String? = null): MediaKind {
-            val c = MediaClassifier.classify(url, mimeType)
-            if (c.mediaKind != OTHER) return c.mediaKind
+            // Explicit extractor semantics can be more reliable than a misleading preview MIME
+            // (e.g. a video payload accompanied by image/gif poster metadata).
             if (isAudio) return AUDIO
             if (isVideo || isStream) return VIDEO
+            val c = MediaClassifier.classify(url, mimeType)
+            if (c.mediaKind != OTHER) return c.mediaKind
             return fromStorage(legacyCategory, c.mediaKind)
         }
     }

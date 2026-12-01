@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ViewConfiguration
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
@@ -25,6 +26,7 @@ import com.amresalehin.emregallery.data.StoryGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
@@ -209,7 +211,7 @@ fun ViewerScreen(
         val insetsController = window?.let {
             WindowCompat.getInsetsController(it, it.decorView)
         }
-        if (videoState.isFullscreen && !isInPictureInPictureMode) {
+        if ((videoState.isFullscreen || videoState.isAudioOnly) && !isInPictureInPictureMode) {
             if (videoState.isVideo && !videoState.isAudioOnly) {
                 isFullscreenPortrait = prefersPortraitFullscreen
                 activity?.requestedOrientation = if (prefersPortraitFullscreen) {
@@ -562,7 +564,7 @@ fun ViewerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    if (videoState.isFullscreen || isInPictureInPictureMode) {
+                    if (videoState.isFullscreen || videoState.isAudioOnly || isInPictureInPictureMode) {
                         drawRect(Color.Black)
                     } else {
                         val p = transitionProgress.value
@@ -707,13 +709,13 @@ fun ViewerScreen(
             }
 
             // Edge gradient shading behind top and bottom bars (hidden in fullscreen or when sheet rises)
-            if (!videoState.isFullscreen && !isInPictureInPictureMode) {
+            if (!videoState.isFullscreen && !videoState.isAudioOnly && !isInPictureInPictureMode) {
                 ViewerEdgeShading(visible = ((showControls && !isStoryMode) || (isStoryMode && !isStoryHolding && !showEndOfStory)) && !isClosing)
             }
 
             // In the regular viewer, keep video actions above the transport bar.
             // Fullscreen actions are grouped beside the rotation button below.
-            if (item.isVideo && showControls && !videoState.isFullscreen &&
+            if (item.isVideo && !videoState.isAudioOnly && showControls && !videoState.isFullscreen &&
                 !isInPictureInPictureMode && !isClosing
             ) {
                 VideoPlayerTopActions(
@@ -726,7 +728,7 @@ fun ViewerScreen(
             }
 
             // Top App Bar in standard or story view
-            if (!videoState.isFullscreen && !isInPictureInPictureMode) {
+            if (!videoState.isFullscreen && !videoState.isAudioOnly && !isInPictureInPictureMode) {
                 if (isStoryMode) {
                     val showStoryBar = !isStoryHolding && !isClosing && !showEndOfStory
                     AnimatedVisibility(
@@ -772,11 +774,35 @@ fun ViewerScreen(
 
             // Keep all fullscreen actions in one top-right row. Audio mode uses a dedicated
             // fullscreen-exit icon here instead of the standard top-left back button.
-            if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
-                val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
-                val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
+            if ((videoState.isFullscreen || videoState.isAudioOnly) && showControls && !isInPictureInPictureMode) {
+                val fullscreenActionSurface = if (videoState.isAudioOnly) {
+                    Color(0xFF151515)
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                }
+                val fullscreenActionContent = if (videoState.isAudioOnly) {
+                    Color.White
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
 
-                if (!videoState.isAudioOnly && !isAudioItem) {
+                if (videoState.isAudioOnly) {
+                    IconButton(
+                        onClick = { initiateClose() },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .size(44.dp)
+                            .background(fullscreenActionSurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowBack,
+                            contentDescription = "Back",
+                            tint = fullscreenActionContent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                } else if (!isAudioItem) {
                     IconButton(
                         onClick = { videoState.isFullscreen = false },
                         modifier = Modifier
@@ -803,7 +829,7 @@ fun ViewerScreen(
                 ) {
                     VideoPlayerTopActions(videoState = videoState)
 
-                    if (videoState.isAudioOnly || isAudioItem) {
+                    if (isAudioItem) {
                         IconButton(
                             onClick = { videoState.toggleFullscreen() },
                             modifier = Modifier
@@ -822,7 +848,7 @@ fun ViewerScreen(
                     if (
                         item.isVideo &&
                         mainActivity?.supportsPictureInPicture() == true &&
-                        videoState.isFirstFrameRendered &&
+                        (videoState.isAudioOnly || videoState.isFirstFrameRendered) &&
                         !videoState.isPreparing &&
                         !videoState.isHighResolutionPlaybackBlocked &&
                         !videoState.manualTranscodeInProgress
@@ -868,7 +894,7 @@ fun ViewerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .then(if (videoState.isFullscreen) Modifier else Modifier.navigationBarsPadding())
+                        .then(if (videoState.isFullscreen || videoState.isAudioOnly) Modifier else Modifier.navigationBarsPadding())
                         .graphicsLayer {
                             val p = transitionProgress.value
                             translationY = (80.dp.toPx()) * (1f - p)
@@ -876,11 +902,12 @@ fun ViewerScreen(
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isPlayableMedia && !isAudioItem && !videoState.isAudioOnly) {
+                    if (isPlayableMedia && !isAudioItem) {
                         VideoPlayerControlsBar(
                             videoState = videoState,
                             onEnterPictureInPicture = if (
                                 !videoState.isFullscreen &&
+                                !videoState.isAudioOnly &&
                                 item.isVideo &&
                                 mainActivity?.supportsPictureInPicture() == true &&
                                 videoState.isFirstFrameRendered &&
@@ -895,7 +922,7 @@ fun ViewerScreen(
                         )
                     }
 
-                    if (!videoState.isFullscreen && !isStoryMode) {
+                    if (!videoState.isFullscreen && !videoState.isAudioOnly && !isStoryMode) {
                         ViewerBottomActionBar(
                             isBin = isBin,
                             isHidden = isHidden,
@@ -1084,6 +1111,8 @@ private fun ZoomableMediaItem(
     val density = LocalDensity.current
     var scale by remember(item.uri) { mutableFloatStateOf(1f) }
     var offsetX by remember(item.uri) { mutableFloatStateOf(0f) }
+    val audioOnlySeekSequence = remember(item.uri) { VideoSeekTapSequence() }
+    val currentOnToggleControls by rememberUpdatedState(onToggleControls)
     var offsetY by remember(item.uri) { mutableFloatStateOf(0f) }
 
     var intrinsicWidth by remember(item.uri) { mutableIntStateOf(item.width) }
@@ -1516,7 +1545,7 @@ private fun ZoomableMediaItem(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if ((isAudio || (isVideo && videoState?.isAudioOnly == true)) && videoState != null) {
+                    if (isAudio && videoState != null) {
                         AudioNowPlayingScreen(
                             title = item.name,
                             subtitle = audioMediaSubtitle(item, isVideo),
@@ -1545,7 +1574,41 @@ private fun ZoomableMediaItem(
                                     intrinsicHeight = h.roundToInt()
                                 }
                             },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isVideo && videoState?.isAudioOnly == true) {
+                                        Modifier.pointerInput(item.uri, videoState) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    audioOnlySeekSequence.reset()
+                                                    currentOnToggleControls()
+                                                },
+                                                onDoubleTap = { position ->
+                                                    val direction = when {
+                                                        position.x < size.width * 0.34f -> -1
+                                                        position.x > size.width * 0.66f -> 1
+                                                        else -> 0
+                                                    }
+                                                    if (direction == 0) {
+                                                        audioOnlySeekSequence.reset()
+                                                        videoState.togglePlayPause()
+                                                    } else {
+                                                        val now = SystemClock.uptimeMillis()
+                                                        val feedbackAmount = audioOnlySeekSequence.addTap(direction, now)
+                                                            ?: audioOnlySeekSequence.start(direction, now)
+                                                        videoState.seekBy(
+                                                            deltaMs = direction.toLong() * 10_000L,
+                                                            feedbackAmountMs = feedbackAmount
+                                                        )
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             contentScale = ContentScale.Fit
                         )
 

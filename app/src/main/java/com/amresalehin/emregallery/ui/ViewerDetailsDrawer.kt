@@ -370,6 +370,11 @@ fun ViewerDetailsDrawer(
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId
             )
+            mediaIndexInfo?.let { it.status == "done" && it.faceCount == 0 } == true -> ViewerFaceUiState(
+                state = ViewerFaceState.COMPLETED_NO_FACES,
+                engineName = factory.displayName,
+                engineId = selectedDrawerEngineId
+            )
             !isModelInstalled -> ViewerFaceUiState(
                 state = ViewerFaceState.MODEL_MISSING,
                 engineName = factory.displayName,
@@ -415,11 +420,6 @@ fun ViewerDetailsDrawer(
             detectedCount > 0 -> ViewerFaceUiState(
                 state = ViewerFaceState.GROUPING_INCOMPLETE,
                 progressPhase = "$detectedCount faces found · waiting for a person group",
-                engineName = factory.displayName,
-                engineId = selectedDrawerEngineId
-            )
-            mediaIndexInfo?.let { it.status == "done" && it.faceCount == 0 } == true -> ViewerFaceUiState(
-                state = ViewerFaceState.COMPLETED_NO_FACES,
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId
             )

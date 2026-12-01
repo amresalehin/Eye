@@ -65,6 +65,8 @@ enum class PlaybackEngine { MEDIA3, LIBVLC }
 
 enum class PlaybackEnginePreference { AUTOMATIC, MEDIA3_ONLY, VLC }
 
+enum class PlaybackDecoderPreference { AUTOMATIC, HARDWARE, SOFTWARE }
+
 enum class PlaybackTrackType { AUDIO, SUBTITLE }
 
 data class PlaybackTrackOption(
@@ -80,9 +82,8 @@ data class PlaybackTrackOption(
 /**
  * Unified playback state shared by Media3 and LibVLC.
  *
- * Automatic mode starts with Media3 and hands off to LibVLC when a demuxer,
- * parser or decoder failure is recoverable by the alternate engine. Users can
- * also select either engine directly from the viewer controls.
+ * Local/offline media starts in LibVLC. Network sources use Media3 where its
+ * source modules are available and fall back to LibVLC for eligible failures.
  */
 @Stable
 class ViewerVideoState(
@@ -91,7 +92,8 @@ class ViewerVideoState(
     initialPlayIntent: Boolean,
     private val onPlayIntentChange: (Boolean) -> Unit,
     private val appContext: Context? = null,
-    private val mediaUri: String = ""
+    private val mediaUri: String = "",
+    initialEngine: PlaybackEngine = PlaybackEngine.MEDIA3
 ) {
     var isFirstFrameRendered by mutableStateOf(false)
     var isPlaying by mutableStateOf(if (isVideo && player != null) initialPlayIntent else false)
@@ -101,9 +103,13 @@ class ViewerVideoState(
     var isFullscreen by mutableStateOf(false)
     var isSpeedBoostActive by mutableStateOf(false)
     var gestureFeedbackText by mutableStateOf<String?>(null)
-    var activeEngine by mutableStateOf(PlaybackEngine.MEDIA3)
+    var isPreparing by mutableStateOf(initialEngine == PlaybackEngine.LIBVLC)
+        private set
+    var activeEngine by mutableStateOf(initialEngine)
         private set
     var enginePreference by mutableStateOf(PlaybackEnginePreference.AUTOMATIC)
+        private set
+    var decoderPreference by mutableStateOf(PlaybackDecoderPreference.AUTOMATIC)
         private set
     var playbackError by mutableStateOf<String?>(null)
         private set
@@ -119,6 +125,9 @@ class ViewerVideoState(
     private var libVlcViewsAttached = false
     private var libVlcPlaybackStarted = false
     private var fallbackAttempted = false
+    private var softwareFallbackAttempted = false
+    private var alternateDemuxAttempted = false
+    private var forceAvFormatDemux = false
     private var playIntent = initialPlayIntent
     private var fallbackStartPositionMs = 0L
 
@@ -243,9 +252,11 @@ class ViewerVideoState(
     private fun activateMedia3() {
         val exo = player
         if (exo == null) {
+            isPreparing = false
             playbackError = "Media3 is unavailable for this item."
             return
         }
+        isPreparing = true
         val targetPosition = currentPositionMs()
         runCatching {
             libVlcPlayer?.pause()
@@ -261,6 +272,7 @@ class ViewerVideoState(
             isPlaying = playIntent
             refreshTrackOptions()
         }.onFailure {
+            isPreparing = false
             playbackError = "Media3 could not restart this item."
         }
     }
@@ -274,6 +286,7 @@ class ViewerVideoState(
         if (error != null) {
             if (enginePreference != PlaybackEnginePreference.AUTOMATIC || fallbackAttempted) return false
             if (!PlaybackSourceResolver.shouldAttemptLibVlcFallback(error.errorCode, mediaUri)) {
+                isPreparing = false
                 playbackError = "Media3 cannot play this media (error ${error.errorCode})."
                 return false
             }
@@ -282,10 +295,12 @@ class ViewerVideoState(
 
         val context = appContext?.applicationContext
         if (context == null) {
+            isPreparing = false
             playbackError = "LibVLC is unavailable on this device."
             return false
         }
 
+        isPreparing = true
         val targetPosition = currentPositionMs()
         player?.pause()
 
@@ -296,6 +311,8 @@ class ViewerVideoState(
                 existingPlayer.setTime(targetPosition)
                 existingPlayer.setVolume(if (isMuted) 0 else 100)
                 activeEngine = PlaybackEngine.LIBVLC
+                playbackError = null
+                isPreparing = false
                 isFirstFrameRendered = false
                 positionMs = targetPosition
                 if (playIntent) existingPlayer.play() else existingPlayer.pause()
@@ -333,6 +350,8 @@ class ViewerVideoState(
                 val update = Runnable {
                     when (event.type) {
                         VlcMediaPlayer.Event.Playing -> {
+                            isPreparing = false
+                            playbackError = null
                             isPlaying = true
                             if (fallbackStartPositionMs > 0L) {
                                 vlcPlayer.setTime(fallbackStartPositionMs)
@@ -350,13 +369,19 @@ class ViewerVideoState(
                         VlcMediaPlayer.Event.LengthChanged ->
                             durationMs = event.lengthChanged.coerceAtLeast(0L)
                         VlcMediaPlayer.Event.Vout ->
-                            if (event.voutCount > 0) isFirstFrameRendered = true
+                            if (event.voutCount > 0) {
+                                isPreparing = false
+                                isFirstFrameRendered = true
+                            }
                         VlcMediaPlayer.Event.ESAdded,
                         VlcMediaPlayer.Event.ESDeleted,
                         VlcMediaPlayer.Event.ESSelected -> refreshTrackOptions()
                         VlcMediaPlayer.Event.EncounteredError -> {
                             isPlaying = false
-                            playbackError = "LibVLC could not decode or open this media."
+                            if (!recoverLibVlcPlayback()) {
+                                isPreparing = false
+                                playbackError = "LibVLC could not decode this file, even after compatibility retries."
+                            }
                         }
                     }
                 }
@@ -375,6 +400,25 @@ class ViewerVideoState(
             }
 
             try {
+                // Let LibVLC select a supported hardware decoder in Automatic mode.
+                // Software mode explicitly enables the full software codec path.
+                when (decoderPreference) {
+                    PlaybackDecoderPreference.AUTOMATIC ->
+                        media.setHWDecoderEnabled(true, false)
+                    PlaybackDecoderPreference.HARDWARE ->
+                        media.setHWDecoderEnabled(true, true)
+                    PlaybackDecoderPreference.SOFTWARE ->
+                        media.setHWDecoderEnabled(false, false)
+                }
+                // Ask the codec module to output damaged-but-decodable frames rather
+                // than dropping every frame marked corrupt by the elementary stream.
+                media.addOption(":avcodec-corrupted=true")
+                if (PlaybackSourceResolver.isLocalMediaUri(mediaUri)) {
+                    media.addOption(":file-caching=1000")
+                }
+                if (forceAvFormatDemux) {
+                    media.addOption(":demux=avformat")
+                }
                 media.addOption(":http-user-agent=${OkHttpDownloader.DEFAULT_USER_AGENT}")
                 media.addOption(":network-caching=1000")
                 media.addOption(":http-forward-cookies")
@@ -401,9 +445,51 @@ class ViewerVideoState(
             runCatching { fallbackPlayer?.release() }
             runCatching { instance?.release() }
             runCatching { descriptor?.close() }
-            playbackError = "Media3 and LibVLC could not open this media."
+            isPreparing = false
+            playbackError = "LibVLC could not initialise a decoder for this file."
             false
         }
+    }
+
+    /**
+     * On a local file, retry a decoder failure once with software decoding, then
+     * once with VLC's FFmpeg/avformat demuxer. This is best-effort salvage for
+     * damaged headers, unusual containers and files with incomplete indexes.
+     */
+    private fun recoverLibVlcPlayback(): Boolean {
+        if (!softwareFallbackAttempted && decoderPreference != PlaybackDecoderPreference.SOFTWARE) {
+            softwareFallbackAttempted = true
+            decoderPreference = PlaybackDecoderPreference.SOFTWARE
+            playbackError = "Retrying with software decoding…"
+            isPreparing = true
+            return startLibVlcPlayback(null)
+        }
+
+        if (PlaybackSourceResolver.isLocalMediaUri(mediaUri) && !alternateDemuxAttempted) {
+            alternateDemuxAttempted = true
+            forceAvFormatDemux = true
+            playbackError = "Retrying with an alternate container parser…"
+            isPreparing = true
+            return startLibVlcPlayback(null)
+        }
+
+        return false
+    }
+
+    fun selectDecoderPreference(preference: PlaybackDecoderPreference) {
+        if (decoderPreference == preference && isUsingLibVlc && playbackError == null) return
+        decoderPreference = preference
+        softwareFallbackAttempted = preference == PlaybackDecoderPreference.SOFTWARE
+        alternateDemuxAttempted = false
+        forceAvFormatDemux = false
+        enginePreference = PlaybackEnginePreference.VLC
+        playbackError = when (preference) {
+            PlaybackDecoderPreference.AUTOMATIC -> "Switching to automatic decoding…"
+            PlaybackDecoderPreference.HARDWARE -> "Switching to hardware decoding…"
+            PlaybackDecoderPreference.SOFTWARE -> "Switching to software decoding…"
+        }
+        isPreparing = true
+        startLibVlcPlayback(null)
     }
 
     /** Starts the protocol-preferred VLC engine while keeping the user in Automatic mode. */
@@ -580,7 +666,7 @@ fun rememberViewerVideoState(
     val prefersLibVlc = remember(uri) { PlaybackSourceResolver.prefersLibVlc(uri) }
 
     val player = remember(uri, isVideo, mimeType, prefersLibVlc) {
-        if (isVideo && !prefersLibVlc) {
+        if (isVideo) {
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 1000,
@@ -618,23 +704,30 @@ fun rememberViewerVideoState(
                     setMediaItem(mediaItem)
                     repeatMode = if (sourceType == PlaybackSourceType.PROGRESSIVE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                    prepare()
-                    // Respect user's playback intent for this session:
-                    playWhenReady = sessionPlayIntent
+                    if (!prefersLibVlc) {
+                        prepare()
+                        // Respect user's playback intent for this session:
+                        playWhenReady = sessionPlayIntent
+                    } else {
+                        // Keep the alternate engine available without opening a second
+                        // decoder or reading the local file during VLC-first playback.
+                        playWhenReady = false
+                    }
                 }
         } else {
             null
         }
     }
 
-    val state = remember(uri, isVideo) {
+    val state = remember(uri, isVideo, player, prefersLibVlc) {
         ViewerVideoState(
             player = player,
             isVideo = isVideo,
             initialPlayIntent = sessionPlayIntent,
             onPlayIntentChange = onPlayIntentChange,
             appContext = context,
-            mediaUri = uri
+            mediaUri = uri,
+            initialEngine = if (prefersLibVlc) PlaybackEngine.LIBVLC else PlaybackEngine.MEDIA3
         )
     }
 
@@ -700,7 +793,7 @@ fun rememberViewerVideoState(
     }
 
     // Poll the active engine only while controls are visible.
-    LaunchedEffect(player, uri, showControls, state.activeEngine) {
+    LaunchedEffect(player, uri, showControls, state.activeEngine, state.isPlayable) {
         if (!showControls) return@LaunchedEffect
         while (state.isPlayable && isActive) {
             state.refreshProgress()
@@ -732,11 +825,25 @@ fun VideoPlayerSurface(
                 modifier = Modifier.fillMaxSize()
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = videoState.playbackError ?: "Unable to play this media.",
-                        modifier = Modifier.padding(24.dp),
-                        color = Color.White
-                    )
+                    if (videoState.isPreparing) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(color = Color.White)
+                            Text(
+                                text = videoState.playbackError ?: "Preparing VLC decoder…",
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                                color = Color.White
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = videoState.playbackError ?: "Unable to play this media.",
+                            modifier = Modifier.padding(24.dp),
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }
@@ -974,7 +1081,7 @@ fun VideoPlayerControlsBar(
                 }
             } else {
                 Text(
-                    text = "Playback unavailable · choose another engine",
+                    text = if (videoState.isPreparing) "Preparing player…" else "Playback unavailable · choose another engine",
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f)
@@ -1034,6 +1141,45 @@ fun VideoPlayerControlsBar(
                         onClick = {
                             menuExpanded = false
                             videoState.selectEnginePreference(PlaybackEnginePreference.MEDIA3_ONLY)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.decoderPreference == PlaybackDecoderPreference.AUTOMATIC) {
+                                    "✓  Automatic decoding"
+                                } else "Automatic decoding"
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectDecoderPreference(PlaybackDecoderPreference.AUTOMATIC)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.decoderPreference == PlaybackDecoderPreference.HARDWARE) {
+                                    "✓  Hardware decoding"
+                                } else "Hardware decoding"
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectDecoderPreference(PlaybackDecoderPreference.HARDWARE)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.decoderPreference == PlaybackDecoderPreference.SOFTWARE) {
+                                    "✓  Software decoding"
+                                } else "Software decoding"
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectDecoderPreference(PlaybackDecoderPreference.SOFTWARE)
                         }
                     )
                     DropdownMenuItem(

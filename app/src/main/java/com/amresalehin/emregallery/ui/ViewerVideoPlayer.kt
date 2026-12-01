@@ -211,26 +211,28 @@ class ViewerVideoState(
         return try {
             val currentPosition = player?.currentPosition?.coerceAtLeast(0L) ?: positionMs
             fallbackStartPositionMs = currentPosition
-            instance = LibVLC(
+            val vlcInstance = LibVLC(
                 context,
                 arrayListOf(
                     "--no-video-title-show",
                     "--network-caching=1000"
                 )
             )
-            fallbackPlayer = VlcMediaPlayer(instance)
+            instance = vlcInstance
+            val vlcPlayer = VlcMediaPlayer(vlcInstance)
+            fallbackPlayer = vlcPlayer
 
             val mainHandler = Handler(Looper.getMainLooper())
-            fallbackPlayer.setEventListener { event ->
+            vlcPlayer.setEventListener { event ->
                 val update = Runnable {
                     when (event.type) {
                         VlcMediaPlayer.Event.Playing -> {
                             isPlaying = true
                             if (fallbackStartPositionMs > 0L) {
-                                fallbackPlayer.setTime(fallbackStartPositionMs)
+                                vlcPlayer.setTime(fallbackStartPositionMs)
                                 fallbackStartPositionMs = 0L
                             }
-                            if (!playIntent) fallbackPlayer.pause()
+                            if (!playIntent) vlcPlayer.pause()
                             if (!isVideo) isFirstFrameRendered = true
                         }
                         VlcMediaPlayer.Event.Paused,
@@ -253,24 +255,25 @@ class ViewerVideoState(
 
             val parsedUri = Uri.parse(mediaUri)
             val media = if (parsedUri.scheme.equals("content", ignoreCase = true)) {
-                descriptor = context.contentResolver.openAssetFileDescriptor(parsedUri, "r")
+                val openedDescriptor = context.contentResolver.openAssetFileDescriptor(parsedUri, "r")
                     ?: throw IllegalStateException("The local media descriptor could not be opened")
-                VlcMedia(instance, descriptor)
+                descriptor = openedDescriptor
+                VlcMedia(vlcInstance, openedDescriptor)
             } else {
-                VlcMedia(instance, parsedUri)
+                VlcMedia(vlcInstance, parsedUri)
             }
 
             try {
                 media.addOption(":http-user-agent=${OkHttpDownloader.DEFAULT_USER_AGENT}")
                 media.addOption(":network-caching=1000")
-                fallbackPlayer.media = media
+                vlcPlayer.media = media
             } finally {
                 media.release()
             }
 
             localAssetDescriptor = descriptor
-            libVlc = instance
-            libVlcPlayer = fallbackPlayer
+            libVlc = vlcInstance
+            libVlcPlayer = vlcPlayer
             activeEngine = PlaybackEngine.LIBVLC
             playbackError = null
             true

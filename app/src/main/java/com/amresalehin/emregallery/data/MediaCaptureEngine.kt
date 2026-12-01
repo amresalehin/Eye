@@ -489,6 +489,175 @@ object MediaCaptureEngine {
         """.trimIndent()
     }
 
+    /**
+     * Snapshot metadata from rendered video elements independently of their network source.
+     * This is crucial for MediaSource players where video.src is a blob: URL but the browser
+     * separately requests an HLS/DASH manifest. Poster and duration stay attached to the player.
+     */
+    fun getPlayerMetadataScanScript(): String {
+        return """
+            (function() {
+                var result = [];
+                var videos = document.querySelectorAll('video');
+                function absolute(raw) {
+                    if (!raw) return null;
+                    try { return new URL(raw, document.baseURI || window.location.href).href; }
+                    catch(e) { return null; }
+                }
+                function parseDurationMs(raw) {
+                    if (raw === null || raw === undefined || raw === '') return null;
+                    var numeric = Number(raw);
+                    if (isFinite(numeric) && numeric > 0) {
+                        return Math.round(numeric * 1000);
+                    }
+                    var value = String(raw).trim();
+                    var iso = value.match(/^PT(?:(\\d+(?:\\.\\d+)?)H)?(?:(\\d+(?:\\.\\d+)?)M)?(?:(\\d+(?:\\.\\d+)?)S)?$/i);
+                    if (iso) {
+                        var seconds = (Number(iso[1] || 0) * 3600) +
+                            (Number(iso[2] || 0) * 60) + Number(iso[3] || 0);
+                        return seconds > 0 ? Math.round(seconds * 1000) : null;
+                    }
+                    if (/^\\d+(?:\\.\\d+)?(?::\\d+(?:\\.\\d+)?){1,2}$/.test(value)) {
+                        var parts = value.split(':').map(Number);
+                        var seconds = parts.length === 3
+                            ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+                            : parts[0] * 60 + parts[1];
+                        return seconds > 0 ? Math.round(seconds * 1000) : null;
+                    }
+                    return null;
+                }
+
+                for (var i = 0; i < videos.length && result.length < 8; i++) {
+                    var video = videos[i];
+                    var rect = video.getBoundingClientRect();
+                    var style = window.getComputedStyle(video);
+                    var visible = rect.width >= 80 && rect.height >= 45 &&
+                        style.display !== 'none' && style.visibility !== 'hidden' &&
+                        Number(style.opacity || 1) > 0;
+                    var poster = absolute(video.getAttribute('poster') || video.poster || '');
+                    var durationMs = (typeof video.duration === 'number' &&
+                        isFinite(video.duration) && video.duration > 0)
+                        ? Math.round(video.duration * 1000)
+                        : parseDurationMs(video.getAttribute('data-duration') ||
+                            video.getAttribute('duration') ||
+                            video.getAttribute('data-video-duration'));
+
+                    var sources = [];
+                    function addSource(raw) {
+                        if (!raw) return;
+                        var resolved = absolute(raw);
+                        if (resolved && sources.indexOf(resolved) === -1) sources.push(resolved);
+                        else if (String(raw).indexOf('blob:') === 0 && sources.indexOf(raw) === -1) sources.push(raw);
+                    }
+                    addSource(video.currentSrc);
+                    addSource(video.src);
+                    var sourceElements = video.querySelectorAll('source[src]');
+                    for (var j = 0; j < sourceElements.length && sources.length < 12; j++) {
+                        addSource(sourceElements[j].getAttribute('src'));
+                    }
+
+                    result.push({
+                        poster: poster,
+                        durationMs: durationMs,
+                        sources: sources,
+                        title: video.getAttribute('title') || video.getAttribute('aria-label') ||
+                            document.title || '',
+                        visible: visible
+                    });
+                }
+
+                // Open Graph / Twitter / Schema metadata can supply a poster even when the
+                // player is rendered in a custom canvas or has not created its <video> yet.
+                if (result.length === 0) {
+                    var imageMeta = document.querySelector(
+                        'meta[property="og:image"], meta[name="twitter:image"], meta[property="og:image:secure_url"]'
+                    );
+                    var durationMeta = document.querySelector(
+                        'meta[property="video:duration"], meta[itemprop="duration"]'
+                    );
+                    var poster = imageMeta ? absolute(imageMeta.getAttribute('content')) : null;
+                    var durationMs = durationMeta
+                        ? parseDurationMs(durationMeta.getAttribute('content') || durationMeta.getAttribute('value'))
+                        : null;
+                    if (poster || durationMs) {
+                        result.push({
+                            poster: poster,
+                            durationMs: durationMs,
+                            sources: [],
+                            title: document.title || '',
+                            visible: true
+                        });
+                    }
+                }
+                return JSON.stringify(result);
+            })();
+        """.trimIndent()
+    }
+
+    fun parsePlayerMetadataScanResult(
+        resultJson: String?,
+        baseUrl: String
+    ): List<PlayerMediaMetadata> {
+        if (resultJson.isNullOrBlank() || resultJson == "null") return emptyList()
+        return runCatching {
+            val unescaped = if (resultJson.startsWith("\\\"") && resultJson.endsWith("\\\"")) {
+                org.json.JSONTokener(resultJson).nextValue().toString()
+            } else resultJson
+            val array = JSONArray(unescaped)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val rawPoster = obj.optString("poster").takeIf { it.isNotBlank() && it != "null" }
+                    val poster = rawPoster?.let { MediaClassifier.resolveUrl(it, baseUrl) }
+                        ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                    val sources = obj.optJSONArray("sources")?.let { sourceArray ->
+                        buildList {
+                            for (j in 0 until sourceArray.length()) {
+                                val value = sourceArray.optString(j).takeIf { it.isNotBlank() && it != "null" }
+                                if (value != null) add(value)
+                            }
+                        }
+                    }.orEmpty()
+                    val duration = obj.optLong("durationMs", 0L).takeIf { it > 0L }
+                    if (poster != null || duration != null || sources.isNotEmpty()) {
+                        add(
+                            PlayerMediaMetadata(
+                                posterUrl = poster,
+                                durationMillis = duration,
+                                sourceUrls = sources,
+                                title = obj.optString("title").takeIf { it.isNotBlank() && it != "null" },
+                                isVisible = obj.optBoolean("visible", true)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Match a manifest/network URL to the player that requested it. Exact source matches win;
+     * when the page contains a single visible player its poster/duration are safe fallbacks.
+     */
+    fun matchPlayerMetadata(
+        mediaUrl: String,
+        playerMetadata: List<PlayerMediaMetadata>
+    ): PlayerMediaMetadata? {
+        if (playerMetadata.isEmpty()) return null
+        val target = mediaUrl.substringBefore('#')
+        val targetWithoutQuery = target.substringBefore('?')
+        val exact = playerMetadata.firstOrNull { metadata ->
+            metadata.sourceUrls.any { source ->
+                source.substringBefore('#') == target ||
+                    source.substringBefore('?').substringBefore('#') == targetWithoutQuery
+            }
+        }
+        if (exact != null) return exact
+        val visible = playerMetadata.filter { it.isVisible && (it.posterUrl != null || it.durationMillis != null) }
+        return visible.singleOrNull()
+            ?: playerMetadata.singleOrNull()
+    }
+
     fun getJsDomScanScript(): String {
         return """
             (function() {

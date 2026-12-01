@@ -28,9 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
-import com.amresalehin.emregallery.ui.AudioNowPlayingScreen
 import com.amresalehin.emregallery.ui.ThumbnailUtils
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
+import com.amresalehin.emregallery.ui.VideoAudioOnlyPoster
 import com.amresalehin.emregallery.ui.VideoPlayerTopActions
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
@@ -97,12 +97,10 @@ class PlayerPipActivity : FragmentActivity() {
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Never attach a VLC video surface when the user selected audio-only.
-                    // The same player instance and :no-video media option remain active.
+                    // Audio-only video mode hides VLC's video surface, not player controls.
                     if (state.isAudioOnly) {
-                        AudioNowPlayingScreen(
+                        VideoAudioOnlyPoster(
                             title = state.displayName,
-                            subtitle = "Audio-only playback",
                             artworkModel = remember(state.mediaUri) {
                                 ThumbnailUtils.buildViewerRequest(
                                     this@PlayerPipActivity,
@@ -110,13 +108,7 @@ class PlayerPipActivity : FragmentActivity() {
                                     isVideo = true
                                 )
                             },
-                            playbackState = state,
                             compact = isInPip,
-                            onReturnToVideo = if (!isInPip) {
-                                { state.setAudioOnlyMode(false) }
-                            } else {
-                                null
-                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -125,7 +117,7 @@ class PlayerPipActivity : FragmentActivity() {
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (!isInPip && state.isVideo && !state.isAudioOnly) {
+                    if (!isInPip && state.isVideo) {
                         VideoPlayerTopActions(
                             videoState = state,
                             modifier = Modifier
@@ -134,7 +126,7 @@ class PlayerPipActivity : FragmentActivity() {
                                 .padding(top = 12.dp, end = 12.dp)
                         )
                     }
-                    if (!isInPip && !state.isAudioOnly) {
+                    if (!isInPip) {
                         VideoPlayerControlsBar(
                             videoState = state,
                             onEnterPictureInPicture = null,

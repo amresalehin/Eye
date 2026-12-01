@@ -764,7 +764,7 @@ fun ViewerScreen(
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
-                if (!videoState.isAudioOnly && !isAudioItem) {
+                if (!isAudioItem) {
                     IconButton(
                         onClick = { videoState.isFullscreen = false },
                         modifier = Modifier
@@ -791,7 +791,7 @@ fun ViewerScreen(
                 ) {
                     VideoPlayerTopActions(videoState = videoState)
 
-                    if (videoState.isAudioOnly || isAudioItem) {
+                    if (isAudioItem) {
                         IconButton(
                             onClick = { videoState.toggleFullscreen() },
                             modifier = Modifier
@@ -864,7 +864,7 @@ fun ViewerScreen(
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isPlayableMedia && !isAudioItem && !videoState.isAudioOnly) {
+                    if (isPlayableMedia && !isAudioItem) {
                         VideoPlayerControlsBar(
                             videoState = videoState,
                             onEnterPictureInPicture = if (
@@ -1502,17 +1502,20 @@ private fun ZoomableMediaItem(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if ((isAudio || (isVideo && videoState?.isAudioOnly == true)) && videoState != null) {
+                    if (isAudio && videoState != null) {
+                        // Ordinary audio files keep their dedicated listening interface.
                         AudioNowPlayingScreen(
                             title = item.name,
-                            subtitle = audioMediaSubtitle(item, isVideo),
+                            subtitle = audioMediaSubtitle(item, isVideo = false),
                             artworkModel = imageRequest,
                             playbackState = videoState,
-                            onReturnToVideo = if (isVideo && videoState.isAudioOnly) {
-                                { videoState.setAudioOnlyMode(false) }
-                            } else {
-                                null
-                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (isVideo && videoState?.isAudioOnly == true) {
+                        // Only the video surface is replaced by its cached thumbnail card.
+                        VideoAudioOnlyPoster(
+                            artworkModel = imageRequest,
+                            title = item.name,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

@@ -373,6 +373,57 @@ private fun AudioArtwork(
     }
 }
 
+/**
+ * Static poster shown when a video is playing with its video stream disabled.
+ * The thumbnail is contained inside a rounded card on the same player canvas.
+ */
+@Composable
+fun VideoAudioOnlyPoster(
+    artworkModel: Any?,
+    title: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        val cardWidth = if (compact) maxWidth * 0.92f else minOf(maxWidth * 0.82f, 340.dp)
+        val cardHeight = if (compact) maxHeight * 0.88f else minOf(cardWidth, maxHeight * 0.55f)
+
+        Box(
+            modifier = Modifier
+                .size(width = cardWidth, height = cardHeight)
+                .clip(RoundedCornerShape(if (compact) 16.dp else 28.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF34343A), Color(0xFF17171B), Color(0xFF29292E))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (artworkModel != null) {
+                AsyncImage(
+                    model = artworkModel,
+                    contentDescription = "$title video thumbnail",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(if (compact) 4.dp else 14.dp)
+                        .clip(RoundedCornerShape(if (compact) 12.dp else 20.dp))
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Videocam,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(if (compact) 32.dp else 76.dp)
+                )
+            }
+        }
+    }
+}
+
 internal fun audioMediaSubtitle(item: MediaItem, isVideo: Boolean): String {
     val extension = item.name.substringAfterLast('.', "")
         .takeIf { it.isNotBlank() && it.length <= 8 }

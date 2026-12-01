@@ -10,6 +10,7 @@ import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
 import com.amresalehin.emregallery.ui.shouldBlockHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
+import com.amresalehin.emregallery.displayOrientedVideoDimensions
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -65,6 +66,12 @@ class ViewerPlaybackStateTest {
         assertFalse(mediaPrefersPortraitOrientation(1000, 1000))
         assertFalse(mediaPrefersPortraitOrientation(0, 1920))
         assertFalse(mediaPrefersPortraitOrientation(1080, 0))
+
+        // Portrait display metadata may be encoded as landscape dimensions with a 90°/270° turn.
+        assertTrue(mediaPrefersPortraitOrientation(1920, 1080, 90))
+        assertTrue(mediaPrefersPortraitOrientation(1920, 1080, 270))
+        assertFalse(mediaPrefersPortraitOrientation(1920, 1080, 180))
+        assertEquals(1080 to 1920, displayOrientedVideoDimensions(1920, 1080, 90))
     }
 
 
@@ -74,6 +81,11 @@ class ViewerPlaybackStateTest {
             dimensions.first.toFloat() / dimensions.second.toFloat()
 
         assertEquals(0.5625f, ratio(safePictureInPictureAspectRatio(1080, 1920)), 0.0001f)
+
+        // Some camera videos store landscape track dimensions plus 90°/270° rotation metadata.
+        assertEquals(0.5625f, ratio(safePictureInPictureAspectRatio(1920, 1080, 90)), 0.0001f)
+        assertEquals(0.5625f, ratio(safePictureInPictureAspectRatio(1920, 1080, 270)), 0.0001f)
+        assertEquals(16f / 9f, ratio(safePictureInPictureAspectRatio(1920, 1080, 180)), 0.0001f)
 
         val ultraPortrait = ratio(safePictureInPictureAspectRatio(100, 1_000))
         assertTrue("Portrait PiP ratio must remain inside Android's supported range", ultraPortrait in 0.42f..2.38f)

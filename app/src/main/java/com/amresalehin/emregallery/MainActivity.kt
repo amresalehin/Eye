@@ -91,6 +91,7 @@ class MainActivity : FragmentActivity() {
         state: com.amresalehin.emregallery.ui.ViewerVideoState,
         videoWidth: Int,
         videoHeight: Int,
+        videoRotationDegrees: Int = 0,
         onPictureInPictureEntered: () -> Unit
     ): Boolean {
         if (!supportsPictureInPicture() || isFinishing || isDestroyed) return false
@@ -102,6 +103,7 @@ class MainActivity : FragmentActivity() {
                 Intent(this, PlayerPipActivity::class.java)
                     .putExtra(PlayerPipActivity.EXTRA_VIDEO_WIDTH, videoWidth)
                     .putExtra(PlayerPipActivity.EXTRA_VIDEO_HEIGHT, videoHeight)
+                    .putExtra(PlayerPipActivity.EXTRA_VIDEO_ROTATION, videoRotationDegrees)
             )
             true
         }.onFailure {

@@ -306,6 +306,10 @@ class MediaRepository(
             add(MediaStore.MediaColumns.SIZE)
             add(MediaStore.MediaColumns.WIDTH)
             add(MediaStore.MediaColumns.HEIGHT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // MediaStore exposes video track rotation separately from encoded width/height.
+                add(MediaStore.MediaColumns.ORIENTATION)
+            }
             add(MediaStore.MediaColumns.RELATIVE_PATH)
             add(MediaStore.MediaColumns.DATE_TAKEN)
             add(MediaStore.Files.FileColumns.MEDIA_TYPE)
@@ -370,6 +374,9 @@ class MediaRepository(
                 val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val widthCol = c.getColumnIndex(MediaStore.MediaColumns.WIDTH)
                 val heightCol = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val orientationCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
+                } else -1
                 val pathCol = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
                 val takenCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
                 val mediaTypeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
@@ -421,7 +428,10 @@ class MediaRepository(
                         relativePath = if (pathCol >= 0) c.getString(pathCol) ?: "" else "",
                         isVideo = isVideo,
                         durationMillis = if (isVideo && durationCol >= 0 && !c.isNull(durationCol)) c.getLong(durationCol) else 0L,
-                        isTrashed = trashedCol >= 0 && !c.isNull(trashedCol) && c.getInt(trashedCol) != 0
+                        isTrashed = trashedCol >= 0 && !c.isNull(trashedCol) && c.getInt(trashedCol) != 0,
+                        orientationDegrees = if (
+                            isVideo && orientationCol >= 0 && !c.isNull(orientationCol)
+                        ) c.getInt(orientationCol) else 0
                     )
                     pending.add(
                         MediaStoreMediaRecord(

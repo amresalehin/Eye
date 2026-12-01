@@ -20,6 +20,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import com.amresalehin.emregallery.MainActivity
+import com.amresalehin.emregallery.displayOrientedVideoDimensions
 import com.amresalehin.emregallery.data.StoryGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -79,8 +80,15 @@ import kotlin.math.roundToInt
  * Returns true when a media item's vertical axis is its longer axis.
  * Unknown or square dimensions keep the existing landscape fullscreen default.
  */
-internal fun mediaPrefersPortraitOrientation(width: Int, height: Int): Boolean =
-    width > 0 && height > 0 && height > width
+internal fun mediaPrefersPortraitOrientation(
+    width: Int,
+    height: Int,
+    rotationDegrees: Int = 0
+): Boolean {
+    val (displayWidth, displayHeight) =
+        displayOrientedVideoDimensions(width, height, rotationDegrees)
+    return displayWidth > 0 && displayHeight > 0 && displayHeight > displayWidth
+}
 
 /**
  * Fullscreen media viewer screen supporting:
@@ -165,8 +173,14 @@ fun ViewerScreen(
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
-    val prefersPortraitFullscreen = remember(item.uri, item.width, item.height, item.isVideo) {
-        item.isVideo && mediaPrefersPortraitOrientation(item.width, item.height)
+    val prefersPortraitFullscreen = remember(
+        item.uri, item.width, item.height, item.orientationDegrees, item.isVideo
+    ) {
+        item.isVideo && mediaPrefersPortraitOrientation(
+            item.width,
+            item.height,
+            item.orientationDegrees
+        )
     }
     var isFullscreenPortrait by remember(activity) { mutableStateOf(false) }
     val toggleFullscreenOrientation: () -> Unit = {
@@ -481,6 +495,7 @@ fun ViewerScreen(
                         state = videoState,
                         videoWidth = item.width,
                         videoHeight = item.height,
+                        videoRotationDegrees = item.orientationDegrees,
                         onPictureInPictureEntered = { initiateClose() }
                     )
                 }

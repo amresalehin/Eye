@@ -31,6 +31,7 @@ class PlayerPipActivity : FragmentActivity() {
     companion object {
         const val EXTRA_VIDEO_WIDTH = "com.amresalehin.emregallery.extra.PIP_VIDEO_WIDTH"
         const val EXTRA_VIDEO_HEIGHT = "com.amresalehin.emregallery.extra.PIP_VIDEO_HEIGHT"
+        const val EXTRA_VIDEO_ROTATION = "com.amresalehin.emregallery.extra.PIP_VIDEO_ROTATION"
     }
 
     private var playbackState: ViewerVideoState? = null
@@ -50,8 +51,9 @@ class PlayerPipActivity : FragmentActivity() {
         window.setBackgroundDrawableResource(android.R.color.black)
         val width = intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16)
         val height = intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
+        val rotationDegrees = intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
         val (numerator, denominator) =
-            safePictureInPictureAspectRatio(width, height)
+            safePictureInPictureAspectRatio(width, height, rotationDegrees)
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(numerator, denominator))
             .apply {
@@ -110,7 +112,8 @@ class PlayerPipActivity : FragmentActivity() {
         runCatching {
             val (numerator, denominator) = safePictureInPictureAspectRatio(
                 intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
-                intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
+                intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9),
+                intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
             )
             val entered = enterPictureInPictureMode(
                 PictureInPictureParams.Builder()

@@ -16,5 +16,7 @@ data class MediaItem(
     val relativePath: String,
     val isVideo: Boolean,
     val durationMillis: Long = 0L,
-    val isTrashed: Boolean = false
+    val isTrashed: Boolean = false,
+    /** Clockwise video-track rotation from MediaStore (0, 90, 180, or 270 degrees). */
+    val orientationDegrees: Int = 0
 )

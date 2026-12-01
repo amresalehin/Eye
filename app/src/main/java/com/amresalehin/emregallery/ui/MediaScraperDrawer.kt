@@ -577,8 +577,8 @@ object VideoDurationProber {
     )
 
     private val STREAM_MANIFEST_MARKERS = listOf(".m3u8", ".mpd", "master.json", "playlist.json")
-    private val HLS_DURATION_REGEX = Regex("""(?m)^#EXTINF:([0-9]+(?:\\.[0-9]+)?)""")
-    private val DASH_DURATION_REGEX = Regex("""(?i)mediaPresentationDuration\\s*=\\s*["'](PT[^"']+)["']""")
+    private val HLS_DURATION_REGEX = Regex("""(?m)^#EXTINF:([0-9]+(?:\.[0-9]+)?)""")
+    private val DASH_DURATION_REGEX = Regex("""(?i)mediaPresentationDuration\s*=\s*["'](PT[^"']+)["']""")
 
     fun normalizeUrl(url: String): String = if (url.startsWith("//")) "https:$url" else url.trim()
 

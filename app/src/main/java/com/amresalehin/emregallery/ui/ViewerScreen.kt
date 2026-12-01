@@ -879,7 +879,7 @@ private fun ZoomableMediaItem(
     var intrinsicHeight by remember(item.uri) { mutableIntStateOf(item.height) }
 
     // Keep video posters on the same cached MediaStore thumbnail used by the grid.
-    // Decoding an independent video frame here can make the poster change before ExoPlayer's first frame.
+    // Decoding an independent video frame here can make the poster change before LibVLC's first frame.
     val context = LocalContext.current
     val imageRequest = remember(item.uri, isVideo, context) {
         ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo)

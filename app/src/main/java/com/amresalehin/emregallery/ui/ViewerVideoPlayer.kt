@@ -1574,7 +1574,7 @@ fun VideoPlayerControlsBar(
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause media" else "Play media",
-                        tint = if (isFullscreen || videoState.isAudioOnly) Color.White else MaterialTheme.colorScheme.onSurface,
+                        tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -1625,7 +1625,7 @@ fun VideoPlayerControlsBar(
                         Icon(
                             imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = if (isMuted) "Unmute media" else "Mute media",
-                            tint = if (isFullscreen || videoState.isAudioOnly) Color.White else MaterialTheme.colorScheme.onSurface,
+                            tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1638,7 +1638,7 @@ fun VideoPlayerControlsBar(
                             Icon(
                                 imageVector = Icons.Default.PictureInPictureAlt,
                                 contentDescription = "Enter picture-in-picture",
-                                tint = if (isFullscreen || videoState.isAudioOnly) Color.White else MaterialTheme.colorScheme.onSurface,
+                                tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1651,7 +1651,7 @@ fun VideoPlayerControlsBar(
                         Icon(
                             imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                            tint = if (isFullscreen || videoState.isAudioOnly) Color.White else MaterialTheme.colorScheme.onSurface,
+                            tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }

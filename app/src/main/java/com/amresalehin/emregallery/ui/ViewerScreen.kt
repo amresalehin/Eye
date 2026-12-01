@@ -687,9 +687,11 @@ fun ViewerScreen(
                 ViewerEdgeShading(visible = ((showControls && !isStoryMode) || (isStoryMode && !isStoryHolding && !showEndOfStory)) && !isClosing)
             }
 
-            // Video-specific actions live in an upper overlay, separate from the
-            // bottom transport controls and outside the media gesture surface.
-            if (item.isVideo && showControls && !isInPictureInPictureMode && !isClosing) {
+            // In the regular viewer, keep video actions above the transport bar.
+            // Fullscreen actions are grouped beside the rotation button below.
+            if (item.isVideo && showControls && !videoState.isFullscreen &&
+                !isInPictureInPictureMode && !isClosing
+            ) {
                 VideoPlayerTopActions(
                     videoState = videoState,
                     modifier = Modifier
@@ -744,7 +746,9 @@ fun ViewerScreen(
                 }
             }
 
-            // Theme-aware fullscreen actions stay in the upper corners, away from playback controls.
+            // Keep all fullscreen actions in one top-right row. The playback action
+            // pill, PiP button, and rotation button share the same anchor and cannot
+            // overlap or cover one another.
             if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
@@ -765,24 +769,55 @@ fun ViewerScreen(
                     )
                 }
 
-                IconButton(
-                    onClick = toggleFullscreenOrientation,
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .size(44.dp)
-                        .background(fullscreenActionSurface, CircleShape)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.ScreenRotation,
-                        contentDescription = if (isFullscreenPortrait) {
-                            "Switch to landscape"
-                        } else {
-                            "Switch to portrait"
-                        },
-                        tint = fullscreenActionContent,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    VideoPlayerTopActions(videoState = videoState)
+
+                    if (
+                        item.isVideo &&
+                        mainActivity?.supportsPictureInPicture() == true &&
+                        videoState.isFirstFrameRendered &&
+                        !videoState.isPreparing &&
+                        !videoState.isHighResolutionPlaybackBlocked &&
+                        !videoState.manualTranscodeInProgress
+                    ) {
+                        IconButton(
+                            onClick = { enterPictureInPicture() },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(fullscreenActionSurface, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Enter picture-in-picture",
+                                tint = fullscreenActionContent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = toggleFullscreenOrientation,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(fullscreenActionSurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ScreenRotation,
+                            contentDescription = if (isFullscreenPortrait) {
+                                "Switch to landscape"
+                            } else {
+                                "Switch to portrait"
+                            },
+                            tint = fullscreenActionContent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
 
@@ -804,6 +839,7 @@ fun ViewerScreen(
                         VideoPlayerControlsBar(
                             videoState = videoState,
                             onEnterPictureInPicture = if (
+                                !videoState.isFullscreen &&
                                 item.isVideo &&
                                 mainActivity?.supportsPictureInPicture() == true &&
                                 videoState.isFirstFrameRendered &&

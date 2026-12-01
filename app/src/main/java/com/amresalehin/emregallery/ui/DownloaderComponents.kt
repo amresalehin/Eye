@@ -1459,7 +1459,7 @@ fun DownloaderResultsPage(
                 launch(Dispatchers.IO) {
                     probeSemaphore.acquire()
                     try {
-                        val probed = VideoDurationProber.probe(item.url, referer = activeUrl)
+                        val probed = VideoDurationProber.probe(item.url, referer = activeUrl, requestHeaders = item.downloadHeaders)
                         if (probed != null && probed > 0L) {
                             stagedUpdates[item.id] = probed
                             flushDurations(force = false)

@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.ContentScale
 import com.amresalehin.emregallery.ui.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
+import com.amresalehin.emregallery.ui.isHighResolutionVideo
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -50,6 +51,23 @@ class ViewerPlaybackStateTest {
         assertEquals(crop.scaleY, beforeStart.scaleY, 0.001f)
         assertEquals(fit.scaleX, afterEnd.scaleX, 0.001f)
         assertEquals(fit.scaleY, afterEnd.scaleY, 0.001f)
+    }
+
+    @Test
+    fun onlyFourKAndLargerFormatsUseTheHighResolutionPreflight() {
+        assertFalse(isHighResolutionVideo(1920, 1080))
+        assertFalse(isHighResolutionVideo(2560, 1440))
+        assertTrue(isHighResolutionVideo(3840, 2160))
+        assertTrue(isHighResolutionVideo(4096, 2160))
+        assertTrue(isHighResolutionVideo(2160, 3840))
+        assertTrue(isHighResolutionVideo(7680, 4320))
+    }
+
+    @Test
+    fun invalidDimensionsDoNotTriggerHighResolutionBlocking() {
+        assertFalse(isHighResolutionVideo(0, 4320))
+        assertFalse(isHighResolutionVideo(-1, 2160))
+        assertFalse(isHighResolutionVideo(1920, 0))
     }
 
     @Test

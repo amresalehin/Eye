@@ -77,6 +77,10 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    fun supportsPictureInPicture(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
     fun setPictureInPictureRequestHandler(handler: (() -> Unit)?) {
         pictureInPictureRequestHandler = handler
     }
@@ -87,7 +91,7 @@ class MainActivity : FragmentActivity() {
         videoHeight: Int,
         autoEnterEnabled: Boolean
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!supportsPictureInPicture()) return
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -99,7 +103,7 @@ class MainActivity : FragmentActivity() {
 
     /** Manual PiP entry, also used as the fallback on Android 8–11. */
     fun enterPictureInPicture(videoWidth: Int, videoHeight: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isFinishing || isDestroyed || isInPictureInPictureMode) return
+        if (!supportsPictureInPicture() || isFinishing || isDestroyed || isInPictureInPictureMode) return
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
             .apply {
@@ -127,7 +131,7 @@ class MainActivity : FragmentActivity() {
         super.onUserLeaveHint()
         // Android 12+ uses the auto-enter flag set while playback is active.
         // Older supported versions enter PiP from this lifecycle callback.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        if (supportsPictureInPicture() &&
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             !isInPictureInPictureMode
         ) {

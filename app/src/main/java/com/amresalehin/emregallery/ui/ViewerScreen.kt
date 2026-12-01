@@ -218,6 +218,7 @@ fun ViewerScreen(
 
     val shouldAutoEnterPictureInPicture by rememberUpdatedState(
         item.isVideo &&
+            mainActivity?.supportsPictureInPicture() == true &&
             videoState.isPlaying &&
             videoState.isFirstFrameRendered &&
             !videoState.isPreparing &&
@@ -771,7 +772,13 @@ fun ViewerScreen(
                     if (isPlayableMedia) {
                         VideoPlayerControlsBar(
                             videoState = videoState,
-                            onEnterPictureInPicture = if (item.isVideo && !videoState.isHighResolutionPlaybackBlocked) {
+                            onEnterPictureInPicture = if (
+                                item.isVideo &&
+                                mainActivity?.supportsPictureInPicture() == true &&
+                                videoState.isFirstFrameRendered &&
+                                !videoState.isPreparing &&
+                                !videoState.isHighResolutionPlaybackBlocked
+                            ) {
                                 enterPictureInPicture
                             } else null,
                             modifier = Modifier

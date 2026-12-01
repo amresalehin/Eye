@@ -39,6 +39,9 @@ data class DownloadActivityItem(
     val isAudio: Boolean = false,
     val isStream: Boolean = false,
     val format: String = "MP4",
+    val mediaKind: MediaKind = MediaKind.infer(mediaUrl, null, isVideo, isAudio, isStream),
+    val deliveryProtocol: DeliveryProtocol = DeliveryProtocol.infer(mediaUrl, null, isStream),
+    val liveStatus: LiveStatus = LiveStatus.UNKNOWN,
     val status: DownloadActivityStatus = DownloadActivityStatus.DOWNLOADING,
     val progress: Float = 0f,
     val bytesRead: Long = 0L,
@@ -148,6 +151,9 @@ object DownloadActivityManager {
                     put("isAudio", item.isAudio)
                     put("isStream", item.isStream)
                     put("format", item.format)
+                    put("mediaKind", item.mediaKind.name)
+                    put("deliveryProtocol", item.deliveryProtocol.name)
+                    put("liveStatus", item.liveStatus.name)
                     put("status", item.status.name)
                     put("progress", item.progress.toDouble())
                     put("bytesRead", item.bytesRead)
@@ -221,6 +227,14 @@ object DownloadActivityManager {
                             isAudio = isAud,
                             isStream = obj.optBoolean("isStream", false),
                             format = cleanFormat,
+                            mediaKind = MediaKind.fromStorage(obj.optString("mediaKind"), MediaKind.infer(
+                                obj.optString("mediaUrl"), null, isVid, isAud, obj.optBoolean("isStream", false)
+                            )),
+                            deliveryProtocol = DeliveryProtocol.fromStorage(
+                                obj.optString("deliveryProtocol"),
+                                DeliveryProtocol.infer(obj.optString("mediaUrl"), null, obj.optBoolean("isStream", false))
+                            ),
+                            liveStatus = LiveStatus.fromStorage(obj.optString("liveStatus")),
                             status = status,
                             progress = safeProgress,
                             bytesRead = obj.optLong("bytesRead", 0L),
@@ -294,6 +308,9 @@ object DownloadActivityManager {
                         isAudio = item.isAudio,
                         isStream = item.isStream,
                         format = item.format.ifBlank { if (item.isVideo) "MP4" else "JPEG" },
+                        mediaKind = item.mediaKind,
+                        deliveryProtocol = item.deliveryProtocol,
+                        liveStatus = item.liveStatus,
                         status = DownloadActivityStatus.FINISHED,
                         progress = 1.0f,
                         bytesRead = item.sizeBytes,
@@ -342,7 +359,10 @@ object DownloadActivityManager {
         sourceDomain: String? = null,
         sourceUrl: String? = null,
         downloadHeaders: Map<String, String> = emptyMap(),
-        durationMillis: Long? = null
+        durationMillis: Long? = null,
+        mediaKind: MediaKind? = null,
+        deliveryProtocol: DeliveryProtocol? = null,
+        liveStatus: LiveStatus? = null
     ) {
         val current = _activities.value.toMutableList()
         val existing = current.firstOrNull { it.id == id }
@@ -373,7 +393,10 @@ object DownloadActivityManager {
                 sourceDomain = sourceDomain ?: existing?.sourceDomain,
                 sourceUrl = sourceUrl ?: existing?.sourceUrl,
                 downloadHeaders = downloadHeaders.ifEmpty { existing?.downloadHeaders.orEmpty() },
-                durationMillis = durationMillis ?: existing?.durationMillis
+                durationMillis = durationMillis ?: existing?.durationMillis,
+                mediaKind = mediaKind ?: existing?.mediaKind ?: MediaKind.infer(mediaUrl, null, isVideo, isAudio, isStream),
+                deliveryProtocol = deliveryProtocol ?: existing?.deliveryProtocol ?: DeliveryProtocol.infer(mediaUrl, null, isStream),
+                liveStatus = liveStatus ?: existing?.liveStatus ?: LiveStatus.UNKNOWN
             )
         )
         _activities.value = current
@@ -410,7 +433,10 @@ object DownloadActivityManager {
                 sourceDomain = sourceDomain,
                 sourceUrl = sourceUrl,
                 downloadHeaders = item.downloadHeaders,
-                durationMillis = item.durationMillis
+                durationMillis = item.durationMillis,
+                mediaKind = item.mediaKind,
+                deliveryProtocol = item.deliveryProtocol,
+                liveStatus = item.liveStatus
             )
         }
         val newIds = newItems.map { it.id }.toSet()
@@ -620,7 +646,10 @@ object DownloadActivityManager {
             isStream = item.isStream,
             format = item.format,
             downloadHeaders = item.downloadHeaders,
-            durationMillis = item.durationMillis
+            durationMillis = item.durationMillis,
+            mediaKind = item.mediaKind,
+            deliveryProtocol = item.deliveryProtocol,
+            liveStatus = item.liveStatus
         )
         val workId = DownloadQueueManager.enqueueDownload(
             context = context,
@@ -702,7 +731,11 @@ object DownloadActivityManager {
                 isAudio = item.isAudio,
                 isStream = item.isStream,
                 format = item.format,
-                downloadHeaders = item.downloadHeaders
+                downloadHeaders = item.downloadHeaders,
+                durationMillis = item.durationMillis,
+                mediaKind = item.mediaKind,
+                deliveryProtocol = item.deliveryProtocol,
+                liveStatus = item.liveStatus
             )
             val newWorkId = DownloadQueueManager.enqueueDownload(
                 context = context,

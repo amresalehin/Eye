@@ -83,6 +83,11 @@ class MediaDownloadWorker(
         val isAudio = inputData.getBoolean(KEY_IS_AUDIO, false)
         val isStream = inputData.getBoolean(KEY_IS_STREAM, false)
         val format = inputData.getString(KEY_FORMAT) ?: ""
+        val mediaKind = MediaKind.fromStorage(inputData.getString(KEY_MEDIA_KIND),
+            MediaKind.infer(mediaUrl, null, isVideo, isAudio, isStream))
+        val deliveryProtocol = DeliveryProtocol.fromStorage(inputData.getString(KEY_DELIVERY_PROTOCOL),
+            DeliveryProtocol.infer(mediaUrl, null, isStream))
+        val liveStatus = LiveStatus.fromStorage(inputData.getString(KEY_LIVE_STATUS))
         val thumbnailUrl = inputData.getString(KEY_THUMBNAIL_URL)?.takeIf { it.isNotBlank() }
         val durationMillis = inputData.getLong(KEY_DURATION_MILLIS, -1L).takeIf { it > 0L }
         val stackId = inputData.getString(KEY_STACK_ID) ?: "stack_${System.currentTimeMillis()}"
@@ -173,7 +178,7 @@ class MediaDownloadWorker(
 
                 // Derive a local still frame and authoritative duration from the completed
                 // file. This runs on the worker's IO dispatcher, not on a scrolling/UI path.
-                val extractedPreview = if (isVideo || isStream) {
+                val extractedPreview = if (mediaKind == MediaKind.VIDEO) {
                     VideoPreviewExtractor.extract(
                         context = applicationContext,
                         videoFile = downloadedFile,
@@ -200,6 +205,9 @@ class MediaDownloadWorker(
                     isAudio = isAudio,
                     isStream = isStream,
                     format = format,
+                    mediaKind = mediaKind,
+                    deliveryProtocol = deliveryProtocol,
+                    liveStatus = liveStatus,
                     sizeBytes = downloadedFile.length(),
                     dateAddedMillis = System.currentTimeMillis()
                 )
@@ -285,6 +293,9 @@ class MediaDownloadWorker(
         const val KEY_IS_AUDIO = "is_audio"
         const val KEY_IS_STREAM = "is_stream"
         const val KEY_FORMAT = "format"
+        const val KEY_MEDIA_KIND = "media_kind"
+        const val KEY_DELIVERY_PROTOCOL = "delivery_protocol"
+        const val KEY_LIVE_STATUS = "live_status"
         const val KEY_THUMBNAIL_URL = "thumbnail_url"
         const val KEY_DURATION_MILLIS = "duration_millis"
         const val KEY_STACK_ID = "stack_id"

@@ -21,7 +21,10 @@ data class MediaInboxItem(
     val sizeBytes: Long = 0L,
     val dateAddedMillis: Long = System.currentTimeMillis(),
     val thumbnailUri: String? = null,
-    val durationMillis: Long? = null
+    val durationMillis: Long? = null,
+    val mediaKind: MediaKind = MediaKind.infer(localUri, null, isVideo, isAudio, isStream),
+    val deliveryProtocol: DeliveryProtocol = DeliveryProtocol.infer(sourceUrl, null, isStream),
+    val liveStatus: LiveStatus = LiveStatus.UNKNOWN
 )
 
 data class MediaInboxStack(
@@ -125,6 +128,16 @@ class MediaInboxRepository(private val context: Context) {
                             isAudio = itmObj.optBoolean("isAudio", false),
                             isStream = itmObj.optBoolean("isStream", false),
                             format = itmObj.optString("format", ""),
+                            mediaKind = MediaKind.fromStorage(itmObj.optString("mediaKind"), MediaKind.infer(
+                                itmObj.optString("localUri"), null,
+                                itmObj.optBoolean("isVideo", false), itmObj.optBoolean("isAudio", false),
+                                itmObj.optBoolean("isStream", false)
+                            )),
+                            deliveryProtocol = DeliveryProtocol.fromStorage(
+                                itmObj.optString("deliveryProtocol"),
+                                DeliveryProtocol.infer(itmObj.optString("sourceUrl"), null, itmObj.optBoolean("isStream", false))
+                            ),
+                            liveStatus = LiveStatus.fromStorage(itmObj.optString("liveStatus")),
                             sizeBytes = itmObj.optLong("sizeBytes", 0L),
                             dateAddedMillis = itmObj.optLong("dateAddedMillis", timestamp)
                         )
@@ -206,6 +219,9 @@ class MediaInboxRepository(private val context: Context) {
                             put("isAudio", itm.isAudio)
                             put("isStream", itm.isStream)
                             put("format", itm.format)
+                            put("mediaKind", itm.mediaKind.name)
+                            put("deliveryProtocol", itm.deliveryProtocol.name)
+                            put("liveStatus", itm.liveStatus.name)
                             put("sizeBytes", itm.sizeBytes)
                             put("dateAddedMillis", itm.dateAddedMillis)
                         }

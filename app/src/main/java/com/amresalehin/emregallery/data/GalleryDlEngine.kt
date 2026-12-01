@@ -246,17 +246,22 @@ object GalleryDlEngine {
         for (i in 0 until itemsArray.length()) {
             val obj = itemsArray.getJSONObject(i)
             val catStr = obj.optString("category", "IMAGES")
-            val mediaCategory = when (catStr.uppercase()) {
-                "VIDEOS" -> MediaCategory.VIDEOS
-                "AUDIO" -> MediaCategory.AUDIO
-                "STREAMS" -> MediaCategory.STREAMS
-                else -> MediaCategory.IMAGES
-            }
-
-            val isStream = obj.optBoolean("isStream", false) || mediaCategory == MediaCategory.STREAMS
-            val isVideo = obj.optBoolean("isVideo", false) ||
-                mediaCategory == MediaCategory.VIDEOS || mediaCategory == MediaCategory.STREAMS
-            val isAudio = obj.optBoolean("isAudio", false) || mediaCategory == MediaCategory.AUDIO
+            val rawMimeType = obj.optString("mimeType", "").trim()
+            val rawUrl = obj.optString("url", "")
+            val inferred = MediaClassifier.classify(rawUrl, rawMimeType)
+            val mediaKind = MediaKind.fromStorage(
+                obj.optString("mediaKind").takeIf { it.isNotBlank() },
+                MediaKind.infer(rawUrl, rawMimeType, obj.optBoolean("isVideo", false),
+                    obj.optBoolean("isAudio", false), obj.optBoolean("isStream", false), catStr)
+            )
+            val deliveryProtocol = DeliveryProtocol.fromStorage(
+                obj.optString("deliveryProtocol").takeIf { it.isNotBlank() }, inferred.deliveryProtocol
+            )
+            val liveStatus = LiveStatus.fromStorage(obj.optString("liveStatus"), inferred.liveStatus)
+            val mediaCategory = mediaKind.toLegacyCategory()
+            val isStream = deliveryProtocol == DeliveryProtocol.HLS || deliveryProtocol == DeliveryProtocol.DASH
+            val isVideo = mediaKind == MediaKind.VIDEO
+            val isAudio = mediaKind == MediaKind.AUDIO
             val itemSource = obj.optString("source", defaultEngine).ifBlank { defaultEngine }
 
             // Some Reddit extractor entries carry a GIF preview extension/MIME hint even
@@ -280,15 +285,10 @@ object GalleryDlEngine {
                 )
             ) fallbackVideoFormat else rawFormat
             val normalizedMimeType = when {
-                isStream && !rawMimeType.contains("mpegurl", ignoreCase = true) &&
-                    !rawMimeType.contains("dash", ignoreCase = true) -> "application/x-mpegURL"
-                isVideo && !isStream && !rawMimeType.startsWith("video/", ignoreCase = true) -> "video/mp4"
-                isAudio && !rawMimeType.startsWith("audio/", ignoreCase = true) -> "audio/mpeg"
+                deliveryProtocol == DeliveryProtocol.HLS -> "application/x-mpegURL"
+                deliveryProtocol == DeliveryProtocol.DASH -> "application/dash+xml"
                 rawMimeType.isNotBlank() -> rawMimeType
-                isStream -> "application/x-mpegURL"
-                isVideo -> "video/mp4"
-                isAudio -> "audio/mpeg"
-                else -> "image/jpeg"
+                else -> inferred.mimeType
             }
             val rawTitle = obj.optString("title", "media_" + (i + 1))
             val titleExtension = rawTitle.substringAfterLast('.', "").uppercase(Locale.ROOT)
@@ -328,8 +328,11 @@ object GalleryDlEngine {
                 isAudio = isAudio,
                 isStream = isStream,
                 category = mediaCategory,
-                format = normalizedFormat.ifBlank { if (isVideo && !isStream) "MP4" else "IMAGE" },
+                format = normalizedFormat.ifBlank { inferred.format },
                 mimeType = normalizedMimeType,
+                mediaKind = mediaKind,
+                deliveryProtocol = deliveryProtocol,
+                liveStatus = liveStatus,
                 thumbnailUrl = obj.optString("thumbnailUrl").takeIf { !it.isNullOrBlank() },
                 source = itemSource,
                 resolutionHint = obj.optString("resolutionHint").takeIf { !it.isNullOrBlank() },

@@ -107,6 +107,9 @@ object DownloadQueueManager {
             .putBoolean(MediaDownloadWorker.KEY_IS_AUDIO, item.isAudio)
             .putBoolean(MediaDownloadWorker.KEY_IS_STREAM, item.isStream)
             .putString(MediaDownloadWorker.KEY_FORMAT, item.format)
+            .putString(MediaDownloadWorker.KEY_MEDIA_KIND, item.mediaKind.name)
+            .putString(MediaDownloadWorker.KEY_DELIVERY_PROTOCOL, item.deliveryProtocol.name)
+            .putString(MediaDownloadWorker.KEY_LIVE_STATUS, item.liveStatus.name)
             .putString(MediaDownloadWorker.KEY_THUMBNAIL_URL, item.thumbnailUrl ?: "")
             .putLong(MediaDownloadWorker.KEY_DURATION_MILLIS, item.durationMillis ?: -1L)
             .putString(MediaDownloadWorker.KEY_STACK_ID, sId)
@@ -167,7 +170,10 @@ object DownloadQueueManager {
             sourceDomain = domain,
             sourceUrl = url,
             downloadHeaders = item.downloadHeaders,
-            durationMillis = item.durationMillis
+            durationMillis = item.durationMillis,
+            mediaKind = item.mediaKind,
+            deliveryProtocol = item.deliveryProtocol,
+            liveStatus = item.liveStatus
         )
 
         return finalWorkId
@@ -202,6 +208,9 @@ object DownloadQueueManager {
                 .putBoolean(MediaDownloadWorker.KEY_IS_AUDIO, item.isAudio)
                 .putBoolean(MediaDownloadWorker.KEY_IS_STREAM, item.isStream)
                 .putString(MediaDownloadWorker.KEY_FORMAT, item.format)
+                .putString(MediaDownloadWorker.KEY_MEDIA_KIND, item.mediaKind.name)
+                .putString(MediaDownloadWorker.KEY_DELIVERY_PROTOCOL, item.deliveryProtocol.name)
+                .putString(MediaDownloadWorker.KEY_LIVE_STATUS, item.liveStatus.name)
                 .putString(MediaDownloadWorker.KEY_THUMBNAIL_URL, item.thumbnailUrl ?: "")
                 .putLong(MediaDownloadWorker.KEY_DURATION_MILLIS, item.durationMillis ?: -1L)
                 .putString(MediaDownloadWorker.KEY_STACK_ID, sId)

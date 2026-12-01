@@ -611,6 +611,18 @@ fun ViewerScreen(
                         if (!showDetails) onToggleControls()
                     },
                     showControls = showControls,
+                    onEnterPictureInPicture = if (
+                        currentItem.isVideo &&
+                        currentItem.uri == item.uri &&
+                        mainActivity?.supportsPictureInPicture() == true &&
+                        !videoState.isPreparing &&
+                        !videoState.isHighResolutionPlaybackBlocked &&
+                        !videoState.manualTranscodeInProgress
+                    ) {
+                        enterPictureInPicture
+                    } else {
+                        null
+                    },
                     onLongPress = {
                         if (!showDetails && !videoState.isFullscreen) showMore = true
                     },
@@ -1053,6 +1065,7 @@ private fun ZoomableMediaItem(
     minFlingVelocity: Float,
     onToggleControls: () -> Unit,
     showControls: Boolean = true,
+    onEnterPictureInPicture: (() -> Unit)? = null,
     onLongPress: () -> Unit,
     onSwipeUp: () -> Unit,
     onSwipeDownDelta: (Float) -> Unit,
@@ -1516,17 +1529,7 @@ private fun ZoomableMediaItem(
                             } else {
                                 null
                             },
-                            onEnterPictureInPicture = if (
-                                isVideo &&
-                                mainActivity?.supportsPictureInPicture() == true &&
-                                !videoState.isPreparing &&
-                                !videoState.isHighResolutionPlaybackBlocked &&
-                                !videoState.manualTranscodeInProgress
-                            ) {
-                                enterPictureInPicture
-                            } else {
-                                null
-                            },
+                            onEnterPictureInPicture = onEnterPictureInPicture,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

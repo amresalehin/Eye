@@ -987,99 +987,99 @@ fun OverviewTabContent(
         if (faceUiState.state != ViewerFaceState.COMPLETED_NO_FACES) {
             // 3. People Section: 6 deterministic states with actionable controls
             item(key = "overview_people") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "People",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    val context = LocalContext.current
-                    val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
-                    val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
-                    var modelMenuExpanded by remember { mutableStateOf(false) }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .clickable(enabled = !isBusy) { modelMenuExpanded = true }
-                                .alpha(if (!isBusy) 1.0f else 0.5f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "People",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val context = LocalContext.current
+                        val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
+                        val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
+                        var modelMenuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .clickable(enabled = !isBusy) { modelMenuExpanded = true }
+                                    .alpha(if (!isBusy) 1.0f else 0.5f)
                             ) {
-                                val currentEngineName = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) "Buffalo-L" else "YOLO5Face + MobileFaceNet"
-                                Text(
-                                    text = currentEngineName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    val currentEngineName = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) "Buffalo-L" else "YOLO5Face + MobileFaceNet"
+                                    Text(
+                                        text = currentEngineName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Switch face model",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = modelMenuExpanded && !isBusy,
+                                onDismissRequest = { modelMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Buffalo-L") },
+                                    enabled = !isBusy,
+                                    trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
+                                        { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                    } else null,
+                                    onClick = {
+                                        modelMenuExpanded = false
+                                        if (!FaceProcessingCoordinator.isBusy(context)) {
+                                            onSelectEngine(BuffaloLFaceEngine.ENGINE_ID)
+                                        }
+                                    }
                                 )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Switch face model",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                DropdownMenuItem(
+                                    text = { Text("YOLO5Face + MobileFaceNet") },
+                                    enabled = !isBusy,
+                                    trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
+                                        { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                    } else null,
+                                    onClick = {
+                                        modelMenuExpanded = false
+                                        if (!FaceProcessingCoordinator.isBusy(context)) {
+                                            onSelectEngine(EnteFaceConstants.ENGINE_ID)
+                                        }
+                                    }
                                 )
                             }
                         }
-                        DropdownMenu(
-                            expanded = modelMenuExpanded && !isBusy,
-                            onDismissRequest = { modelMenuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Buffalo-L") },
-                                enabled = !isBusy,
-                                trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
-                                    { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                } else null,
-                                onClick = {
-                                    modelMenuExpanded = false
-                                    if (!FaceProcessingCoordinator.isBusy(context)) {
-                                        onSelectEngine(BuffaloLFaceEngine.ENGINE_ID)
-                                    }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("YOLO5Face + MobileFaceNet") },
-                                enabled = !isBusy,
-                                trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
-                                    { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                } else null,
-                                onClick = {
-                                    modelMenuExpanded = false
-                                    if (!FaceProcessingCoordinator.isBusy(context)) {
-                                        onSelectEngine(EnteFaceConstants.ENGINE_ID)
-                                    }
-                                }
-                            )
-                        }
                     }
-                }
 
-                ViewerFaceContainer(
-                    faceUiState = faceUiState,
-                    onScanThisPhoto = onScanThisPhoto,
-                    onCancelScan = onCancelScan,
-                    onRescanPhoto = onRescanPhoto,
-                    onRescanLowThreshold = onRescanLowThreshold,
-                    onInstallModel = onInstallModel,
-                    onRetryScan = onRetryScan,
-                    onViewErrorDetails = onViewErrorDetails,
-                    onEditTagOrPerson = onEditTagOrPerson,
-                    onFaceClick = onFaceClick
-                )
+                    ViewerFaceContainer(
+                        faceUiState = faceUiState,
+                        onScanThisPhoto = onScanThisPhoto,
+                        onCancelScan = onCancelScan,
+                        onRescanPhoto = onRescanPhoto,
+                        onRescanLowThreshold = onRescanLowThreshold,
+                        onInstallModel = onInstallModel,
+                        onRetryScan = onRetryScan,
+                        onViewErrorDetails = onViewErrorDetails,
+                        onEditTagOrPerson = onEditTagOrPerson,
+                        onFaceClick = onFaceClick
+                    )
+                }
             }
-        }
 
         }
 

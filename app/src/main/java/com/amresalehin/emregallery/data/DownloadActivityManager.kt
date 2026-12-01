@@ -54,7 +54,8 @@ data class DownloadActivityItem(
     val stackId: String? = null,
     val stackTitle: String? = null,
     val sourceDomain: String? = null,
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    val downloadHeaders: Map<String, String> = emptyMap()
 ) {
     val isFailed: Boolean get() = status == DownloadActivityStatus.FAILED
     val isDownloading: Boolean get() = status == DownloadActivityStatus.DOWNLOADING
@@ -162,6 +163,13 @@ object DownloadActivityManager {
                     put("stackTitle", item.stackTitle ?: "")
                     put("sourceDomain", item.sourceDomain ?: "")
                     put("sourceUrl", item.sourceUrl ?: "")
+                    put("downloadHeaders", JSONObject().apply {
+                        item.downloadHeaders.forEach { (name, value) ->
+                            if (name.isNotBlank() && value.isNotBlank() && value.length <= 2048) {
+                                put(name, value)
+                            }
+                        }
+                    })
                 }
                 jsonArray.put(obj)
             }
@@ -226,7 +234,19 @@ object DownloadActivityManager {
                             stackId = obj.optString("stackId").takeIf { it.isNotBlank() },
                             stackTitle = obj.optString("stackTitle").takeIf { it.isNotBlank() },
                             sourceDomain = obj.optString("sourceDomain").takeIf { it.isNotBlank() },
-                            sourceUrl = obj.optString("sourceUrl").takeIf { it.isNotBlank() }
+                            sourceUrl = obj.optString("sourceUrl").takeIf { it.isNotBlank() },
+                            downloadHeaders = obj.optJSONObject("downloadHeaders")?.let { headerObject ->
+                                buildMap {
+                                    val keys = headerObject.keys()
+                                    while (keys.hasNext()) {
+                                        val name = keys.next()
+                                        val value = headerObject.optString(name).takeIf { it.isNotBlank() }
+                                        if (name.isNotBlank() && value != null && value.length <= 2048) {
+                                            put(name, value)
+                                        }
+                                    }
+                                }
+                            }.orEmpty()
                         )
                     )
                 } catch (e: Exception) {
@@ -316,7 +336,8 @@ object DownloadActivityManager {
         stackId: String? = null,
         stackTitle: String? = null,
         sourceDomain: String? = null,
-        sourceUrl: String? = null
+        sourceUrl: String? = null,
+        downloadHeaders: Map<String, String> = emptyMap()
     ) {
         val current = _activities.value.toMutableList()
         val existing = current.firstOrNull { it.id == id }
@@ -343,7 +364,8 @@ object DownloadActivityManager {
                 stackId = stackId ?: existing?.stackId,
                 stackTitle = stackTitle ?: existing?.stackTitle,
                 sourceDomain = sourceDomain ?: existing?.sourceDomain,
-                sourceUrl = sourceUrl ?: existing?.sourceUrl
+                sourceUrl = sourceUrl ?: existing?.sourceUrl,
+                downloadHeaders = downloadHeaders.ifEmpty { existing?.downloadHeaders.orEmpty() }
             )
         )
         _activities.value = current
@@ -377,7 +399,8 @@ object DownloadActivityManager {
                 stackId = stackId,
                 stackTitle = stackTitle,
                 sourceDomain = sourceDomain,
-                sourceUrl = sourceUrl
+                sourceUrl = sourceUrl,
+                downloadHeaders = item.downloadHeaders
             )
         }
         val newIds = newItems.map { it.id }.toSet()
@@ -581,7 +604,8 @@ object DownloadActivityManager {
             isVideo = item.isVideo,
             isAudio = item.isAudio,
             isStream = item.isStream,
-            format = item.format
+            format = item.format,
+            downloadHeaders = item.downloadHeaders
         )
         val workId = DownloadQueueManager.enqueueDownload(
             context = context,
@@ -662,7 +686,8 @@ object DownloadActivityManager {
                 isVideo = item.isVideo,
                 isAudio = item.isAudio,
                 isStream = item.isStream,
-                format = item.format
+                format = item.format,
+                downloadHeaders = item.downloadHeaders
             )
             val newWorkId = DownloadQueueManager.enqueueDownload(
                 context = context,

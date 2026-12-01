@@ -8,6 +8,7 @@ import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
+import com.amresalehin.emregallery.ui.shouldBlockHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
 import org.junit.Assert.*
 import org.junit.Before
@@ -64,6 +65,40 @@ class ViewerPlaybackStateTest {
         assertFalse(mediaPrefersPortraitOrientation(1000, 1000))
         assertFalse(mediaPrefersPortraitOrientation(0, 1920))
         assertFalse(mediaPrefersPortraitOrientation(1080, 0))
+    }
+
+    @Test
+    fun unsupportedHighResolutionVideoCanBeOpenedAsAudioWithoutVideoDecode() {
+        assertTrue(
+            shouldBlockHighResolutionVideo(
+                isVideo = true,
+                isLocalMedia = true,
+                isHighResolution = true,
+                hasCompatibleHardwareDecoder = false,
+                isAudioOnly = false,
+                forcePlay = false
+            )
+        )
+        assertFalse(
+            shouldBlockHighResolutionVideo(
+                isVideo = true,
+                isLocalMedia = true,
+                isHighResolution = true,
+                hasCompatibleHardwareDecoder = false,
+                isAudioOnly = true,
+                forcePlay = false
+            )
+        )
+        assertFalse(
+            shouldBlockHighResolutionVideo(
+                isVideo = true,
+                isLocalMedia = true,
+                isHighResolution = true,
+                hasCompatibleHardwareDecoder = false,
+                isAudioOnly = false,
+                forcePlay = true
+            )
+        )
     }
 
     @Test

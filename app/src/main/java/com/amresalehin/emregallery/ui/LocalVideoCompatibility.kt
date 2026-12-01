@@ -25,6 +25,16 @@ internal data class LocalVideoCompatibilityResult(
         get() = videoFormat != null && isHighResolution && hasCompatibleHardwareDecoder == false
 }
 
+internal fun shouldBlockHighResolutionVideo(
+    isVideo: Boolean,
+    isLocalMedia: Boolean,
+    isHighResolution: Boolean,
+    hasCompatibleHardwareDecoder: Boolean?,
+    isAudioOnly: Boolean,
+    forcePlay: Boolean
+): Boolean = isVideo && isLocalMedia && isHighResolution &&
+    hasCompatibleHardwareDecoder == false && !isAudioOnly && !forcePlay
+
 internal fun isHighResolutionVideo(width: Int, height: Int): Boolean {
     if (width <= 0 || height <= 0) return false
     return width >= 3840 || height >= 2160 ||

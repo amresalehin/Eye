@@ -146,6 +146,8 @@ class ViewerVideoState(
     var isFullscreen by mutableStateOf(false)
     var isAudioOnly by mutableStateOf(false)
         private set
+    var isOutputModeTransitioning by mutableStateOf(false)
+        private set
     var isSpeedBoostActive by mutableStateOf(false)
     var seekFeedback by mutableStateOf<String?>(null)
         private set
@@ -178,6 +180,8 @@ class ViewerVideoState(
     private var alternateDemuxAttempted = false
     private var forceAvFormatDemux = false
     private var localCompatibilityChecked = false
+    private var localHardwareVideoDecoderSupported: Boolean? = null
+    @Volatile private var forceMediaRecreation = false
     @Volatile private var localHighResolutionVideo = false
     @Volatile private var forceHighResolutionPlayback = false
     private var localVideoFormat: LocalVideoFormat? = null
@@ -336,7 +340,7 @@ class ViewerVideoState(
         }
 
         val existingPlayer = libVlcPlayer
-        if (existingPlayer != null && playbackError == null) {
+        if (existingPlayer != null && playbackError == null && !forceMediaRecreation) {
             val targetPosition = positionMs.coerceAtLeast(0L)
             isPreparing = true
             postPlayback {
@@ -410,26 +414,41 @@ class ViewerVideoState(
             val compatibility = LocalVideoCompatibilityProbe.inspect(context, mediaUri)
             localVideoFormat = compatibility.videoFormat
             localHighResolutionVideo = compatibility.isHighResolution
-            if (compatibility.shouldBlockPlayback) {
-                initializationInFlight = false
-                mainHandler.post {
-                    if (!playbackReleased && requestGeneration == playerGeneration) {
-                        isPlaying = false
-                        isFirstFrameRendered = false
-                        isPreparing = false
-                        isHighResolutionPlaybackBlocked = true
-                        playbackError = "This device does not support hardware decoding for this high-resolution video. Create a compatible copy manually."
-                    }
+            localHardwareVideoDecoderSupported = compatibility.hasCompatibleHardwareDecoder
+        }
+
+        if (shouldBlockHighResolutionVideo(
+                isVideo = isVideo,
+                isLocalMedia = isLocalMediaUri(mediaUri),
+                isHighResolution = localHighResolutionVideo,
+                hasCompatibleHardwareDecoder = localHardwareVideoDecoderSupported,
+                isAudioOnly = isAudioOnly,
+                forcePlay = forceHighResolutionPlayback
+            )
+        ) {
+            // A return to video after audio-only playback may still have an audio player.
+            // Release it on the VLC worker before showing the unsupported-video choices.
+            if (libVlcPlayer != null) releaseLibVlcBlocking()
+            forceMediaRecreation = false
+            initializationInFlight = false
+            mainHandler.post {
+                if (!playbackReleased && requestGeneration == playerGeneration) {
+                    isPlaying = false
+                    isFirstFrameRendered = false
+                    isPreparing = false
+                    isOutputModeTransitioning = false
+                    isHighResolutionPlaybackBlocked = true
+                    playbackError = "This device cannot hardware-decode this high-resolution video."
                 }
-                return false
             }
+            return false
         }
 
         val targetPosition = currentPositionMs()
 
         // Reuse the current player when retrying does not require a decoder reset.
         val existingPlayer = libVlcPlayer
-        if (existingPlayer != null && playbackError == null) {
+        if (existingPlayer != null && playbackError == null && !forceMediaRecreation) {
             runCatching {
                 existingPlayer.setTime(targetPosition)
                 existingPlayer.setVolume(if (isMuted) 0 else 100)
@@ -451,6 +470,7 @@ class ViewerVideoState(
 
         // Release an existing player before rebuilding it so retries never stack native instances.
         if (existingPlayer != null) releaseLibVlcBlocking()
+        forceMediaRecreation = false
 
         var descriptor: AssetFileDescriptor? = null
         var fallbackPlayer: VlcMediaPlayer? = null
@@ -491,7 +511,7 @@ class ViewerVideoState(
                                     }
                                 }
                             }
-                            if (!isVideo) isFirstFrameRendered = true
+                            if (!isVideo || isAudioOnly) isFirstFrameRendered = true
                             refreshTrackOptions()
                         }
                         VlcMediaPlayer.Event.Paused,
@@ -509,7 +529,7 @@ class ViewerVideoState(
                         VlcMediaPlayer.Event.ESSelected -> refreshTrackOptions()
                         VlcMediaPlayer.Event.EncounteredError -> {
                             isPlaying = false
-                            if (localHighResolutionVideo) {
+                            if (localHighResolutionVideo && !isAudioOnly) {
                                 isPreparing = false
                                 isFirstFrameRendered = false
                                 isHighResolutionPlaybackBlocked = true
@@ -567,6 +587,10 @@ class ViewerVideoState(
                     }.getOrDefault("")
                     if (cookies.isNotBlank()) media.addOption(":http-cookie=$cookies")
                 }
+                if (isAudioOnly && isVideo) {
+                    // Disable the video decoder entirely; detaching the surface alone is not enough.
+                    media.addOption(":no-video")
+                }
                 if (forceAvFormatDemux) {
                     media.addOption(":demux=avformat")
                 }
@@ -604,6 +628,7 @@ class ViewerVideoState(
                     return@post
                 }
                 libVlcPlayer = vlcPlayer
+                isOutputModeTransitioning = false
                 playbackError = null
                 isFirstFrameRendered = false
                 isPlaying = false
@@ -643,7 +668,7 @@ class ViewerVideoState(
      */
     private fun recoverLibVlcPlayback(): Boolean {
         // Never retry unsupported 4K/8K local files with full-resolution software decoding.
-        if (localHighResolutionVideo) return false
+        if (localHighResolutionVideo && !isAudioOnly) return false
         if (!softwareFallbackAttempted && decoderPreference != PlaybackDecoderPreference.SOFTWARE) {
             softwareFallbackAttempted = true
             decoderPreference = PlaybackDecoderPreference.SOFTWARE
@@ -910,11 +935,20 @@ class ViewerVideoState(
     fun setAudioOnlyMode(enabled: Boolean) {
         if (!isVideo || isAudioOnly == enabled) return
         isAudioOnly = enabled
+        val mustRecreatePlayer = libVlcPlayer != null
+        forceMediaRecreation = mustRecreatePlayer
+        isOutputModeTransitioning = mustRecreatePlayer
+        isHighResolutionPlaybackBlocked = false
+        playbackError = null
+        isPreparing = true
+        isFirstFrameRendered = false
         if (enabled) {
             isFullscreen = false
             setPlaybackSpeed(1f)
-            detachLibVlcViews()
         }
+        // Reopen at the current cached position so :no-video is applied before
+        // decoding starts. This also restores video output when switching back.
+        startLibVlcPlayback()
     }
 
     fun toggleFullscreen() {
@@ -1020,6 +1054,12 @@ fun VideoPlayerSurface(
                     )
                     if (videoState.canManuallyTranscode) {
                         Button(
+                            onClick = { videoState.setAudioOnlyMode(true) },
+                            enabled = !videoState.isPreparing && !videoState.manualTranscodeInProgress
+                        ) {
+                            Text("Play as audio")
+                        }
+                        Button(
                             onClick = { videoState.forcePlayAnyway() },
                             enabled = !videoState.isPreparing && !videoState.manualTranscodeInProgress
                         ) {
@@ -1086,6 +1126,18 @@ fun VideoPlayerSurface(
                     }
                 }
             )
+        }
+        return
+    }
+
+    if (videoState.isOutputModeTransitioning) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
         }
         return
     }

@@ -269,7 +269,6 @@ object GalleryDlEngine {
             // category over an image-only extension so the UI and downstream download
             // metadata cannot label that video as GIF.
             val rawFormat = obj.optString("format", "IMAGE").trim()
-            val rawMimeType = obj.optString("mimeType", "").trim()
             val mimeVideoFormat = rawMimeType.substringAfter("video/", "")
                 .substringBefore(";").uppercase(Locale.ROOT)
             val fallbackVideoFormat = when (mimeVideoFormat) {

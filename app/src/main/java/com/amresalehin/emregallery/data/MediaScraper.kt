@@ -29,7 +29,7 @@ data class ScrapedMediaItem(
     val category: MediaCategory = when {
         isVideo -> MediaCategory.VIDEOS
         isAudio -> MediaCategory.AUDIO
-        isStream -> MediaCategory.STREAMS
+        isStream -> MediaCategory.VIDEOS
         else -> MediaCategory.IMAGES
     },
     val format: String = when {

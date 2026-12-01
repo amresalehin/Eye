@@ -1045,14 +1045,20 @@ class MediaDownloaderTest {
         // Genuine HLS manifest
         val hlsManifest = "https://cdn.example.com/live/playlist.m3u8"
         val classHls = MediaClassifier.classify(hlsManifest)
-        assertEquals(MediaCategory.STREAMS, classHls.category)
+        assertEquals(MediaCategory.VIDEOS, classHls.category)
+        assertEquals(MediaKind.VIDEO, classHls.mediaKind)
+        assertEquals(DeliveryProtocol.HLS, classHls.deliveryProtocol)
+        assertEquals(LiveStatus.UNKNOWN, classHls.liveStatus)
         assertEquals("HLS (m3u8)", classHls.format)
         assertTrue(classHls.isStream)
 
-        // Genuine DASH manifest
+        // Genuine DASH manifest remains a video delivered over DASH.
         val dashManifest = "https://cdn.example.com/dash/video.mpd"
         val classDash = MediaClassifier.classify(dashManifest)
-        assertEquals(MediaCategory.STREAMS, classDash.category)
+        assertEquals(MediaCategory.VIDEOS, classDash.category)
+        assertEquals(MediaKind.VIDEO, classDash.mediaKind)
+        assertEquals(DeliveryProtocol.DASH, classDash.deliveryProtocol)
+        assertEquals(LiveStatus.UNKNOWN, classDash.liveStatus)
         assertEquals("DASH (mpd)", classDash.format)
         assertTrue(classDash.isStream)
     }

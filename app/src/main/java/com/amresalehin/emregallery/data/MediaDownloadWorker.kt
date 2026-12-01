@@ -178,7 +178,9 @@ class MediaDownloadWorker(
                         context = applicationContext,
                         videoFile = downloadedFile,
                         itemId = itemId,
-                        fallbackDurationMillis = durationMillis
+                        fallbackDurationMillis = durationMillis,
+                        fallbackThumbnailUrl = thumbnailUrl,
+                        requestHeaders = downloadHeaders
                     )
                 } else {
                     ExtractedVideoPreview(null, durationMillis)

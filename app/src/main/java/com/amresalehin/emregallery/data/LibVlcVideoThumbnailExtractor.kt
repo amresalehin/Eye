@@ -137,10 +137,10 @@ object LibVlcVideoThumbnailExtractor {
                     }, imageHandler)
 
                     mediaPlayer.setEventListener { event ->
-                        if (
-                            event.type == MediaPlayer.Event.EncounteredError ||
-                            event.type == MediaPlayer.Event.EndReached
-                        ) {
+                        // Do not fail on EndReached: very short clips can finish before
+                        // ImageReader delivers its queued final frame. The bounded timeout is
+                        // the terminal no-frame condition.
+                        if (event.type == MediaPlayer.Event.EncounteredError) {
                             finish(null)
                         }
                     }

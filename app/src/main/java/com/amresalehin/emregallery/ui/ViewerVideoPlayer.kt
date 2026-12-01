@@ -117,6 +117,7 @@ class ViewerVideoState(
     private var forceAvFormatDemux = false
     private var localCompatibilityChecked = false
     @Volatile private var localHighResolutionVideo = false
+    @Volatile private var forceHighResolutionPlayback = false
     private var localVideoFormat: LocalVideoFormat? = null
     private var localVideoTranscoder: LocalVideoTranscoder? = null
     private var playIntent = initialPlayIntent
@@ -449,7 +450,11 @@ class ViewerVideoState(
                                 isPreparing = false
                                 isFirstFrameRendered = false
                                 isHighResolutionPlaybackBlocked = true
-                                playbackError = "This device could not decode this high-resolution video. Create a compatible copy manually."
+                                playbackError = if (forceHighResolutionPlayback) {
+                                    "Force play failed. This device may not have enough processing power or a compatible software decoder for this video."
+                                } else {
+                                    "This device could not decode this high-resolution video. Create a compatible copy manually."
+                                }
                             } else if (!recoverLibVlcPlayback()) {
                                 isPreparing = false
                                 if (playbackError == null) {
@@ -588,6 +593,28 @@ class ViewerVideoState(
 
     val canManuallyTranscode: Boolean
         get() = isVideo && isLocalMediaUri(mediaUri) && isHighResolutionPlaybackBlocked
+
+    /**
+     * Explicitly bypasses the high-resolution hardware-decoder guard and asks LibVLC
+     * to try software decoding. This may be very slow, overheat the device, or fail.
+     */
+    fun forcePlayAnyway() {
+        if (!isVideo || !isLocalMediaUri(mediaUri) || !localHighResolutionVideo ||
+            isPreparing || manualTranscodeInProgress
+        ) return
+        forceHighResolutionPlayback = true
+        decoderPreference = PlaybackDecoderPreference.SOFTWARE
+        softwareFallbackAttempted = true
+        alternateDemuxAttempted = false
+        forceAvFormatDemux = false
+        isHighResolutionPlaybackBlocked = false
+        playbackError = null
+        isPreparing = true
+        isPlaying = true
+        playIntent = true
+        onPlayIntentChange(true)
+        startLibVlcPlayback()
+    }
 
     fun suggestedTranscodeFileName(targetHeight: Int): String {
         val rawName = Uri.parse(mediaUri).lastPathSegment
@@ -891,6 +918,12 @@ fun VideoPlayerSurface(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (videoState.canManuallyTranscode) {
+                        Button(
+                            onClick = { videoState.forcePlayAnyway() },
+                            enabled = !videoState.isPreparing && !videoState.manualTranscodeInProgress
+                        ) {
+                            Text("Force play anyway")
+                        }
                         if (videoState.manualTranscodeInProgress) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

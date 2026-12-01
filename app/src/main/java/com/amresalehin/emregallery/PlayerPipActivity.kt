@@ -8,21 +8,14 @@ import android.util.Rational
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.amresalehin.emregallery.ui.ThumbnailUtils
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
-import com.amresalehin.emregallery.ui.VideoAudioOnlyPoster
+import com.amresalehin.emregallery.ui.MediaPlaybackPoster
 import com.amresalehin.emregallery.ui.VideoPlayerTopActions
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
@@ -99,7 +92,7 @@ class PlayerPipActivity : FragmentActivity() {
                 ) {
                     // Audio-only video mode hides VLC's video surface, not player controls.
                     if (state.isAudioOnly) {
-                        VideoAudioOnlyPoster(
+                        MediaPlaybackPoster(
                             title = state.displayName,
                             artworkModel = remember(state.mediaUri) {
                                 ThumbnailUtils.buildViewerRequest(
@@ -108,6 +101,7 @@ class PlayerPipActivity : FragmentActivity() {
                                     isVideo = true
                                 )
                             },
+                            isVideo = true,
                             compact = isInPip,
                             modifier = Modifier.fillMaxSize()
                         )

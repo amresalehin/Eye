@@ -497,7 +497,7 @@ fun ViewerScreen(
             newValue = {
                 if (
                     item.isVideo &&
-                    (videoState.isAudioOnly || videoState.isFirstFrameRendered) &&
+                    videoState.isFirstFrameRendered &&
                     !videoState.isPreparing &&
                     !videoState.isHighResolutionPlaybackBlocked &&
                     !isClosing
@@ -756,57 +756,96 @@ fun ViewerScreen(
                 }
             }
 
-            // Keep orientation controls at the top for video playback. Audio-only mode
-            // uses the bottom transport row for fullscreen and PiP actions instead.
-            if (videoState.isFullscreen && showControls && !isInPictureInPictureMode &&
-                !videoState.isAudioOnly
+            // Keep all fullscreen actions in one top-right row. Audio mode uses a dedicated
+            // fullscreen-exit icon here instead of the standard top-left back button.
+            if (videoState.isFullscreen && (showControls || videoState.isAudioOnly || isAudioItem) &&
+                !isInPictureInPictureMode
             ) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
-                IconButton(
-                    onClick = { videoState.isFullscreen = false },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(16.dp)
-                        .size(44.dp)
-                        .background(fullscreenActionSurface, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Exit fullscreen",
-                        tint = fullscreenActionContent,
-                        modifier = Modifier.size(24.dp)
-                    )
+                if (!videoState.isAudioOnly && !isAudioItem) {
+                    IconButton(
+                        onClick = { videoState.isFullscreen = false },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .size(44.dp)
+                            .background(fullscreenActionSurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowBack,
+                            contentDescription = "Exit fullscreen",
+                            tint = fullscreenActionContent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
-                if (item.isVideo) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VideoPlayerTopActions(videoState = videoState)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VideoPlayerTopActions(videoState = videoState)
 
+                    if (videoState.isAudioOnly || isAudioItem) {
                         IconButton(
-                            onClick = toggleFullscreenOrientation,
+                            onClick = { videoState.toggleFullscreen() },
                             modifier = Modifier
                                 .size(44.dp)
                                 .background(fullscreenActionSurface, CircleShape)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.ScreenRotation,
-                                contentDescription = if (isFullscreenPortrait) {
-                                    "Switch to landscape"
-                                } else {
-                                    "Switch to portrait"
-                                },
+                                imageVector = Icons.Default.FullscreenExit,
+                                contentDescription = "Exit fullscreen audio player",
                                 tint = fullscreenActionContent,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
+                    }
+
+                    if (
+                        item.isVideo &&
+                        mainActivity?.supportsPictureInPicture() == true &&
+                        videoState.isFirstFrameRendered &&
+                        !videoState.isPreparing &&
+                        !videoState.isHighResolutionPlaybackBlocked &&
+                        !videoState.manualTranscodeInProgress
+                    ) {
+                        IconButton(
+                            onClick = { enterPictureInPicture() },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(fullscreenActionSurface, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Enter picture-in-picture",
+                                tint = fullscreenActionContent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = toggleFullscreenOrientation,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(fullscreenActionSurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ScreenRotation,
+                            contentDescription = if (isFullscreenPortrait) {
+                                "Switch to landscape"
+                            } else {
+                                "Switch to portrait"
+                            },
+                            tint = fullscreenActionContent,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
             }
@@ -825,17 +864,16 @@ fun ViewerScreen(
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isPlayableMedia) {
+                    if (isPlayableMedia && !isAudioItem && !videoState.isAudioOnly) {
                         VideoPlayerControlsBar(
                             videoState = videoState,
                             onEnterPictureInPicture = if (
                                 !videoState.isFullscreen &&
                                 item.isVideo &&
                                 mainActivity?.supportsPictureInPicture() == true &&
-                                (videoState.isAudioOnly || videoState.isFirstFrameRendered) &&
+                                videoState.isFirstFrameRendered &&
                                 !videoState.isPreparing &&
-                                !videoState.isHighResolutionPlaybackBlocked &&
-                                !videoState.manualTranscodeInProgress
+                                !videoState.isHighResolutionPlaybackBlocked
                             ) {
                                 enterPictureInPicture
                             } else null,
@@ -1069,9 +1107,9 @@ private fun ZoomableMediaItem(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(item.uri, isVideo, isAudio, videoState?.isAudioOnly) {
-                    // Genuine audio files keep their explicit audio touch handling. Audio-only
-                    // video playback continues using the complete video gesture detector.
-                    if (isAudio) return@pointerInput
+                    // Audio mode has its own interactive controls; do not let the media-surface
+                    // tap/seek gesture handler compete with those buttons and the seek slider.
+                    if (isAudio || videoState?.isAudioOnly == true) return@pointerInput
                     val width = containerWidth
                     val height = containerHeight
 
@@ -1464,15 +1502,17 @@ private fun ZoomableMediaItem(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (
-                        videoState != null &&
-                        (isAudio || (isVideo && videoState.isAudioOnly))
-                    ) {
-                        // Audio files and audio-only videos share the same poster layout.
-                        MediaPlaybackPoster(
-                            artworkModel = imageRequest,
+                    if ((isAudio || (isVideo && videoState?.isAudioOnly == true)) && videoState != null) {
+                        AudioNowPlayingScreen(
                             title = item.name,
-                            isVideo = isVideo,
+                            subtitle = audioMediaSubtitle(item, isVideo),
+                            artworkModel = imageRequest,
+                            playbackState = videoState,
+                            onReturnToVideo = if (isVideo && videoState.isAudioOnly) {
+                                { videoState.setAudioOnlyMode(false) }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

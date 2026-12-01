@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,10 +74,13 @@ fun AudioNowPlayingScreen(
     playbackState: ViewerVideoState,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    showControls: Boolean = true,
+    onToggleControls: () -> Unit = {},
     onReturnToVideo: (() -> Unit)? = null,
     onEnterPictureInPicture: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
+    val seekTapSequence = remember { VideoSeekTapSequence() }
 
     if (compact) {
         Row(
@@ -131,8 +137,8 @@ fun AudioNowPlayingScreen(
         return
     }
 
-    val topReservedSpace = if (playbackState.isFullscreen) 20.dp else 120.dp
-    val bottomReservedSpace = if (playbackState.isFullscreen) 24.dp else 156.dp
+    val topReservedSpace = if (playbackState.isFullscreen || !showControls) 20.dp else 120.dp
+    val bottomReservedSpace = if (playbackState.isFullscreen || !showControls) 24.dp else 156.dp
 
     BoxWithConstraints(
         modifier = modifier
@@ -162,19 +168,39 @@ fun AudioNowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "NOW PLAYING",
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                letterSpacing = 2.4.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            if (showControls) {
+                Text(
+                    text = "NOW PLAYING",
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 2.4.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
             AudioArtwork(
                 artworkModel = artworkModel,
                 title = title,
                 modifier = Modifier.size(artworkSide),
-                compact = false
+                compact = false,
+                onTap = {
+                    seekTapSequence.reset()
+                    onToggleControls()
+                },
+                onDoubleTap = { direction ->
+                    if (direction == 0) {
+                        seekTapSequence.reset()
+                        playbackState.togglePlayPause()
+                    } else {
+                        val now = SystemClock.uptimeMillis()
+                        val feedbackAmount = seekTapSequence.addTap(direction, now)
+                            ?: seekTapSequence.start(direction, now)
+                        playbackState.seekBy(
+                            deltaMs = direction.toLong() * 10_000L,
+                            feedbackAmountMs = feedbackAmount
+                        )
+                    }
+                }
             )
 
             Column(
@@ -202,160 +228,162 @@ fun AudioNowPlayingScreen(
                 )
             }
 
-            val duration = playbackState.durationMs.coerceAtLeast(0L)
-            val seekRange = duration.coerceAtLeast(1L).toFloat()
-            Slider(
-                value = playbackState.positionMs.coerceIn(0L, duration).toFloat(),
-                onValueChange = { playbackState.positionMs = it.toLong() },
-                onValueChangeFinished = { playbackState.seekTo(playbackState.positionMs) },
-                enabled = duration > 0L && playbackState.isPlayable,
-                valueRange = 0f..seekRange,
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.onSurface,
-                    activeTrackColor = colors.onSurface,
-                    inactiveTrackColor = colors.onSurface.copy(alpha = 0.20f),
-                    disabledThumbColor = colors.onSurfaceVariant,
-                    disabledActiveTrackColor = colors.onSurfaceVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(24.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatAudioTime(playbackState.positionMs),
-                    color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall
-                )
-                Text(
-                    text = if (duration > 0L) formatAudioTime(duration) else "--:--",
-                    color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { playbackState.seekBy(-10_000L) },
-                    enabled = playbackState.isPlayable,
-                    modifier = Modifier.size(54.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Replay10,
-                        contentDescription = "Rewind 10 seconds",
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-                Spacer(Modifier.width(22.dp))
-                IconButton(
-                    onClick = { playbackState.togglePlayPause() },
-                    enabled = playbackState.isPlayable,
+            if (showControls) {
+                val duration = playbackState.durationMs.coerceAtLeast(0L)
+                val seekRange = duration.coerceAtLeast(1L).toFloat()
+                Slider(
+                    value = playbackState.positionMs.coerceIn(0L, duration).toFloat(),
+                    onValueChange = { playbackState.positionMs = it.toLong() },
+                    onValueChangeFinished = { playbackState.seekTo(playbackState.positionMs) },
+                    enabled = duration > 0L && playbackState.isPlayable,
+                    valueRange = 0f..seekRange,
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.onSurface,
+                        activeTrackColor = colors.onSurface,
+                        inactiveTrackColor = colors.onSurface.copy(alpha = 0.20f),
+                        disabledThumbColor = colors.onSurfaceVariant,
+                        disabledActiveTrackColor = colors.onSurfaceVariant
+                    ),
                     modifier = Modifier
-                        .size(76.dp)
-                        .background(colors.onSurface, CircleShape)
+                        .fillMaxWidth()
+                        .height(24.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pause audio" else "Play audio",
-                        tint = colors.surface,
-                        modifier = Modifier.size(38.dp)
+                    Text(
+                        text = formatAudioTime(playbackState.positionMs),
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Text(
+                        text = if (duration > 0L) formatAudioTime(duration) else "--:--",
+                        color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
-                Spacer(Modifier.width(22.dp))
-                IconButton(
-                    onClick = { playbackState.seekBy(10_000L) },
-                    enabled = playbackState.isPlayable,
-                    modifier = Modifier.size(54.dp)
+    
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Forward10,
-                        contentDescription = "Forward 10 seconds",
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { playbackState.toggleMute() },
-                    enabled = playbackState.isPlayable,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isMuted) {
-                            Icons.AutoMirrored.Filled.VolumeOff
-                        } else {
-                            Icons.AutoMirrored.Filled.VolumeUp
-                        },
-                        contentDescription = if (playbackState.isMuted) "Unmute audio" else "Mute audio",
-                        tint = colors.onSurfaceVariant
-                    )
-                }
-                if (onReturnToVideo != null) {
-                    OutlinedButton(
-                        onClick = onReturnToVideo,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = colors.onSurface
-                        ),
-                        shape = RoundedCornerShape(24.dp)
+                    IconButton(
+                        onClick = { playbackState.seekBy(-10_000L) },
+                        enabled = playbackState.isPlayable,
+                        modifier = Modifier.size(54.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = "Play as video",
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Default.Replay10,
+                            contentDescription = "Rewind 10 seconds",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(30.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Play as video")
+                    }
+                    Spacer(Modifier.width(22.dp))
+                    IconButton(
+                        onClick = { playbackState.togglePlayPause() },
+                        enabled = playbackState.isPlayable,
+                        modifier = Modifier
+                            .size(76.dp)
+                            .background(colors.onSurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (playbackState.isPlaying) "Pause audio" else "Play audio",
+                            tint = colors.surface,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(22.dp))
+                    IconButton(
+                        onClick = { playbackState.seekBy(10_000L) },
+                        enabled = playbackState.isPlayable,
+                        modifier = Modifier.size(54.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Forward10,
+                            contentDescription = "Forward 10 seconds",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(30.dp)
+                        )
                     }
                 }
-                if (onEnterPictureInPicture != null) {
+    
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(
-                        onClick = onEnterPictureInPicture,
+                        onClick = { playbackState.toggleMute() },
+                        enabled = playbackState.isPlayable,
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PictureInPictureAlt,
-                            contentDescription = "Enter picture-in-picture",
+                            imageVector = if (playbackState.isMuted) {
+                                Icons.AutoMirrored.Filled.VolumeOff
+                            } else {
+                                Icons.AutoMirrored.Filled.VolumeUp
+                            },
+                            contentDescription = if (playbackState.isMuted) "Unmute audio" else "Mute audio",
+                            tint = colors.onSurfaceVariant
+                        )
+                    }
+                    if (onReturnToVideo != null) {
+                        OutlinedButton(
+                            onClick = onReturnToVideo,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = colors.onSurface
+                            ),
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = "Play as video",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Play as video")
+                        }
+                    }
+                    if (onEnterPictureInPicture != null) {
+                        IconButton(
+                            onClick = onEnterPictureInPicture,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Enter picture-in-picture",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { playbackState.toggleFullscreen() },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.isFullscreen) {
+                                Icons.Default.FullscreenExit
+                            } else {
+                                Icons.Default.Fullscreen
+                            },
+                            contentDescription = if (playbackState.isFullscreen) {
+                                "Exit fullscreen"
+                            } else {
+                                "Enter fullscreen"
+                            },
                             tint = colors.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                }
-                IconButton(
-                    onClick = { playbackState.toggleFullscreen() },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isFullscreen) {
-                            Icons.Default.FullscreenExit
-                        } else {
-                            Icons.Default.Fullscreen
-                        },
-                        contentDescription = if (playbackState.isFullscreen) {
-                            "Exit fullscreen"
-                        } else {
-                            "Enter fullscreen"
-                        },
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
             }
         }
@@ -367,9 +395,13 @@ private fun AudioArtwork(
     artworkModel: Any?,
     title: String,
     modifier: Modifier = Modifier,
-    compact: Boolean
+    compact: Boolean,
+    onTap: (() -> Unit)? = null,
+    onDoubleTap: ((Int) -> Unit)? = null
 ) {
     var artworkFailed by remember(artworkModel) { mutableStateOf(artworkModel == null) }
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(if (compact) 14.dp else 28.dp))
@@ -377,6 +409,25 @@ private fun AudioArtwork(
                 Brush.linearGradient(
                     listOf(Color(0xFF34343A), Color(0xFF17171B), Color(0xFF29292E))
                 )
+            )
+            .then(
+                if (onTap != null && onDoubleTap != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { currentOnTap?.invoke() },
+                            onDoubleTap = { position ->
+                                val direction = when {
+                                    position.x < size.width * 0.34f -> -1
+                                    position.x > size.width * 0.66f -> 1
+                                    else -> 0
+                                }
+                                currentOnDoubleTap?.invoke(direction)
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
             ),
         contentAlignment = Alignment.Center
     ) {

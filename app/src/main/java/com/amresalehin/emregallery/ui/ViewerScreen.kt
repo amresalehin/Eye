@@ -225,9 +225,9 @@ fun ViewerScreen(
             !videoState.manualTranscodeInProgress &&
             !isClosing
     )
-    val enterPictureInPicture by rememberUpdatedState<() -> Unit> {
-        { mainActivity?.enterPictureInPicture(item.width, item.height) }
-    }
+    val enterPictureInPicture by rememberUpdatedState<() -> Unit>(
+        newValue = { mainActivity?.enterPictureInPicture(item.width, item.height) }
+    )
 
     DisposableEffect(mainActivity) {
         mainActivity?.setPictureInPictureRequestHandler {

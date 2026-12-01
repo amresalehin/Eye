@@ -762,7 +762,7 @@ fun TrueMediaMosaicThumbnail(
             }
             items.size == 1 -> {
                 AsyncImage(
-                    model = items[0].localUri,
+                    model = items[0].thumbnailUri ?: items[0].localUri,
                     contentDescription = items[0].title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
@@ -774,7 +774,7 @@ fun TrueMediaMosaicThumbnail(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     AsyncImage(
-                        model = items[0].localUri,
+                        model = items[0].thumbnailUri ?: items[0].localUri,
                         contentDescription = items[0].title,
                         modifier = Modifier
                             .weight(1f)
@@ -782,7 +782,7 @@ fun TrueMediaMosaicThumbnail(
                         contentScale = ContentScale.Crop
                     )
                     AsyncImage(
-                        model = items[1].localUri,
+                        model = items[1].thumbnailUri ?: items[1].localUri,
                         contentDescription = items[1].title,
                         modifier = Modifier
                             .weight(1f)
@@ -797,7 +797,7 @@ fun TrueMediaMosaicThumbnail(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     AsyncImage(
-                        model = items[0].localUri,
+                        model = items[0].thumbnailUri ?: items[0].localUri,
                         contentDescription = items[0].title,
                         modifier = Modifier
                             .weight(0.58f)
@@ -811,7 +811,7 @@ fun TrueMediaMosaicThumbnail(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         AsyncImage(
-                            model = items[1].localUri,
+                            model = items[1].thumbnailUri ?: items[1].localUri,
                             contentDescription = items[1].title,
                             modifier = Modifier
                                 .weight(1f)
@@ -819,7 +819,7 @@ fun TrueMediaMosaicThumbnail(
                             contentScale = ContentScale.Crop
                         )
                         AsyncImage(
-                            model = items[2].localUri,
+                            model = items[2].thumbnailUri ?: items[2].localUri,
                             contentDescription = items[2].title,
                             modifier = Modifier
                                 .weight(1f)
@@ -841,7 +841,7 @@ fun TrueMediaMosaicThumbnail(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         AsyncImage(
-                            model = items[0].localUri,
+                            model = items[0].thumbnailUri ?: items[0].localUri,
                             contentDescription = items[0].title,
                             modifier = Modifier
                                 .weight(1f)
@@ -849,7 +849,7 @@ fun TrueMediaMosaicThumbnail(
                             contentScale = ContentScale.Crop
                         )
                         AsyncImage(
-                            model = items[1].localUri,
+                            model = items[1].thumbnailUri ?: items[1].localUri,
                             contentDescription = items[1].title,
                             modifier = Modifier
                                 .weight(1f)
@@ -864,7 +864,7 @@ fun TrueMediaMosaicThumbnail(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         AsyncImage(
-                            model = items[2].localUri,
+                            model = items[2].thumbnailUri ?: items[2].localUri,
                             contentDescription = items[2].title,
                             modifier = Modifier
                                 .weight(1f)
@@ -877,7 +877,7 @@ fun TrueMediaMosaicThumbnail(
                                 .fillMaxHeight()
                         ) {
                             AsyncImage(
-                                model = items[3].localUri,
+                                model = items[3].thumbnailUri ?: items[3].localUri,
                                 contentDescription = items[3].title,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop
@@ -982,7 +982,8 @@ fun ImageStackCard(
             ?: stack.items.firstOrNull()
     }
     val coverImageModel = remember(coverItem) {
-        coverItem?.localUri?.takeIf { it.isNotBlank() }
+        coverItem?.thumbnailUri?.takeIf { it.isNotBlank() }
+            ?: coverItem?.localUri?.takeIf { it.isNotBlank() }
             ?: coverItem?.sourceUrl?.takeIf { it.isNotBlank() }
     }
 
@@ -1888,12 +1889,19 @@ fun RealDeckMediaCard(
                 val localFile = remember(item.localUri) {
                     if (item.localUri.isNotBlank()) File(item.localUri.removePrefix("file://")) else null
                 }
-                val imageSource: Any = if (localFile != null && localFile.exists() && localFile.length() > 0L) {
-                    localFile
-                } else if (item.sourceUrl.isNotBlank()) {
-                    item.sourceUrl
-                } else {
-                    item.localUri
+                val thumbnailReference = item.thumbnailUri?.takeIf { it.isNotBlank() }
+                val thumbnailFile = remember(thumbnailReference) {
+                    thumbnailReference?.takeIf {
+                        it.startsWith("/") || it.startsWith("file://")
+                    }?.let { File(it.removePrefix("file://")) }
+                        ?.takeIf { it.exists() && it.isFile && it.length() > 0L }
+                }
+                val imageSource: Any = when {
+                    thumbnailFile != null -> thumbnailFile
+                    thumbnailReference != null -> thumbnailReference
+                    localFile != null && localFile.exists() && localFile.length() > 0L -> localFile
+                    item.sourceUrl.isNotBlank() -> item.sourceUrl
+                    else -> item.localUri
                 }
 
                 val imageRequest = remember(imageSource) {
@@ -2001,11 +2009,14 @@ fun RealDeckMediaCard(
                             .padding(14.dp)
                     ) {
                         Text(
-                            text = when {
-                                item.isStream -> "STREAM"
-                                item.isAudio -> item.format.ifBlank { "AUDIO" }
-                                else -> item.format.ifBlank { "VIDEO" }
-                            },
+                            text = listOfNotNull(
+                                when {
+                                    item.isStream -> "STREAM"
+                                    item.isAudio -> item.format.ifBlank { "AUDIO" }
+                                    else -> item.format.ifBlank { "VIDEO" }
+                                },
+                                item.durationMillis?.takeIf { it > 0L }?.let { formatDuration(it) }
+                            ).joinToString(" • "),
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,

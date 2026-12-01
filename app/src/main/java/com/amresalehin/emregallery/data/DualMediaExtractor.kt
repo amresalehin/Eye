@@ -202,11 +202,31 @@ class BrowserProvider(private val context: Context) : ExtractionProvider {
             onItemDiscovered = onItemDiscovered,
             onStatusUpdate = onStatusUpdate
         )
-        if (liveResult != null && liveResult.items.any { it.isVideo || it.isAudio || it.isStream }) {
+        val liveVideoItems = liveResult?.items?.filter {
+            it.isVideo || it.isStream
+        }.orEmpty()
+        val liveVideosHavePreviewMetadata = liveVideoItems.isNotEmpty() &&
+            liveVideoItems.all { item ->
+                !item.thumbnailUrl.isNullOrBlank() && item.durationMillis?.let { it > 0L } == true
+            }
+        val liveHasPlayableMedia = liveResult?.items?.any {
+            it.isVideo || it.isAudio || it.isStream
+        } == true
+
+        // A manifest found in the visible tab is not sufficient when it has no player metadata.
+        // The top-level page cannot inspect a cross-origin iframe's <video>; continue in an
+        // isolated WebView so the bounded embedded-player pass can capture its poster/duration.
+        if (liveResult != null && liveHasPlayableMedia && liveVideosHavePreviewMetadata) {
             return liveResult
         }
         if (liveResult != null) {
-            onStatusUpdate("The open tab had no playable media; inspecting the page and embedded players…")
+            onStatusUpdate(
+                if (liveHasPlayableMedia) {
+                    "Video found; resolving missing player thumbnail/duration in embedded frames…"
+                } else {
+                    "The open tab had no playable media; inspecting the page and embedded players…"
+                }
+            )
         }
 
         return suspendCancellableCoroutine { continuation ->

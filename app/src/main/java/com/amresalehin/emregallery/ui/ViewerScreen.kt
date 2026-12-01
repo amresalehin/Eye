@@ -497,9 +497,10 @@ fun ViewerScreen(
             newValue = {
                 if (
                     item.isVideo &&
-                    videoState.isFirstFrameRendered &&
+                    (videoState.isAudioOnly || videoState.isFirstFrameRendered) &&
                     !videoState.isPreparing &&
                     !videoState.isHighResolutionPlaybackBlocked &&
+                    !videoState.manualTranscodeInProgress &&
                     !isClosing
                 ) {
                     mainActivity?.startPictureInPicturePlayback(

@@ -17,7 +17,8 @@ val requestedAbis = project.findProperty("abiFilters")
 
 android {
     namespace = "com.amresalehin.emregallery"
-    compileSdk = 35
+    // LibVLC 3.7.8 requires Android SDK 36 at compile time.
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"

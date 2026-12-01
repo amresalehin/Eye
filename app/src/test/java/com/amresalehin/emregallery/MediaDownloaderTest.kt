@@ -2548,4 +2548,147 @@ class MediaDownloaderTest {
         assertTrue(dynamicScript.contains("application/dash+xml"))
     }
 
+
+    @Test
+    fun mediaTaxonomySeparatesContentKindFromDeliveryProtocol() {
+        val hls = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/master.m3u8"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, hls.mediaKind)
+        assertEquals(com.amresalehin.emregallery.data.MediaCategory.VIDEOS, hls.category)
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.HLS, hls.deliveryProtocol)
+        assertEquals(com.amresalehin.emregallery.data.LiveStatus.UNKNOWN, hls.liveStatus)
+
+        val dash = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/manifest.mpd"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, dash.mediaKind)
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.DASH, dash.deliveryProtocol)
+        assertEquals(com.amresalehin.emregallery.data.LiveStatus.UNKNOWN, dash.liveStatus)
+    }
+
+    @Test
+    fun audioOnlyHlsManifestMimeIsClassifiedAsAudio() {
+        val audio = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/audio/index.m3u8",
+            "audio/mpegurl"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.AUDIO, audio.mediaKind)
+        assertEquals(com.amresalehin.emregallery.data.MediaCategory.AUDIO, audio.category)
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.HLS, audio.deliveryProtocol)
+        assertTrue(audio.isAudio)
+        assertFalse(audio.isVideo)
+    }
+
+    @Test
+    fun supportedDownloadableExtensionsMapToDistinctMediaKinds() {
+        val cases = listOf(
+            "guide.pdf" to com.amresalehin.emregallery.data.MediaKind.DOCUMENT,
+            "table.xlsx" to com.amresalehin.emregallery.data.MediaKind.DOCUMENT,
+            "backup.7z" to com.amresalehin.emregallery.data.MediaKind.ARCHIVE,
+            "captions.vtt" to com.amresalehin.emregallery.data.MediaKind.SUBTITLE,
+            "playlist.m3u" to com.amresalehin.emregallery.data.MediaKind.PLAYLIST,
+            "typeface.woff2" to com.amresalehin.emregallery.data.MediaKind.FONT,
+            "model.glb" to com.amresalehin.emregallery.data.MediaKind.MODEL_3D,
+            "unknown.payload" to com.amresalehin.emregallery.data.MediaKind.OTHER
+        )
+        cases.forEach { (name, expected) ->
+            assertEquals(
+                name,
+                expected,
+                com.amresalehin.emregallery.data.MediaClassifier.classify(
+                    "https://cdn.example.test/$name"
+                ).mediaKind
+            )
+        }
+    }
+
+    @Test
+    fun mimeTypeOverridesAnUnknownFileExtension() {
+        val result = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/download.bin",
+            "application/pdf"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.DOCUMENT, result.mediaKind)
+        assertEquals("PDF", result.format)
+    }
+
+    @Test
+    fun oldStreamRecordsMigrateToVideoWithSeparateHlsProtocol() {
+        assertEquals(
+            com.amresalehin.emregallery.data.MediaKind.VIDEO,
+            com.amresalehin.emregallery.data.MediaKind.fromStorage("STREAMS")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.DeliveryProtocol.HLS,
+            com.amresalehin.emregallery.data.DeliveryProtocol.fromStorage("HLS (m3u8)")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.DeliveryProtocol.DASH,
+            com.amresalehin.emregallery.data.DeliveryProtocol.fromStorage("DASH (mpd)")
+        )
+    }
+
+    @Test
+    fun hlsAndDashManifestMetadataDistinguishesLiveFromVod() {
+        val prober = com.amresalehin.emregallery.ui.VideoDurationProber
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.VOD,
+            prober.parseHlsLiveStatus(
+                "#EXTM3U\\n#EXT-X-PLAYLIST-TYPE:VOD\\n#EXTINF:4.0,\\nsegment.ts\\n#EXT-X-ENDLIST"
+            )
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.EVENT,
+            prober.parseHlsLiveStatus(
+                "#EXTM3U\\n#EXT-X-PLAYLIST-TYPE:EVENT\\n#EXTINF:4.0,\\nsegment.ts"
+            )
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.LIVE,
+            prober.parseHlsLiveStatus("#EXTM3U\\n#EXTINF:4.0,\\nsegment.ts")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.UNKNOWN,
+            prober.parseHlsLiveStatus("#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=1200000")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.VOD,
+            prober.parseDashLiveStatus("<MPD type=\"static\">")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.LIVE,
+            prober.parseDashLiveStatus("<MPD type=\"dynamic\">")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.LiveStatus.UNKNOWN,
+            prober.parseDashLiveStatus("<MPD>")
+        )
+    }
+
+    @Test
+    fun hlsAndDashManifestMetadataCanIdentifyAudioOnlyRenditions() {
+        val prober = com.amresalehin.emregallery.ui.VideoDurationProber
+        val audioMaster = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS="mp4a.40.2"
+            audio/index.m3u8
+        """.trimIndent()
+        val videoMaster = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=1600000,CODECS="avc1.64001f,mp4a.40.2"
+            video/index.m3u8
+        """.trimIndent()
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.AUDIO, prober.parseHlsMediaKind(audioMaster))
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, prober.parseHlsMediaKind(videoMaster))
+        assertEquals(
+            com.amresalehin.emregallery.data.MediaKind.AUDIO,
+            prober.parseDashMediaKind("<AdaptationSet contentType=\"audio\" mimeType=\"audio/mp4\"/>")
+        )
+        assertEquals(
+            com.amresalehin.emregallery.data.MediaKind.VIDEO,
+            prober.parseDashMediaKind("<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\"/>")
+        )
+    }
+
 }

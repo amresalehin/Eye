@@ -217,7 +217,7 @@ class ViewerVideoState(
      * AUTOMATIC uses Media3 first and permits the guarded LibVLC fallback.
      */
     fun selectEnginePreference(preference: PlaybackEnginePreference) {
-        if (enginePreference == preference &&
+        if (playbackError == null && enginePreference == preference &&
             ((preference == PlaybackEnginePreference.VLC && isUsingLibVlc) ||
                 (preference != PlaybackEnginePreference.VLC && !isUsingLibVlc))
         ) return
@@ -302,6 +302,10 @@ class ViewerVideoState(
             }
             return true
         }
+
+        // A decoder failure can leave the old VLC player allocated. Release it before
+        // constructing a clean instance so retrying never stacks native player instances.
+        if (existingPlayer != null) releaseLibVlc()
 
         var descriptor: AssetFileDescriptor? = null
         var instance: LibVLC? = null

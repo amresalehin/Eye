@@ -940,24 +940,41 @@ fun VideoPlayerSurface(
             )
         }
 
-        val feedback = if (videoState.isSpeedBoostActive) {
-            "2× speed"
-        } else {
-            videoState.gestureFeedbackText
-        }
-        if (feedback != null) {
+        if (videoState.isSpeedBoostActive) {
+            // Keep the temporary 2× indicator out of the viewing area.
             Surface(
-                color = Color.Black.copy(alpha = 0.58f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 24.dp),
+                color = Color.Black.copy(alpha = 0.56f),
                 contentColor = Color.White,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(50),
                 tonalElevation = 0.dp
             ) {
                 Text(
-                    text = feedback,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "2×",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
                     color = Color.White
                 )
+            }
+        } else {
+            videoState.gestureFeedbackText?.let { feedback ->
+                Surface(
+                    color = Color.Black.copy(alpha = 0.58f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    tonalElevation = 0.dp
+                ) {
+                    Text(
+                        text = feedback,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                }
             }
         }
     }

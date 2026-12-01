@@ -6,9 +6,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -56,14 +53,9 @@ fun FloatingSearchPill(
     onOptionsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val glowTransition = rememberInfiniteTransition(label = "index_restore_search_glow")
-    val glowIntensity by glowTransition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.34f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+    val glowIntensity by animateFloatAsState(
+        targetValue = if (isIndexLoading) 0.28f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "index_restore_search_glow_intensity"
     )
     val primaryColor = MaterialTheme.colorScheme.primary

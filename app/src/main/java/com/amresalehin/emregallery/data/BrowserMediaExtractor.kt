@@ -27,6 +27,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Chromium WebView-assisted media extraction engine.
@@ -162,12 +163,69 @@ class BrowserMediaExtractor(private val context: Context) {
                 wv.onResume()
 
                 val seenMap = mutableMapOf<String, ScrapedMediaItem>()
+                val playerMetadataRef = AtomicReference<List<PlayerMediaMetadata>>(emptyList())
                 var isExtractionCompleted = false
                 var pageFinishedCount = 0
                 var detectedProtectionReason: String? = null
                 var pendingGracePeriodRunnable: Runnable? = null
                 var blobWaitFallbackRunnable: Runnable? = null
                 var isWaitingForBlobCaptures = false
+
+                /**
+                 * A manifest request may arrive before the video element has received
+                 * loadedmetadata. Re-scan after playback and merge newly available poster/duration
+                 * into already-discovered HLS/DASH candidates.
+                 */
+                fun applyPlayerMetadataToKnownCandidates(snapshot: List<PlayerMediaMetadata>) {
+                    if (snapshot.isEmpty() || !isCurrentRun()) return
+                    val changedItems = mutableListOf<ScrapedMediaItem>()
+                    synchronized(seenMap) {
+                        val candidates = seenMap.toList()
+                        for ((key, existing) in candidates) {
+                            if (!existing.isVideo && !existing.isStream) continue
+                            val matched = MediaCaptureEngine.matchPlayerMetadata(existing.url, snapshot) ?: continue
+                            val poster = existing.thumbnailUrl?.takeUnless {
+                                MediaClassifier.isStreamManifestUrl(it) || MediaClassifier.isMediaFragment(it)
+                            } ?: matched.posterUrl
+                            val duration = existing.durationMillis ?: matched.durationMillis
+                            if (poster == existing.thumbnailUrl && duration == existing.durationMillis) continue
+                            val updated = existing.copy(
+                                thumbnailUrl = poster,
+                                durationMillis = duration,
+                                metadata = existing.metadata + buildMap {
+                                    duration?.let { put("duration_ms", it.toString()) }
+                                    matched.title?.let { put("player_title", it) }
+                                }
+                            )
+                            seenMap[key] = updated
+                            changedItems.add(updated)
+                        }
+                    }
+                    if (changedItems.isNotEmpty()) {
+                        DownloaderSession.addDiscoveredItems(changedItems)
+                        changedItems.forEach { item ->
+                            runCatching { onMediaDiscovered(item) }
+                                .onFailure { error ->
+                                    Log.w("BrowserMediaExtractor", "Failed to publish updated player metadata", error)
+                                }
+                        }
+                    }
+                }
+
+                fun refreshPlayerMetadata() {
+                    if (!isCurrentRun() || isExtractionCompleted) return
+                    wv.evaluateJavascript(MediaCaptureEngine.getPlayerMetadataScanScript()) { resultJson ->
+                        if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
+                        val base = wv.url?.takeIf {
+                            it.startsWith("http://", true) || it.startsWith("https://", true)
+                        } ?: normalizedUrl
+                        val parsed = MediaCaptureEngine.parsePlayerMetadataScanResult(resultJson, base)
+                        if (parsed.isNotEmpty()) {
+                            playerMetadataRef.set(parsed)
+                            applyPlayerMetadataToKnownCandidates(parsed)
+                        }
+                    }
+                }
 
                 fun syncCookies() {
                     try {
@@ -295,15 +353,25 @@ class BrowserMediaExtractor(private val context: Context) {
                     val cookieHeader = safeHeaders["Cookie"]?.takeIf { it.isNotBlank() } ?: runCatching {
                         CookieManager.getInstance().getCookie(rawUrl)?.takeIf { it.isNotBlank() }
                     }.getOrNull()
+                    val itemBaseUrl = baseUrlOverride?.takeIf {
+                        it.startsWith("http://") || it.startsWith("https://")
+                    } ?: normalizedUrl
+                    val isVideoCandidate = rawUrl.contains(".m3u8", true) ||
+                        rawUrl.contains(".mpd", true) || rawUrl.contains(".mp4", true) ||
+                        rawUrl.contains(".webm", true) || mimeHint.orEmpty().contains("video", true) ||
+                        mimeHint.orEmpty().contains("mpegurl", true) || mimeHint.orEmpty().contains("dash", true)
+                    val playerMetadata = if (isVideoCandidate) {
+                        MediaCaptureEngine.matchPlayerMetadata(rawUrl, playerMetadataRef.get())
+                    } else null
                     val candidateItem = MediaCaptureEngine.buildMediaItem(
                         rawUrl = rawUrl,
                         source = source,
-                        baseUrl = baseUrlOverride?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                            ?: normalizedUrl,
-                        poster = poster,
+                        baseUrl = itemBaseUrl,
+                        poster = poster ?: playerMetadata?.posterUrl,
                         resolutionHint = resolution,
                         mimeHint = mimeHint,
                         indexHint = currentCount,
+                        durationMillis = playerMetadata?.durationMillis,
                         precomputedCookieHeader = cookieHeader,
                         additionalHeaders = safeHeaders
                     ) ?: return
@@ -443,14 +511,49 @@ class BrowserMediaExtractor(private val context: Context) {
                             }
                             val requestHeaders = MediaCaptureEngine.filterDownloadHeaders(rawRequestHeaders)
                             val requestReferer = requestHeaders["Referer"] ?: normalizedUrl
-                            mediaProcessingExecutor.execute {
-                                if (isCurrentRun()) {
-                                    dispatchMediaItem(
-                                        candidateUrl,
-                                        ExtractionSource.NETWORK_INTERCEPT,
-                                        baseUrlOverride = requestReferer,
-                                        requestHeaders = requestHeaders
-                                    )
+                            val isVideoCandidate = candidateUrl.contains(".m3u8", true) ||
+                                candidateUrl.contains(".mpd", true) || candidateUrl.contains(".mp4", true) ||
+                                candidateUrl.contains(".webm", true)
+                            if (isVideoCandidate) {
+                                // evaluateJavascript is main-frame only. This extractor loads an
+                                // embedded player as its own page, so the metadata scan observes
+                                // that player's actual <video> element rather than the parent page.
+                                wv.post {
+                                    if (!isCurrentRun() || isExtractionCompleted) return@post
+                                    wv.evaluateJavascript(MediaCaptureEngine.getPlayerMetadataScanScript()) { metadataJson ->
+                                        if (!isCurrentRun() || isExtractionCompleted) return@evaluateJavascript
+                                        val metadataBase = wv.url?.takeIf {
+                                            it.startsWith("http://", true) || it.startsWith("https://", true)
+                                        } ?: requestReferer
+                                        val snapshot = MediaCaptureEngine.parsePlayerMetadataScanResult(
+                                            metadataJson,
+                                            metadataBase
+                                        )
+                                        if (snapshot.isNotEmpty()) {
+                                            playerMetadataRef.set(snapshot)
+                                        }
+                                        mediaProcessingExecutor.execute {
+                                            if (isCurrentRun()) {
+                                                dispatchMediaItem(
+                                                    candidateUrl,
+                                                    ExtractionSource.NETWORK_INTERCEPT,
+                                                    baseUrlOverride = requestReferer,
+                                                    requestHeaders = requestHeaders
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                mediaProcessingExecutor.execute {
+                                    if (isCurrentRun()) {
+                                        dispatchMediaItem(
+                                            candidateUrl,
+                                            ExtractionSource.NETWORK_INTERCEPT,
+                                            baseUrlOverride = requestReferer,
+                                            requestHeaders = requestHeaders
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -575,7 +678,15 @@ class BrowserMediaExtractor(private val context: Context) {
 
                         // Native media elements are muted and started inside this private extraction
                         // WebView so player libraries request their lazy manifests and media segments.
-                        wv.evaluateJavascript(MediaCaptureEngine.getPlayerActivationScript(), null)
+                        wv.evaluateJavascript(MediaCaptureEngine.getPlayerActivationScript()) {
+                            refreshPlayerMetadata()
+                        }
+                        // Metadata can become available shortly after the first manifest request;
+                        // these bounded refreshes capture loadedmetadata/durationchange without
+                        // polling continuously or adding work to scroll frames.
+                        wv.postDelayed({ refreshPlayerMetadata() }, 650L)
+                        wv.postDelayed({ refreshPlayerMetadata() }, 1_800L)
+                        wv.postDelayed({ refreshPlayerMetadata() }, 3_500L)
 
                         fun performScanAndScroll(onComplete: () -> Unit, forceScroll: Boolean = false) {
                             wv.evaluateJavascript(MediaCaptureEngine.getJsDomScanScript()) { scanJson ->

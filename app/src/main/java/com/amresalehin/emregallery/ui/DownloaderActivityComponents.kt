@@ -644,7 +644,7 @@ fun DownloaderActivityPage(
  */
 private fun redactDownloadDiagnostic(message: String): String {
     val queryUrl = Regex(
-        """(?i)(https?://[^\\s?#]+|[a-z0-9._/-]+\\.(?:m3u8|mpd|mp4|webm|ts))\\?[^\\s]+"""
+        """(?i)(https?://[^\s?#]+|[a-z0-9._/-]+\.(?:m3u8|mpd|mp4|webm|ts))\?[^\s]+"""
     )
     return queryUrl.replace(message) { match ->
         val raw = match.value

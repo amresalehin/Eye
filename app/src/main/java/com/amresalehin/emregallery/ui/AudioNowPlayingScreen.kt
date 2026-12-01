@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -132,17 +133,43 @@ fun AudioNowPlayingScreen(
             .background(colors.background)
             .verticalScroll(rememberScrollState())
             // Keep the player clear of the viewer's existing top and bottom action bars.
-            .padding(start = 26.dp, end = 26.dp, top = 76.dp, bottom = 112.dp),
+            .padding(
+                start = 26.dp,
+                end = 26.dp,
+                top = if (playbackState.isFullscreen) 16.dp else 76.dp,
+                bottom = if (playbackState.isFullscreen) 36.dp else 112.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(
-            text = "NOW PLAYING",
-            color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-            letterSpacing = 2.4.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "NOW PLAYING",
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 2.4.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (!playbackState.isFullscreen) {
+                IconButton(
+                    onClick = { playbackState.toggleFullscreen() },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(colors.surfaceVariant, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = "Enter fullscreen audio player",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val artworkSide = minOf(maxWidth, 320.dp)

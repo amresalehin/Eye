@@ -196,6 +196,8 @@ fun ViewerScreen(
     }
     DisposableEffect(
         videoState.isFullscreen,
+        videoState.isAudioOnly,
+        videoState.isVideo,
         isInPictureInPictureMode,
         activity,
         item.uri,
@@ -208,11 +210,18 @@ fun ViewerScreen(
             WindowCompat.getInsetsController(it, it.decorView)
         }
         if (videoState.isFullscreen && !isInPictureInPictureMode) {
-            isFullscreenPortrait = prefersPortraitFullscreen
-            activity?.requestedOrientation = if (prefersPortraitFullscreen) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            if (videoState.isVideo && !videoState.isAudioOnly) {
+                isFullscreenPortrait = prefersPortraitFullscreen
+                activity?.requestedOrientation = if (prefersPortraitFullscreen) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
             } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                // Audio mode uses the current display orientation; fullscreen only
+                // hides system bars instead of rotating to match the source video.
+                isFullscreenPortrait = false
+                activity?.requestedOrientation = originalRequestedOrientation
             }
             insetsController?.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -778,6 +787,22 @@ fun ViewerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     VideoPlayerTopActions(videoState = videoState)
+
+                    if (videoState.isAudioOnly || isAudioItem) {
+                        IconButton(
+                            onClick = { videoState.toggleFullscreen() },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(fullscreenActionSurface, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FullscreenExit,
+                                contentDescription = "Exit fullscreen audio player",
+                                tint = fullscreenActionContent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
 
                     if (
                         item.isVideo &&

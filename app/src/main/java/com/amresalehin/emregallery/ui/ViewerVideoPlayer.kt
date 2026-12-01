@@ -990,7 +990,6 @@ class ViewerVideoState(
     }
 
     fun toggleFullscreen() {
-        if (isAudioOnly) return
         isFullscreen = !isFullscreen
     }
 }

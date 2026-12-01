@@ -981,7 +981,7 @@ class ViewerVideoState(
         isPreparing = true
         isFirstFrameRendered = false
         if (enabled) {
-            isFullscreen = false
+            // Preserve fullscreen state when switching from video to audio-only mode.
             setPlaybackSpeed(1f)
         }
         // Reopen at the current cached position so :no-video is applied before

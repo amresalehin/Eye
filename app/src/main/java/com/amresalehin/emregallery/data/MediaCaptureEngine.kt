@@ -937,7 +937,7 @@ object MediaCaptureEngine {
      * download headers (User-Agent, Referer, Cookie), and thumbnail classification.
      */
     private val DOWNLOAD_HEADER_NAMES = setOf(
-        "referer", "origin", "user-agent", "cookie", "authorization", "accept",
+        "referer", "origin", "user-agent", "accept-language", "cookie", "authorization", "accept",
         "x-requested-with", "x-csrf-token", "x-auth-token", "x-api-key"
     )
 
@@ -954,6 +954,7 @@ object MediaCaptureEngine {
                 "referer" -> "Referer"
                 "origin" -> "Origin"
                 "user-agent" -> "User-Agent"
+                "accept-language" -> "Accept-Language"
                 "cookie" -> "Cookie"
                 "authorization" -> "Authorization"
                 "accept" -> "Accept"

@@ -44,6 +44,28 @@ object PlaybackSourceResolver {
         }
     }
 
+    /**
+     * Schemes for which this build does not install a Media3 source module but which
+     * LibVLC can open directly when the URI and remote server permit it.
+     */
+    fun prefersLibVlc(uri: String): Boolean {
+        val scheme = uri.substringBefore(':', missingDelimiterValue = "")
+            .trim()
+            .lowercase(Locale.ROOT)
+        return scheme in setOf(
+            "rtsp",
+            "rtmp",
+            "rtmps",
+            "rtp",
+            "udp",
+            "mms",
+            "mmsh",
+            "smb",
+            "ftp",
+            "ftps"
+        )
+    }
+
     fun isDrmUri(uri: String): Boolean {
         val scheme = uri.substringBefore(':', missingDelimiterValue = "")
             .trim()

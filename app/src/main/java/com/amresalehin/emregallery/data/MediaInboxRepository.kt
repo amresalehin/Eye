@@ -14,6 +14,8 @@ data class MediaInboxItem(
     val title: String,
     val localUri: String,
     val sourceUrl: String,
+    val thumbnailUri: String? = null,
+    val durationMillis: Long? = null,
     val isVideo: Boolean,
     val isAudio: Boolean = false,
     val isStream: Boolean = false,
@@ -117,6 +119,8 @@ class MediaInboxRepository(private val context: Context) {
                             title = itmObj.optString("title", "Media"),
                             localUri = itmObj.getString("localUri"),
                             sourceUrl = itmObj.optString("sourceUrl", ""),
+                            thumbnailUri = itmObj.optString("thumbnailUri").takeIf { it.isNotBlank() },
+                            durationMillis = itmObj.optLong("durationMillis", -1L).takeIf { it > 0L },
                             isVideo = itmObj.optBoolean("isVideo", false),
                             isAudio = itmObj.optBoolean("isAudio", false),
                             isStream = itmObj.optBoolean("isStream", false),
@@ -196,6 +200,8 @@ class MediaInboxRepository(private val context: Context) {
                             put("title", itm.title)
                             put("localUri", itm.localUri)
                             put("sourceUrl", itm.sourceUrl)
+                            put("thumbnailUri", itm.thumbnailUri ?: "")
+                            put("durationMillis", itm.durationMillis ?: -1L)
                             put("isVideo", itm.isVideo)
                             put("isAudio", itm.isAudio)
                             put("isStream", itm.isStream)
@@ -247,8 +253,11 @@ class MediaInboxRepository(private val context: Context) {
                 runCatching {
                     val path = oldItem.localUri.removePrefix("file://")
                     val file = File(path)
-                    if (file.exists()) {
-                        file.delete()
+                    if (file.exists()) file.delete()
+                    val thumbnail = oldItem.thumbnailUri
+                    if (!thumbnail.isNullOrBlank() && (thumbnail.startsWith("/") || thumbnail.startsWith("file://"))) {
+                        val thumbnailFile = File(thumbnail.removePrefix("file://"))
+                        if (thumbnailFile.exists()) thumbnailFile.delete()
                     }
                 }
             }
@@ -285,6 +294,11 @@ class MediaInboxRepository(private val context: Context) {
                     val file = File(path)
                     if (file.exists()) file.delete()
                 }
+                val thumbnail = item.thumbnailUri
+                if (!thumbnail.isNullOrBlank() && (thumbnail.startsWith("/") || thumbnail.startsWith("file://"))) {
+                    val thumbnailFile = File(thumbnail.removePrefix("file://"))
+                    if (thumbnailFile.exists()) thumbnailFile.delete()
+                }
             } catch (_: Exception) {}
         }
         _stacks.value = _stacks.value.filter { it.id != stackId }
@@ -298,6 +312,11 @@ class MediaInboxRepository(private val context: Context) {
                     val path = item.localUri.removePrefix("file://")
                     val file = File(path)
                     if (file.exists()) file.delete()
+                    val thumbnail = item.thumbnailUri
+                    if (!thumbnail.isNullOrBlank() && (thumbnail.startsWith("/") || thumbnail.startsWith("file://"))) {
+                        val thumbnailFile = File(thumbnail.removePrefix("file://"))
+                        if (thumbnailFile.exists()) thumbnailFile.delete()
+                    }
                 } catch (_: Exception) {}
             }
         }

@@ -275,8 +275,10 @@ object PreparedThumbnailCache {
             val candidates = buildList {
                 add(1_000_000L)
                 if (durationMs != null) {
-                    add((durationMs * 100L).coerceAtLeast(0L) * 1_000L / 100L)
-                    add((durationMs * 500L).coerceAtLeast(0L) * 1_000L / 1_000L)
+                    // Duration is milliseconds; multiply by 100/500 to express 10%/50%
+                    // positions in microseconds (MediaMetadataRetriever's time unit).
+                    add(durationMs * 100L)
+                    add(durationMs * 500L)
                 }
                 add(500_000L)
                 add(0L)

@@ -141,6 +141,7 @@ fun ViewerScreen(
         uri = item.uri,
         isVideo = isPlayableMedia,
         showControls = showControls,
+        mimeType = item.mimeType,
         sessionPlayIntent = sessionPlayIntent,
         onPlayIntentChange = { sessionPlayIntent = it }
     )

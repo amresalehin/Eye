@@ -938,6 +938,8 @@ object MediaCaptureEngine {
      */
     private val DOWNLOAD_HEADER_NAMES = setOf(
         "referer", "origin", "user-agent", "accept-language", "cookie", "authorization", "accept",
+        "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user",
+        "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "priority",
         "x-requested-with", "x-csrf-token", "x-auth-token", "x-api-key"
     )
 
@@ -955,6 +957,14 @@ object MediaCaptureEngine {
                 "origin" -> "Origin"
                 "user-agent" -> "User-Agent"
                 "accept-language" -> "Accept-Language"
+                "sec-fetch-site" -> "Sec-Fetch-Site"
+                "sec-fetch-mode" -> "Sec-Fetch-Mode"
+                "sec-fetch-dest" -> "Sec-Fetch-Dest"
+                "sec-fetch-user" -> "Sec-Fetch-User"
+                "sec-ch-ua" -> "Sec-CH-UA"
+                "sec-ch-ua-mobile" -> "Sec-CH-UA-Mobile"
+                "sec-ch-ua-platform" -> "Sec-CH-UA-Platform"
+                "priority" -> "Priority"
                 "cookie" -> "Cookie"
                 "authorization" -> "Authorization"
                 "accept" -> "Accept"
@@ -1080,11 +1090,19 @@ object MediaCaptureEngine {
         headers["Referer"] = baseUrl
         headers["User-Agent"] = OkHttpDownloader.DEFAULT_USER_AGENT
         headers.putAll(filterDownloadHeaders(additionalHeaders))
-        val cookieStr = precomputedCookieHeader
-            ?: headers["Cookie"]
-            ?: OkHttpDownloader.sharedCookieJar.getCookieString(baseUrl)
-        if (cookieStr.isNotBlank()) {
+        // CookieManager can return an empty string for a CDN URL before its cookie
+        // synchronization completes. Never let that blank value suppress a real captured
+        // Cookie header or the cookie jar's host-specific fallback.
+        val cookieStr = sequenceOf(
+            headers["Cookie"],
+            precomputedCookieHeader,
+            OkHttpDownloader.sharedCookieJar.getCookieString(resolved),
+            OkHttpDownloader.sharedCookieJar.getCookieString(baseUrl)
+        ).firstOrNull { !it.isNullOrBlank() }
+        if (!cookieStr.isNullOrBlank()) {
             headers["Cookie"] = cookieStr
+        } else {
+            headers.remove("Cookie")
         }
 
         val metadataMap = mutableMapOf<String, String>()

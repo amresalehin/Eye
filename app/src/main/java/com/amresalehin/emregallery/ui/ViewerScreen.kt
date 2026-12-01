@@ -779,8 +779,8 @@ fun ViewerScreen(
                 }
             }
 
-            // Keep the fullscreen back action at the upper-left. Playback actions stay
-            // at the upper-right, while rotation gets its own row beneath them.
+            // Keep the fullscreen back action independently inset at the upper-left.
+            // Playback actions and rotation share one row at the upper-right.
             if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
@@ -789,7 +789,7 @@ fun ViewerScreen(
                     onClick = { videoState.isFullscreen = false },
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = 44.dp)
+                        .padding(start = 16.dp, top = 16.dp)
                         .size(44.dp)
                         .background(fullscreenActionSurface, CircleShape)
                 ) {
@@ -801,40 +801,35 @@ fun ViewerScreen(
                     )
                 }
 
-                Column(
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 44.dp, end = 16.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(top = 48.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VideoPlayerTopActions(videoState = videoState)
+                    VideoPlayerTopActions(videoState = videoState)
 
-                        if (
-                            item.isVideo &&
-                            mainActivity?.supportsPictureInPicture() == true &&
-                            videoState.isFirstFrameRendered &&
-                            !videoState.isPreparing &&
-                            !videoState.isHighResolutionPlaybackBlocked &&
-                            !videoState.manualTranscodeInProgress
+                    if (
+                        item.isVideo &&
+                        mainActivity?.supportsPictureInPicture() == true &&
+                        videoState.isFirstFrameRendered &&
+                        !videoState.isPreparing &&
+                        !videoState.isHighResolutionPlaybackBlocked &&
+                        !videoState.manualTranscodeInProgress
+                    ) {
+                        IconButton(
+                            onClick = { enterPictureInPicture() },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(fullscreenActionSurface, CircleShape)
                         ) {
-                            IconButton(
-                                onClick = { enterPictureInPicture() },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(fullscreenActionSurface, CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PictureInPictureAlt,
-                                    contentDescription = "Enter picture-in-picture",
-                                    tint = fullscreenActionContent,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Enter picture-in-picture",
+                                tint = fullscreenActionContent,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
 

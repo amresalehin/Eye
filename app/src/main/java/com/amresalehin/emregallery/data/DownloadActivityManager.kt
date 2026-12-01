@@ -47,6 +47,7 @@ data class DownloadActivityItem(
     val errorMessage: String? = null,
     val timestampMillis: Long = System.currentTimeMillis(),
     val durationHint: String? = null,
+    val durationMillis: Long? = null,
     val retryCount: Int = 0,
     val maxRetries: Int = 5,
     val nextRetryTimestampMillis: Long? = null,
@@ -155,6 +156,7 @@ object DownloadActivityManager {
                     put("errorMessage", item.errorMessage ?: "")
                     put("timestampMillis", item.timestampMillis)
                     put("durationHint", item.durationHint ?: "")
+                    put("durationMillis", item.durationMillis ?: -1L)
                     put("retryCount", item.retryCount)
                     put("maxRetries", item.maxRetries)
                     put("nextRetryTimestampMillis", item.nextRetryTimestampMillis ?: -1L)
@@ -227,6 +229,7 @@ object DownloadActivityManager {
                             errorMessage = obj.optString("errorMessage").takeIf { it.isNotBlank() },
                             timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis()),
                             durationHint = obj.optString("durationHint").takeIf { it.isNotBlank() },
+                            durationMillis = obj.optLong("durationMillis", -1L).takeIf { it > 0L },
                             retryCount = obj.optInt("retryCount", 0),
                             maxRetries = obj.optInt("maxRetries", 5),
                             nextRetryTimestampMillis = obj.optLong("nextRetryTimestampMillis", -1L).takeIf { it > 0L },
@@ -285,7 +288,7 @@ object DownloadActivityManager {
                         id = uniqueId,
                         title = item.title,
                         mediaUrl = item.sourceUrl,
-                        thumbnailUrl = item.localUri,
+                        thumbnailUrl = item.thumbnailUri ?: item.localUri,
                         localUri = item.localUri,
                         isVideo = item.isVideo,
                         isAudio = item.isAudio,
@@ -296,7 +299,8 @@ object DownloadActivityManager {
                         bytesRead = item.sizeBytes,
                         totalBytes = item.sizeBytes,
                         timestampMillis = item.dateAddedMillis,
-                        durationHint = if (item.isVideo) "HD" else null,
+                        durationHint = null,
+                        durationMillis = item.durationMillis,
                         stackId = stack.id,
                         stackTitle = stack.title
                     )
@@ -337,7 +341,8 @@ object DownloadActivityManager {
         stackTitle: String? = null,
         sourceDomain: String? = null,
         sourceUrl: String? = null,
-        downloadHeaders: Map<String, String> = emptyMap()
+        downloadHeaders: Map<String, String> = emptyMap(),
+        durationMillis: Long? = null
     ) {
         val current = _activities.value.toMutableList()
         val existing = current.firstOrNull { it.id == id }
@@ -349,7 +354,9 @@ object DownloadActivityManager {
                 workId = workId,
                 title = title,
                 mediaUrl = mediaUrl,
-                thumbnailUrl = thumbnailUrl ?: mediaUrl,
+                thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: existing?.thumbnailUrl?.takeUnless { MediaClassifier.isStreamManifestUrl(it) }
+                    ?: if (!isVideo && !isStream) mediaUrl else null,
                 isVideo = isVideo,
                 isAudio = isAudio,
                 isStream = isStream,
@@ -365,7 +372,8 @@ object DownloadActivityManager {
                 stackTitle = stackTitle ?: existing?.stackTitle,
                 sourceDomain = sourceDomain ?: existing?.sourceDomain,
                 sourceUrl = sourceUrl ?: existing?.sourceUrl,
-                downloadHeaders = downloadHeaders.ifEmpty { existing?.downloadHeaders.orEmpty() }
+                downloadHeaders = downloadHeaders.ifEmpty { existing?.downloadHeaders.orEmpty() },
+                durationMillis = durationMillis ?: existing?.durationMillis
             )
         )
         _activities.value = current
@@ -388,7 +396,8 @@ object DownloadActivityManager {
                 workId = wId,
                 title = item.title,
                 mediaUrl = item.url,
-                thumbnailUrl = item.thumbnailUrl ?: item.url,
+                thumbnailUrl = item.thumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: if (!item.isVideo && !item.isStream) item.url else null,
                 isVideo = item.isVideo,
                 isAudio = item.isAudio,
                 isStream = item.isStream,
@@ -400,7 +409,8 @@ object DownloadActivityManager {
                 stackTitle = stackTitle,
                 sourceDomain = sourceDomain,
                 sourceUrl = sourceUrl,
-                downloadHeaders = item.downloadHeaders
+                downloadHeaders = item.downloadHeaders,
+                durationMillis = item.durationMillis
             )
         }
         val newIds = newItems.map { it.id }.toSet()
@@ -436,7 +446,9 @@ object DownloadActivityManager {
     fun markFinished(
         itemId: String,
         localUri: String,
-        sizeBytes: Long
+        sizeBytes: Long,
+        thumbnailUrl: String? = null,
+        durationMillis: Long? = null
     ) {
         val current = _activities.value.toMutableList()
         val index = current.indexOfFirst { it.id == itemId }
@@ -446,6 +458,8 @@ object DownloadActivityManager {
                 status = DownloadActivityStatus.FINISHED,
                 progress = 1.0f,
                 localUri = localUri,
+                thumbnailUrl = thumbnailUrl ?: existing.thumbnailUrl ?: localUri,
+                durationMillis = durationMillis ?: existing.durationMillis,
                 bytesRead = sizeBytes,
                 totalBytes = sizeBytes,
                 timestampMillis = System.currentTimeMillis()
@@ -605,7 +619,8 @@ object DownloadActivityManager {
             isAudio = item.isAudio,
             isStream = item.isStream,
             format = item.format,
-            downloadHeaders = item.downloadHeaders
+            downloadHeaders = item.downloadHeaders,
+            durationMillis = item.durationMillis
         )
         val workId = DownloadQueueManager.enqueueDownload(
             context = context,

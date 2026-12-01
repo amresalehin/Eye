@@ -2115,7 +2115,7 @@ fun FullScreenBrowserView(
         coroutineScope {
             for (item in remaining) {
                 launch(Dispatchers.IO) {
-                    val probed = VideoDurationProber.probe(item.url, referer = currentUrl)
+                    val probed = VideoDurationProber.probe(item.url, referer = currentUrl, requestHeaders = item.downloadHeaders)
                     if (probed != null && probed > 0L) {
                         withContext(Dispatchers.Main.immediate) {
                             dynamicDurations[item.id] = probed

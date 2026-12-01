@@ -45,10 +45,23 @@ object PlaybackSourceResolver {
     }
 
     /**
-     * Schemes for which this build does not install a Media3 source module but which
-     * LibVLC can open directly when the URI and remote server permit it.
+     * Android content/file URIs represent device-local media in the gallery. Prefer
+     * LibVLC for those items so its demuxer and codec modules are the primary offline
+     * playback path, not merely a fallback after Media3 fails.
+     */
+    fun isLocalMediaUri(uri: String): Boolean {
+        val scheme = uri.substringBefore(':', missingDelimiterValue = "")
+            .trim()
+            .lowercase(Locale.ROOT)
+        return scheme.isBlank() || scheme in setOf("content", "file", "android.resource")
+    }
+
+    /**
+     * Prefer LibVLC for offline media and protocols for which this build has no
+     * corresponding Media3 source module. HTTPS/HLS/DASH remain Media3-first.
      */
     fun prefersLibVlc(uri: String): Boolean {
+        if (isLocalMediaUri(uri)) return true
         val scheme = uri.substringBefore(':', missingDelimiterValue = "")
             .trim()
             .lowercase(Locale.ROOT)

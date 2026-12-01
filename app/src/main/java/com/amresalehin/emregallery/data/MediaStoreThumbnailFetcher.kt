@@ -15,9 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Coil adapter for Android's MediaStore thumbnail API, backed by the app's prepared-thumbnail
- * disk cache. The first miss loads MediaStore on IO; subsequent visits decode the compact WebP
- * file and don't need to ask MediaStore to generate the same thumbnail again.
+ * Coil adapter for prepared local thumbnails. Video previews use embedded artwork or the
+ * first video frame; still images use Android's MediaStore thumbnail service. Both are stored
+ * in the same prepared-WebP cache.
  */
 class MediaStoreThumbnailFetcher(
     private val context: Context,
@@ -38,9 +38,8 @@ class MediaStoreThumbnailFetcher(
         val heightPx = heightDim.px
         if (widthPx > 1024 || heightPx > 1024) return@withContext null
 
-        // Decode/validate the prepared cache entry before handing it to Coil. If a cached
-        // WebP is corrupt, PreparedThumbnailCache removes it and regenerates through MediaStore
-        // or the LibVLC video fallback instead of returning a permanently broken disk source.
+        // Decode/validate the prepared cache entry before handing it to Coil. Corrupt WebP
+        // entries are removed and regenerated through the media-type-specific simple path.
         val prepared = PreparedThumbnailCache.loadOrCreate(context, uri, widthPx, heightPx)
             ?: return@withContext null
 
@@ -60,10 +59,9 @@ class MediaStoreThumbnailFetcher(
             // lookup on every MediaStore image request while extending recovery to other URIs.
             val isLocalVideoUri = !isMediaStoreUri &&
                 data.scheme in setOf("content", "file") &&
-                LibVlcVideoThumbnailExtractor.isVideoUri(context, data)
+                VideoThumbnailExtractor.isVideoUri(context, data)
 
-            // Keep using the prepared MediaStore path for the main gallery, and extend the
-            // same video recovery path to document/download providers and file URIs.
+            // Keep the prepared-thumbnail path for the main gallery and local video URIs.
             if (isMediaStoreUri || isLocalVideoUri) {
                 val widthDim = options.size.width
                 val heightDim = options.size.height

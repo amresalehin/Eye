@@ -3,7 +3,6 @@ package com.amresalehin.emregallery.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -69,21 +68,23 @@ object PreparedThumbnailCache {
     }.getOrDefault(false)
 
     /**
-     * Returns a prepared thumbnail when present. On a miss, creates the Android MediaStore
-     * thumbnail on IO and atomically writes a compact WebP copy, unless the free-space reserve
-     * would be violated. Per-URI/size locks prevent the UI request and background prewarmer from
-     * generating the same thumbnail concurrently.
+     * Returns a prepared thumbnail when present. On a miss, videos use embedded artwork or
+     * their first frame; images continue to use Android's MediaStore thumbnail service.
+     * Per-URI/size locks prevent the UI request and background prewarmer from duplicating work.
      */
     suspend fun loadOrCreate(
         context: Context,
         uri: Uri,
         widthPx: Int,
-        heightPx: Int,
-        allowLibVlcFallback: Boolean = true
+        heightPx: Int
     ): ThumbnailResult? {
         val appContext = context.applicationContext
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
-        val key = cacheKey(uri.toString(), targetWidth, targetHeight)
+        val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
+        // Bump only the video cache namespace so thumbnails made by the old multi-fallback
+        // pipeline are not mistaken for results from the embedded-art/first-frame policy.
+        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri.toString()
+        val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
         val file = File(cacheDirectory(appContext), "$key.webp")
 
         readPrepared(file)?.let { return ThumbnailResult(it) }
@@ -94,26 +95,14 @@ object PreparedThumbnailCache {
             currentCoroutineContext().ensureActive()
             readPrepared(file)?.let { return@withLock ThumbnailResult(it) }
 
-            val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
-                ?: if (allowLibVlcFallback && LibVlcVideoThumbnailExtractor.isVideoUri(appContext, uri)) {
-                    // Android's MediaStore thumbnail service can fail on unsupported or
-                    // damaged videos. Use the bundled LibVLC codec stack before giving up.
-                    LibVlcVideoThumbnailExtractor.extract(
-                        appContext,
-                        uri,
-                        targetWidth,
-                        targetHeight
-                    ) ?: extractPlatformVideoFrame(
-                        appContext,
-                        uri,
-                        targetWidth,
-                        targetHeight
-                    )
-                } else {
-                    null
-                }
-                ?: return@withLock null
+            val bitmap = if (isVideo) {
+                VideoThumbnailExtractor.extract(appContext, uri, targetWidth, targetHeight)
+            } else {
+                loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
+            } ?: return@withLock null
+
             if (bitmap.width <= 0 || bitmap.height <= 0) {
+                bitmap.recycle()
                 return@withLock null
             }
             writePreparedIfSafe(appContext, file, bitmap)
@@ -130,14 +119,13 @@ object PreparedThumbnailCache {
         if (hasPrepared(context, uri)) return true
         if (!hasStorageHeadroom(context)) return false
 
-        // Idle prewarming stays lightweight. The visible request performs the native
-        // LibVLC fallback only when Android's thumbnail service cannot decode the video.
+        // The same embedded-art/first-frame policy is used for visible and background
+        // thumbnails; one low-priority worker keeps prewarming away from active scrolling.
         val result = loadOrCreate(
             context,
             Uri.parse(uri),
             PREWARM_WIDTH,
-            PREWARM_HEIGHT,
-            allowLibVlcFallback = false
+            PREWARM_HEIGHT
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -155,7 +143,9 @@ object PreparedThumbnailCache {
 
     private fun cacheFile(context: Context, uri: String, widthPx: Int, heightPx: Int): File {
         val (normalizedWidth, normalizedHeight) = normalizedDimensions(widthPx, heightPx)
-        val key = cacheKey(uri, normalizedWidth, normalizedHeight)
+        val isVideo = VideoThumbnailExtractor.isVideoUri(context, Uri.parse(uri))
+        val cacheIdentity = if (isVideo) "$uri|video-embedded-first-frame-v1" else uri
+        val key = cacheKey(cacheIdentity, normalizedWidth, normalizedHeight)
         val persistentFile = File(cacheDirectory(context), "$key.webp")
         if (persistentFile.isFile && persistentFile.length() > 0L) return persistentFile
 
@@ -251,84 +241,6 @@ object PreparedThumbnailCache {
         if (temporary.exists()) runCatching { temporary.delete() }
     }
 
-    /**
-     * Additional platform decoder fallback for videos whose first sync frame is not usable.
-     * Unlike Coil's default video decoder (frame zero), try useful positions through the clip.
-     * This path is reached only after MediaStore and LibVLC fail.
-     */
-    private suspend fun extractPlatformVideoFrame(
-        context: Context,
-        uri: Uri,
-        widthPx: Int,
-        heightPx: Int
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        val retriever = MediaMetadataRetriever()
-        try {
-            when (uri.scheme?.lowercase()) {
-                "file" -> retriever.setDataSource(uri.path ?: return@withContext null)
-                else -> retriever.setDataSource(context, uri)
-            }
-
-            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull()
-                ?.takeIf { it > 0L }
-            val candidates = buildList {
-                add(1_000_000L)
-                if (durationMs != null) {
-                    // Duration is milliseconds; multiply by 100/500 to express 10%/50%
-                    // positions in microseconds (MediaMetadataRetriever's time unit).
-                    add(durationMs * 100L)
-                    add(durationMs * 500L)
-                }
-                add(500_000L)
-                add(0L)
-            }.distinct()
-
-            for (timeUs in candidates) {
-                val frame = runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        retriever.getScaledFrameAtTime(
-                            timeUs,
-                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                            widthPx.coerceIn(96, 512),
-                            heightPx.coerceIn(96, 512)
-                        )
-                    } else {
-                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    }
-                }.getOrNull() ?: continue
-
-                if (frame.width <= 0 || frame.height <= 0) {
-                    frame.recycle()
-                    continue
-                }
-
-                val maxWidth = widthPx.coerceIn(96, 512)
-                val maxHeight = heightPx.coerceIn(96, 512)
-                val scale = minOf(
-                    1f,
-                    maxWidth.toFloat() / frame.width,
-                    maxHeight.toFloat() / frame.height
-                )
-                if (scale >= 1f) return@withContext frame
-
-                val scaled = Bitmap.createScaledBitmap(
-                    frame,
-                    (frame.width * scale).toInt().coerceAtLeast(1),
-                    (frame.height * scale).toInt().coerceAtLeast(1),
-                    true
-                )
-                if (scaled !== frame) frame.recycle()
-                return@withContext scaled
-            }
-        } catch (_: Exception) {
-            // The decoder is a best-effort third route; the gallery remains usable on failure.
-        } finally {
-            runCatching { retriever.release() }
-        }
-        null
-    }
-
     private suspend fun loadMediaStoreThumbnail(
         context: Context,
         uri: Uri,
@@ -355,16 +267,9 @@ object PreparedThumbnailCache {
                 if (id < 0L) {
                     null
                 } else {
-                    val isVideo = uri.path?.contains("/video/") == true
-                    if (isVideo) {
-                        MediaStore.Video.Thumbnails.getThumbnail(
-                            context.contentResolver, id, MediaStore.Video.Thumbnails.MINI_KIND, null
-                        )
-                    } else {
-                        MediaStore.Images.Thumbnails.getThumbnail(
-                            context.contentResolver, id, MediaStore.Images.Thumbnails.MINI_KIND, null
-                        )
-                    }
+                    MediaStore.Images.Thumbnails.getThumbnail(
+                        context.contentResolver, id, MediaStore.Images.Thumbnails.MINI_KIND, null
+                    )
                 }
             }
         } catch (cancelled: CancellationException) {

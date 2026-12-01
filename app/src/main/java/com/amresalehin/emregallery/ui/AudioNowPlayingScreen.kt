@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -343,7 +344,7 @@ fun AudioNowPlayingScreen(
                 ) {
                     Icon(
                         imageVector = if (playbackState.isFullscreen) {
-                            Icons.Default.Fullscreen
+                            Icons.Default.FullscreenExit
                         } else {
                             Icons.Default.Fullscreen
                         },

@@ -94,6 +94,9 @@ class BrowserMediaExtractor(private val context: Context) {
                 val act = findActivity(context)
                 val wv = if (act != null) WebView(act) else WebView(context)
                 webView = wv
+                // Use this device's installed WebView Chromium UA rather than a stale
+                // hardcoded browser version, and pass the same value to the downloader.
+                val extractionUserAgent = WebSettings.getDefaultUserAgent(context)
 
                 // Sync cookies bidirectionally with CookieManager before navigation
                 try {
@@ -149,7 +152,7 @@ class BrowserMediaExtractor(private val context: Context) {
                     mediaPlaybackRequiresUserGesture = false
                     loadsImagesAutomatically = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    userAgentString = OkHttpDownloader.DEFAULT_USER_AGENT
+                    userAgentString = extractionUserAgent
                     cacheMode = WebSettings.LOAD_DEFAULT
                     javaScriptCanOpenWindowsAutomatically = true
                 }
@@ -289,8 +292,8 @@ class BrowserMediaExtractor(private val context: Context) {
                     if (!isCurrentRun()) return
                     val currentCount = synchronized(seenMap) { seenMap.size }
                     val safeHeaders = MediaCaptureEngine.filterDownloadHeaders(requestHeaders)
-                    val cookieHeader = safeHeaders["Cookie"] ?: runCatching {
-                        CookieManager.getInstance().getCookie(rawUrl)
+                    val cookieHeader = safeHeaders["Cookie"]?.takeIf { it.isNotBlank() } ?: runCatching {
+                        CookieManager.getInstance().getCookie(rawUrl)?.takeIf { it.isNotBlank() }
                     }.getOrNull()
                     val candidateItem = MediaCaptureEngine.buildMediaItem(
                         rawUrl = rawUrl,
@@ -431,7 +434,14 @@ class BrowserMediaExtractor(private val context: Context) {
                         }
                         val candidateUrl = MediaCaptureEngine.matchCandidateMediaUrl(request)
                         if (candidateUrl != null && seenCandidateUrls.size < 2500 && seenCandidateUrls.add(candidateUrl)) {
-                            val requestHeaders = MediaCaptureEngine.filterDownloadHeaders(request.requestHeaders ?: emptyMap())
+                            // Copy browser-originated request context before handing off to
+                            // the Python downloader. WebResourceRequest may omit User-Agent from
+                            // its map, so explicitly carry the exact UA used by this WebView.
+                            val rawRequestHeaders = (request.requestHeaders ?: emptyMap()).toMutableMap()
+                            if (rawRequestHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                                rawRequestHeaders["User-Agent"] = extractionUserAgent
+                            }
+                            val requestHeaders = MediaCaptureEngine.filterDownloadHeaders(rawRequestHeaders)
                             val requestReferer = requestHeaders["Referer"] ?: normalizedUrl
                             mediaProcessingExecutor.execute {
                                 if (isCurrentRun()) {

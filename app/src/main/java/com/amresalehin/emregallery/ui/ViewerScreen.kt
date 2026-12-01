@@ -75,6 +75,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
+ * Returns true when a media item's vertical axis is its longer axis.
+ * Unknown or square dimensions keep the existing landscape fullscreen default.
+ */
+internal fun mediaPrefersPortraitOrientation(width: Int, height: Int): Boolean =
+    width > 0 && height > 0 && height > width
+
+/**
  * Fullscreen media viewer screen supporting:
  * - Shared-element return animation back to original source thumbnail
  * - Playback continuity between videos (respects user Play/Pause intent)
@@ -147,11 +154,14 @@ fun ViewerScreen(
         onPlayIntentChange = { sessionPlayIntent = it }
     )
 
-    // Fullscreen starts in landscape, with an explicit control to switch to portrait.
-    // MainActivity handles orientation config changes so playback state survives either rotation.
+    // Fullscreen follows the media's shape: its long axis aligns with the display's
+    // long axis. The rotation control remains available for an intentional override.
     val activity = remember(context) { context.findActivity() }
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val prefersPortraitFullscreen = remember(item.uri, item.width, item.height, item.isVideo) {
+        item.isVideo && mediaPrefersPortraitOrientation(item.width, item.height)
     }
     var isFullscreenPortrait by remember(activity) { mutableStateOf(false) }
     val toggleFullscreenOrientation: () -> Unit = {
@@ -163,21 +173,30 @@ fun ViewerScreen(
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
-    LaunchedEffect(videoState.isFullscreen) {
-        // Start every fullscreen session in landscape and reset the toggle on exit.
-        isFullscreenPortrait = false
-    }
-    DisposableEffect(videoState.isFullscreen, activity) {
+    DisposableEffect(
+        videoState.isFullscreen,
+        activity,
+        item.uri,
+        item.width,
+        item.height,
+        prefersPortraitFullscreen
+    ) {
         val window = activity?.window
         val insetsController = window?.let {
             WindowCompat.getInsetsController(it, it.decorView)
         }
         if (videoState.isFullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            isFullscreenPortrait = prefersPortraitFullscreen
+            activity?.requestedOrientation = if (prefersPortraitFullscreen) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
             insetsController?.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
+            isFullscreenPortrait = false
             activity?.requestedOrientation = originalRequestedOrientation
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
@@ -1159,8 +1178,9 @@ private fun ZoomableMediaItem(
                     },
                 contentAlignment = Alignment.Center
             ) {
+                // Keep the same aspect-fit geometry in fullscreen. The enclosing
+                // display can rotate, but the video itself must never be stretched.
                 val fittedModifier = when {
-                    isVideo && videoState?.isFullscreen == true -> Modifier.fillMaxSize()
                     fittedW > 0f && fittedH > 0f -> Modifier.size(fittedWidthDp, fittedHeightDp)
                     else -> Modifier.fillMaxSize()
                 }

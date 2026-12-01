@@ -7,6 +7,7 @@ import com.amresalehin.emregallery.ui.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
+import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -51,6 +52,17 @@ class ViewerPlaybackStateTest {
         assertEquals(crop.scaleY, beforeStart.scaleY, 0.001f)
         assertEquals(fit.scaleX, afterEnd.scaleX, 0.001f)
         assertEquals(fit.scaleY, afterEnd.scaleY, 0.001f)
+    }
+
+    @Test
+    fun fullscreenOrientationAlignsTheMediaLongAxisWithTheScreenLongAxis() {
+        assertTrue(mediaPrefersPortraitOrientation(1080, 1920))
+        assertTrue(mediaPrefersPortraitOrientation(720, 1280))
+        assertFalse(mediaPrefersPortraitOrientation(1920, 1080))
+        assertFalse(mediaPrefersPortraitOrientation(2560, 1440))
+        assertFalse(mediaPrefersPortraitOrientation(1000, 1000))
+        assertFalse(mediaPrefersPortraitOrientation(0, 1920))
+        assertFalse(mediaPrefersPortraitOrientation(1080, 0))
     }
 
     @Test

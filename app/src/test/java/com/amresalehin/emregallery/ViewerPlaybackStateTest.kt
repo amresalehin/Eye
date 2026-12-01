@@ -123,6 +123,26 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun playPauseDoesNotDisplayTransientOverlayFeedback() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+        state.isPlaying = true
+
+        state.togglePlayPause()
+        assertFalse(state.isPlaying)
+        assertNull("Pausing should not show a centre-screen overlay", state.seekFeedback)
+        assertEquals(0, state.seekFeedbackVersion)
+
+        state.togglePlayPause()
+        assertTrue(state.isPlaying)
+        assertNull("Playing should not show a centre-screen overlay", state.seekFeedback)
+        assertEquals(0, state.seekFeedbackVersion)
+    }
+
+    @Test
     fun audioItemsUsePlaybackStateButStillImagesDoNot() {
         val audioState = ViewerVideoState(
             isVideo = false,

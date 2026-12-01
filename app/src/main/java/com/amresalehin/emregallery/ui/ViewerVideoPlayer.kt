@@ -9,12 +9,18 @@ import androidx.compose.foundation.background
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
@@ -22,6 +28,8 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.*
@@ -87,7 +95,10 @@ class ViewerVideoState(
     var isMuted by mutableStateOf(false)
     var isFullscreen by mutableStateOf(false)
     var isSpeedBoostActive by mutableStateOf(false)
-    var gestureFeedbackText by mutableStateOf<String?>(null)
+    var seekFeedback by mutableStateOf<String?>(null)
+        private set
+    var seekFeedbackVersion by mutableIntStateOf(0)
+        private set
     var isPreparing by mutableStateOf(true)
         private set
     var decoderPreference by mutableStateOf(PlaybackDecoderPreference.AUTOMATIC)
@@ -172,7 +183,6 @@ class ViewerVideoState(
         playIntent = targetPlay
         isPlaying = targetPlay
         onPlayIntentChange(targetPlay)
-        gestureFeedbackText = if (targetPlay) "Play" else "Pause"
         if (player != null) {
             postPlayback {
                 if (player === libVlcPlayer) {
@@ -213,7 +223,9 @@ class ViewerVideoState(
             (current + deltaMs).coerceAtMost(maxPosition)
         }
         seekTo(target)
-        gestureFeedbackText = if (deltaMs < 0L) "−10s" else "+10s"
+        seekFeedback = if (deltaMs < 0L) "−10s" else "+10s"
+        // Increment for every seek, including repeated taps on the same side.
+        seekFeedbackVersion++
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -1008,11 +1020,14 @@ fun VideoPlayerSurface(
     val isFullscreen = videoState.isFullscreen
     val vlcPlayer = videoState.libVlcPlayer
 
-    LaunchedEffect(videoState.gestureFeedbackText) {
-        val message = videoState.gestureFeedbackText ?: return@LaunchedEffect
-        delay(700L)
-        if (videoState.gestureFeedbackText == message) {
-            videoState.gestureFeedbackText = null
+    val seekFeedbackVersion = videoState.seekFeedbackVersion
+    LaunchedEffect(videoState.seekFeedback, seekFeedbackVersion) {
+        val message = videoState.seekFeedback ?: return@LaunchedEffect
+        delay(650L)
+        if (videoState.seekFeedbackVersion == seekFeedbackVersion &&
+            videoState.seekFeedback == message
+        ) {
+            videoState.seekFeedback = null
         }
     }
 
@@ -1059,24 +1074,32 @@ fun VideoPlayerSurface(
                     color = Color.White
                 )
             }
-        } else {
-            val feedback = videoState.gestureFeedbackText
-            when (feedback) {
-                "−10s", "+10s" -> {
-                    // Anchor seek feedback to the side that was double-tapped so
-                    // the center of the video remains clear.
-                    val isRewind = feedback == "−10s"
+        }
+
+        // YouTube-style seek feedback. Only the side that was double-tapped lights up.
+        val currentSeekFeedback = videoState.seekFeedback
+        val currentSeekFeedbackVersion = videoState.seekFeedbackVersion
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.5f)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center
+        ) {
+            key(currentSeekFeedbackVersion) {
+                AnimatedVisibility(
+                    visible = currentSeekFeedback == "−10s",
+                    enter = fadeIn(animationSpec = tween(120)) +
+                        scaleIn(initialScale = 0.78f, animationSpec = tween(150)),
+                    exit = fadeOut(animationSpec = tween(180)) +
+                        scaleOut(targetScale = 0.90f, animationSpec = tween(180))
+                ) {
                     Surface(
-                        modifier = Modifier
-                            .align(if (isRewind) Alignment.CenterStart else Alignment.CenterEnd)
-                            .padding(
-                                start = if (isRewind) 24.dp else 0.dp,
-                                end = if (isRewind) 0.dp else 24.dp
-                            )
-                            .size(64.dp),
-                        color = Color.Black.copy(alpha = 0.52f),
+                        modifier = Modifier.size(108.dp),
+                        color = Color.Black.copy(alpha = 0.56f),
                         contentColor = Color.White,
-                        shape = RoundedCornerShape(50),
+                        shape = CircleShape,
                         tonalElevation = 0.dp
                     ) {
                         Column(
@@ -1084,13 +1107,14 @@ fun VideoPlayerSurface(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text(
-                                text = if (isRewind) "↶" else "↷",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White
+                            Icon(
+                                imageVector = Icons.Default.Replay10,
+                                contentDescription = "Rewind 10 seconds",
+                                modifier = Modifier.size(48.dp),
+                                tint = Color.White
                             )
                             Text(
-                                text = "10s",
+                                text = "10 seconds",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold
                                 ),
@@ -1099,20 +1123,50 @@ fun VideoPlayerSurface(
                         }
                     }
                 }
-                null -> Unit
-                else -> {
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxWidth(0.5f)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center
+        ) {
+            key(currentSeekFeedbackVersion) {
+                AnimatedVisibility(
+                    visible = currentSeekFeedback == "+10s",
+                    enter = fadeIn(animationSpec = tween(120)) +
+                        scaleIn(initialScale = 0.78f, animationSpec = tween(150)),
+                    exit = fadeOut(animationSpec = tween(180)) +
+                        scaleOut(targetScale = 0.90f, animationSpec = tween(180))
+                ) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.58f),
+                        modifier = Modifier.size(108.dp),
+                        color = Color.Black.copy(alpha = 0.56f),
                         contentColor = Color.White,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = CircleShape,
                         tonalElevation = 0.dp
                     ) {
-                        Text(
-                            text = feedback,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forward10,
+                                contentDescription = "Forward 10 seconds",
+                                modifier = Modifier.size(48.dp),
+                                tint = Color.White
+                            )
+                            Text(
+                                text = "10 seconds",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }

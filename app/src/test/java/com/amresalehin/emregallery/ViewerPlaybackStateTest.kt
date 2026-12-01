@@ -112,6 +112,24 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun progressUsesCachedLibVlcEventsWithoutBlockingNativeGetters() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        // TimeChanged and LengthChanged events populate these values. Reading
+        // the progress model must not require a live JNI player on the UI thread.
+        state.positionMs = 1_250L
+        state.durationMs = 8_000L
+        state.refreshProgress()
+
+        assertEquals(1_250L, state.currentPositionMs())
+        assertEquals(8_000L, state.currentDurationMs())
+    }
+
+    @Test
     fun testFullscreenToggleAndMute() {
         val state = ViewerVideoState(
             isVideo = true,

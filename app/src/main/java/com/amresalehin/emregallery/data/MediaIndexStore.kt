@@ -84,6 +84,7 @@ internal class MediaIndexStore(context: Context) :
                 size_bytes INTEGER NOT NULL,
                 width INTEGER NOT NULL,
                 height INTEGER NOT NULL,
+                orientation_degrees INTEGER NOT NULL DEFAULT 0,
                 relative_path TEXT NOT NULL,
                 is_video INTEGER NOT NULL,
                 duration_millis INTEGER NOT NULL,
@@ -528,7 +529,8 @@ internal class MediaIndexStore(context: Context) :
         readableDatabase.rawQuery(
             """
             SELECT media_id, uri, name, mime_type, date_added_seconds, date_taken_millis,
-                   size_bytes, width, height, relative_path, is_video, duration_millis, is_trashed
+                   size_bytes, width, height, relative_path, is_video, duration_millis, is_trashed,
+                   orientation_degrees
             FROM media_index
             ORDER BY date_added_seconds DESC, media_id DESC
             """.trimIndent(),

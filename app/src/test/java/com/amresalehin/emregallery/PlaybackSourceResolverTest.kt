@@ -87,6 +87,12 @@ class PlaybackSourceResolverTest {
                 "https://cdn.example/live-manifest"
             )
         )
+        assertTrue(
+            PlaybackSourceResolver.shouldAttemptLibVlcFallback(
+                PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+                "https://cdn.example/wrong-content-type"
+            )
+        )
         assertFalse(
             PlaybackSourceResolver.shouldAttemptLibVlcFallback(
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material3.Icon
@@ -26,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.amresalehin.emregallery.ui.AudioNowPlayingScreen
+import com.amresalehin.emregallery.ui.ThumbnailUtils
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
@@ -61,8 +64,11 @@ class PlayerPipActivity : FragmentActivity() {
         val width = intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16)
         val height = intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
         val rotationDegrees = intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
-        val (numerator, denominator) =
+        val (numerator, denominator) = if (state.isAudioOnly) {
+            16 to 9
+        } else {
             safePictureInPictureAspectRatio(width, height, rotationDegrees)
+        }
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(numerator, denominator))
             .apply {
@@ -92,25 +98,20 @@ class PlayerPipActivity : FragmentActivity() {
                     // Never attach a VLC video surface when the user selected audio-only.
                     // The same player instance and :no-video media option remain active.
                     if (state.isAudioOnly) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black)
-                                .padding(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Audiotrack,
-                                contentDescription = "Audio-only playback",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
-                            Text(
-                                text = "Playing as audio",
-                                color = Color.White
-                            )
-                        }
+                        AudioNowPlayingScreen(
+                            title = state.displayName,
+                            subtitle = "Audio-only playback",
+                            artworkModel = remember(state.mediaUri) {
+                                ThumbnailUtils.buildViewerRequest(
+                                    this@PlayerPipActivity,
+                                    state.mediaUri,
+                                    isVideo = true
+                                )
+                            },
+                            playbackState = state,
+                            compact = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     } else {
                         VideoPlayerSurface(
                             videoState = state,
@@ -143,11 +144,15 @@ class PlayerPipActivity : FragmentActivity() {
         pipEntryAttempted = true
 
         runCatching {
-            val (numerator, denominator) = safePictureInPictureAspectRatio(
-                intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
-                intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9),
-                intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
-            )
+            val (numerator, denominator) = if (state.isAudioOnly) {
+                16 to 9
+            } else {
+                safePictureInPictureAspectRatio(
+                    intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
+                    intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9),
+                    intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
+                )
+            }
             val entered = enterPictureInPictureMode(
                 PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(numerator, denominator))

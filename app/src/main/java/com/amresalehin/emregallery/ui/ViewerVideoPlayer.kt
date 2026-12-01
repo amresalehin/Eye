@@ -141,7 +141,8 @@ class ViewerVideoState(
     initialPlayIntent: Boolean,
     private val onPlayIntentChange: (Boolean) -> Unit,
     private val appContext: Context? = null,
-    private val mediaUri: String = "",
+    val mediaUri: String = "",
+    val displayName: String = mediaUri.substringAfterLast('/').ifBlank { "Media" },
     initialDurationMs: Long = 0L
 ) {
     var isFirstFrameRendered by mutableStateOf(false)
@@ -1002,6 +1003,7 @@ fun rememberViewerVideoState(
     isAudio: Boolean = false,
     sessionPlayIntent: Boolean = true,
     initialDurationMs: Long = 0L,
+    displayName: String = "Media",
     onPlayIntentChange: (Boolean) -> Unit = {}
 ): ViewerVideoState {
     val context = LocalContext.current
@@ -1016,6 +1018,7 @@ fun rememberViewerVideoState(
             onPlayIntentChange = onPlayIntentChange,
             appContext = context,
             mediaUri = uri,
+            displayName = displayName.ifBlank { Uri.parse(uri).lastPathSegment ?: "Media" },
             initialDurationMs = initialDurationMs
         )
     }

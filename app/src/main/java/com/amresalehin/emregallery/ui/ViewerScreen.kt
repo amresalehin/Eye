@@ -155,6 +155,7 @@ fun ViewerScreen(
     // Video & Audio playback management with intent continuity
     val videoState = rememberViewerVideoState(
         uri = item.uri,
+        displayName = item.name,
         isVideo = item.isVideo,
         showControls = showControls,
         isAudio = isAudioItem,
@@ -787,7 +788,7 @@ fun ViewerScreen(
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isPlayableMedia) {
+                    if (isPlayableMedia && !isAudioItem && !videoState.isAudioOnly) {
                         VideoPlayerControlsBar(
                             videoState = videoState,
                             onEnterPictureInPicture = if (
@@ -1028,7 +1029,10 @@ private fun ZoomableMediaItem(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(item.uri, isVideo) {
+                .pointerInput(item.uri, isVideo, isAudio, videoState?.isAudioOnly) {
+                    // Audio mode has its own interactive controls; do not let the media-surface
+                    // tap/seek gesture handler compete with those buttons and the seek slider.
+                    if (isAudio || videoState?.isAudioOnly == true) return@pointerInput
                     val width = containerWidth
                     val height = containerHeight
 
@@ -1329,6 +1333,7 @@ private fun ZoomableMediaItem(
                 // Keep the same aspect-fit geometry in fullscreen. The enclosing
                 // display can rotate, but the video itself must never be stretched.
                 val fittedModifier = when {
+                    isAudio || videoState?.isAudioOnly == true -> Modifier.fillMaxSize()
                     fittedW > 0f && fittedH > 0f -> Modifier.size(fittedWidthDp, fittedHeightDp)
                     else -> Modifier.fillMaxSize()
                 }
@@ -1420,39 +1425,19 @@ private fun ZoomableMediaItem(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isAudio) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                modifier = Modifier.padding(horizontal = 32.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    tonalElevation = 4.dp,
-                                    modifier = Modifier.size(120.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Audiotrack,
-                                            contentDescription = item.name,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(56.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 2
-                                )
-                            }
-                        }
+                    if ((isAudio || (isVideo && videoState?.isAudioOnly == true)) && videoState != null) {
+                        AudioNowPlayingScreen(
+                            title = item.name,
+                            subtitle = audioMediaSubtitle(item, isVideo),
+                            artworkModel = imageRequest,
+                            playbackState = videoState,
+                            onReturnToVideo = if (isVideo && videoState.isAudioOnly) {
+                                { videoState.setAudioOnlyMode(false) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     } else {
                         AsyncImage(
                             model = imageRequest,
@@ -1470,52 +1455,9 @@ private fun ZoomableMediaItem(
                             contentScale = ContentScale.Fit
                         )
 
-                        // Video output can be switched off while keeping the same
-                        // LibVLC audio decoder and playback timeline alive.
+                        // The same VLC player remains active while its video output is attached.
                         if (isVideo && videoState != null) {
-                            if (videoState.isAudioOnly) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.55f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                        modifier = Modifier.padding(horizontal = 32.dp)
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.Black.copy(alpha = 0.48f),
-                                            contentColor = Color.White,
-                                            modifier = Modifier.size(112.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Audiotrack,
-                                                    contentDescription = "Audio-only playback",
-                                                    modifier = Modifier.size(54.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "Playing as audio",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            maxLines = 2
-                                        )
-                                    }
-                                }
-                            } else {
-                                VideoPlayerSurface(videoState = videoState)
-                            }
+                            VideoPlayerSurface(videoState = videoState)
                         }
                     }
                 }

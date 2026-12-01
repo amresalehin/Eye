@@ -577,45 +577,45 @@ object VideoDurationProber {
     )
 
     private val STREAM_MANIFEST_MARKERS = listOf(".m3u8", ".mpd", "master.json", "playlist.json")
+    private val HLS_DURATION_REGEX = Regex("""(?m)^#EXTINF:([0-9]+(?:\\.[0-9]+)?)""")
+    private val DASH_DURATION_REGEX = Regex("""(?i)mediaPresentationDuration\\s*=\\s*["'](PT[^"']+)["']""")
 
     fun normalizeUrl(url: String): String = if (url.startsWith("//")) "https:$url" else url.trim()
 
     fun isDirectlyProbable(item: ScrapedMediaItem): Boolean {
-        if (item.isStream || item.category == MediaCategory.STREAMS) return false
-        if (!item.isVideo && !item.isAudio &&
-            item.category != MediaCategory.VIDEOS && item.category != MediaCategory.AUDIO
-        ) {
-            return false
-        }
-
         val cleanUrl = normalizeUrl(item.url)
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return false
 
+        if (item.isStream || item.category == MediaCategory.STREAMS) {
+            return MediaClassifier.isStreamManifestUrl(cleanUrl)
+        }
+        if (!item.isVideo && !item.isAudio &&
+            item.category != MediaCategory.VIDEOS && item.category != MediaCategory.AUDIO
+        ) return false
+
         val lowerUrl = cleanUrl.lowercase(Locale.ROOT)
         if (STREAM_MANIFEST_MARKERS.any { lowerUrl.contains(it) }) return false
-
         val path = lowerUrl.substringBefore('?').substringBefore('#')
         val ext = path.substringAfterLast('.', "")
         if (ext in DIRECT_MEDIA_EXTENSIONS) return true
-
         if (lowerUrl.contains("videoplayback") || lowerUrl.contains("googlevideo.com")) return true
 
         val mimeLower = item.mimeType.lowercase(Locale.ROOT)
         val isMediaMime = (mimeLower.startsWith("video/") || mimeLower.startsWith("audio/")) &&
-                !mimeLower.contains("mpegurl") && !mimeLower.contains("dash")
-        if (isMediaMime && (item.source.equals("Network", ignoreCase = true) || item.source.equals("DOM", ignoreCase = true))) {
-            return true
-        }
-
-        return false
+            !mimeLower.contains("mpegurl") && !mimeLower.contains("dash")
+        return isMediaMime &&
+            (item.source.equals("Network", ignoreCase = true) || item.source.equals("DOM", ignoreCase = true))
     }
 
-    suspend fun probe(url: String, referer: String? = null): Long? = withContext(Dispatchers.IO) {
+    suspend fun probe(
+        url: String,
+        referer: String? = null,
+        requestHeaders: Map<String, String> = emptyMap()
+    ): Long? = withContext(Dispatchers.IO) {
         val cleanUrl = normalizeUrl(url)
         durationCache[cleanUrl]?.let { cached ->
             return@withContext if (cached > 0L) cached else null
         }
-
         if (cleanUrl.toHttpUrlOrNull() == null) return@withContext null
 
         probeSemaphore.withPermit {
@@ -623,22 +623,13 @@ object VideoDurationProber {
                 return@withPermit if (cached > 0L) cached else null
             }
 
-            val parsedDuration = withTimeoutOrNull(6000L) {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    val headers = HashMap<String, String>()
-                    headers["User-Agent"] = OkHttpDownloader.DEFAULT_USER_AGENT
-                    if (!referer.isNullOrBlank()) {
-                        headers["Referer"] = referer
-                    }
-                    retriever.setDataSource(cleanUrl, headers)
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull()
-                        ?.takeIf { it > 0L }
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
+            val parsedDuration = withTimeoutOrNull(9_000L) {
+                when {
+                    cleanUrl.substringBefore('?').substringBefore('#').endsWith(".m3u8", true) ->
+                        probeHlsDuration(cleanUrl, referer, requestHeaders)
+                    cleanUrl.substringBefore('?').substringBefore('#').endsWith(".mpd", true) ->
+                        probeDashDuration(cleanUrl, referer, requestHeaders)
+                    else -> probeDirectDuration(cleanUrl, referer, requestHeaders)
                 }
             }
 
@@ -650,6 +641,136 @@ object VideoDurationProber {
                 null
             }
         }
+    }
+
+    private fun buildProbeHeaders(referer: String?, supplied: Map<String, String>): Map<String, String> {
+        val headers = linkedMapOf<String, String>()
+        headers["User-Agent"] = supplied.entries.firstOrNull { it.key.equals("User-Agent", true) }
+            ?.value?.takeIf { it.isNotBlank() } ?: OkHttpDownloader.DEFAULT_USER_AGENT
+        supplied.forEach { (key, value) ->
+            if (key.isNotBlank() && value.isNotBlank() && value.length <= 2048) {
+                val allowed = setOf(
+                    "referer", "origin", "accept", "accept-language", "cookie",
+                    "authorization", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest",
+                    "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"
+                )
+                if (key.lowercase(Locale.ROOT) in allowed) headers[key] = value
+            }
+        }
+        if (!headers.keys.any { it.equals("Referer", true) } && !referer.isNullOrBlank()) {
+            headers["Referer"] = referer
+        }
+        return headers
+    }
+
+    private fun probeDirectDuration(
+        url: String,
+        referer: String?,
+        suppliedHeaders: Map<String, String>
+    ): Long? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            val headers = HashMap(buildProbeHeaders(referer, suppliedHeaders))
+            retriever.setDataSource(url, headers)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun fetchManifestText(
+        url: String,
+        referer: String?,
+        suppliedHeaders: Map<String, String>
+    ): String? {
+        val requestHeaders = buildProbeHeaders(referer, suppliedHeaders)
+        val request = okhttp3.Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.apple.mpegurl, application/x-mpegURL, application/dash+xml, */*")
+            .apply { requestHeaders.forEach { (name, value) -> header(name, value) } }
+            .build()
+        val client = OkHttpDownloader.client.newBuilder()
+            .callTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body ?: return@use null
+                val source = body.source()
+                val result = StringBuilder()
+                while (!source.exhausted() && result.length < 512 * 1024) {
+                    val line = source.readUtf8Line() ?: break
+                    result.append(line).append('\n')
+                }
+                result.toString()
+            }
+        }.getOrNull()
+    }
+
+    private fun parseHlsVodDuration(playlist: String): Long? {
+        val isVod = playlist.contains("#EXT-X-ENDLIST", ignoreCase = true) ||
+            playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
+        if (!isVod) return null
+        val seconds = HLS_DURATION_REGEX.findAll(playlist)
+            .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
+            .filter { it.isFinite() && it > 0.0 }
+            .sum()
+        return (seconds * 1000.0).toLong().takeIf { it > 0L }
+    }
+
+    private fun inheritMasterQuery(parentUrl: String, childUrl: String): String {
+        return runCatching {
+            val parent = java.net.URI(parentUrl)
+            val child = java.net.URI(childUrl)
+            if (child.rawQuery.isNullOrBlank() && !parent.rawQuery.isNullOrBlank()) {
+                java.net.URI(
+                    child.scheme, child.rawAuthority, child.rawPath,
+                    parent.rawQuery, child.rawFragment
+                ).toASCIIString()
+            } else childUrl
+        }.getOrDefault(childUrl)
+    }
+
+    private fun probeHlsDuration(
+        manifestUrl: String,
+        referer: String?,
+        suppliedHeaders: Map<String, String>
+    ): Long? {
+        val master = fetchManifestText(manifestUrl, referer, suppliedHeaders) ?: return null
+        parseHlsVodDuration(master)?.let { return it }
+
+        val lines = master.lines()
+        val variants = mutableListOf<Pair<Int, String>>()
+        for (index in lines.indices) {
+            if (!lines[index].startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) continue
+            val rawUri = lines.drop(index + 1).firstOrNull { it.isNotBlank() && !it.trimStart().startsWith("#") }
+                ?: continue
+            val resolved = MediaClassifier.resolveUrl(rawUri.trim(), manifestUrl) ?: continue
+            val inherited = inheritMasterQuery(manifestUrl, resolved)
+            val width = Regex("""(?i)RESOLUTION=([0-9]+)x[0-9]+""")
+                .find(lines[index])?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            variants.add(width to inherited)
+        }
+        val selected = variants.sortedByDescending { it.first }.take(2)
+        for ((_, variantUrl) in selected) {
+            val childPlaylist = fetchManifestText(variantUrl, referer, suppliedHeaders) ?: continue
+            parseHlsVodDuration(childPlaylist)?.let { return it }
+        }
+        return null
+    }
+
+    private fun probeDashDuration(
+        manifestUrl: String,
+        referer: String?,
+        suppliedHeaders: Map<String, String>
+    ): Long? {
+        val manifest = fetchManifestText(manifestUrl, referer, suppliedHeaders) ?: return null
+        val value = DASH_DURATION_REGEX.find(manifest)?.groupValues?.getOrNull(1) ?: return null
+        return MediaCaptureEngine.parseDurationToMillis(value)
     }
 
     fun getCached(url: String): Long? {

@@ -499,8 +499,30 @@ fun MosaicMediaItem(
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
-    val imageRequest = remember(item.uri, context) {
-        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+    var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
+    var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
+    var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
+
+    LaunchedEffect(item.uri, videoRetryScheduled, videoRetryAttempt) {
+        if (videoRetryScheduled && item.isVideo) {
+            delay(500L * (videoRetryAttempt + 1))
+            videoRetryScheduled = false
+            videoRetryAttempt = (videoRetryAttempt + 1).coerceAtMost(2)
+        }
+    }
+
+    val imageRequest = remember(item.uri, context, videoRetryAttempt) {
+        val request = ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+        if (item.isVideo && videoRetryAttempt > 0) {
+            // A bounded retry must reach the fetcher again rather than reusing a failed
+            // decoded result from Coil's caches. The prepared WebP cache remains independent.
+            request.newBuilder()
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        } else {
+            request
+        }
     }
 
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -528,8 +550,41 @@ fun MosaicMediaItem(
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
             },
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Crop,
+            onSuccess = { videoPreviewUnavailable = false },
+            onError = {
+                if (item.isVideo) {
+                    if (videoRetryAttempt < 2 && !videoRetryScheduled) {
+                        videoRetryScheduled = true
+                    } else if (videoRetryAttempt >= 2) {
+                        videoPreviewUnavailable = true
+                    }
+                }
+            }
         )
+        if (item.isVideo && videoPreviewUnavailable) {
+            // Do not leave an unexplained empty tile if every decoder rejects the file.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Video preview unavailable",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = "Preview unavailable",
+                        color = Color.White.copy(alpha = 0.9f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
         if (selected) {
             Box(
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))

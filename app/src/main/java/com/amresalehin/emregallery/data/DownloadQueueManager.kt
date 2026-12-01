@@ -162,7 +162,8 @@ object DownloadQueueManager {
             stackId = sId,
             stackTitle = sTitle,
             sourceDomain = domain,
-            sourceUrl = url
+            sourceUrl = url,
+            downloadHeaders = item.downloadHeaders
         )
 
         return finalWorkId

@@ -2462,7 +2462,14 @@ fun FullScreenBrowserView(
                             isDownloading = true
                             downloadProgress = 0.2f
                             scope.launch {
-                                val toDownload = filteredItems.filter { it.id in selectedItemIds }
+                                val toDownload = filteredItems
+                                    .filter { it.id in selectedItemIds }
+                                    .map { item ->
+                                        item.copy(
+                                            durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
+                                                ?: item.durationMillis
+                                        )
+                                    }
                                 val domain = runCatching { URL(currentUrl).host }.getOrDefault("Web")
                                 val stackId = "stack_${System.currentTimeMillis()}"
                                 val stackTitle = pageTitle.ifBlank { domain.ifBlank { "Browser Download" } }

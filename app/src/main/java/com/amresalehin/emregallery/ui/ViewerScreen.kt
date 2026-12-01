@@ -1087,9 +1087,9 @@ private fun ZoomableMediaItem(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(item.uri, isVideo, isAudio, videoState?.isAudioOnly) {
-                    // Audio mode has its own interactive controls; do not let the media-surface
-                    // tap/seek gesture handler compete with those buttons and the seek slider.
-                    if (isAudio || videoState?.isAudioOnly == true) return@pointerInput
+                    // Genuine audio files keep their explicit audio touch handling. Audio-only
+                    // video playback continues using the complete video gesture detector.
+                    if (isAudio) return@pointerInput
                     val width = containerWidth
                     val height = containerHeight
 

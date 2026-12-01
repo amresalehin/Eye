@@ -562,15 +562,24 @@ fun ViewerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    if (videoState.isFullscreen || isInPictureInPictureMode) {
-                        drawRect(Color.Black)
-                    } else {
-                        val p = transitionProgress.value
+                    when {
+                        isInPictureInPictureMode ||
+                            (videoState.isFullscreen && !isAudioItem && !videoState.isAudioOnly) -> {
+                            // Keep true video playback on black for edge-to-edge viewing.
+                            drawRect(Color.Black)
+                        }
+                        videoState.isFullscreen -> {
+                            // Audio playback follows the active app theme, including fullscreen.
+                            drawRect(bgThemeColor)
+                        }
+                        else -> {
+                            val p = transitionProgress.value
                         val currentDismissY = dismissOffsetY.value
                         val dismissFraction = (abs(currentDismissY) / 540f).coerceIn(0f, 1f)
                         val backdropAlpha = (1f - dismissFraction * 0.70f).coerceIn(0.30f, 1f)
                         val scrimAlpha = (p * backdropAlpha).coerceIn(0f, 1f)
                         drawRect(bgThemeColor.copy(alpha = scrimAlpha))
+                        }
                     }
                 }
         ) {

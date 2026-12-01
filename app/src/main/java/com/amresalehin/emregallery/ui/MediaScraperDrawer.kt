@@ -411,10 +411,7 @@ fun formatScrapedMediaDimensionOrSize(
     return when {
         item.source.isNotBlank() && !item.source.equals("DOM", ignoreCase = true) -> item.source
         formatClean.isNotBlank() -> formatClean
-        item.isAudio || item.category == MediaCategory.AUDIO -> "Audio"
-        item.isVideo || item.category == MediaCategory.VIDEOS -> "Video"
-        item.isStream || item.category == MediaCategory.STREAMS -> "Stream"
-        else -> "Image"
+        else -> item.mediaKind.singularLabel
     }
 }
 
@@ -431,9 +428,7 @@ fun passesDimensionFilter(
     if (targetMinWidth <= 0 && targetMinHeight <= 0) return true
 
     // 2. Audio, Video, and Stream files have no image-based spatial filtering requirements; exclude them from dimension filtering
-    if (item.category == MediaCategory.AUDIO || item.category == MediaCategory.VIDEOS ||
-        item.category == MediaCategory.STREAMS || item.isVideo || item.isAudio || item.isStream
-    ) {
+    if (item.mediaKind != MediaKind.IMAGE) {
         return true
     }
 
@@ -570,6 +565,7 @@ fun resolveScrapedDurationMillis(
 object VideoDurationProber {
     val probeSemaphore = Semaphore(2)
     private val durationCache = ConcurrentHashMap<String, Long>()
+    private val liveStatusCache = ConcurrentHashMap<String, LiveStatus>()
 
     private val DIRECT_MEDIA_EXTENSIONS = setOf(
         "mp4", "m4v", "webm", "mov", "mkv", "avi", "3gp",
@@ -582,16 +578,39 @@ object VideoDurationProber {
 
     fun normalizeUrl(url: String): String = if (url.startsWith("//")) "https:$url" else url.trim()
 
+    internal fun parseHlsLiveStatus(playlist: String): LiveStatus {
+        val upper = playlist.uppercase(Locale.ROOT)
+        return when {
+            upper.contains("#EXT-X-PLAYLIST-TYPE:VOD") -> LiveStatus.VOD
+            upper.contains("#EXT-X-PLAYLIST-TYPE:EVENT") -> LiveStatus.EVENT
+            upper.contains("#EXT-X-ENDLIST") -> LiveStatus.VOD
+            upper.contains("#EXTINF:") && !upper.contains("#EXT-X-STREAM-INF:") -> LiveStatus.LIVE
+            else -> LiveStatus.UNKNOWN
+        }
+    }
+
+    internal fun parseDashLiveStatus(manifest: String): LiveStatus {
+        val type = Regex(String.raw"""(?i)\btype\s*=\s*["'](static|dynamic)["']""")
+            .find(manifest)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
+        return when (type) {
+            "static" -> LiveStatus.VOD
+            "dynamic" -> LiveStatus.LIVE
+            else -> LiveStatus.UNKNOWN
+        }
+    }
+
+    fun getCachedLiveStatus(url: String): LiveStatus =
+        liveStatusCache[normalizeUrl(url)] ?: LiveStatus.UNKNOWN
+
     fun isDirectlyProbable(item: ScrapedMediaItem): Boolean {
         val cleanUrl = normalizeUrl(item.url)
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return false
 
-        if (item.isStream || item.category == MediaCategory.STREAMS) {
-            return MediaClassifier.isStreamManifestUrl(cleanUrl)
+        if (item.deliveryProtocol == DeliveryProtocol.HLS || item.deliveryProtocol == DeliveryProtocol.DASH) {
+            return MediaClassifier.isStreamManifestUrl(cleanUrl) &&
+                (item.mediaKind == MediaKind.VIDEO || item.mediaKind == MediaKind.AUDIO)
         }
-        if (!item.isVideo && !item.isAudio &&
-            item.category != MediaCategory.VIDEOS && item.category != MediaCategory.AUDIO
-        ) return false
+        if (item.mediaKind != MediaKind.VIDEO && item.mediaKind != MediaKind.AUDIO) return false
 
         val lowerUrl = cleanUrl.lowercase(Locale.ROOT)
         if (STREAM_MANIFEST_MARKERS.any { lowerUrl.contains(it) }) return false
@@ -741,6 +760,9 @@ object VideoDurationProber {
         suppliedHeaders: Map<String, String>
     ): Long? {
         val master = fetchManifestText(manifestUrl, referer, suppliedHeaders) ?: return null
+        parseHlsLiveStatus(master).takeIf { it != LiveStatus.UNKNOWN }?.let {
+            liveStatusCache[manifestUrl] = it
+        }
         parseHlsVodDuration(master)?.let { return it }
 
         val lines = master.lines()
@@ -758,6 +780,9 @@ object VideoDurationProber {
         val selected = variants.sortedByDescending { it.first }.take(2)
         for ((_, variantUrl) in selected) {
             val childPlaylist = fetchManifestText(variantUrl, referer, suppliedHeaders) ?: continue
+            parseHlsLiveStatus(childPlaylist).takeIf { it != LiveStatus.UNKNOWN }?.let {
+                liveStatusCache[manifestUrl] = it
+            }
             parseHlsVodDuration(childPlaylist)?.let { return it }
         }
         return null
@@ -769,6 +794,9 @@ object VideoDurationProber {
         suppliedHeaders: Map<String, String>
     ): Long? {
         val manifest = fetchManifestText(manifestUrl, referer, suppliedHeaders) ?: return null
+        parseDashLiveStatus(manifest).takeIf { it != LiveStatus.UNKNOWN }?.let {
+            liveStatusCache[manifestUrl] = it
+        }
         val value = DASH_DURATION_REGEX.find(manifest)?.groupValues?.getOrNull(1) ?: return null
         return MediaCaptureEngine.parseDurationToMillis(value)
     }

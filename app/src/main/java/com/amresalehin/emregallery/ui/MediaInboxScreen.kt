@@ -69,7 +69,7 @@ import androidx.work.WorkInfo
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.DownloadQueueManager
-import com.amresalehin.emregallery.data.MediaCategory
+import com.amresalehin.emregallery.data.MediaKind
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.MediaInboxItem
 import com.amresalehin.emregallery.data.MediaInboxRepository
@@ -1264,12 +1264,13 @@ fun MediaStackDetailTab(
     val extractedDescription = remember(stack.description, activeItem, items, domain, formattedTotalSize) {
         if (activeItem != null) {
             val formatStr = if (activeItem.format.isNotBlank()) "${activeItem.format} format" else "media file"
-            val typeStr = when {
-                activeItem.isAudio -> "Audio"
-                activeItem.isVideo -> "Video"
-                activeItem.isStream -> "Live Stream"
-                else -> "Image"
-            }
+            val typeStr = buildList {
+                add(activeItem.mediaKind.singularLabel)
+                if (activeItem.deliveryProtocol == DeliveryProtocol.HLS ||
+                    activeItem.deliveryProtocol == DeliveryProtocol.DASH
+                ) add(activeItem.deliveryProtocol.label)
+                if (activeItem.liveStatus != LiveStatus.UNKNOWN) add(activeItem.liveStatus.label)
+            }.joinToString(" · ")
             val itemSizeStr = if (activeItem.sizeBytes > 0) {
                 when {
                     activeItem.sizeBytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", activeItem.sizeBytes / (1024f * 1024f))
@@ -1786,12 +1787,7 @@ fun MediaStackDetailTab(
                                     }
                                     item {
                                         DetailTagChip(
-                                            label = when {
-                                                activeItem?.isAudio == true -> "Audio"
-                                                activeItem?.isStream == true -> "Stream"
-                                                activeItem?.isVideo == true -> "Video"
-                                                else -> "Image"
-                                            }
+                                            label = activeItem?.mediaKind?.singularLabel ?: "File"
                                         )
                                     }
                                     item {
@@ -1983,7 +1979,7 @@ fun RealDeckMediaCard(
                     )
                 }
 
-                if (item.isVideo || item.isStream || item.isAudio) {
+                if (item.mediaKind != MediaKind.IMAGE) {
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.6f),
@@ -2010,11 +2006,11 @@ fun RealDeckMediaCard(
                     ) {
                         Text(
                             text = listOfNotNull(
-                                when {
-                                    item.isStream -> "STREAM"
-                                    item.isAudio -> item.format.ifBlank { "AUDIO" }
-                                    else -> item.format.ifBlank { "VIDEO" }
-                                },
+                                item.mediaKind.singularLabel,
+                                item.deliveryProtocol.takeIf {
+                                    it == DeliveryProtocol.HLS || it == DeliveryProtocol.DASH
+                                }?.label,
+                                item.liveStatus.takeIf { it != LiveStatus.UNKNOWN }?.label,
                                 item.durationMillis?.takeIf { it > 0L }?.let { formatDuration(it) }
                             ).joinToString(" • "),
                             color = Color.White,
@@ -2153,15 +2149,11 @@ fun FullScreenBrowserView(
         }
     }
 
-    val filterOptions = listOf("Images", "Videos", "Audio", "Streams")
+    val mediaKinds = MediaKind.values().toList()
+    val filterOptions = mediaKinds.map { it.label }
     val filteredItems = remember(discoveredItems, selectedFilter) {
-        when (selectedFilter) {
-            "Images" -> discoveredItems.filter { it.category == MediaCategory.IMAGES }
-            "Videos" -> discoveredItems.filter { it.category == MediaCategory.VIDEOS }
-            "Audio" -> discoveredItems.filter { it.category == MediaCategory.AUDIO }
-            "Streams" -> discoveredItems.filter { it.category == MediaCategory.STREAMS }
-            else -> discoveredItems
-        }
+        val kind = mediaKinds.firstOrNull { it.label == selectedFilter }
+        if (kind == null) discoveredItems else discoveredItems.filter { it.mediaKind == kind }
     }
 
     Surface(
@@ -2257,19 +2249,19 @@ fun FullScreenBrowserView(
                         ) {
                             items(filterOptions) { filter ->
                                 val isSelected = selectedFilter == filter
-                                val count = when (filter) {
-                                    "Images" -> discoveredItems.count { it.category == MediaCategory.IMAGES }
-                                    "Videos" -> discoveredItems.count { it.category == MediaCategory.VIDEOS }
-                                    "Audio" -> discoveredItems.count { it.category == MediaCategory.AUDIO }
-                                    "Streams" -> discoveredItems.count { it.category == MediaCategory.STREAMS }
-                                    else -> 0
-                                }
-                                val icon = when (filter) {
-                                    "Images" -> Icons.Default.Image
-                                    "Videos" -> Icons.Default.Videocam
-                                    "Audio" -> Icons.Default.Audiotrack
-                                    "Streams" -> Icons.Default.LiveTv
-                                    else -> Icons.Default.PermMedia
+                                val kind = mediaKinds.first { it.label == filter }
+                                val count = discoveredItems.count { it.mediaKind == kind }
+                                val icon = when (kind) {
+                                    MediaKind.IMAGE -> Icons.Default.Image
+                                    MediaKind.VIDEO -> Icons.Default.Videocam
+                                    MediaKind.AUDIO -> Icons.Default.Audiotrack
+                                    MediaKind.DOCUMENT -> Icons.Default.Description
+                                    MediaKind.ARCHIVE -> Icons.Default.Archive
+                                    MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+                                    MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+                                    MediaKind.FONT -> Icons.Default.FontDownload
+                                    MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+                                    MediaKind.OTHER -> Icons.Default.PermMedia
                                 }
 
                                 Surface(
@@ -2394,7 +2386,7 @@ fun FullScreenBrowserView(
                                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                         modifier = Modifier.size(48.dp)
                                     ) {
-                                        if (item.category == MediaCategory.IMAGES) {
+                                        if (item.mediaKind == MediaKind.IMAGE) {
                                             AsyncImage(
                                                 model = item.thumbnailUrl ?: item.url,
                                                 contentDescription = null,
@@ -2404,11 +2396,17 @@ fun FullScreenBrowserView(
                                         } else {
                                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                                 Icon(
-                                                    imageVector = when {
-                                                        item.isStream -> Icons.Default.LiveTv
-                                                        item.isVideo -> Icons.Default.Videocam
-                                                        item.isAudio -> Icons.Default.Audiotrack
-                                                        else -> Icons.Default.Image
+                                                    imageVector = when (item.mediaKind) {
+                                                        MediaKind.IMAGE -> Icons.Default.Image
+                                                        MediaKind.VIDEO -> Icons.Default.Videocam
+                                                        MediaKind.AUDIO -> Icons.Default.Audiotrack
+                                                        MediaKind.DOCUMENT -> Icons.Default.Description
+                                                        MediaKind.ARCHIVE -> Icons.Default.Archive
+                                                        MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+                                                        MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+                                                        MediaKind.FONT -> Icons.Default.FontDownload
+                                                        MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+                                                        MediaKind.OTHER -> Icons.Default.PermMedia
                                                     },
                                                     contentDescription = null,
                                                     tint = MaterialTheme.colorScheme.primary,
@@ -2419,13 +2417,16 @@ fun FullScreenBrowserView(
                                     }
 
                                     val durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-                                    val subtitleText = if ((item.isVideo || item.isAudio || item.isStream) &&
-                                        durationMillis != null && durationMillis > 0L
-                                    ) {
-                                        "${item.category.label} • ${item.format} • ${formatDuration(durationMillis)}"
-                                    } else {
-                                        "${item.category.label} • ${item.format}"
+                                    val subtitleParts = buildList {
+                                        add(item.mediaKind.singularLabel)
+                                        if (item.deliveryProtocol == DeliveryProtocol.HLS ||
+                                            item.deliveryProtocol == DeliveryProtocol.DASH
+                                        ) add(item.deliveryProtocol.label)
+                                        if (item.liveStatus != LiveStatus.UNKNOWN) add(item.liveStatus.label)
+                                        durationMillis?.takeIf { it > 0L }?.let { add(formatDuration(it)) }
+                                        add(item.format)
                                     }
+                                    val subtitleText = subtitleParts.joinToString(" • ")
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = item.title,
@@ -2467,7 +2468,9 @@ fun FullScreenBrowserView(
                                     .map { item ->
                                         item.copy(
                                             durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-                                                ?: item.durationMillis
+                                                ?: item.durationMillis,
+                                            liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
+                                                .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
                                         )
                                     }
                                 val domain = runCatching { URL(currentUrl).host }.getOrDefault("Web")

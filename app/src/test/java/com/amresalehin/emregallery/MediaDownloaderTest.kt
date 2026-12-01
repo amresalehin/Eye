@@ -324,13 +324,18 @@ class MediaDownloaderTest {
     @Test
     fun mediaClassifierDetectsStreamsAndFormats() {
         val hls = com.amresalehin.emregallery.data.MediaClassifier.classify("https://example.com/live/playlist.m3u8")
-        assertEquals(com.amresalehin.emregallery.data.MediaCategory.STREAMS, hls.category)
+        assertEquals(com.amresalehin.emregallery.data.MediaCategory.VIDEOS, hls.category)
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, hls.mediaKind)
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.HLS, hls.deliveryProtocol)
+        assertEquals(com.amresalehin.emregallery.data.LiveStatus.UNKNOWN, hls.liveStatus)
         assertTrue(hls.isStream)
         assertTrue(hls.isVideo)
         assertEquals("HLS (m3u8)", hls.format)
 
         val dash = com.amresalehin.emregallery.data.MediaClassifier.classify("https://example.com/video/manifest.mpd")
-        assertEquals(com.amresalehin.emregallery.data.MediaCategory.STREAMS, dash.category)
+        assertEquals(com.amresalehin.emregallery.data.MediaCategory.VIDEOS, dash.category)
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, dash.mediaKind)
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.DASH, dash.deliveryProtocol)
         assertTrue(dash.isStream)
         assertEquals("DASH (mpd)", dash.format)
 

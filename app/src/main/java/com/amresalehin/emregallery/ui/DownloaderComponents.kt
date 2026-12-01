@@ -1345,7 +1345,7 @@ fun DownloaderResultsPage(
     // Throttled & batched dimension prober in background (Semaphore(4) + 250ms/5-item batch flush)
     LaunchedEffect(allScrapedItems) {
         val itemsToProbe = allScrapedItems.filter { item ->
-            item.category == MediaCategory.IMAGES &&
+            item.mediaKind == MediaKind.IMAGE &&
                     dynamicDimensions[item.id] == null &&
                     parseScrapedMediaDimensions(item).let { (w, h) -> w == null && h == null }
         }.take(50)
@@ -1506,30 +1506,22 @@ fun DownloaderResultsPage(
         }
     }
 
-    val imageCount = remember(dimensionFiltered) { dimensionFiltered.count { it.category == MediaCategory.IMAGES } }
-    val videoCount = remember(dimensionFiltered) { dimensionFiltered.count { it.category == MediaCategory.VIDEOS } }
-    val audioCount = remember(dimensionFiltered) { dimensionFiltered.count { it.category == MediaCategory.AUDIO } }
-    val streamCount = remember(dimensionFiltered) { dimensionFiltered.count { it.category == MediaCategory.STREAMS } }
-
+    val mediaKinds = MediaKind.values().toList()
     val filteredItems = remember(selectedFilter, dimensionFiltered, sortOption) {
-        val categoryFiltered = when (selectedFilter) {
-            "Images" -> dimensionFiltered.filter { it.category == MediaCategory.IMAGES }
-            "Videos" -> dimensionFiltered.filter { it.category == MediaCategory.VIDEOS }
-            "Audio" -> dimensionFiltered.filter { it.category == MediaCategory.AUDIO }
-            "Streams" -> dimensionFiltered.filter { it.category == MediaCategory.STREAMS }
-            else -> dimensionFiltered
-        }
+        val kind = mediaKinds.firstOrNull { it.label == selectedFilter }
+        val kindFiltered = if (kind == null) dimensionFiltered else dimensionFiltered.filter { it.mediaKind == kind }
         when (sortOption) {
-            "Title (A-Z)" -> categoryFiltered.sortedBy { it.title.lowercase() }
-            "Videos First" -> categoryFiltered.sortedByDescending { it.isVideo }
-            "Images First" -> categoryFiltered.sortedBy { it.isVideo || it.isAudio || it.isStream }
-            "Streams First" -> categoryFiltered.sortedByDescending { it.isStream }
-            else -> categoryFiltered
+            "Title (A-Z)" -> kindFiltered.sortedBy { it.title.lowercase() }
+            "Videos First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.VIDEO }
+            "Images First" -> kindFiltered.sortedBy { it.mediaKind != MediaKind.IMAGE }
+            "Audio First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.AUDIO }
+            "Documents First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.DOCUMENT }
+            else -> kindFiltered
         }
     }
 
     val isAllSelected = filteredItems.isNotEmpty() && selectedItemIds.containsAll(filteredItems.map { it.id })
-    val filterOptions = listOf("Images", "Videos", "Audio", "Streams")
+    val filterOptions = mediaKinds.map { it.label }
 
     BackHandler {
         if (isEditingUrl) {
@@ -1544,12 +1536,21 @@ fun DownloaderResultsPage(
         }
     }
 
-    val categories = listOf(
-        Triple("Images", Icons.Default.Image, imageCount),
-        Triple("Videos", Icons.Default.Videocam, videoCount),
-        Triple("Audio", Icons.Default.MusicNote, audioCount),
-        Triple("Streams", Icons.Default.SmartDisplay, streamCount)
-    )
+    val categories = mediaKinds.map { kind ->
+        val icon = when (kind) {
+            MediaKind.IMAGE -> Icons.Default.Image
+            MediaKind.VIDEO -> Icons.Default.Videocam
+            MediaKind.AUDIO -> Icons.Default.MusicNote
+            MediaKind.DOCUMENT -> Icons.Default.Description
+            MediaKind.ARCHIVE -> Icons.Default.Archive
+            MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+            MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+            MediaKind.FONT -> Icons.Default.FontDownload
+            MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+            MediaKind.OTHER -> Icons.Default.PermMedia
+        }
+        Triple(kind.label, icon, dimensionFiltered.count { it.mediaKind == kind })
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -2099,7 +2100,7 @@ fun DownloaderResultsPage(
                             expanded = sortDropdownExpanded,
                             onDismissRequest = { sortDropdownExpanded = false }
                         ) {
-                            listOf("Default", "Title (A-Z)", "Videos First", "Images First", "Streams First").forEach { opt ->
+                            listOf("Default", "Title (A-Z)", "Videos First", "Images First", "Audio First", "Documents First").forEach { opt ->
                                 DropdownMenuItem(
                                     text = { Text(opt, fontWeight = if (sortOption == opt) FontWeight.Bold else FontWeight.Normal) },
                                     onClick = {
@@ -2446,7 +2447,9 @@ fun DownloaderResultsPage(
                                     .map { item ->
                                         item.copy(
                                             durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-                                                ?: item.durationMillis
+                                                ?: item.durationMillis,
+                                            liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
+                                                .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
                                         )
                                     }
                                 val deduplicated = MediaClassifier.deduplicateScrapedItems(selectedItems)
@@ -2762,12 +2765,12 @@ private fun DownloaderMediaThumbnail(
             listOf("thumbnail_url", "thumbnail", "poster_url", "poster", "preview_url").forEach { key ->
                 item.metadata[key]?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(::add)
             }
-            if (item.isVideo && !item.isStream && youtubeId != null) {
+            if (item.mediaKind == MediaKind.VIDEO && youtubeId != null) {
                 add("https://i.ytimg.com/vi/$youtubeId/hqdefault.jpg")
             }
             // Still images can be previewed from their media URL. Video/audio/stream
             // URLs must not be tried here because Coil's image decoder cannot render them.
-            if (!item.isVideo && !item.isStream && !item.isAudio) {
+            if (item.mediaKind == MediaKind.IMAGE) {
                 item.url.trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
         }.distinct()
@@ -2818,7 +2821,18 @@ private fun DownloaderMediaThumbnail(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (item.isVideo || item.isStream) Icons.Default.VideoLibrary else Icons.Default.Image,
+                imageVector = when (item.mediaKind) {
+                    MediaKind.IMAGE -> Icons.Default.Image
+                    MediaKind.VIDEO -> Icons.Default.VideoLibrary
+                    MediaKind.AUDIO -> Icons.Default.Audiotrack
+                    MediaKind.DOCUMENT -> Icons.Default.Description
+                    MediaKind.ARCHIVE -> Icons.Default.Archive
+                    MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+                    MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+                    MediaKind.FONT -> Icons.Default.FontDownload
+                    MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+                    MediaKind.OTHER -> Icons.Default.PermMedia
+                },
                 contentDescription = "Preview unavailable",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.size(30.dp)
@@ -2844,12 +2858,10 @@ fun DownloaderMediaCard(
 ) {
     val dimText = formatScrapedMediaDimensionOrSize(item, dynamicDimensions)
     val durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-    val categoryText = when {
-        item.isVideo -> "Videos"
-        item.isAudio -> "Audio"
-        item.isStream -> "Streams"
-        else -> "Images"
-    }
+    val categoryText = item.mediaKind.label +
+        if (item.deliveryProtocol == DeliveryProtocol.HLS || item.deliveryProtocol == DeliveryProtocol.DASH) {
+            " • ${item.deliveryProtocol.label}"
+        } else ""
     val rawFormat = item.format.uppercase().trim()
     val videoFormat = when (rawFormat) {
         "MP4", "M4V", "WEBM", "MKV", "MOV", "AVI", "FLV", "3GP", "TS" -> rawFormat
@@ -2860,14 +2872,17 @@ fun DownloaderMediaCard(
             else -> "MP4"
         }
     }
-    val formatText = when {
-        item.isStream -> rawFormat.ifBlank { "M3U8" }
-        item.isVideo -> videoFormat
-        rawFormat.contains("4K") -> "JPG"
-        rawFormat == "JPEG" -> "JPG"
-        rawFormat.isNotBlank() -> rawFormat
-        item.isAudio -> "MP3"
-        else -> "JPG"
+    val formatText = when (item.deliveryProtocol) {
+        DeliveryProtocol.HLS -> "HLS"
+        DeliveryProtocol.DASH -> "DASH"
+        else -> when {
+            rawFormat.contains("4K") -> "JPG"
+            rawFormat == "JPEG" -> "JPG"
+            rawFormat.isNotBlank() -> rawFormat
+            item.mediaKind == MediaKind.VIDEO -> videoFormat
+            item.mediaKind == MediaKind.AUDIO -> "MP3"
+            else -> "FILE"
+        }
     }
 
     Surface(
@@ -2887,7 +2902,7 @@ fun DownloaderMediaCard(
                     .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                val isAudioWithoutArt = (item.isAudio || item.category == MediaCategory.AUDIO) && item.thumbnailUrl.isNullOrBlank()
+                val isAudioWithoutArt = item.mediaKind == MediaKind.AUDIO && item.thumbnailUrl.isNullOrBlank()
                 if (isAudioWithoutArt) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -2961,7 +2976,9 @@ fun DownloaderMediaCard(
                 }
 
                 // Bottom-Right Duration Pill for video, audio, and stream previews
-                if (durationMillis != null && durationMillis > 0L && (item.isVideo || item.isAudio || item.isStream)) {
+                if (durationMillis != null && durationMillis > 0L &&
+                    (item.mediaKind == MediaKind.VIDEO || item.mediaKind == MediaKind.AUDIO)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = Color.Black.copy(alpha = 0.72f),
@@ -2976,7 +2993,7 @@ fun DownloaderMediaCard(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Icon(
-                                imageVector = if (item.isAudio || item.category == MediaCategory.AUDIO) Icons.Default.Audiotrack else Icons.Default.PlayArrow,
+                                imageVector = if (item.mediaKind == MediaKind.AUDIO) Icons.Default.Audiotrack else Icons.Default.PlayArrow,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(10.dp)

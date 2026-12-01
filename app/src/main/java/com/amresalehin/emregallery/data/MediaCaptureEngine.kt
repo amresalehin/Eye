@@ -1332,7 +1332,6 @@ object MediaCaptureEngine {
         // metadata explicitly identifies a media manifest or a native video resource.
         if ((cleanReqPath.endsWith(".html") || cleanReqPath.endsWith(".htm") ||
             cleanReqPath.endsWith(".php") || cleanReqPath.endsWith(".js") || cleanReqPath.endsWith(".css") ||
-            cleanReqPath.endsWith(".json") || cleanReqPath.endsWith(".xml") || cleanReqPath.endsWith(".txt") ||
             cleanReqPath.endsWith(".do") || cleanReqPath.endsWith(".asp") || cleanReqPath.endsWith(".aspx") ||
             cleanReqPath.endsWith(".woff2") || cleanReqPath.endsWith(".woff") || cleanReqPath.endsWith(".ttf")) &&
             !looksLikeManifest && !videoRequestHint
@@ -1375,9 +1374,11 @@ object MediaCaptureEngine {
 
         val isImage = hasImageExt && !acceptHeader.contains("text/html")
 
+        val inferredKind = MediaClassifier.classify(reqUrl, acceptHeader).mediaKind
         return when {
             isVideo || isStream -> MediaClassifier.cleanMediaUrl(reqUrl)
             isAudio || isImage -> reqUrl
+            inferredKind != MediaKind.OTHER -> reqUrl
             else -> null
         }
     }

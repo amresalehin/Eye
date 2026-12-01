@@ -894,7 +894,13 @@ fun ViewerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .then(if (videoState.isFullscreen || videoState.isAudioOnly) Modifier else Modifier.navigationBarsPadding())
+                        .then(
+                            when {
+                                videoState.isFullscreen -> Modifier
+                                videoState.isAudioOnly -> Modifier.padding(bottom = 20.dp)
+                                else -> Modifier.navigationBarsPadding()
+                            }
+                        )
                         .graphicsLayer {
                             val p = transitionProgress.value
                             translationY = (80.dp.toPx()) * (1f - p)

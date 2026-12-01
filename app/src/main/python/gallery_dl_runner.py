@@ -63,6 +63,64 @@ def _parse_duration_millis(raw_val):
     return None
 
 
+def _youtube_thumbnail_fallback(metadata):
+    """Build a stable YouTube poster URL when the extractor omitted thumbnails."""
+    if not isinstance(metadata, dict):
+        return None
+
+    from urllib.parse import parse_qs, urlparse
+
+    extractor = " ".join((
+        str(metadata.get("extractor") or ""),
+        str(metadata.get("extractor_key") or "")
+    )).lower()
+    candidate_urls = [
+        metadata.get("webpage_url"),
+        metadata.get("original_url"),
+        metadata.get("url")
+    ]
+    youtube_hosts = ("youtube.com", "youtube-nocookie.com", "youtu.be")
+    is_youtube = "youtube" in extractor
+    for value in candidate_urls:
+        if not isinstance(value, str) or not value:
+            continue
+        try:
+            host = (urlparse(value).hostname or "").lower()
+            if any(host == domain or host.endswith("." + domain) for domain in youtube_hosts):
+                is_youtube = True
+                break
+        except Exception:
+            continue
+    if not is_youtube:
+        return None
+
+    video_id = str(metadata.get("id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        video_id = ""
+    if not video_id:
+        for value in candidate_urls:
+            if not isinstance(value, str) or not value:
+                continue
+            try:
+                parsed = urlparse(value)
+                host = (parsed.hostname or "").lower()
+                query_id = parse_qs(parsed.query).get("v", [None])[0]
+                path_parts = [part for part in parsed.path.split("/") if part]
+                path_id = None
+                if host.endswith("youtu.be"):
+                    path_id = path_parts[0] if path_parts else None
+                elif path_parts and path_parts[0] in ("embed", "shorts", "live", "v"):
+                    path_id = path_parts[1] if len(path_parts) > 1 else None
+                candidate_id = query_id or path_id
+                if candidate_id and re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate_id):
+                    video_id = candidate_id
+                    break
+            except Exception:
+                continue
+
+    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" if video_id else None
+
+
 def _extract_thumbnail_url(metadata):
     """Return the best usable still-image URL exposed by gallery-dl or yt-dlp."""
     if not isinstance(metadata, dict):
@@ -104,7 +162,7 @@ def _extract_thumbnail_url(metadata):
         for _, _, variant in ranked:
             add_url(variant, candidates)
 
-    return candidates[0] if candidates else None
+    return candidates[0] if candidates else _youtube_thumbnail_fallback(metadata)
 
 
 def _derive_extracted_video_title(entry, page_url, index, parent_title=""):
@@ -671,37 +729,75 @@ def _select_best_ytdlp_formats(formats, max_height=None, sdk_int=None):
             int(f.get("filesize") or f.get("filesize_approx") or 0)
         )
 
+    def _audio_language_preference(f):
+        # yt-dlp assigns the original-language audio a higher preference than
+        # alternate dubs and descriptive audio. Keep bitrate as the tie-breaker.
+        try:
+            value = f.get("language_preference")
+            return float(value) if value is not None else -1.0
+        except (TypeError, ValueError):
+            return -1.0
+
     def _audio_score(f):
         return (
+            _audio_language_preference(f),
             float(f.get("abr") or f.get("tbr") or 0.0),
             int(f.get("asr") or 0),
             int(f.get("filesize") or f.get("filesize_approx") or 0)
         )
 
-    best_muxed = max(muxed, key=_video_score) if muxed else None
+    best_muxed = max(
+        muxed,
+        key=lambda f: (_audio_language_preference(f), _video_score(f))
+    ) if muxed else None
     best_mp4_video = max(mp4_videos, key=_video_score) if mp4_videos else None
     best_mp4_audio = max(mp4_audios, key=_audio_score) if mp4_audios else None
     best_webm_video = max(webm_videos, key=_video_score) if webm_videos else None
     best_webm_audio = max(webm_audios, key=_audio_score) if webm_audios else None
 
-    # Pick the highest-resolution valid (video, audio) split pair across MP4 and WebM families
+    # Choose the best audio track by original-language preference first, then
+    # retain the existing highest-resolution and MP4/WebM tie-break behavior.
     split_candidates = []
     if best_mp4_video and best_mp4_audio:
-        # Tie-breaker +1 prefers MP4 when MP4 and WebM have identical height/width/fps
-        split_candidates.append((_video_score(best_mp4_video) + (1,), best_mp4_video, best_mp4_audio))
+        # Tie-breaker +1 prefers MP4 when MP4 and WebM have identical video quality.
+        split_candidates.append((
+            (_video_score(best_mp4_video) + (1,), _audio_score(best_mp4_audio)),
+            best_mp4_video, best_mp4_audio
+        ))
     if best_webm_video and best_webm_audio:
-        split_candidates.append((_video_score(best_webm_video) + (0,), best_webm_video, best_webm_audio))
+        split_candidates.append((
+            (_video_score(best_webm_video) + (0,), _audio_score(best_webm_audio)),
+            best_webm_video, best_webm_audio
+        ))
     if not split_candidates and best_mp4_video and audio_only:
         fallback_audio = max(audio_only, key=_audio_score)
-        split_candidates.append((_video_score(best_mp4_video) + (0,), best_mp4_video, fallback_audio))
+        split_candidates.append((
+            (_video_score(best_mp4_video) + (0,), _audio_score(fallback_audio)),
+            best_mp4_video, fallback_audio
+        ))
 
-    best_split_pair = max(split_candidates, key=lambda c: c[0]) if split_candidates else None
+    best_split_pair = max(split_candidates, key=lambda candidate: (
+        candidate[1] and _audio_language_preference(candidate[2]),
+        candidate[0][0],
+        candidate[0][1]
+    )) if split_candidates else None
 
     if best_split_pair:
         _, split_v, split_a = best_split_pair
         muxed_h = int(best_muxed.get("height") or 0) if best_muxed else 0
         split_h = int(split_v.get("height") or 0)
-        if not best_muxed or split_h > muxed_h:
+        split_language_preference = _audio_language_preference(split_a)
+        muxed_language_preference = _audio_language_preference(best_muxed) if best_muxed else -1.0
+        # An original-language audio track takes precedence over a dubbed muxed
+        # track even when its paired video is the same resolution.
+        if (
+            not best_muxed
+            or split_language_preference > muxed_language_preference
+            or (
+                split_language_preference == muxed_language_preference
+                and split_h > muxed_h
+            )
+        ):
             return ("split", split_v, split_a)
 
     if best_muxed:
@@ -838,7 +934,7 @@ def extract_yt_dlp(url, options_json="{}"):
                             "format_id", "format", "format_note", "ext",
                             "width", "height", "fps", "filesize",
                             "filesize_approx", "vcodec", "acodec",
-                            "tbr", "vbr", "abr", "asr", "protocol"
+                            "tbr", "vbr", "abr", "asr", "language", "language_preference", "protocol"
                         ):
                             value = fmt.get(field)
                             if isinstance(value, (str, int, float, bool)):

@@ -13,6 +13,7 @@ import com.amresalehin.emregallery.data.LiveStatus
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.MediaInboxItem
 import com.amresalehin.emregallery.data.MediaInboxStack
+import com.amresalehin.emregallery.data.resolveMediaInboxThumbnailCandidates
 import com.amresalehin.emregallery.data.MediaProvenance
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import com.amresalehin.emregallery.data.PreferencesRepository
@@ -125,6 +126,42 @@ class MediaDownloaderTest {
             }
         }
         assertEquals(listOf("new-page-item"), currentItems.map { it.id })
+    }
+
+    @Test
+    fun savedYouTubeVideoUsesPosterFallbackInsteadOfTryingToDecodeMp4() {
+        val item = MediaInboxItem(
+            id = "youtube-video",
+            title = "YouTube video",
+            localUri = "/downloads/video.mp4",
+            sourceUrl = "https://www.youtube.com/watch?v=abcdefghijk",
+            isVideo = true
+        )
+
+        assertEquals(
+            listOf("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"),
+            resolveMediaInboxThumbnailCandidates(item)
+        )
+    }
+
+    @Test
+    fun savedVideoPrefersCapturedThumbnailBeforeYouTubeFallback() {
+        val item = MediaInboxItem(
+            id = "youtube-video",
+            title = "YouTube video",
+            localUri = "/downloads/video.mp4",
+            sourceUrl = "https://youtu.be/abcdefghijk",
+            isVideo = true,
+            thumbnailUri = "/data/user/0/app/files/media_thumbnails/youtube-video.jpg"
+        )
+
+        assertEquals(
+            listOf(
+                "/data/user/0/app/files/media_thumbnails/youtube-video.jpg",
+                "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+            ),
+            resolveMediaInboxThumbnailCandidates(item)
+        )
     }
 
     @Test

@@ -38,6 +38,45 @@ data class MediaInboxStack(
 )
 
 /**
+ * Returns actual still-image sources for a saved media item.
+ *
+ * A downloaded video path is never treated as a thumbnail. YouTube videos get
+ * a stable i.ytimg.com fallback when no captured/generated poster is available.
+ */
+fun resolveMediaInboxThumbnailCandidates(item: MediaInboxItem): List<String> {
+    val videoAndAudioExtensions = setOf(
+        "mp4", "m4v", "webm", "mkv", "mov", "avi", "flv", "3gp", "ts",
+        "m3u8", "mpd", "mp3", "m4a", "aac", "ogg", "opus", "wav", "flac"
+    )
+
+    fun isStillImageCandidate(value: String): Boolean {
+        val clean = value.substringBefore('?').substringBefore('#')
+        val extension = clean.substringAfterLast('.', "").lowercase()
+        return value.isNotBlank() &&
+            !MediaClassifier.isStreamManifestUrl(value) &&
+            extension !in videoAndAudioExtensions
+    }
+
+    val candidates = mutableListOf<String>()
+    item.thumbnailUri?.trim()?.takeIf { thumbnail ->
+        isStillImageCandidate(thumbnail) &&
+            !(item.mediaKind == MediaKind.VIDEO && thumbnail == item.localUri)
+    }?.let(candidates::add)
+
+    if (item.mediaKind == MediaKind.VIDEO) {
+        val youtubeId = MediaClassifier.extractYouTubeVideoId(item.sourceUrl)
+        if (youtubeId != null) {
+            candidates += "https://i.ytimg.com/vi/$youtubeId/hqdefault.jpg"
+        }
+    } else if (item.mediaKind == MediaKind.IMAGE) {
+        item.localUri.trim().takeIf(::isStillImageCandidate)?.let(candidates::add)
+        item.sourceUrl.trim().takeIf(::isStillImageCandidate)?.let(candidates::add)
+    }
+
+    return candidates.distinct()
+}
+
+/**
  * Searches only media that has a local URI in the saved library.
  *
  * Collection metadata remains searchable, while individual downloads can also be

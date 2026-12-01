@@ -669,18 +669,40 @@ private fun DownloadActivityPreview(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val remotePoster = item.thumbnailUrl?.takeIf {
-        it.isNotBlank() && !com.amresalehin.emregallery.data.MediaClassifier.isStreamManifestUrl(it)
+    val youtubeId = remember(item.mediaUrl, item.sourceUrl) {
+        com.amresalehin.emregallery.data.MediaClassifier.extractYouTubeVideoId(item.mediaUrl)
+            ?: com.amresalehin.emregallery.data.MediaClassifier.extractYouTubeVideoId(item.sourceUrl)
     }
-    val localPath = item.localUri?.takeIf { it.isNotBlank() }
-    val directVideoFallback = item.mediaUrl.takeIf {
-        item.isVideo && !item.isStream &&
-            !com.amresalehin.emregallery.data.MediaClassifier.isStreamManifestUrl(it) &&
-            it.substringBefore('?').substringBefore('#').substringAfterLast('.', "")
-                .lowercase() in setOf("mp4", "m4v", "webm", "mov", "mkv", "avi", "3gp")
+    val previewCandidates = remember(item.thumbnailUrl, item.localUri, item.mediaUrl, item.sourceUrl, item.isVideo, item.isAudio, item.isStream, youtubeId) {
+        buildList {
+            item.thumbnailUrl?.trim()?.takeIf { poster ->
+                poster.isNotEmpty() &&
+                    !com.amresalehin.emregallery.data.MediaClassifier.isStreamManifestUrl(poster) &&
+                    !(item.isVideo && (
+                        poster == item.localUri ||
+                            poster == item.mediaUrl ||
+                            poster == item.sourceUrl ||
+                            poster.substringBefore('?').substringBefore('#').substringAfterLast('.').lowercase()
+                                in setOf("mp4", "m4v", "webm", "mov", "mkv", "avi", "flv", "3gp", "ts", "m3u8", "mpd")
+                    ))
+            }?.let(::add)
+            if (item.isVideo && youtubeId != null) {
+                add("https://i.ytimg.com/vi/$youtubeId/hqdefault.jpg")
+            }
+            if (!item.isVideo && !item.isAudio && !item.isStream) {
+                item.localUri?.takeIf { it.isNotBlank() }?.let(::add)
+                item.mediaUrl.takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }.distinct()
     }
-    val previewReference = remotePoster ?: localPath ?: directVideoFallback
-        ?: item.mediaUrl.takeIf { !item.isVideo && !item.isAudio && !item.isStream }
+    var previewCandidateIndex by remember(item.id, previewCandidates) {
+        mutableIntStateOf(0)
+    }
+    var previewFailed by remember(item.id, previewCandidates) {
+        mutableStateOf(false)
+    }
+    val requestIndex = previewCandidateIndex
+    val previewReference = previewCandidates.getOrNull(requestIndex)
     val model: Any? = remember(previewReference) {
         previewReference?.let { value ->
             val pathValue = value.removePrefix("file://")
@@ -690,7 +712,7 @@ private fun DownloadActivityPreview(
             localFile ?: value
         }
     }
-    val request = remember(model, item.downloadHeaders, item.sourceUrl, item.mediaUrl) {
+    val request = remember(model, previewReference, item.downloadHeaders, item.sourceUrl, item.mediaUrl, requestIndex) {
         model?.let {
             val builder = ImageRequest.Builder(context).data(it).crossfade(false)
             val isRemote = previewReference?.startsWith("http://", true) == true ||
@@ -709,12 +731,23 @@ private fun DownloadActivityPreview(
                 header("Cookie")?.let { builder.setHeader("Cookie", it) }
                 header("Accept-Language")?.let { builder.setHeader("Accept-Language", it) }
             }
+            builder.listener(
+                onError = { _, _ ->
+                    if (previewCandidateIndex == requestIndex) {
+                        if (requestIndex < previewCandidates.lastIndex) {
+                            previewCandidateIndex = requestIndex + 1
+                        } else {
+                            previewFailed = true
+                        }
+                    }
+                }
+            )
             builder.build()
         }
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (request == null) {
+        if (request == null || previewFailed) {
             DownloadActivityPreviewPlaceholder(item)
         } else {
             SubcomposeAsyncImage(

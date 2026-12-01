@@ -1054,19 +1054,43 @@ fun SavedStackPreviewCard(
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
-                    val coverItem = stack.items.firstOrNull { !it.isVideo && it.localUri.isNotBlank() }
-                        ?: stack.items.firstOrNull { it.localUri.isNotBlank() }
-                        ?: stack.items.firstOrNull()
-
-                    val imageModel = coverItem?.localUri?.takeIf { it.isNotBlank() }
-                        ?: coverItem?.sourceUrl?.takeIf { it.isNotBlank() }
-
-                    if (imageModel != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(imageModel)
+                    val context = LocalContext.current
+                    val coverItem = stack.items.firstOrNull {
+                        resolveMediaInboxThumbnailCandidates(it).isNotEmpty()
+                    } ?: stack.items.firstOrNull()
+                    val imageCandidates = remember(coverItem) {
+                        coverItem?.let(::resolveMediaInboxThumbnailCandidates).orEmpty()
+                    }
+                    var imageCandidateIndex by remember(coverItem?.id, imageCandidates) {
+                        mutableIntStateOf(0)
+                    }
+                    var imageFailed by remember(coverItem?.id, imageCandidates) {
+                        mutableStateOf(false)
+                    }
+                    val requestIndex = imageCandidateIndex
+                    val imageRequest = remember(context, imageCandidates, requestIndex) {
+                        imageCandidates.getOrNull(requestIndex)?.let { imageUrl ->
+                            ImageRequest.Builder(context)
+                                .data(imageUrl)
                                 .crossfade(true)
-                                .build(),
+                                .listener(
+                                    onError = { _, _ ->
+                                        if (imageCandidateIndex == requestIndex) {
+                                            if (requestIndex < imageCandidates.lastIndex) {
+                                                imageCandidateIndex = requestIndex + 1
+                                            } else {
+                                                imageFailed = true
+                                            }
+                                        }
+                                    }
+                                )
+                                .build()
+                        }
+                    }
+
+                    if (imageRequest != null && !imageFailed) {
+                        AsyncImage(
+                            model = imageRequest,
                             contentDescription = stack.title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop

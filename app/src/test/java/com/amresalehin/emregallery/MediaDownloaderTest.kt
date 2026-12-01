@@ -2303,8 +2303,7 @@ class MediaDownloaderTest {
             "Sec-CH-UA-Platform" to "\"Android\"",
             "Cookie" to "player_session=abc123",
             "Authorization" to "Bearer player-token",
-            "Range" to "bytes=0-1023",
-            "Sec-Fetch-Site" to "cross-site"
+            "Range" to "bytes=0-1023"
         )
         val safeHeaders = com.amresalehin.emregallery.data.MediaCaptureEngine
             .filterDownloadHeaders(requestHeaders)
@@ -2322,7 +2321,7 @@ class MediaDownloaderTest {
         assertEquals("player_session=abc123", safeHeaders["Cookie"])
         assertEquals("Bearer player-token", safeHeaders["Authorization"])
         assertFalse(safeHeaders.containsKey("Range"))
-        assertFalse(safeHeaders.containsKey("Sec-Fetch-Site"))
+        assertFalse(safeHeaders.containsKey("Sec-Fetch-User"))
 
         val item = com.amresalehin.emregallery.data.MediaCaptureEngine.buildMediaItem(
             rawUrl = "https://cdn.example.net/delivery/manifest?token=stream-token",

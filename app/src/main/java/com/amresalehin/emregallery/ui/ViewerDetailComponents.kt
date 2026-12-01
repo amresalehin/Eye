@@ -983,8 +983,10 @@ fun OverviewTabContent(
             )
         }
 
-        // 3. People Section: 6 deterministic states with actionable controls
-        item(key = "overview_people") {
+        // Hide the entire People section when indexing completed without detecting faces.
+        if (faceUiState.state != ViewerFaceState.COMPLETED_NO_FACES) {
+            // 3. People Section: 6 deterministic states with actionable controls
+            item(key = "overview_people") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1077,6 +1079,8 @@ fun OverviewTabContent(
                     onFaceClick = onFaceClick
                 )
             }
+        }
+
         }
 
         // 4. Location Section

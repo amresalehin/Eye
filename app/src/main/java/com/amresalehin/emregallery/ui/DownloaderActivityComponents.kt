@@ -43,6 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
+import coil.request.ImageRequest
+import java.io.File
 import com.amresalehin.emregallery.data.DownloadActivityItem
 import com.amresalehin.emregallery.data.DownloadActivityManager
 import com.amresalehin.emregallery.data.DownloadActivityStatus
@@ -656,6 +660,115 @@ private fun redactDownloadDiagnostic(message: String): String {
 }
 
 /**
+ * Thumbnail renderer for activity rows. HLS/DASH manifests are never sent to an image decoder.
+ * A captured poster is preferred; completed videos fall back to their generated local frame/file.
+ */
+@Composable
+private fun DownloadActivityPreview(
+    item: DownloadActivityItem,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val remotePoster = item.thumbnailUrl?.takeIf {
+        it.isNotBlank() && !com.amresalehin.emregallery.data.MediaClassifier.isStreamManifestUrl(it)
+    }
+    val localPath = item.localUri?.takeIf { it.isNotBlank() }
+    val directVideoFallback = item.mediaUrl.takeIf {
+        item.isVideo && !item.isStream &&
+            !com.amresalehin.emregallery.data.MediaClassifier.isStreamManifestUrl(it) &&
+            it.substringBefore('?').substringBefore('#').substringAfterLast('.', "")
+                .lowercase() in setOf("mp4", "m4v", "webm", "mov", "mkv", "avi", "3gp")
+    }
+    val previewReference = remotePoster ?: localPath ?: directVideoFallback
+        ?: item.mediaUrl.takeIf { !item.isVideo && !item.isAudio && !item.isStream }
+    val model: Any? = remember(previewReference) {
+        previewReference?.let { value ->
+            val pathValue = value.removePrefix("file://")
+            val localFile = if (value.startsWith("file://") ||
+                (!value.startsWith("http://") && !value.startsWith("https://"))
+            ) File(pathValue).takeIf { it.exists() && it.isFile && it.length() > 0L } else null
+            localFile ?: value
+        }
+    }
+    val request = remember(model, item.downloadHeaders, item.sourceUrl, item.mediaUrl) {
+        model?.let {
+            val builder = ImageRequest.Builder(context).data(it).crossfade(false)
+            val isRemote = previewReference?.startsWith("http://", true) == true ||
+                previewReference?.startsWith("https://", true) == true
+            if (isRemote) {
+                val headers = item.downloadHeaders
+                fun header(name: String): String? = headers.entries.firstOrNull {
+                    it.key.equals(name, ignoreCase = true)
+                }?.value?.takeIf { value -> value.isNotBlank() }
+                builder.setHeader(
+                    "User-Agent",
+                    header("User-Agent") ?: com.amresalehin.emregallery.data.OkHttpDownloader.DEFAULT_USER_AGENT
+                )
+                builder.setHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                header("Referer")?.let { builder.setHeader("Referer", it) }
+                header("Cookie")?.let { builder.setHeader("Cookie", it) }
+                header("Accept-Language")?.let { builder.setHeader("Accept-Language", it) }
+            }
+            builder.build()
+        }
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (request == null) {
+            DownloadActivityPreviewPlaceholder(item)
+        } else {
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = { DownloadActivityPreviewPlaceholder(item) },
+                error = { DownloadActivityPreviewPlaceholder(item) },
+                success = { SubcomposeAsyncImageContent() }
+            )
+        }
+        val duration = item.durationMillis?.takeIf { it > 0L }
+        if (duration != null && (item.isVideo || item.isStream || item.isAudio)) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+            ) {
+                Text(
+                    text = formatDuration(duration),
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadActivityPreviewPlaceholder(item: DownloadActivityItem) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = when {
+                item.isAudio -> Icons.Default.Audiotrack
+                item.isVideo || item.isStream -> Icons.Default.VideoLibrary
+                else -> Icons.Default.Image
+            },
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+            modifier = Modifier.size(24.dp)
+        )
+    }
+}
+
+/**
  * Row displaying an active downloading item matching image_ae11436d.png
  */
 @Composable
@@ -677,10 +790,8 @@ private fun ActiveDownloadRow(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         ) {
-            AsyncImage(
-                model = item.thumbnailUrl ?: item.mediaUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
+            DownloadActivityPreview(
+                item = item,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -760,8 +871,9 @@ private fun ActiveDownloadRow(
                     "${DownloadActivityManager.formatBytes(item.bytesRead)} downloaded"
                 }
 
+                val durationText = item.durationMillis?.takeIf { it > 0L }?.let { formatDuration(it) }
                 Text(
-                    text = "$bytesText • $speedText",
+                    text = listOfNotNull(durationText, bytesText, speedText).joinToString(" • "),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
@@ -861,10 +973,8 @@ private fun FailedDownloadRow(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         ) {
-            AsyncImage(
-                model = item.thumbnailUrl ?: item.mediaUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
+            DownloadActivityPreview(
+                item = item,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -915,6 +1025,15 @@ private fun FailedDownloadRow(
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
+                val durationText = item.durationMillis?.takeIf { it > 0L }?.let { formatDuration(it) }
+                if (durationText != null) {
+                    Text(
+                        text = durationText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.5.sp
+                    )
+                }
                 val errorMsg = item.errorMessage ?: "Network error"
                 Text(
                     text = "Failed • ${redactDownloadDiagnostic(errorMsg)}  ·  Tap for details",
@@ -988,11 +1107,8 @@ private fun FinishedDownloadRow(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         ) {
-            val previewModel = item.localUri ?: item.thumbnailUrl ?: item.mediaUrl
-            AsyncImage(
-                model = previewModel,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
+            DownloadActivityPreview(
+                item = item,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -1033,8 +1149,9 @@ private fun FinishedDownloadRow(
 
             val sizeStr = DownloadActivityManager.formatBytes(item.bytesRead)
             val dateStr = DownloadActivityManager.formatDate(item.timestampMillis)
+            val durationText = item.durationMillis?.takeIf { it > 0L }?.let { formatDuration(it) }
             Text(
-                text = "$sizeStr • $dateStr",
+                text = listOfNotNull(durationText, sizeStr, dateStr).joinToString(" • "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.5.sp

@@ -497,7 +497,7 @@ fun ViewerScreen(
             newValue = {
                 if (
                     item.isVideo &&
-                    videoState.isFirstFrameRendered &&
+                    (videoState.isAudioOnly || videoState.isFirstFrameRendered) &&
                     !videoState.isPreparing &&
                     !videoState.isHighResolutionPlaybackBlocked &&
                     !isClosing
@@ -756,8 +756,11 @@ fun ViewerScreen(
                 }
             }
 
-            // Audio-only videos use the same fullscreen actions as ordinary video playback.
-            if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
+            // Keep orientation controls at the top for video playback. Audio-only mode
+            // uses the bottom transport row for fullscreen and PiP actions instead.
+            if (videoState.isFullscreen && showControls && !isInPictureInPictureMode &&
+                !videoState.isAudioOnly
+            ) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
@@ -786,28 +789,6 @@ fun ViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         VideoPlayerTopActions(videoState = videoState)
-
-                        if (
-                            mainActivity?.supportsPictureInPicture() == true &&
-                            videoState.isFirstFrameRendered &&
-                            !videoState.isPreparing &&
-                            !videoState.isHighResolutionPlaybackBlocked &&
-                            !videoState.manualTranscodeInProgress
-                        ) {
-                            IconButton(
-                                onClick = { enterPictureInPicture() },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(fullscreenActionSurface, CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PictureInPictureAlt,
-                                    contentDescription = "Enter picture-in-picture",
-                                    tint = fullscreenActionContent,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
 
                         IconButton(
                             onClick = toggleFullscreenOrientation,
@@ -851,9 +832,10 @@ fun ViewerScreen(
                                 !videoState.isFullscreen &&
                                 item.isVideo &&
                                 mainActivity?.supportsPictureInPicture() == true &&
-                                videoState.isFirstFrameRendered &&
+                                (videoState.isAudioOnly || videoState.isFirstFrameRendered) &&
                                 !videoState.isPreparing &&
-                                !videoState.isHighResolutionPlaybackBlocked
+                                !videoState.isHighResolutionPlaybackBlocked &&
+                                !videoState.manualTranscodeInProgress
                             ) {
                                 enterPictureInPicture
                             } else null,

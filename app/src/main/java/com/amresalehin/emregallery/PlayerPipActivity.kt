@@ -8,22 +8,29 @@ import android.util.Rational
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.amresalehin.emregallery.ui.AudioNowPlayingScreen
 import com.amresalehin.emregallery.ui.ThumbnailUtils
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
-import com.amresalehin.emregallery.ui.MediaPlaybackPoster
 import com.amresalehin.emregallery.ui.VideoPlayerTopActions
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
@@ -90,10 +97,12 @@ class PlayerPipActivity : FragmentActivity() {
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Audio-only video mode hides VLC's video surface, not player controls.
+                    // Never attach a VLC video surface when the user selected audio-only.
+                    // The same player instance and :no-video media option remain active.
                     if (state.isAudioOnly) {
-                        MediaPlaybackPoster(
+                        AudioNowPlayingScreen(
                             title = state.displayName,
+                            subtitle = "Audio-only playback",
                             artworkModel = remember(state.mediaUri) {
                                 ThumbnailUtils.buildViewerRequest(
                                     this@PlayerPipActivity,
@@ -101,8 +110,13 @@ class PlayerPipActivity : FragmentActivity() {
                                     isVideo = true
                                 )
                             },
-                            isVideo = true,
+                            playbackState = state,
                             compact = isInPip,
+                            onReturnToVideo = if (!isInPip) {
+                                { state.setAudioOnlyMode(false) }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -111,7 +125,7 @@ class PlayerPipActivity : FragmentActivity() {
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (!isInPip && state.isVideo) {
+                    if (!isInPip && state.isVideo && !state.isAudioOnly) {
                         VideoPlayerTopActions(
                             videoState = state,
                             modifier = Modifier
@@ -120,7 +134,7 @@ class PlayerPipActivity : FragmentActivity() {
                                 .padding(top = 12.dp, end = 12.dp)
                         )
                     }
-                    if (!isInPip) {
+                    if (!isInPip && !state.isAudioOnly) {
                         VideoPlayerControlsBar(
                             videoState = state,
                             onEnterPictureInPicture = null,

@@ -177,7 +177,7 @@ class ViewerVideoState(
     private var localAssetDescriptor: AssetFileDescriptor? = null
     private var libVlcViewsAttached = false
     private var libVlcViewsOwner: Any? = null
-    @Volatile var isHandingOffToPip by mutableStateOf(false)
+    var isHandingOffToPip by mutableStateOf(false)
         private set
     var surfaceAttachmentGeneration by mutableIntStateOf(0)
         private set

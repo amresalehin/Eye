@@ -21,7 +21,7 @@ import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
-import kotlinx.coroutines.withFrameNanos
+import androidx.compose.runtime.withFrameNanos
 
 /**
  * Owns only the floating video window. MainActivity remains a normal full-size activity
@@ -107,20 +107,14 @@ class PlayerPipActivity : FragmentActivity() {
         val state = playbackState ?: return
         pipEntryAttempted = true
         runCatching {
+            val (numerator, denominator) = safePictureInPictureAspectRatio(
+            intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
+            intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
+        )
+        runCatching {
             val entered = enterPictureInPictureMode(
                 PictureInPictureParams.Builder()
-                    .setAspectRatio(
-                        Rational(
-                            safePictureInPictureAspectRatio(
-                                intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
-                                intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
-                            ).first,
-                            safePictureInPictureAspectRatio(
-                                intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
-                                intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
-                            ).second
-                        )
-                    )
+                    .setAspectRatio(Rational(numerator, denominator))
                     .apply {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             setSeamlessResizeEnabled(true)

@@ -54,22 +54,20 @@ class MediaStoreThumbnailFetcher(
 
     class Factory(private val context: Context) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
-            if (data.scheme == "content") {
-                val isMediaStoreUri =
-                    data.authority == "media" || data.authority == MediaStore.AUTHORITY
-                val isVideoUri = LibVlcVideoThumbnailExtractor.isVideoUri(context, data)
+            val isMediaStoreUri = data.scheme == "content" &&
+                (data.authority == "media" || data.authority == MediaStore.AUTHORITY)
+            val isLocalVideoUri = data.scheme in setOf("content", "file") &&
+                LibVlcVideoThumbnailExtractor.isVideoUri(context, data)
 
-                // Keep using the prepared MediaStore path for the main gallery, and extend the
-                // same video recovery path to document/download providers that expose video MIME.
-                if (isMediaStoreUri || isVideoUri) {
+            // Keep using the prepared MediaStore path for the main gallery, and extend the
+            // same video recovery path to document/download providers and file URIs.
+            if (isMediaStoreUri || isLocalVideoUri) {
                     val widthDim = options.size.width
                     val heightDim = options.size.height
                     if (widthDim is Dimension.Pixels && heightDim is Dimension.Pixels &&
                         widthDim.px <= 1024 && heightDim.px <= 1024
                     ) {
                         return MediaStoreThumbnailFetcher(context, data, options)
-                    }
-                }
             }
             return null
         }

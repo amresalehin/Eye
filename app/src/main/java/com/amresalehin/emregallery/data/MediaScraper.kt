@@ -27,9 +27,9 @@ data class ScrapedMediaItem(
     val isAudio: Boolean = false,
     val isStream: Boolean = false,
     val category: MediaCategory = when {
-        isStream -> MediaCategory.STREAMS
         isVideo -> MediaCategory.VIDEOS
         isAudio -> MediaCategory.AUDIO
+        isStream -> MediaCategory.STREAMS
         else -> MediaCategory.IMAGES
     },
     val format: String = when {
@@ -52,7 +52,10 @@ data class ScrapedMediaItem(
     val metadata: Map<String, String> = emptyMap(),
     val downloadHeaders: Map<String, String> = emptyMap(),
     val detectedAt: Long = System.currentTimeMillis(),
-    val durationMillis: Long? = null
+    val durationMillis: Long? = null,
+    val mediaKind: MediaKind = MediaKind.infer(url, mimeType, isVideo, isAudio, isStream, category.name),
+    val deliveryProtocol: DeliveryProtocol = DeliveryProtocol.infer(url, mimeType, isStream),
+    val liveStatus: LiveStatus = LiveStatus.UNKNOWN
 )
 
 data class ScrapeResult(

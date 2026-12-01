@@ -7,14 +7,89 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * High-level category for discovered media.
+ * Content kind is independent from the protocol used to deliver it.
  */
+enum class MediaKind(val label: String, val singularLabel: String) {
+    IMAGE("Images", "Image"), VIDEO("Videos", "Video"), AUDIO("Audio", "Audio"),
+    DOCUMENT("Documents", "Document"), ARCHIVE("Archives", "Archive"),
+    SUBTITLE("Subtitles", "Subtitle"), PLAYLIST("Playlists", "Playlist"),
+    FONT("Fonts", "Font"), MODEL_3D("3D Models", "3D model"), OTHER("Other", "File");
+
+    fun toLegacyCategory(): MediaCategory = when (this) {
+        IMAGE -> MediaCategory.IMAGES; VIDEO -> MediaCategory.VIDEOS; AUDIO -> MediaCategory.AUDIO
+        DOCUMENT -> MediaCategory.DOCUMENTS; ARCHIVE -> MediaCategory.ARCHIVES
+        SUBTITLE -> MediaCategory.SUBTITLES; PLAYLIST -> MediaCategory.PLAYLISTS
+        FONT -> MediaCategory.FONTS; MODEL_3D -> MediaCategory.MODELS_3D; OTHER -> MediaCategory.OTHER
+    }
+
+    companion object {
+        fun fromStorage(value: String?, fallback: MediaKind = OTHER): MediaKind {
+            val key = value?.trim()?.uppercase(Locale.ROOT).orEmpty().replace('-', '_').replace(' ', '_')
+            return when (key) {
+                "IMAGE", "IMAGES", "PHOTO", "PHOTOS" -> IMAGE
+                "VIDEO", "VIDEOS", "STREAM", "STREAMS" -> VIDEO
+                "AUDIO", "MUSIC" -> AUDIO
+                "DOCUMENT", "DOCUMENTS", "DOC" -> DOCUMENT
+                "ARCHIVE", "ARCHIVES", "COMPRESSED" -> ARCHIVE
+                "SUBTITLE", "SUBTITLES", "CAPTIONS" -> SUBTITLE
+                "PLAYLIST", "PLAYLISTS" -> PLAYLIST
+                "FONT", "FONTS" -> FONT
+                "MODEL_3D", "3D_MODEL", "3D_MODELS", "MODEL3D" -> MODEL_3D
+                "OTHER", "FILE", "FILES" -> OTHER
+                else -> fallback
+            }
+        }
+        fun infer(url: String, mimeType: String? = null, isVideo: Boolean = false,
+                  isAudio: Boolean = false, isStream: Boolean = false, legacyCategory: String? = null): MediaKind {
+            val c = MediaClassifier.classify(url, mimeType)
+            if (c.mediaKind != OTHER) return c.mediaKind
+            if (isAudio) return AUDIO
+            if (isVideo || isStream) return VIDEO
+            return fromStorage(legacyCategory, c.mediaKind)
+        }
+    }
+}
+
+enum class DeliveryProtocol(val label: String) {
+    DIRECT("Direct"), PROGRESSIVE_HTTP("Progressive HTTP"), HLS("HLS"), DASH("DASH"), OTHER("Other");
+    companion object {
+        fun fromStorage(value: String?, fallback: DeliveryProtocol = DIRECT): DeliveryProtocol =
+            when (value?.trim()?.uppercase(Locale.ROOT).orEmpty()) {
+                "HLS", "M3U8", "HLS (M3U8)" -> HLS
+                "DASH", "MPD", "DASH (MPD)" -> DASH
+                "PROGRESSIVE_HTTP", "PROGRESSIVE", "HTTP" -> PROGRESSIVE_HTTP
+                "DIRECT", "FILE" -> DIRECT
+                "OTHER" -> OTHER
+                else -> fallback
+            }
+        fun infer(url: String, mimeType: String? = null, legacyStream: Boolean = false): DeliveryProtocol {
+            val path = url.lowercase(Locale.ROOT).substringBefore('?').substringBefore('#')
+            val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+            return when {
+                path.endsWith(".m3u8") || mime.contains("mpegurl") -> HLS
+                path.endsWith(".mpd") || mime.contains("dash+xml") -> DASH
+                legacyStream -> OTHER
+                path.startsWith("http://") || path.startsWith("https://") -> PROGRESSIVE_HTTP
+                else -> DIRECT
+            }
+        }
+    }
+}
+
+/** Live state must be inferred from manifest/player evidence, never from HLS/DASH alone. */
+enum class LiveStatus(val label: String) {
+    LIVE("Live"), VOD("VOD"), EVENT("Event"), UNKNOWN("Unknown");
+    companion object {
+        fun fromStorage(value: String?, fallback: LiveStatus = UNKNOWN): LiveStatus =
+            value?.trim()?.uppercase(Locale.ROOT)?.let { key -> values().firstOrNull { it.name == key } } ?: fallback
+    }
+}
+
+/** Legacy category retained for backwards-compatible persisted records and extractor payloads. */
 enum class MediaCategory(val label: String) {
-    ALL("All"),
-    IMAGES("Images"),
-    VIDEOS("Videos"),
-    AUDIO("Audio"),
-    STREAMS("Streams")
+    ALL("All"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio"), STREAMS("Streams"),
+    DOCUMENTS("Documents"), ARCHIVES("Archives"), SUBTITLES("Subtitles"), PLAYLISTS("Playlists"),
+    FONTS("Fonts"), MODELS_3D("3D Models"), OTHER("Other")
 }
 
 /**
@@ -408,9 +483,13 @@ object MediaClassifier {
     }
 
     val KNOWN_MEDIA_EXTENSIONS = setOf(
-        "jpg", "jpeg", "png", "webp", "gif", "svg", "avif", "bmp", "heic", "heif", "ico",
-        "mp4", "webm", "mov", "mkv", "avi", "flv", "3gp", "m4v", "ts", "m3u8", "mpd",
-        "mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "wma"
+        "jpg", "jpeg", "png", "webp", "gif", "svg", "avif", "bmp", "heic", "heif", "ico", "tif", "tiff",
+        "mp4", "webm", "mov", "mkv", "avi", "flv", "3gp", "m4v", "ts", "m3u8", "mpd", "mpeg", "mpg", "ogv",
+        "mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "wma", "aiff", "aif", "alac", "amr", "mid", "midi",
+        "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp",
+        "epub", "mobi", "azw", "azw3", "json", "xml", "yaml", "yml", "zip", "rar", "7z", "tar", "gz",
+        "bz2", "xz", "zst", "tgz", "iso", "srt", "vtt", "ass", "ssa", "ttml", "dfxp", "sub",
+        "ttf", "otf", "woff", "woff2", "obj", "fbx", "stl", "gltf", "glb", "usdz", "dae", "3ds", "blend", "ply"
     )
 
     /**
@@ -439,11 +518,10 @@ object MediaClassifier {
             return false
         }
         val cleanPath = lower.substringBefore("?").substringBefore("#")
-        // Reject web document, script, and non-media endpoint paths
+        // Exclude browser pages and executable assets. Supported TXT/JSON/XML files remain downloadable documents.
         if (cleanPath.endsWith(".html") || cleanPath.endsWith(".htm") || cleanPath.endsWith(".php") ||
             cleanPath.endsWith(".jsp") || cleanPath.endsWith(".asp") || cleanPath.endsWith(".aspx") ||
-            cleanPath.endsWith(".js") || cleanPath.endsWith(".css") || cleanPath.endsWith(".json") ||
-            cleanPath.endsWith(".xml") || cleanPath.endsWith(".txt") || cleanPath.endsWith(".do")
+            cleanPath.endsWith(".js") || cleanPath.endsWith(".css") || cleanPath.endsWith(".do")
         ) {
             return false
         }
@@ -1253,179 +1331,114 @@ object MediaClassifier {
      */
     fun classify(url: String, mimeHint: String? = null): ClassificationResult {
         val lower = url.lowercase(Locale.ROOT)
-        val mimeLower = mimeHint?.lowercase(Locale.ROOT) ?: ""
+        val mime = mimeHint?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val path = lower.substringBefore('?').substringBefore('#')
+        val ext = path.substringAfterLast('.', "")
+        val hls = path.endsWith(".m3u8") || mime.contains("mpegurl") || mime.contains("vnd.apple.mpegurl")
+        val dash = path.endsWith(".mpd") || mime.contains("dash+xml") || mime.contains("video/vnd.mpeg.dash.mpd")
 
-        // 1. Streaming media (HLS & DASH)
-        val cleanPath = lower.substringBefore("?").substringBefore("#")
-        val isHlsManifest = cleanPath.endsWith(".m3u8") || lower.contains(".m3u8") ||
-                mimeLower.contains("x-mpegurl") || mimeLower.contains("vnd.apple.mpegurl") || mimeLower.contains("application/mpegurl")
-        if (isHlsManifest) {
-            return ClassificationResult(
-                category = MediaCategory.STREAMS,
-                format = "HLS (m3u8)",
-                mimeType = "application/x-mpegURL",
-                isVideo = true,
-                isAudio = false,
-                isStream = true
+        fun result(kind: MediaKind, format: String, type: String,
+                   protocol: DeliveryProtocol = DeliveryProtocol.PROGRESSIVE_HTTP) =
+            ClassificationResult(
+                category = kind.toLegacyCategory(), format = format, mimeType = type,
+                isVideo = kind == MediaKind.VIDEO, isAudio = kind == MediaKind.AUDIO,
+                isStream = protocol == DeliveryProtocol.HLS || protocol == DeliveryProtocol.DASH,
+                mediaKind = kind, deliveryProtocol = protocol, liveStatus = LiveStatus.UNKNOWN
             )
-        }
-        val isDashManifest = cleanPath.endsWith(".mpd") || lower.contains(".mpd") ||
-                mimeLower.contains("dash+xml") || mimeLower.contains("video/vnd.mpeg.dash.mpd")
-        if (isDashManifest) {
-            return ClassificationResult(
-                category = MediaCategory.STREAMS,
-                format = "DASH (mpd)",
-                mimeType = "application/dash+xml",
-                isVideo = true,
-                isAudio = false,
-                isStream = true
-            )
-        }
 
-        // 2. Video formats
-        if (lower.contains(".mp4") || mimeLower.contains("video/mp4") || lower.contains("video/mp4")) {
-            return ClassificationResult(
-                category = MediaCategory.VIDEOS,
-                format = "MP4",
-                mimeType = "video/mp4",
-                isVideo = true,
-                isAudio = false,
-                isStream = false
-            )
+        if (hls) {
+            val audioOnly = mime.startsWith("audio/")
+            return result(if (audioOnly) MediaKind.AUDIO else MediaKind.VIDEO,
+                "HLS (m3u8)", if (audioOnly) mime else "application/x-mpegURL", DeliveryProtocol.HLS)
         }
-        if (lower.contains(".webm") || mimeLower.contains("video/webm")) {
-            return ClassificationResult(
-                category = MediaCategory.VIDEOS,
-                format = "WEBM",
-                mimeType = "video/webm",
-                isVideo = true,
-                isAudio = false,
-                isStream = false
-            )
+        if (dash) {
+            val audioOnly = mime.startsWith("audio/")
+            return result(if (audioOnly) MediaKind.AUDIO else MediaKind.VIDEO,
+                "DASH (mpd)", "application/dash+xml", DeliveryProtocol.DASH)
         }
-        if (lower.contains(".mov") || mimeLower.contains("video/quicktime")) {
-            return ClassificationResult(
-                category = MediaCategory.VIDEOS,
-                format = "MOV",
-                mimeType = "video/quicktime",
-                isVideo = true,
-                isAudio = false,
-                isStream = false
-            )
-        }
-        if (lower.contains(".mkv") || mimeLower.contains("video/x-matroska")) {
-            return ClassificationResult(
-                category = MediaCategory.VIDEOS,
-                format = "MKV",
-                mimeType = "video/x-matroska",
-                isVideo = true,
-                isAudio = false,
-                isStream = false
-            )
-        }
-        if (mimeLower.startsWith("video/")) {
-            val sub = mimeLower.substringAfter("video/").uppercase(Locale.ROOT)
-            return ClassificationResult(
-                category = MediaCategory.VIDEOS,
-                format = sub,
-                mimeType = mimeLower,
-                isVideo = true,
-                isAudio = false,
-                isStream = false
-            )
-        }
+        if (mime.startsWith("image/")) return result(MediaKind.IMAGE, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.startsWith("video/")) return result(MediaKind.VIDEO, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.startsWith("audio/")) return result(MediaKind.AUDIO, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
 
-        // 3. Audio formats
-        if (lower.contains(".mp3") || mimeLower.contains("audio/mpeg") || mimeLower.contains("audio/mp3")) {
-            return ClassificationResult(
-                category = MediaCategory.AUDIO,
-                format = "MP3",
-                mimeType = "audio/mpeg",
-                isVideo = false,
-                isAudio = true,
-                isStream = false
-            )
-        }
-        if (lower.contains(".m4a") || lower.contains(".aac") || mimeLower.contains("audio/aac") || mimeLower.contains("audio/mp4")) {
-            return ClassificationResult(
-                category = MediaCategory.AUDIO,
-                format = if (lower.contains(".aac")) "AAC" else "M4A",
-                mimeType = "audio/mp4",
-                isVideo = false,
-                isAudio = true,
-                isStream = false
-            )
-        }
-        if (lower.contains(".wav") || mimeLower.contains("audio/wav") || mimeLower.contains("audio/x-wav")) {
-            return ClassificationResult(
-                category = MediaCategory.AUDIO,
-                format = "WAV",
-                mimeType = "audio/wav",
-                isVideo = false,
-                isAudio = true,
-                isStream = false
-            )
-        }
-        if (lower.contains(".ogg") || lower.contains(".opus") || mimeLower.contains("audio/ogg") || mimeLower.contains("audio/opus")) {
-            return ClassificationResult(
-                category = MediaCategory.AUDIO,
-                format = if (lower.contains(".opus")) "OPUS" else "OGG",
-                mimeType = "audio/ogg",
-                isVideo = false,
-                isAudio = true,
-                isStream = false
-            )
-        }
-        if (lower.contains(".flac") || mimeLower.contains("audio/flac")) {
-            return ClassificationResult(
-                category = MediaCategory.AUDIO,
-                format = "FLAC",
-                mimeType = "audio/flac",
-                isVideo = false,
-                isAudio = true,
-                isStream = false
-            )
-        }
-        if (mimeLower.startsWith("audio/")) {
-            val sub = mimeLower.substringAfter("audio/").uppercase(Locale.ROOT)
-            return ClassificationResult(
-                category = MediaCategory.AUDIO,
-                format = sub,
-                mimeType = mimeLower,
-                isVideo = false,
-                isAudio = true,
-                isStream = false
-            )
-        }
+        val image = mapOf("jpg" to "JPEG", "jpeg" to "JPEG", "png" to "PNG", "webp" to "WEBP",
+            "gif" to "GIF", "svg" to "SVG", "avif" to "AVIF", "bmp" to "BMP", "heic" to "HEIC",
+            "heif" to "HEIF", "ico" to "ICO", "tif" to "TIFF", "tiff" to "TIFF")
+        image[ext]?.let { return result(MediaKind.IMAGE, it, when(it) {
+            "JPEG" -> "image/jpeg"; "PNG" -> "image/png"; "WEBP" -> "image/webp"; "GIF" -> "image/gif"
+            "SVG" -> "image/svg+xml"; "AVIF" -> "image/avif"; "BMP" -> "image/bmp"
+            "HEIC", "HEIF" -> "image/heif"; "ICO" -> "image/x-icon"; else -> "image/tiff"
+        }) }
 
-        // 4. Image formats
-        val format = when {
-            lower.contains(".webp") || mimeLower.contains("webp") -> "WEBP"
-            lower.contains(".png") || mimeLower.contains("png") -> "PNG"
-            lower.contains(".gif") || mimeLower.contains("gif") -> "GIF"
-            lower.contains(".svg") || mimeLower.contains("svg") -> "SVG"
-            lower.contains(".avif") || mimeLower.contains("avif") -> "AVIF"
-            lower.contains(".bmp") || mimeLower.contains("bmp") -> "BMP"
-            else -> "JPEG"
-        }
-        val imgMime = when (format) {
-            "WEBP" -> "image/webp"
-            "PNG" -> "image/png"
-            "GIF" -> "image/gif"
-            "SVG" -> "image/svg+xml"
-            "AVIF" -> "image/avif"
-            "BMP" -> "image/bmp"
-            else -> "image/jpeg"
-        }
+        val video = mapOf("mp4" to ("MP4" to "video/mp4"), "m4v" to ("M4V" to "video/x-m4v"),
+            "webm" to ("WEBM" to "video/webm"), "mov" to ("MOV" to "video/quicktime"),
+            "mkv" to ("MKV" to "video/x-matroska"), "avi" to ("AVI" to "video/x-msvideo"),
+            "flv" to ("FLV" to "video/x-flv"), "3gp" to ("3GP" to "video/3gpp"),
+            "ts" to ("TS" to "video/mp2t"), "mpeg" to ("MPEG" to "video/mpeg"),
+            "mpg" to ("MPG" to "video/mpeg"), "ogv" to ("OGV" to "video/ogg"))
+        video[ext]?.let { return result(MediaKind.VIDEO, it.first, it.second) }
 
-        return ClassificationResult(
-            category = MediaCategory.IMAGES,
-            format = format,
-            mimeType = imgMime,
-            isVideo = false,
-            isAudio = false,
-            isStream = false
-        )
+        val audio = mapOf("mp3" to ("MP3" to "audio/mpeg"), "m4a" to ("M4A" to "audio/mp4"),
+            "aac" to ("AAC" to "audio/aac"), "wav" to ("WAV" to "audio/wav"),
+            "ogg" to ("OGG" to "audio/ogg"), "oga" to ("OGA" to "audio/ogg"),
+            "opus" to ("OPUS" to "audio/opus"), "flac" to ("FLAC" to "audio/flac"),
+            "wma" to ("WMA" to "audio/x-ms-wma"), "aiff" to ("AIFF" to "audio/aiff"),
+            "aif" to ("AIF" to "audio/aiff"), "alac" to ("ALAC" to "audio/alac"),
+            "amr" to ("AMR" to "audio/amr"), "mid" to ("MIDI" to "audio/midi"), "midi" to ("MIDI" to "audio/midi"))
+        audio[ext]?.let { return result(MediaKind.AUDIO, it.first, it.second) }
+        if (ext == "m3u" || ext == "pls") return result(MediaKind.PLAYLIST, ext.uppercase(Locale.ROOT), "application/x-playlist", DeliveryProtocol.OTHER)
+
+        val documents = mapOf("pdf" to ("PDF" to "application/pdf"), "doc" to ("DOC" to "application/msword"),
+            "docx" to ("DOCX" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            "odt" to ("ODT" to "application/vnd.oasis.opendocument.text"), "rtf" to ("RTF" to "application/rtf"),
+            "txt" to ("TXT" to "text/plain"), "md" to ("MD" to "text/markdown"), "csv" to ("CSV" to "text/csv"),
+            "xls" to ("XLS" to "application/vnd.ms-excel"),
+            "xlsx" to ("XLSX" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            "ods" to ("ODS" to "application/vnd.oasis.opendocument.spreadsheet"),
+            "ppt" to ("PPT" to "application/vnd.ms-powerpoint"),
+            "pptx" to ("PPTX" to "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            "odp" to ("ODP" to "application/vnd.oasis.opendocument.presentation"),
+            "epub" to ("EPUB" to "application/epub+zip"), "mobi" to ("MOBI" to "application/x-mobipocket-ebook"),
+            "azw" to ("AZW" to "application/vnd.amazon.ebook"), "azw3" to ("AZW3" to "application/vnd.amazon.ebook"),
+            "json" to ("JSON" to "application/json"), "xml" to ("XML" to "application/xml"),
+            "yaml" to ("YAML" to "application/yaml"), "yml" to ("YML" to "application/yaml"))
+        documents[ext]?.let { return result(MediaKind.DOCUMENT, it.first, it.second) }
+
+        val archives = mapOf("zip" to ("ZIP" to "application/zip"), "rar" to ("RAR" to "application/vnd.rar"),
+            "7z" to ("7Z" to "application/x-7z-compressed"), "tar" to ("TAR" to "application/x-tar"),
+            "gz" to ("GZ" to "application/gzip"), "bz2" to ("BZ2" to "application/x-bzip2"),
+            "xz" to ("XZ" to "application/x-xz"), "zst" to ("ZST" to "application/zstd"),
+            "tgz" to ("TGZ" to "application/gzip"), "iso" to ("ISO" to "application/x-iso9660-image"))
+        archives[ext]?.let { return result(MediaKind.ARCHIVE, it.first, it.second) }
+
+        val subtitles = mapOf("srt" to ("SRT" to "application/x-subrip"), "vtt" to ("VTT" to "text/vtt"),
+            "ass" to ("ASS" to "text/x-ssa"), "ssa" to ("SSA" to "text/x-ssa"),
+            "ttml" to ("TTML" to "application/ttml+xml"), "dfxp" to ("DFXP" to "application/ttml+xml"),
+            "sub" to ("SUB" to "text/x-subtitle"))
+        subtitles[ext]?.let { return result(MediaKind.SUBTITLE, it.first, it.second) }
+
+        val fonts = mapOf("ttf" to ("TTF" to "font/ttf"), "otf" to ("OTF" to "font/otf"),
+            "woff" to ("WOFF" to "font/woff"), "woff2" to ("WOFF2" to "font/woff2"))
+        fonts[ext]?.let { return result(MediaKind.FONT, it.first, it.second) }
+
+        val models = mapOf("obj" to ("OBJ" to "model/obj"), "fbx" to ("FBX" to "application/octet-stream"),
+            "stl" to ("STL" to "model/stl"), "gltf" to ("GLTF" to "model/gltf+json"),
+            "glb" to ("GLB" to "model/gltf-binary"), "usdz" to ("USDZ" to "model/vnd.usdz+zip"),
+            "dae" to ("DAE" to "model/vnd.collada+xml"), "3ds" to ("3DS" to "application/octet-stream"),
+            "blend" to ("BLEND" to "application/octet-stream"), "ply" to ("PLY" to "model/ply"))
+        models[ext]?.let { return result(MediaKind.MODEL_3D, it.first, it.second) }
+
+        if (mime == "application/pdf") return result(MediaKind.DOCUMENT, "PDF", mime)
+        if (mime.contains("zip") || mime.contains("compressed") || mime.contains("gzip")) return result(MediaKind.ARCHIVE, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.contains("subrip") || mime == "text/vtt" || mime.contains("ttml")) return result(MediaKind.SUBTITLE, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.startsWith("font/") || mime.contains("font-woff") || mime.contains("font-sfnt")) return result(MediaKind.FONT, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.startsWith("model/") || mime.contains("gltf") || mime.contains("collada")) return result(MediaKind.MODEL_3D, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.startsWith("text/") || mime.contains("officedocument") || mime.contains("opendocument") ||
+            mime.contains("msword") || mime.contains("spreadsheet") || mime.contains("presentation") ||
+            mime.contains("epub") || mime.contains("mobipocket")) return result(MediaKind.DOCUMENT, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        if (mime.contains("mpegurl")) return result(MediaKind.PLAYLIST, "M3U8", mime, DeliveryProtocol.OTHER)
+
+        return result(MediaKind.OTHER, ext.uppercase(Locale.ROOT).ifBlank { "FILE" },
+            mime.ifBlank { "application/octet-stream" }, DeliveryProtocol.OTHER)
     }
 
     /**
@@ -1560,42 +1573,7 @@ object MediaClassifier {
      * Resolves a local file path, URI, or filename into an accurate ClassificationResult
      * with specific audio, video, or image MIME types for ViewerScreen and Share intents.
      */
-    fun resolveLocalMediaMimeType(uriOrName: String): ClassificationResult {
-        val clean = uriOrName.trim()
-            .substringBefore('#')
-            .substringBefore('?')
-        val fileName = clean.substringAfterLast('/')
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-
-        return when (ext) {
-            "mp3" -> ClassificationResult(MediaCategory.AUDIO, "MP3", "audio/mpeg", isVideo = false, isAudio = true, isStream = false)
-            "m4a" -> ClassificationResult(MediaCategory.AUDIO, "M4A", "audio/mp4", isVideo = false, isAudio = true, isStream = false)
-            "aac" -> ClassificationResult(MediaCategory.AUDIO, "AAC", "audio/aac", isVideo = false, isAudio = true, isStream = false)
-            "wav" -> ClassificationResult(MediaCategory.AUDIO, "WAV", "audio/wav", isVideo = false, isAudio = true, isStream = false)
-            "ogg", "oga" -> ClassificationResult(MediaCategory.AUDIO, "OGG", "audio/ogg", isVideo = false, isAudio = true, isStream = false)
-            "opus" -> ClassificationResult(MediaCategory.AUDIO, "OPUS", "audio/opus", isVideo = false, isAudio = true, isStream = false)
-            "flac" -> ClassificationResult(MediaCategory.AUDIO, "FLAC", "audio/flac", isVideo = false, isAudio = true, isStream = false)
-            "wma" -> ClassificationResult(MediaCategory.AUDIO, "WMA", "audio/x-ms-wma", isVideo = false, isAudio = true, isStream = false)
-            "mp4", "m4v" -> ClassificationResult(MediaCategory.VIDEOS, "MP4", "video/mp4", isVideo = true, isAudio = false, isStream = false)
-            "webm" -> ClassificationResult(MediaCategory.VIDEOS, "WEBM", "video/webm", isVideo = true, isAudio = false, isStream = false)
-            "mkv" -> ClassificationResult(MediaCategory.VIDEOS, "MKV", "video/x-matroska", isVideo = true, isAudio = false, isStream = false)
-            "mov" -> ClassificationResult(MediaCategory.VIDEOS, "MOV", "video/quicktime", isVideo = true, isAudio = false, isStream = false)
-            "avi" -> ClassificationResult(MediaCategory.VIDEOS, "AVI", "video/x-msvideo", isVideo = true, isAudio = false, isStream = false)
-            "flv" -> ClassificationResult(MediaCategory.VIDEOS, "FLV", "video/x-flv", isVideo = true, isAudio = false, isStream = false)
-            "3gp" -> ClassificationResult(MediaCategory.VIDEOS, "3GP", "video/3gpp", isVideo = true, isAudio = false, isStream = false)
-            "ts" -> ClassificationResult(MediaCategory.VIDEOS, "TS", "video/mp2t", isVideo = true, isAudio = false, isStream = false)
-            "m3u8" -> ClassificationResult(MediaCategory.STREAMS, "HLS (m3u8)", "application/x-mpegURL", isVideo = true, isAudio = false, isStream = true)
-            "mpd" -> ClassificationResult(MediaCategory.STREAMS, "DASH (mpd)", "application/dash+xml", isVideo = true, isAudio = false, isStream = true)
-            "png" -> ClassificationResult(MediaCategory.IMAGES, "PNG", "image/png", isVideo = false, isAudio = false, isStream = false)
-            "webp" -> ClassificationResult(MediaCategory.IMAGES, "WEBP", "image/webp", isVideo = false, isAudio = false, isStream = false)
-            "gif" -> ClassificationResult(MediaCategory.IMAGES, "GIF", "image/gif", isVideo = false, isAudio = false, isStream = false)
-            "svg" -> ClassificationResult(MediaCategory.IMAGES, "SVG", "image/svg+xml", isVideo = false, isAudio = false, isStream = false)
-            "avif" -> ClassificationResult(MediaCategory.IMAGES, "AVIF", "image/avif", isVideo = false, isAudio = false, isStream = false)
-            "bmp" -> ClassificationResult(MediaCategory.IMAGES, "BMP", "image/bmp", isVideo = false, isAudio = false, isStream = false)
-            "heic", "heif" -> ClassificationResult(MediaCategory.IMAGES, "HEIC", "image/heif", isVideo = false, isAudio = false, isStream = false)
-            else -> ClassificationResult(MediaCategory.IMAGES, "JPG", "image/jpeg", isVideo = false, isAudio = false, isStream = false)
-        }
-    }
+    fun resolveLocalMediaMimeType(uriOrName: String): ClassificationResult = classify(uriOrName)
 
     /**
      * Checks whether a media item's MIME type or URI/filename corresponds to an audio file.
@@ -1619,5 +1597,12 @@ data class ClassificationResult(
     val mimeType: String,
     val isVideo: Boolean,
     val isAudio: Boolean,
-    val isStream: Boolean
+    val isStream: Boolean,
+    val mediaKind: MediaKind = when {
+        isAudio -> MediaKind.AUDIO
+        isVideo || isStream -> MediaKind.VIDEO
+        else -> MediaKind.fromStorage(category.name)
+    },
+    val deliveryProtocol: DeliveryProtocol = DeliveryProtocol.infer(format, mimeType, isStream),
+    val liveStatus: LiveStatus = LiveStatus.UNKNOWN
 )

@@ -522,6 +522,8 @@ class ViewerVideoState(
                 return false
             }
 
+            val initialVolume = if (isMuted) 0 else 100
+            val shouldStartPlaying = playIntent
             mainHandler.post {
                 if (playbackReleased || requestGeneration != playerGeneration) {
                     postPlayback {
@@ -535,15 +537,17 @@ class ViewerVideoState(
                 isPlaying = false
                 positionMs = targetPosition
                 isPreparing = true
+            }
 
-                // Start on the native worker immediately after queuing Compose publication.
-                // This removes an unnecessary main-thread -> worker round trip from startup.
+            // Keep every JNI call on the LibVLC worker. The Compose publication is
+            // queued first, so subsequent VLC events are handled against the published player.
+            if (!playbackReleased && requestGeneration == playerGeneration) {
                 runCatching {
-                    vlcPlayer.setVolume(if (isMuted) 0 else 100)
-                    if (playIntent) vlcPlayer.play() else vlcPlayer.pause()
+                    vlcPlayer.setVolume(initialVolume)
+                    if (shouldStartPlaying) vlcPlayer.play() else vlcPlayer.pause()
                 }.onFailure {
                     mainHandler.post {
-                        if (!playbackReleased && vlcPlayer === libVlcPlayer) {
+                        if (!playbackReleased && requestGeneration == playerGeneration) {
                             isPreparing = false
                             playbackError = "LibVLC could not start this file."
                         }

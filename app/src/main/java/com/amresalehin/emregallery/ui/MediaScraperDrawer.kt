@@ -566,6 +566,7 @@ object VideoDurationProber {
     val probeSemaphore = Semaphore(2)
     private val durationCache = ConcurrentHashMap<String, Long>()
     private val liveStatusCache = ConcurrentHashMap<String, LiveStatus>()
+    private val mediaKindCache = ConcurrentHashMap<String, MediaKind>()
 
     private val DIRECT_MEDIA_EXTENSIONS = setOf(
         "mp4", "m4v", "webm", "mov", "mkv", "avi", "3gp",
@@ -590,7 +591,7 @@ object VideoDurationProber {
     }
 
     internal fun parseDashLiveStatus(manifest: String): LiveStatus {
-        val type = Regex(String.raw"""(?i)\btype\s*=\s*["'](static|dynamic)["']""")
+        val type = Regex("""(?i)\btype\s*=\s*["'](static|dynamic)["']""")
             .find(manifest)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
         return when (type) {
             "static" -> LiveStatus.VOD
@@ -599,8 +600,51 @@ object VideoDurationProber {
         }
     }
 
+    internal fun parseHlsMediaKind(playlist: String): MediaKind? {
+        val lines = playlist.lines()
+        val variantLines = lines.filter { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
+        if (variantLines.isNotEmpty()) {
+            val codecs = variantLines.mapNotNull {
+                Regex("""(?i)CODECS\s*=\s*["']([^"']+)["']""").find(it)?.groupValues?.getOrNull(1)
+            }.joinToString(",").lowercase(Locale.ROOT)
+            val hasVideoCodec = listOf("avc1", "hvc1", "hev1", "vp09", "av01", "theora").any(codecs::contains)
+            val hasAudioCodec = listOf("mp4a", "ac-3", "ec-3", "opus", "vorbis", "flac").any(codecs::contains)
+            if (hasVideoCodec) return MediaKind.VIDEO
+            if (hasAudioCodec) return MediaKind.AUDIO
+        }
+
+        val segmentExtensions = lines.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { it.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .toList()
+        if (segmentExtensions.isNotEmpty()) {
+            if (segmentExtensions.any { it in setOf("aac", "ac3", "ec3", "m4a", "mp3", "opus", "ogg") }) {
+                return MediaKind.AUDIO
+            }
+            if (segmentExtensions.any { it in setOf("ts", "m4s", "mp4", "cmfv", "cmfa") }) {
+                return MediaKind.VIDEO
+            }
+        }
+        return null
+    }
+
+    internal fun parseDashMediaKind(manifest: String): MediaKind? {
+        val audio = Regex("""(?i)(?:contentType|mimeType)\s*=\s*["'](?:audio|audio/[^"']+)["']""").containsMatchIn(manifest)
+        val video = Regex("""(?i)(?:contentType|mimeType)\s*=\s*["'](?:video|video/[^"']+)["']""").containsMatchIn(manifest)
+        return when {
+            video -> MediaKind.VIDEO
+            audio -> MediaKind.AUDIO
+            else -> null
+        }
+    }
+
     fun getCachedLiveStatus(url: String): LiveStatus =
         liveStatusCache[normalizeUrl(url)] ?: LiveStatus.UNKNOWN
+
+    fun getCachedMediaKind(url: String): MediaKind? =
+        mediaKindCache[normalizeUrl(url)]
 
     fun isDirectlyProbable(item: ScrapedMediaItem): Boolean {
         val cleanUrl = normalizeUrl(item.url)
@@ -763,6 +807,7 @@ object VideoDurationProber {
         parseHlsLiveStatus(master).takeIf { it != LiveStatus.UNKNOWN }?.let {
             liveStatusCache[manifestUrl] = it
         }
+        parseHlsMediaKind(master)?.let { mediaKindCache[manifestUrl] = it }
         parseHlsVodDuration(master)?.let { return it }
 
         val lines = master.lines()
@@ -783,6 +828,7 @@ object VideoDurationProber {
             parseHlsLiveStatus(childPlaylist).takeIf { it != LiveStatus.UNKNOWN }?.let {
                 liveStatusCache[manifestUrl] = it
             }
+            parseHlsMediaKind(childPlaylist)?.let { mediaKindCache[manifestUrl] = it }
             parseHlsVodDuration(childPlaylist)?.let { return it }
         }
         return null
@@ -797,6 +843,7 @@ object VideoDurationProber {
         parseDashLiveStatus(manifest).takeIf { it != LiveStatus.UNKNOWN }?.let {
             liveStatusCache[manifestUrl] = it
         }
+        parseDashMediaKind(manifest)?.let { mediaKindCache[manifestUrl] = it }
         val value = DASH_DURATION_REGEX.find(manifest)?.groupValues?.getOrNull(1) ?: return null
         return MediaCaptureEngine.parseDurationToMillis(value)
     }

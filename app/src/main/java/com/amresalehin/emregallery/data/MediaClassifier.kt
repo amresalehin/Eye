@@ -117,6 +117,15 @@ object MediaClassifier {
     }
 
     /**
+     * True when a URL represents a playlist/stream manifest rather than an image preview.
+     */
+    fun isStreamManifestUrl(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        return path.endsWith(".m3u8") || path.endsWith(".mpd") ||
+            path.endsWith(".m3u") || path.endsWith(".ism/manifest")
+    }
+
+    /**
      * Cleans streaming slice and sequence query parameters from a media URL.
      * Prevents downloading only a 1MB partial fragment or single byte-range slice of a video.
      */

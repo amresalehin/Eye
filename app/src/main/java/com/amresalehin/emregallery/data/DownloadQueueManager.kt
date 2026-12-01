@@ -107,6 +107,8 @@ object DownloadQueueManager {
             .putBoolean(MediaDownloadWorker.KEY_IS_AUDIO, item.isAudio)
             .putBoolean(MediaDownloadWorker.KEY_IS_STREAM, item.isStream)
             .putString(MediaDownloadWorker.KEY_FORMAT, item.format)
+            .putString(MediaDownloadWorker.KEY_THUMBNAIL_URL, item.thumbnailUrl ?: "")
+            .putLong(MediaDownloadWorker.KEY_DURATION_MILLIS, item.durationMillis ?: -1L)
             .putString(MediaDownloadWorker.KEY_STACK_ID, sId)
             .putString(MediaDownloadWorker.KEY_STACK_TITLE, sTitle)
             .putString(MediaDownloadWorker.KEY_SOURCE_DOMAIN, domain)
@@ -152,7 +154,8 @@ object DownloadQueueManager {
             id = item.id,
             title = item.title,
             mediaUrl = item.url,
-            thumbnailUrl = item.thumbnailUrl ?: item.url,
+            thumbnailUrl = item.thumbnailUrl?.takeIf { it.isNotBlank() }
+                ?: if (!item.isVideo && !item.isStream) item.url else null,
             isVideo = item.isVideo,
             isAudio = item.isAudio,
             isStream = item.isStream,
@@ -163,7 +166,8 @@ object DownloadQueueManager {
             stackTitle = sTitle,
             sourceDomain = domain,
             sourceUrl = url,
-            downloadHeaders = item.downloadHeaders
+            downloadHeaders = item.downloadHeaders,
+            durationMillis = item.durationMillis
         )
 
         return finalWorkId
@@ -198,6 +202,8 @@ object DownloadQueueManager {
                 .putBoolean(MediaDownloadWorker.KEY_IS_AUDIO, item.isAudio)
                 .putBoolean(MediaDownloadWorker.KEY_IS_STREAM, item.isStream)
                 .putString(MediaDownloadWorker.KEY_FORMAT, item.format)
+                .putString(MediaDownloadWorker.KEY_THUMBNAIL_URL, item.thumbnailUrl ?: "")
+                .putLong(MediaDownloadWorker.KEY_DURATION_MILLIS, item.durationMillis ?: -1L)
                 .putString(MediaDownloadWorker.KEY_STACK_ID, sId)
                 .putString(MediaDownloadWorker.KEY_STACK_TITLE, sTitle)
                 .putString(MediaDownloadWorker.KEY_SOURCE_DOMAIN, domain)

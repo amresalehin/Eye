@@ -1507,6 +1507,30 @@ def _download_with_gallery_dl(media_url, target_path, http_headers, cookies=None
     return False, last_code, last_err, last_retry
 
 
+def _generic_hls_query_extractor_args(media_url):
+    """
+    Keep signed HLS master-playlist query parameters on every child request.
+
+    Many embedded players put short-lived authorization values on master.m3u8
+    but omit them from relative variant, fragment, and AES-key URIs. yt-dlp's
+    Generic extractor supports explicit query passthrough for those three
+    request types. Empty values mean "reuse the query from the master URL".
+    """
+    path = str(media_url or "").split("#", 1)[0].split("?", 1)[0].lower()
+    if not path.endswith(".m3u8"):
+        return {}
+
+    return {
+        "extractor_args": {
+            "generic": {
+                "fragment_query": [""],
+                "variant_query": [""],
+                "key_query": [""],
+            }
+        }
+    }
+
+
 def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=None, progress_callback=None, max_height=0, audio_only=False):
     """
     Downloads a video/audio/stream with yt-dlp, ensuring audio is always preserved:
@@ -1522,12 +1546,14 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
     os.makedirs(os.path.dirname(target_path), exist_ok=True)
     probe_url = referer if ("v.redd.it/" in media_url.lower() and referer and ("reddit.com" in referer.lower() or "redd.it" in referer.lower())) else media_url
 
+    manifest_args = _generic_hls_query_extractor_args(probe_url)
     probe_opts = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "socket_timeout": 25,
-        "http_headers": http_headers
+        "http_headers": http_headers,
+        **manifest_args
     }
 
     info = None
@@ -1551,6 +1577,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                 "format": "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best",
                 "socket_timeout": 30,
                 "http_headers": http_headers,
+                **manifest_args,
                 "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.0, 1.0)]
             }
             with yt_dlp.YoutubeDL(a_opts) as ydl_a:
@@ -1589,6 +1616,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                     "format": f"{video_fmt_id}/{v_fallback}",
                     "socket_timeout": 30,
                     "http_headers": http_headers,
+                    **manifest_args,
                     "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.0, 0.78)]
                 }
                 with yt_dlp.YoutubeDL(v_opts) as ydl_v:
@@ -1603,6 +1631,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                     "format": f"{audio_fmt_id}/{a_fallback}",
                     "socket_timeout": 30,
                     "http_headers": http_headers,
+                    **manifest_args,
                     "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.78, 0.20)]
                 }
                 with yt_dlp.YoutubeDL(a_opts) as ydl_a:
@@ -1640,6 +1669,7 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
             "format": fmt_spec,
             "socket_timeout": 30,
             "http_headers": http_headers,
+            **manifest_args,
             "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.0, 1.0)]
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

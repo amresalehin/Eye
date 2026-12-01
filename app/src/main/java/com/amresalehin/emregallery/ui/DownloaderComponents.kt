@@ -2445,9 +2445,16 @@ fun DownloaderResultsPage(
                                 val selectedItems = filteredItems
                                     .filter { it.id in selectedItemIds }
                                     .map { item ->
+                                        val refinedKind = VideoDurationProber.getCachedMediaKind(item.url) ?: item.mediaKind
                                         item.copy(
                                             durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
                                                 ?: item.durationMillis,
+                                            mediaKind = refinedKind,
+                                            category = refinedKind.toLegacyCategory(),
+                                            isVideo = refinedKind == MediaKind.VIDEO,
+                                            isAudio = refinedKind == MediaKind.AUDIO,
+                                            isStream = item.deliveryProtocol == DeliveryProtocol.HLS ||
+                                                item.deliveryProtocol == DeliveryProtocol.DASH,
                                             liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
                                                 .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
                                         )
@@ -2858,10 +2865,13 @@ fun DownloaderMediaCard(
 ) {
     val dimText = formatScrapedMediaDimensionOrSize(item, dynamicDimensions)
     val durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-    val categoryText = item.mediaKind.label +
-        if (item.deliveryProtocol == DeliveryProtocol.HLS || item.deliveryProtocol == DeliveryProtocol.DASH) {
-            " • ${item.deliveryProtocol.label}"
-        } else ""
+    val cachedLiveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
+    val effectiveLiveStatus = item.liveStatus.takeIf { it != LiveStatus.UNKNOWN } ?: cachedLiveStatus
+    val categoryText = listOfNotNull(
+        item.mediaKind.label,
+        item.deliveryProtocol.takeIf { it == DeliveryProtocol.HLS || it == DeliveryProtocol.DASH }?.label,
+        effectiveLiveStatus.takeIf { it != LiveStatus.UNKNOWN }?.label
+    ).joinToString(" • ")
     val rawFormat = item.format.uppercase().trim()
     val videoFormat = when (rawFormat) {
         "MP4", "M4V", "WEBM", "MKV", "MOV", "AVI", "FLV", "3GP", "TS" -> rawFormat

@@ -1989,8 +1989,23 @@ fun RealDeckMediaCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Play",
+                                imageVector = when (item.mediaKind) {
+                                    MediaKind.VIDEO -> Icons.Default.PlayArrow
+                                    MediaKind.AUDIO -> Icons.Default.Audiotrack
+                                    MediaKind.DOCUMENT -> Icons.Default.Description
+                                    MediaKind.ARCHIVE -> Icons.Default.Archive
+                                    MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+                                    MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+                                    MediaKind.FONT -> Icons.Default.FontDownload
+                                    MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+                                    MediaKind.IMAGE -> Icons.Default.Image
+                                    MediaKind.OTHER -> Icons.Default.InsertDriveFile
+                                },
+                                contentDescription = if (item.mediaKind == MediaKind.VIDEO || item.mediaKind == MediaKind.AUDIO) {
+                                    "Play"
+                                } else {
+                                    "Open ${item.mediaKind.singularLabel}"
+                                },
                                 tint = Color.White,
                                 modifier = Modifier.size(32.dp)
                             )
@@ -2466,9 +2481,16 @@ fun FullScreenBrowserView(
                                 val toDownload = filteredItems
                                     .filter { it.id in selectedItemIds }
                                     .map { item ->
+                                        val refinedKind = VideoDurationProber.getCachedMediaKind(item.url) ?: item.mediaKind
                                         item.copy(
                                             durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
                                                 ?: item.durationMillis,
+                                            mediaKind = refinedKind,
+                                            category = refinedKind.toLegacyCategory(),
+                                            isVideo = refinedKind == MediaKind.VIDEO,
+                                            isAudio = refinedKind == MediaKind.AUDIO,
+                                            isStream = item.deliveryProtocol == DeliveryProtocol.HLS ||
+                                                item.deliveryProtocol == DeliveryProtocol.DASH,
                                             liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
                                                 .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
                                         )

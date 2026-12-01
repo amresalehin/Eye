@@ -511,6 +511,16 @@ class BrowserMediaExtractor(private val context: Context) {
                             }
                             val requestHeaders = MediaCaptureEngine.filterDownloadHeaders(rawRequestHeaders)
                             val requestReferer = requestHeaders["Referer"] ?: normalizedUrl
+                            val accept = requestHeaders.entries.firstOrNull {
+                                it.key.equals("Accept", ignoreCase = true)
+                            }?.value.orEmpty().lowercase(Locale.ROOT)
+                            val mimeHint = when {
+                                candidateUrl.contains(".m3u8", true) && accept.contains("audio/") -> "audio/mpegurl"
+                                candidateUrl.contains(".mpd", true) && accept.contains("audio/") -> "audio/dash+xml"
+                                accept.startsWith("audio/") -> accept.substringBefore(',')
+                                accept.startsWith("video/") -> accept.substringBefore(',')
+                                else -> null
+                            }
                             val isVideoCandidate = candidateUrl.contains(".m3u8", true) ||
                                 candidateUrl.contains(".mpd", true) || candidateUrl.contains(".mp4", true) ||
                                 candidateUrl.contains(".webm", true)
@@ -537,6 +547,7 @@ class BrowserMediaExtractor(private val context: Context) {
                                                 dispatchMediaItem(
                                                     candidateUrl,
                                                     ExtractionSource.NETWORK_INTERCEPT,
+                                                    mimeHint = mimeHint,
                                                     baseUrlOverride = requestReferer,
                                                     requestHeaders = requestHeaders
                                                 )

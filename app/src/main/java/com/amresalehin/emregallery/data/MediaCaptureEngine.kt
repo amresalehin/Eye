@@ -1401,11 +1401,21 @@ object MediaCaptureEngine {
 
         // 2. Candidate media matching
         val candidateUrl = matchCandidateMediaUrl(request) ?: return null
+        val accept = request.requestHeaders.entries.firstOrNull {
+            it.key.equals("Accept", ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        val mimeHint = when {
+            candidateUrl.contains(".m3u8", true) && accept.contains("audio/") -> "audio/mpegurl"
+            candidateUrl.contains(".mpd", true) && accept.contains("audio/") -> "audio/dash+xml"
+            accept.startsWith("audio/") -> accept.substringBefore(',')
+            accept.startsWith("video/") -> accept.substringBefore(',')
+            else -> null
+        }
         val item = buildMediaItem(
             rawUrl = candidateUrl,
             source = ExtractionSource.NETWORK_INTERCEPT,
             baseUrl = baseUrl,
-            mimeHint = null
+            mimeHint = mimeHint
         )
         if (item != null) {
             onMediaDiscovered(item)

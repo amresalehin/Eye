@@ -460,20 +460,26 @@ class ViewerVideoState(
                 media.release()
             }
 
-            if (playbackReleased || requestGeneration != playerGeneration) {
+            val accepted = synchronized(playbackHandlerLock) {
+                if (playbackReleased || requestGeneration != playerGeneration) {
+                    false
+                } else {
+                    localAssetDescriptor = descriptor
+                    libVlc = vlcInstance
+                    libVlcPlayer = vlcPlayer
+                    initializationInFlight = false
+                    playbackError = null
+                    isFirstFrameRendered = false
+                    isPlaying = false
+                    positionMs = targetPosition
+                    true
+                }
+            }
+            if (!accepted) {
                 releaseNativeResources(vlcPlayer, vlcInstance, descriptor)
                 initializationInFlight = false
                 return false
             }
-
-            localAssetDescriptor = descriptor
-            libVlc = vlcInstance
-            libVlcPlayer = vlcPlayer
-            initializationInFlight = false
-            playbackError = null
-            isFirstFrameRendered = false
-            isPlaying = false
-            positionMs = targetPosition
             if (!isVideo) {
                 if (playIntent) vlcPlayer.play() else vlcPlayer.pause()
             }
@@ -642,19 +648,25 @@ class ViewerVideoState(
             return
         }
         if (playbackReleased) return
-        playbackReleased = true
-        playerGeneration++
         detachLibVlcViews()
 
-        val player = libVlcPlayer
-        val vlc = libVlc
-        val descriptor = localAssetDescriptor
-        libVlcPlayer = null
-        libVlc = null
-        localAssetDescriptor = null
-        isPlaying = false
-        audioTrackOptions = emptyList()
-        subtitleTrackOptions = emptyList()
+        var player: VlcMediaPlayer? = null
+        var vlc: LibVLC? = null
+        var descriptor: AssetFileDescriptor? = null
+        synchronized(playbackHandlerLock) {
+            if (playbackReleased) return
+            playbackReleased = true
+            playerGeneration++
+            player = libVlcPlayer
+            vlc = libVlc
+            descriptor = localAssetDescriptor
+            libVlcPlayer = null
+            libVlc = null
+            localAssetDescriptor = null
+            isPlaying = false
+            audioTrackOptions = emptyList()
+            subtitleTrackOptions = emptyList()
+        }
 
         val worker = synchronized(playbackHandlerLock) { playbackWorker }
         val thread = synchronized(playbackHandlerLock) { playbackThread }

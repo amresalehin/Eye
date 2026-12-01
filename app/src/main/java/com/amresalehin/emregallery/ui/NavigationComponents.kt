@@ -31,8 +31,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -54,89 +56,109 @@ fun FloatingSearchPill(
     modifier: Modifier = Modifier
 ) {
     val glowIntensity by animateFloatAsState(
-        targetValue = if (isIndexLoading) 0.28f else 0f,
+        targetValue = if (isIndexLoading) 0.68f else 0f,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "index_restore_search_glow_intensity"
     )
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val glowColor = primaryColor.copy(alpha = if (isIndexLoading) glowIntensity else 0f)
+    // Fixed, high-chroma aurora colors remain visible regardless of the active theme.
+    val auroraBrush = remember {
+        Brush.sweepGradient(
+            listOf(
+                Color(0xFF00E5FF),
+                Color(0xFF477BFF),
+                Color(0xFF9B5CFF),
+                Color(0xFFFF4FA3),
+                Color(0xFF4DFFD2),
+                Color(0xFF00E5FF)
+            )
+        )
+    }
 
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
-        shadowElevation = if (isIndexLoading) 12.dp else 8.dp,
-        border = BorderStroke(
-            if (isIndexLoading) 1.25.dp else 1.dp,
-            if (isIndexLoading) glowColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        ),
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
-            .then(
-                if (isIndexLoading) {
-                    Modifier.shadow(
-                        elevation = 18.dp,
-                        shape = CircleShape,
-                        clip = false,
-                        ambientColor = glowColor,
-                        spotColor = glowColor
-                    )
-                } else Modifier
-            )
-            .testTag("floating_search_pill")
     ) {
-        Row(
+        if (isIndexLoading) {
+            // Draw the halo beyond the pill's bounds, then blur it. The pill itself
+            // is drawn above this layer so the aurora stays outside the search surface.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .height(88.dp)
+                    .background(auroraBrush, CircleShape)
+                    .blur(24.dp)
+                    .graphicsLayer { alpha = glowIntensity }
+            )
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 4.dp,
+            shadowElevation = if (isIndexLoading) 12.dp else 8.dp,
+            border = if (isIndexLoading) {
+                BorderStroke(1.4.dp, auroraBrush)
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 4.dp, end = if (showMoreOptions) 4.dp else 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .testTag("floating_search_pill")
         ) {
-            IconButton(
-                onClick = onMenuClick,
-                modifier = Modifier.size(44.dp).testTag("open_side_panel")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = "Open navigation menu",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(onClick = onClick)
-                    .padding(start = 8.dp),
+                    .fillMaxSize()
+                    .padding(start = 4.dp, end = if (showMoreOptions) 4.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (showMoreOptions) {
                 IconButton(
-                    onClick = onOptionsClick,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("home_options_button")
+                    onClick = onMenuClick,
+                    modifier = Modifier.size(44.dp).testTag("open_side_panel")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "View options",
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = "Open navigation menu",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = onClick)
+                        .padding(start = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (showMoreOptions) {
+                    IconButton(
+                        onClick = onOptionsClick,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("home_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "View options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }

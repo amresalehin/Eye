@@ -756,27 +756,28 @@ fun ViewerScreen(
                 }
             }
 
-            // Keep all fullscreen actions in one top-right row. The playback action
-            // pill, PiP button, and rotation button share the same anchor and cannot
-            // overlap or cover one another.
+            // Keep all fullscreen actions in one top-right row. Audio mode uses a dedicated
+            // fullscreen-exit icon here instead of the standard top-left back button.
             if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
-                IconButton(
-                    onClick = { videoState.isFullscreen = false },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(16.dp)
-                        .size(44.dp)
-                        .background(fullscreenActionSurface, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Exit fullscreen",
-                        tint = fullscreenActionContent,
-                        modifier = Modifier.size(24.dp)
-                    )
+                if (!videoState.isAudioOnly && !isAudioItem) {
+                    IconButton(
+                        onClick = { videoState.isFullscreen = false },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .size(44.dp)
+                            .background(fullscreenActionSurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowBack,
+                            contentDescription = "Exit fullscreen",
+                            tint = fullscreenActionContent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
                 Row(

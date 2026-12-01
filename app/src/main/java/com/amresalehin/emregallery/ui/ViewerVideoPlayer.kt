@@ -961,19 +961,60 @@ fun VideoPlayerSurface(
                 )
             }
         } else {
-            videoState.gestureFeedbackText?.let { feedback ->
-                Surface(
-                    color = Color.Black.copy(alpha = 0.58f),
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(18.dp),
-                    tonalElevation = 0.dp
-                ) {
-                    Text(
-                        text = feedback,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
+            val feedback = videoState.gestureFeedbackText
+            when (feedback) {
+                "−10s", "+10s" -> {
+                    // Anchor seek feedback to the side that was double-tapped so
+                    // the center of the video remains clear.
+                    val isRewind = feedback == "−10s"
+                    Surface(
+                        modifier = Modifier
+                            .align(if (isRewind) Alignment.CenterStart else Alignment.CenterEnd)
+                            .padding(
+                                start = if (isRewind) 24.dp else 0.dp,
+                                end = if (isRewind) 0.dp else 24.dp
+                            )
+                            .size(64.dp),
+                        color = Color.Black.copy(alpha = 0.52f),
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(50),
+                        tonalElevation = 0.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = if (isRewind) "↶" else "↷",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "10s",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                null -> Unit
+                else -> {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.58f),
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(18.dp),
+                        tonalElevation = 0.dp
+                    ) {
+                        Text(
+                            text = feedback,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }

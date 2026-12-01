@@ -45,8 +45,11 @@ class PlaybackSourceResolverTest {
         assertTrue(PlaybackSourceResolver.prefersLibVlc("rtsp://camera.example/live"))
         assertTrue(PlaybackSourceResolver.prefersLibVlc("rtmp://stream.example/app/key"))
         assertTrue(PlaybackSourceResolver.prefersLibVlc("smb://server.example/share/video.mkv"))
+        assertTrue(PlaybackSourceResolver.prefersLibVlc("content://media/external/video/123"))
+        assertTrue(PlaybackSourceResolver.prefersLibVlc("file:///storage/emulated/0/Movies/clip.mkv"))
+        assertTrue(PlaybackSourceResolver.prefersLibVlc("android.resource://com.example/raw/sample"))
         assertFalse(PlaybackSourceResolver.prefersLibVlc("https://cdn.example/video.m3u8"))
-        assertFalse(PlaybackSourceResolver.prefersLibVlc("content://media/external/video/123"))
+        assertFalse(PlaybackSourceResolver.isLocalMediaUri("https://cdn.example/video.mp4"))
     }
 
     @Test

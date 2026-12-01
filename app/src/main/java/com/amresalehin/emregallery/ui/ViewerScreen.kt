@@ -789,7 +789,8 @@ fun ViewerScreen(
                     onClick = { videoState.isFullscreen = false },
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = 16.dp)
+                        .statusBarsPadding()
+                        .padding(start = 16.dp, top = 8.dp)
                         .size(44.dp)
                         .background(fullscreenActionSurface, CircleShape)
                 ) {
@@ -804,7 +805,8 @@ fun ViewerScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 48.dp, end = 16.dp),
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

@@ -112,7 +112,9 @@ internal class LocalVideoTranscoder(context: Context) {
                 } finally {
                     media.release()
                 }
-                check(mediaPlayer.play()) { "VLC could not start the conversion." }
+                // LibVLC's Java MediaPlayer.play() returns Unit; asynchronous failures
+                // are reported through EncounteredError above.
+                mediaPlayer.play()
             }.onFailure { error ->
                 finish(false, error.message?.takeIf { it.isNotBlank() } ?: "The video could not be converted.")
             }

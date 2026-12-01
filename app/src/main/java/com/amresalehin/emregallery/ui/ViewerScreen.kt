@@ -139,9 +139,9 @@ fun ViewerScreen(
     // Video & Audio playback management with intent continuity
     val videoState = rememberViewerVideoState(
         uri = item.uri,
-        isVideo = isPlayableMedia,
+        isVideo = item.isVideo,
         showControls = showControls,
-        mimeType = item.mimeType,
+        isAudio = isAudioItem,
         sessionPlayIntent = sessionPlayIntent,
         onPlayIntentChange = { sessionPlayIntent = it }
     )

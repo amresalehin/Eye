@@ -854,17 +854,18 @@ class MediaDownloaderTest {
     }
 
     @Test
-    fun testMedia3StreamingMimeTypesDetection() {
-        val hlsUrl = "https://example.com/live/stream.m3u8"
-        val isHls = hlsUrl.contains(".m3u8", ignoreCase = true) || hlsUrl.contains("mpegurl", ignoreCase = true)
-        assertTrue(isHls)
+    fun testStreamingManifestExtensionsRemainClassifiedSeparately() {
+        val hls = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://example.com/live/stream.m3u8"
+        )
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.HLS, hls.deliveryProtocol)
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, hls.mediaKind)
 
-        val dashUrl = "https://example.com/vod/manifest.mpd"
-        val isDash = dashUrl.contains(".mpd", ignoreCase = true) || dashUrl.contains("dash", ignoreCase = true)
-        assertTrue(isDash)
-
-        assertEquals("application/x-mpegURL", androidx.media3.common.MimeTypes.APPLICATION_M3U8)
-        assertEquals("application/dash+xml", androidx.media3.common.MimeTypes.APPLICATION_MPD)
+        val dash = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://example.com/vod/manifest.mpd"
+        )
+        assertEquals(com.amresalehin.emregallery.data.DeliveryProtocol.DASH, dash.deliveryProtocol)
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, dash.mediaKind)
     }
 
     @Test

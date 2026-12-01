@@ -58,18 +58,17 @@ class ViewerPlaybackStateTest {
 
         // Video 1 starts with session autoplay intent = true
         val video1State = ViewerVideoState(
-            player = null,
             isVideo = true,
             initialPlayIntent = sessionPlayIntent,
             onPlayIntentChange = { sessionPlayIntent = it }
         )
-        // Without an active player instance in a pure unit test, isPlaying reflects initial intent
-        assertFalse(video1State.isPlaying) // null player -> false
+        // The LibVLC player starts idle; its Playing event updates this state.
+        assertFalse(video1State.isPlaying)
+        assertTrue(video1State.isPreparing)
 
         // Simulate session intent tracking
         var intentCalls = mutableListOf<Boolean>()
         val tracker = ViewerVideoState(
-            player = null,
             isVideo = true,
             initialPlayIntent = true,
             onPlayIntentChange = { intentCalls.add(it) }
@@ -86,7 +85,6 @@ class ViewerPlaybackStateTest {
         assertFalse("Next video must inherit paused intent", video2SessionIntent)
 
         val video2State = ViewerVideoState(
-            player = null,
             isVideo = true,
             initialPlayIntent = video2SessionIntent,
             onPlayIntentChange = { intentCalls.add(it) }
@@ -95,9 +93,27 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun audioItemsUsePlaybackStateButStillImagesDoNot() {
+        val audioState = ViewerVideoState(
+            isVideo = false,
+            isAudio = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+        val imageState = ViewerVideoState(
+            isVideo = false,
+            isAudio = false,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        assertTrue(audioState.isPlayableMedia)
+        assertFalse(imageState.isPlayableMedia)
+    }
+
+    @Test
     fun testFullscreenToggleAndMute() {
         val state = ViewerVideoState(
-            player = null,
             isVideo = true,
             initialPlayIntent = true,
             onPlayIntentChange = {}

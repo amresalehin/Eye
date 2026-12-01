@@ -6,6 +6,19 @@ data class MediaProvenance(
     val domSelector: String? = null
 )
 
+
+/**
+ * Metadata captured from a rendered HTML5 video element. The source list is used to
+ * associate the element's poster/duration with an HLS/DASH request intercepted separately.
+ */
+data class PlayerMediaMetadata(
+    val posterUrl: String? = null,
+    val durationMillis: Long? = null,
+    val sourceUrls: List<String> = emptyList(),
+    val title: String? = null,
+    val isVisible: Boolean = true
+)
+
 data class ScrapedMediaItem(
     val id: String,
     val url: String,

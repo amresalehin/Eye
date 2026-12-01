@@ -663,20 +663,23 @@ fun ViewerScreen(
                 }
             }
 
-            // Compact fullscreen actions stay in the upper corners, away from playback controls.
+            // Theme-aware fullscreen actions stay in the upper corners, away from playback controls.
             if (videoState.isFullscreen && showControls) {
+                val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
+
                 IconButton(
                     onClick = { videoState.isFullscreen = false },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(16.dp)
                         .size(44.dp)
-                        .background(Color.Black.copy(alpha = 0.28f), CircleShape)
+                        .background(fullscreenActionSurface, CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = "Exit fullscreen",
-                        tint = Color.White,
+                        tint = fullscreenActionContent,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -687,7 +690,7 @@ fun ViewerScreen(
                         .align(Alignment.TopEnd)
                         .padding(16.dp)
                         .size(44.dp)
-                        .background(Color.Black.copy(alpha = 0.28f), CircleShape)
+                        .background(fullscreenActionSurface, CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ScreenRotation,
@@ -696,7 +699,7 @@ fun ViewerScreen(
                         } else {
                             "Switch to portrait"
                         },
-                        tint = Color.White,
+                        tint = fullscreenActionContent,
                         modifier = Modifier.size(24.dp)
                     )
                 }

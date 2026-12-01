@@ -1,8 +1,10 @@
 package com.amresalehin.emregallery.data
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import okhttp3.Request
 import java.io.File
 
 data class ExtractedVideoPreview(
@@ -19,7 +21,9 @@ object VideoPreviewExtractor {
         context: Context,
         videoFile: File,
         itemId: String,
-        fallbackDurationMillis: Long? = null
+        fallbackDurationMillis: Long? = null,
+        fallbackThumbnailUrl: String? = null,
+        requestHeaders: Map<String, String> = emptyMap()
     ): ExtractedVideoPreview {
         if (!videoFile.exists() || !videoFile.isFile || videoFile.length() <= 0L) {
             return ExtractedVideoPreview(null, fallbackDurationMillis)
@@ -74,9 +78,70 @@ object VideoPreviewExtractor {
             runCatching { frame?.recycle() }
         }
 
+        if (thumbnailPath == null && !fallbackThumbnailUrl.isNullOrBlank() &&
+            !MediaClassifier.isStreamManifestUrl(fallbackThumbnailUrl)
+        ) {
+            thumbnailPath = persistRemotePoster(context, fallbackThumbnailUrl, itemId, requestHeaders)
+        }
+
         return ExtractedVideoPreview(
             thumbnailPath = thumbnailPath,
             durationMillis = duration ?: fallbackDurationMillis?.takeIf { it > 0L }
         )
     }
+    private fun persistRemotePoster(
+        context: Context,
+        posterUrl: String,
+        itemId: String,
+        requestHeaders: Map<String, String>
+    ): String? {
+        if (!posterUrl.startsWith("http://", true) && !posterUrl.startsWith("https://", true)) {
+            return null
+        }
+        return runCatching {
+            val builder = Request.Builder()
+                .url(posterUrl)
+                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .header(
+                    "User-Agent",
+                    requestHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+                        ?: OkHttpDownloader.DEFAULT_USER_AGENT
+                )
+            requestHeaders.forEach { (name, value) ->
+                if (value.isNotBlank() && value.length <= 2048 &&
+                    name.lowercase() in setOf("referer", "origin", "cookie", "accept-language")
+                ) {
+                    builder.header(name, value)
+                }
+            }
+            OkHttpDownloader.client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body ?: return@use null
+                if (body.contentLength() > 12L * 1024L * 1024L) return@use null
+                val bitmap = body.byteStream().use { BitmapFactory.decodeStream(it) } ?: return@use null
+                try {
+                    val directory = File(context.filesDir, "media_thumbnails")
+                    if (!directory.exists() && !directory.mkdirs()) return@use null
+                    val safeId = itemId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(100)
+                    val target = File(directory, "$safeId.jpg")
+                    val temporary = File(directory, "$safeId.jpg.tmp")
+                    temporary.outputStream().buffered().use { output ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) {
+                            throw IllegalStateException("Poster thumbnail compression failed")
+                        }
+                        output.flush()
+                    }
+                    if (target.exists()) target.delete()
+                    if (!temporary.renameTo(target)) {
+                        temporary.copyTo(target, overwrite = true)
+                        temporary.delete()
+                    }
+                    target.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }.getOrNull()
+    }
+
 }

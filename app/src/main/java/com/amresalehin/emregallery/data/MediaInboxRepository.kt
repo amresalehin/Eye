@@ -14,14 +14,14 @@ data class MediaInboxItem(
     val title: String,
     val localUri: String,
     val sourceUrl: String,
-    val thumbnailUri: String? = null,
-    val durationMillis: Long? = null,
     val isVideo: Boolean,
     val isAudio: Boolean = false,
     val isStream: Boolean = false,
     val format: String = "",
     val sizeBytes: Long = 0L,
-    val dateAddedMillis: Long = System.currentTimeMillis()
+    val dateAddedMillis: Long = System.currentTimeMillis(),
+    val thumbnailUri: String? = null,
+    val durationMillis: Long? = null
 )
 
 data class MediaInboxStack(

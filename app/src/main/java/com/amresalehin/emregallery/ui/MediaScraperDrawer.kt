@@ -711,7 +711,7 @@ object VideoDurationProber {
         }.getOrNull()
     }
 
-    private fun parseHlsVodDuration(playlist: String): Long? {
+    internal fun parseHlsVodDuration(playlist: String): Long? {
         val isVod = playlist.contains("#EXT-X-ENDLIST", ignoreCase = true) ||
             playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD", ignoreCase = true)
         if (!isVod) return null

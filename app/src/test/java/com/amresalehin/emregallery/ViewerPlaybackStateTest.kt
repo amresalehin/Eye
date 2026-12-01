@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.ContentScale
 import com.amresalehin.emregallery.ui.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
+import com.amresalehin.emregallery.ui.mergePlaybackDuration
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -127,6 +128,21 @@ class ViewerPlaybackStateTest {
 
         assertEquals(1_250L, state.currentPositionMs())
         assertEquals(8_000L, state.currentDurationMs())
+    }
+
+    @Test
+    fun knownMediaStoreDurationIsImmediateAndZeroPlayerLengthCannotEraseIt() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {},
+            initialDurationMs = 125_000L
+        )
+
+        assertEquals(125_000L, state.currentDurationMs())
+        assertEquals(125_000L, mergePlaybackDuration(state.currentDurationMs(), 0L))
+        assertEquals(132_000L, mergePlaybackDuration(state.currentDurationMs(), 132_000L))
+        assertEquals(0L, mergePlaybackDuration(0L, 0L))
     }
 
     @Test

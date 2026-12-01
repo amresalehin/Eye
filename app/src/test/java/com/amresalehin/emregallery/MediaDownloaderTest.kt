@@ -2294,6 +2294,7 @@ class MediaDownloaderTest {
             "referer" to "https://player.example.net/embed/clip-7",
             "origin" to "https://player.example.net",
             "User-Agent" to "PlayerWebView/1.0",
+            "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8",
             "Cookie" to "player_session=abc123",
             "Authorization" to "Bearer player-token",
             "Range" to "bytes=0-1023",
@@ -2305,6 +2306,7 @@ class MediaDownloaderTest {
         assertEquals("https://player.example.net/embed/clip-7", safeHeaders["Referer"])
         assertEquals("https://player.example.net", safeHeaders["Origin"])
         assertEquals("PlayerWebView/1.0", safeHeaders["User-Agent"])
+        assertEquals("en-US,en;q=0.9,hi;q=0.8", safeHeaders["Accept-Language"])
         assertEquals("player_session=abc123", safeHeaders["Cookie"])
         assertEquals("Bearer player-token", safeHeaders["Authorization"])
         assertFalse(safeHeaders.containsKey("Range"))
@@ -2326,6 +2328,7 @@ class MediaDownloaderTest {
         assertEquals("https://player.example.net/embed/clip-7", item.downloadHeaders["Referer"])
         assertEquals("https://player.example.net", item.downloadHeaders["Origin"])
         assertEquals("player_session=abc123", item.downloadHeaders["Cookie"])
+        assertEquals("en-US,en;q=0.9,hi;q=0.8", item.downloadHeaders["Accept-Language"])
         assertEquals("Bearer player-token", item.downloadHeaders["Authorization"])
     }
 

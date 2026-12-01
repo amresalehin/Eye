@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.*
@@ -1129,8 +1128,6 @@ fun VideoPlayerSurface(
 @Composable
 fun VideoPlayerControlsBar(
     videoState: ViewerVideoState,
-    isFullscreenPortrait: Boolean,
-    onToggleFullscreenOrientation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (!videoState.isPlayableMedia) return
@@ -1212,20 +1209,6 @@ fun VideoPlayerControlsBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (isFullscreen) {
-                        IconButton(
-                            onClick = onToggleFullscreenOrientation,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SwapVert,
-                                contentDescription = if (isFullscreenPortrait) "Switch to landscape" else "Switch to portrait",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
                     IconButton(
                         onClick = { videoState.toggleMute() },
                         modifier = Modifier.size(40.dp)

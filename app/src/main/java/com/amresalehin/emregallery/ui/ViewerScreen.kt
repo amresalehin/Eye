@@ -663,7 +663,7 @@ fun ViewerScreen(
                 }
             }
 
-            // Fullscreen quick exit back button
+            // Compact fullscreen actions stay in the upper corners, away from playback controls.
             if (videoState.isFullscreen && showControls) {
                 IconButton(
                     onClick = { videoState.isFullscreen = false },
@@ -671,10 +671,31 @@ fun ViewerScreen(
                         .align(Alignment.TopStart)
                         .padding(16.dp)
                         .size(44.dp)
+                        .background(Color.Black.copy(alpha = 0.28f), CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = "Exit fullscreen",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = toggleFullscreenOrientation,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(44.dp)
+                        .background(Color.Black.copy(alpha = 0.28f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ScreenRotation,
+                        contentDescription = if (isFullscreenPortrait) {
+                            "Switch to landscape"
+                        } else {
+                            "Switch to portrait"
+                        },
                         tint = Color.White,
                         modifier = Modifier.size(24.dp)
                     )
@@ -698,8 +719,6 @@ fun ViewerScreen(
                     if (isPlayableMedia) {
                         VideoPlayerControlsBar(
                             videoState = videoState,
-                            isFullscreenPortrait = isFullscreenPortrait,
-                            onToggleFullscreenOrientation = toggleFullscreenOrientation,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = if (videoState.isFullscreen) 20.dp else 4.dp)

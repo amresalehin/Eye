@@ -2329,6 +2329,32 @@ class MediaDownloaderTest {
         assertEquals("Bearer player-token", item.downloadHeaders["Authorization"])
     }
 
+
+
+    @Test
+    fun signedHlsMasterQueryIsPreservedForTheDownloadUrl() {
+        val signedMasterUrl =
+            "https://cdn.example.net/live/master.m3u8?t=opaque-token&s=1796095077"
+
+        assertEquals(
+            "Signed HLS authorization parameters must not be stripped from the manifest URL",
+            signedMasterUrl,
+            MediaClassifier.cleanMediaUrl(signedMasterUrl)
+        )
+
+        val item = com.amresalehin.emregallery.data.MediaCaptureEngine.buildMediaItem(
+            rawUrl = signedMasterUrl,
+            source = com.amresalehin.emregallery.data.ExtractionSource.NETWORK_INTERCEPT,
+            baseUrl = "https://player.example.net/embed/clip-7",
+            mimeHint = "application/vnd.apple.mpegurl"
+        )
+
+        assertNotNull(item)
+        assertEquals(signedMasterUrl, item!!.url)
+        assertTrue(item.isStream)
+        assertTrue(item.isVideo)
+    }
+
     @Test
     fun embeddedPlayerScriptsContainSafePlaybackAndFrameDiscoveryHooks() {
         val playerScript = com.amresalehin.emregallery.data.MediaCaptureEngine.getPlayerActivationScript()

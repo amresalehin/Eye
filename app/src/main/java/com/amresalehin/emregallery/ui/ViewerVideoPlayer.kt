@@ -2,7 +2,6 @@ package com.amresalehin.emregallery.ui
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
@@ -41,13 +40,7 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media as VlcMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * State holder for video playback in the media viewer.
@@ -60,10 +53,6 @@ private fun isLocalMediaUri(uri: String): Boolean {
         .lowercase()
     return scheme.isBlank() || scheme in setOf("content", "file", "android.resource")
 }
-
-/** Keep a known duration when a player emits an initial or transient zero length. */
-internal fun mergePlaybackDuration(currentDurationMs: Long, reportedDurationMs: Long): Long =
-    reportedDurationMs.takeIf { it > 0L } ?: currentDurationMs.coerceAtLeast(0L)
 
 enum class PlaybackDecoderPreference { AUTOMATIC, HARDWARE, SOFTWARE }
 
@@ -133,8 +122,6 @@ class ViewerVideoState(
     @Volatile private var playbackReleased = false
     @Volatile private var playerGeneration = 0L
     @Volatile private var initializationInFlight = false
-    private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var metadataProbeJob: Job? = null
 
     private fun nativeHandler(): Handler = synchronized(playbackHandlerLock) {
         playbackWorker ?: HandlerThread("Eye-LibVLC").apply {
@@ -404,8 +391,6 @@ class ViewerVideoState(
                                 }
                             }
                             if (!isVideo) isFirstFrameRendered = true
-                            scheduleDurationRefresh(vlcPlayer, requestGeneration)
-                            launchLocalDurationProbe(requestGeneration)
                             refreshTrackOptions()
                         }
                         VlcMediaPlayer.Event.Paused,
@@ -413,8 +398,6 @@ class ViewerVideoState(
                         VlcMediaPlayer.Event.EndReached -> isPlaying = false
                         VlcMediaPlayer.Event.TimeChanged ->
                             positionMs = event.timeChanged.coerceAtLeast(0L)
-                        VlcMediaPlayer.Event.LengthChanged ->
-                            durationMs = mergePlaybackDuration(durationMs, event.lengthChanged)
                         VlcMediaPlayer.Event.Vout ->
                             if (event.voutCount > 0) {
                                 isPreparing = false
@@ -510,74 +493,6 @@ class ViewerVideoState(
             isPreparing = false
             playbackError = "LibVLC could not initialise a decoder for this file."
             false
-        }
-    }
-
-    /**
-     * Re-check LibVLC's native length on its worker thread. Some containers only expose
-     * a stable duration after playback has actually started, and some omit LengthChanged.
-     */
-    private fun scheduleDurationRefresh(
-        player: VlcMediaPlayer,
-        generation: Long,
-        attempt: Int = 0
-    ) {
-        val delayMs = if (attempt == 0) 120L else 500L
-        nativeHandler().postDelayed({
-            if (playbackReleased || generation != playerGeneration || player !== libVlcPlayer) {
-                return@postDelayed
-            }
-
-            val reportedDuration = runCatching { player.length }.getOrDefault(0L)
-            if (reportedDuration > 0L) {
-                mainHandler.post {
-                    if (!playbackReleased && generation == playerGeneration && player === libVlcPlayer) {
-                        durationMs = mergePlaybackDuration(durationMs, reportedDuration)
-                    }
-                }
-            } else if (attempt < 5) {
-                scheduleDurationRefresh(player, generation, attempt + 1)
-            }
-        }, delayMs)
-    }
-
-    /**
-     * MediaStore duration is supplied immediately when available. If it is missing,
-     * use Android's metadata extractor for local files on Dispatchers.IO, never on the
-     * playback worker or UI thread.
-     */
-    private fun launchLocalDurationProbe(generation: Long) {
-        if (durationMs > 0L || mediaUri.isBlank() || !isLocalMediaUri(mediaUri)) return
-        val context = appContext?.applicationContext ?: return
-        metadataProbeJob?.cancel()
-        metadataProbeJob = metadataScope.launch {
-            val detectedDuration = try {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    val uri = Uri.parse(mediaUri)
-                    if (uri.scheme.equals("file", ignoreCase = true)) {
-                        val path = uri.path ?: return@launch
-                        retriever.setDataSource(path)
-                    } else {
-                        retriever.setDataSource(context, uri)
-                    }
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull()
-                        ?.takeIf { it > 0L }
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            } catch (_: Exception) {
-                null
-            }
-
-            if (detectedDuration != null && detectedDuration > 0L) {
-                mainHandler.post {
-                    if (!playbackReleased && generation == playerGeneration && libVlcPlayer != null) {
-                        durationMs = mergePlaybackDuration(durationMs, detectedDuration)
-                    }
-                }
-            }
         }
     }
 
@@ -736,9 +651,6 @@ class ViewerVideoState(
             return
         }
         if (playbackReleased) return
-        metadataProbeJob?.cancel()
-        metadataProbeJob = null
-        metadataScope.cancel()
         detachLibVlcViews()
 
         var player: VlcMediaPlayer? = null

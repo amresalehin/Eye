@@ -124,8 +124,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun pictureInPictureAspectRatio(videoWidth: Int, videoHeight: Int): Rational =
-        com.amresalehin.emregallery.pictureInPictureAspectRatio(videoWidth, videoHeight)
+    private fun pictureInPictureAspectRatio(videoWidth: Int, videoHeight: Int): Rational {
+        val (numerator, denominator) =
+            com.amresalehin.emregallery.safePictureInPictureAspectRatio(videoWidth, videoHeight)
+        return Rational(numerator, denominator)
+    }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()

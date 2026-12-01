@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -108,6 +109,43 @@ class ViewerVideoState(
     private var playIntent = initialPlayIntent
     private var fallbackStartPositionMs = 0L
 
+    // All potentially blocking LibVLC calls run on one serialized native worker.
+    // Android surface attach/detach and Compose state publication stay on the main thread.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val playbackHandlerLock = Any()
+    @Volatile private var playbackThread: HandlerThread? = null
+    @Volatile private var playbackWorker: Handler? = null
+    @Volatile private var playbackReleased = false
+    @Volatile private var playerGeneration = 0L
+    @Volatile private var initializationInFlight = false
+
+    private fun nativeHandler(): Handler = synchronized(playbackHandlerLock) {
+        playbackWorker ?: HandlerThread("Eye-LibVLC").apply {
+            start()
+            playbackThread = this
+        }.let { thread ->
+            Handler(thread.looper).also { playbackWorker = it }
+        }
+    }
+
+    private fun postPlayback(action: () -> Unit) {
+        if (playbackReleased) return
+        nativeHandler().post {
+            if (!playbackReleased) action()
+        }
+    }
+
+    private fun releaseNativeResources(
+        player: VlcMediaPlayer?,
+        vlc: LibVLC?,
+        descriptor: AssetFileDescriptor?
+    ) {
+        runCatching { player?.stop() }
+        runCatching { player?.release() }
+        runCatching { vlc?.release() }
+        runCatching { descriptor?.close() }
+    }
+
     val isPlayableMedia: Boolean
         get() = isVideo || isAudio
 
@@ -116,22 +154,39 @@ class ViewerVideoState(
 
     fun togglePlayPause() {
         val targetPlay = !isPlaying
-        if (targetPlay) libVlcPlayer?.play() else libVlcPlayer?.pause()
+        val player = libVlcPlayer
         playIntent = targetPlay
         isPlaying = targetPlay
         onPlayIntentChange(targetPlay)
         gestureFeedbackText = if (targetPlay) "Play" else "Pause"
+        if (player != null) {
+            postPlayback {
+                if (player === libVlcPlayer) {
+                    runCatching { if (targetPlay) player.play() else player.pause() }
+                }
+            }
+        }
     }
 
     fun pauseForLifecycle() {
-        libVlcPlayer?.pause()
+        val player = libVlcPlayer
         isPlaying = false
+        if (player != null) {
+            postPlayback {
+                if (player === libVlcPlayer) runCatching { player.pause() }
+            }
+        }
     }
 
     fun seekTo(position: Long) {
         val safePosition = position.coerceAtLeast(0L)
         positionMs = safePosition
-        libVlcPlayer?.setTime(safePosition)
+        val player = libVlcPlayer
+        if (player != null) {
+            postPlayback {
+                if (player === libVlcPlayer) runCatching { player.setTime(safePosition) }
+            }
+        }
     }
 
     fun seekBy(deltaMs: Long) {
@@ -149,35 +204,108 @@ class ViewerVideoState(
 
     fun setPlaybackSpeed(speed: Float) {
         val safeSpeed = speed.coerceIn(0.25f, 3f)
-        libVlcPlayer?.setRate(safeSpeed)
+        val player = libVlcPlayer
+        if (player != null) {
+            postPlayback {
+                if (player === libVlcPlayer) runCatching { player.setRate(safeSpeed) }
+            }
+        }
         isSpeedBoostActive = safeSpeed > 1.01f
     }
 
     fun toggleMute() {
         val newMuted = !isMuted
         isMuted = newMuted
-        libVlcPlayer?.setVolume(if (newMuted) 0 else 100)
+        val player = libVlcPlayer
+        if (player != null) {
+            postPlayback {
+                if (player === libVlcPlayer) {
+                    runCatching { player.setVolume(if (newMuted) 0 else 100) }
+                }
+            }
+        }
     }
 
-    fun currentPositionMs(): Long =
-        runCatching { libVlcPlayer?.time?.coerceAtLeast(0L) ?: positionMs }.getOrDefault(positionMs)
+    // LibVLC's TimeChanged and LengthChanged events are the source of truth.
+    // Never synchronously query native player properties from the UI thread.
+    fun currentPositionMs(): Long = positionMs.coerceAtLeast(0L)
 
-    fun currentDurationMs(): Long =
-        runCatching { libVlcPlayer?.length?.coerceAtLeast(0L) ?: durationMs }.getOrDefault(durationMs)
+    fun currentDurationMs(): Long = durationMs.coerceAtLeast(0L)
 
-    fun refreshProgress() {
-        val current = currentPositionMs()
-        val length = currentDurationMs()
-        if (current >= 0L) positionMs = current
-        if (length > 0L) durationMs = length
-        isPlaying = runCatching { libVlcPlayer?.isPlaying == true }.getOrDefault(false)
-    }
+    fun refreshProgress() = Unit
 
     /**
      * Initializes the sole playback engine. Cookie values are read from the same session
      * cookie jar used by Eye's browser and downloader.
      */
     private fun startLibVlcPlayback(): Boolean {
+        if (playbackReleased) return false
+
+        val context = appContext?.applicationContext
+        if (context == null) {
+            isPreparing = false
+            playbackError = "LibVLC is unavailable on this device."
+            return false
+        }
+
+        val existingPlayer = libVlcPlayer
+        if (existingPlayer != null && playbackError == null) {
+            val targetPosition = positionMs.coerceAtLeast(0L)
+            isPreparing = true
+            postPlayback {
+                if (existingPlayer !== libVlcPlayer) return@postPlayback
+                runCatching {
+                    existingPlayer.setTime(targetPosition)
+                    existingPlayer.setVolume(if (isMuted) 0 else 100)
+                    if (!isVideo) {
+                        if (playIntent) existingPlayer.play() else existingPlayer.pause()
+                    }
+                }.onSuccess {
+                    mainHandler.post {
+                        if (!playbackReleased && existingPlayer === libVlcPlayer) {
+                            playbackError = null
+                            isPreparing = false
+                            isFirstFrameRendered = false
+                            positionMs = targetPosition
+                            refreshTrackOptions()
+                        }
+                    }
+                }.onFailure {
+                    mainHandler.post {
+                        if (!playbackReleased && existingPlayer === libVlcPlayer) {
+                            isPreparing = false
+                            playbackError = "LibVLC could not resume this item."
+                        }
+                    }
+                }
+            }
+            return true
+        }
+
+        // Do not queue duplicate initializations while the first native setup is pending.
+        if (initializationInFlight && existingPlayer == null) return true
+
+        // Surface APIs must be detached on the UI thread before the old native player is released.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            detachLibVlcViews()
+        } else {
+            mainHandler.post { detachLibVlcViews() }
+        }
+
+        isPreparing = true
+        initializationInFlight = true
+        val requestGeneration = ++playerGeneration
+        nativeHandler().post {
+            if (playbackReleased || requestGeneration != playerGeneration) {
+                initializationInFlight = false
+                return@post
+            }
+            startLibVlcPlaybackOnNativeThread(requestGeneration)
+        }
+        return true
+    }
+
+    private fun startLibVlcPlaybackOnNativeThread(requestGeneration: Long): Boolean {
         val context = appContext?.applicationContext
         if (context == null) {
             isPreparing = false
@@ -211,7 +339,7 @@ class ViewerVideoState(
         }
 
         // Release an existing player before rebuilding it so retries never stack native instances.
-        if (existingPlayer != null) releaseLibVlc()
+        if (existingPlayer != null) releaseLibVlcBlocking()
 
         var descriptor: AssetFileDescriptor? = null
         var instance: LibVLC? = null
@@ -233,16 +361,32 @@ class ViewerVideoState(
             val mainHandler = Handler(Looper.getMainLooper())
             vlcPlayer.setEventListener { event ->
                 val update = Runnable {
+                    if (playbackReleased ||
+                        requestGeneration != playerGeneration ||
+                        libVlcPlayer !== vlcPlayer
+                    ) return@Runnable
+
                     when (event.type) {
                         VlcMediaPlayer.Event.Playing -> {
                             isPreparing = false
                             playbackError = null
                             isPlaying = true
                             if (fallbackStartPositionMs > 0L) {
-                                vlcPlayer.setTime(fallbackStartPositionMs)
+                                val resumeAt = fallbackStartPositionMs
                                 fallbackStartPositionMs = 0L
+                                postPlayback {
+                                    if (vlcPlayer === libVlcPlayer) {
+                                        runCatching { vlcPlayer.setTime(resumeAt) }
+                                    }
+                                }
                             }
-                            if (!playIntent) vlcPlayer.pause()
+                            if (!playIntent) {
+                                postPlayback {
+                                    if (vlcPlayer === libVlcPlayer) {
+                                        runCatching { vlcPlayer.pause() }
+                                    }
+                                }
+                            }
                             if (!isVideo) isFirstFrameRendered = true
                             refreshTrackOptions()
                         }
@@ -318,9 +462,16 @@ class ViewerVideoState(
                 media.release()
             }
 
+            if (playbackReleased || requestGeneration != playerGeneration) {
+                releaseNativeResources(vlcPlayer, vlcInstance, descriptor)
+                initializationInFlight = false
+                return false
+            }
+
             localAssetDescriptor = descriptor
             libVlc = vlcInstance
             libVlcPlayer = vlcPlayer
+            initializationInFlight = false
             playbackError = null
             isFirstFrameRendered = false
             isPlaying = false
@@ -330,10 +481,8 @@ class ViewerVideoState(
             }
             true
         } catch (_: Throwable) {
-            runCatching { fallbackPlayer?.stop() }
-            runCatching { fallbackPlayer?.release() }
-            runCatching { instance?.release() }
-            runCatching { descriptor?.close() }
+            releaseNativeResources(fallbackPlayer, instance, descriptor)
+            initializationInFlight = false
             isPreparing = false
             playbackError = "LibVLC could not initialise a decoder for this file."
             false
@@ -392,36 +541,49 @@ class ViewerVideoState(
             subtitleTrackOptions = emptyList()
             return
         }
+        val generation = playerGeneration
+        postPlayback {
+            if (vlc !== libVlcPlayer || generation != playerGeneration) return@postPlayback
 
-        val audioTracks = runCatching { vlc.getAudioTracks()?.toList().orEmpty() }
-            .getOrDefault(emptyList())
-        val subtitleTracks = runCatching { vlc.getSpuTracks()?.toList().orEmpty() }
-            .getOrDefault(emptyList())
+            val selectedAudio = runCatching { vlc.getAudioTrack() }.getOrDefault(-1)
+            val selectedSubtitle = runCatching { vlc.getSpuTrack() }.getOrDefault(-1)
+            val audioTracks = runCatching { vlc.getAudioTracks()?.toList().orEmpty() }
+                .getOrDefault(emptyList())
+            val subtitleTracks = runCatching { vlc.getSpuTracks()?.toList().orEmpty() }
+                .getOrDefault(emptyList())
 
-        audioTrackOptions = buildList {
-            add(PlaybackTrackOption("audio-off", "Off", vlc.getAudioTrack() == -1, vlcTrackId = -1, isOff = true))
-            audioTracks.filter { it.id != -1 }.forEachIndexed { index, track ->
-                add(
-                    PlaybackTrackOption(
-                        key = "vlc-audio-${track.id}",
-                        label = track.name?.takeIf { it.isNotBlank() } ?: "Audio ${index + 1}",
-                        selected = track.id == vlc.getAudioTrack(),
-                        vlcTrackId = track.id
+            val audioOptions = buildList {
+                add(PlaybackTrackOption("audio-off", "Off", selectedAudio == -1, vlcTrackId = -1, isOff = true))
+                audioTracks.filter { it.id != -1 }.forEachIndexed { index, track ->
+                    add(
+                        PlaybackTrackOption(
+                            key = "vlc-audio-${track.id}",
+                            label = track.name?.takeIf { it.isNotBlank() } ?: "Audio ${index + 1}",
+                            selected = track.id == selectedAudio,
+                            vlcTrackId = track.id
+                        )
                     )
-                )
+                }
             }
-        }
-        subtitleTrackOptions = buildList {
-            add(PlaybackTrackOption("subtitle-off", "Off", vlc.getSpuTrack() == -1, vlcTrackId = -1, isOff = true))
-            subtitleTracks.filter { it.id != -1 }.forEachIndexed { index, track ->
-                add(
-                    PlaybackTrackOption(
-                        key = "vlc-subtitle-${track.id}",
-                        label = track.name?.takeIf { it.isNotBlank() } ?: "Subtitle ${index + 1}",
-                        selected = track.id == vlc.getSpuTrack(),
-                        vlcTrackId = track.id
+            val subtitleOptions = buildList {
+                add(PlaybackTrackOption("subtitle-off", "Off", selectedSubtitle == -1, vlcTrackId = -1, isOff = true))
+                subtitleTracks.filter { it.id != -1 }.forEachIndexed { index, track ->
+                    add(
+                        PlaybackTrackOption(
+                            key = "vlc-subtitle-${track.id}",
+                            label = track.name?.takeIf { it.isNotBlank() } ?: "Subtitle ${index + 1}",
+                            selected = track.id == selectedSubtitle,
+                            vlcTrackId = track.id
+                        )
                     )
-                )
+                }
+            }
+
+            mainHandler.post {
+                if (!playbackReleased && vlc === libVlcPlayer && generation == playerGeneration) {
+                    audioTrackOptions = audioOptions
+                    subtitleTrackOptions = subtitleOptions
+                }
             }
         }
     }
@@ -429,18 +591,35 @@ class ViewerVideoState(
     fun selectTrack(type: PlaybackTrackType, option: PlaybackTrackOption) {
         val vlc = libVlcPlayer ?: return
         val trackId = option.vlcTrackId ?: -1
-        if (type == PlaybackTrackType.AUDIO) vlc.setAudioTrack(trackId)
-        else vlc.setSpuTrack(trackId)
-        refreshTrackOptions()
+        postPlayback {
+            if (vlc !== libVlcPlayer) return@postPlayback
+            if (type == PlaybackTrackType.AUDIO) vlc.setAudioTrack(trackId)
+            else vlc.setSpuTrack(trackId)
+            refreshTrackOptions()
+        }
     }
 
     fun attachLibVlcViews(layout: VLCVideoLayout) {
         val vlc = libVlcPlayer ?: return
         if (!libVlcViewsAttached) {
-            vlc.attachViews(layout, null, true, true)
+            runCatching { vlc.attachViews(layout, null, true, true) }
+                .onFailure {
+                    mainHandler.post {
+                        if (!playbackReleased && vlc === libVlcPlayer) {
+                            playbackError = "LibVLC could not attach the video surface."
+                            isPreparing = false
+                        }
+                    }
+                    return
+                }
             libVlcViewsAttached = true
         }
-        if (playIntent) vlc.play() else vlc.pause()
+        val shouldPlay = playIntent
+        postPlayback {
+            if (vlc === libVlcPlayer) {
+                runCatching { if (shouldPlay) vlc.play() else vlc.pause() }
+            }
+        }
     }
 
     fun detachLibVlcViews() {
@@ -449,15 +628,52 @@ class ViewerVideoState(
         libVlcViewsAttached = false
     }
 
-    fun releaseLibVlc() {
-        detachLibVlcViews()
-        runCatching { libVlcPlayer?.stop() }
-        runCatching { libVlcPlayer?.release() }
+    private fun releaseLibVlcBlocking() {
+        val player = libVlcPlayer
+        val vlc = libVlc
+        val descriptor = localAssetDescriptor
         libVlcPlayer = null
-        runCatching { libVlc?.release() }
         libVlc = null
-        runCatching { localAssetDescriptor?.close() }
         localAssetDescriptor = null
+        releaseNativeResources(player, vlc, descriptor)
+    }
+
+    fun releaseLibVlc() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { releaseLibVlc() }
+            return
+        }
+        if (playbackReleased) return
+        playbackReleased = true
+        playerGeneration++
+        detachLibVlcViews()
+
+        val player = libVlcPlayer
+        val vlc = libVlc
+        val descriptor = localAssetDescriptor
+        libVlcPlayer = null
+        libVlc = null
+        localAssetDescriptor = null
+        isPlaying = false
+        audioTrackOptions = emptyList()
+        subtitleTrackOptions = emptyList()
+
+        val worker = synchronized(playbackHandlerLock) { playbackWorker }
+        val thread = synchronized(playbackHandlerLock) { playbackThread }
+        if (worker != null) {
+            worker.post {
+                releaseNativeResources(player, vlc, descriptor)
+                thread?.quitSafely()
+                synchronized(playbackHandlerLock) {
+                    if (playbackThread === thread) {
+                        playbackThread = null
+                        playbackWorker = null
+                    }
+                }
+            }
+        } else {
+            releaseNativeResources(player, vlc, descriptor)
+        }
     }
 
     fun toggleFullscreen() {
@@ -506,14 +722,6 @@ fun rememberViewerVideoState(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(uri, showControls, state.isPlayable) {
-        if (!showControls) return@LaunchedEffect
-        while (state.isPlayable && isActive) {
-            state.refreshProgress()
-            delay(250)
-        }
     }
 
     return state
@@ -579,16 +787,18 @@ fun VideoPlayerSurface(
     ) {
         val activeVlc = vlcPlayer
         if (activeVlc != null) {
-            AndroidView(
-                factory = { ctx ->
-                    VLCVideoLayout(ctx).apply {
-                        videoState.attachLibVlcViews(this)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(surfaceAlpha)
-            )
+            key(activeVlc) {
+                AndroidView(
+                    factory = { ctx ->
+                        VLCVideoLayout(ctx).apply {
+                            videoState.attachLibVlcViews(this)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(surfaceAlpha)
+                )
+            }
             DisposableEffect(activeVlc) {
                 onDispose { videoState.detachLibVlcViews() }
             }

@@ -2250,7 +2250,7 @@ class MediaDownloaderTest {
             isStream = true,
             source = "Network"
         )
-        assertFalse(com.amresalehin.emregallery.ui.VideoDurationProber.isDirectlyProbable(hlsStream))
+        assertTrue(com.amresalehin.emregallery.ui.VideoDurationProber.isDirectlyProbable(hlsStream))
 
         assertEquals(
             67_000L,
@@ -2417,6 +2417,115 @@ class MediaDownloaderTest {
             .first { it.id == itemId }
         assertEquals(headers, stored.downloadHeaders)
         com.amresalehin.emregallery.data.DownloadActivityManager.deleteActivity(itemId)
+    }
+
+
+
+    @Test
+    fun playerMetadataScannerAssociatesPosterAndDurationWithHlsManifest() {
+        val json = org.json.JSONArray().put(
+            org.json.JSONObject()
+                .put("poster", "/images/poster.jpg")
+                .put("durationMs", 185_000L)
+                .put("sources", org.json.JSONArray().put("https://cdn.example.net/live/master.m3u8?token=abc"))
+                .put("title", "Test player")
+                .put("visible", true)
+        )
+
+        val metadata = com.amresalehin.emregallery.data.MediaCaptureEngine.parsePlayerMetadataScanResult(
+            json.toString(),
+            "https://player.example.net/embed/clip-7"
+        )
+
+        assertEquals(1, metadata.size)
+        assertEquals("https://player.example.net/images/poster.jpg", metadata.single().posterUrl)
+        assertEquals(185_000L, metadata.single().durationMillis)
+        val matched = com.amresalehin.emregallery.data.MediaCaptureEngine.matchPlayerMetadata(
+            "https://cdn.example.net/live/master.m3u8?token=abc",
+            metadata
+        )
+        assertEquals("https://player.example.net/images/poster.jpg", matched?.posterUrl)
+        assertEquals(185_000L, matched?.durationMillis)
+    }
+
+    @Test
+    fun hlsVODDurationParserSumsSegmentsButDoesNotAssignDurationToLiveStreams() {
+        val vodPlaylist = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-TARGETDURATION:120
+            #EXTINF:120.5,
+            segment-1.ts
+            #EXTINF:64.5,
+            segment-2.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val livePlaylist = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            segment-1.ts
+        """.trimIndent()
+
+        assertEquals(
+            185_000L,
+            com.amresalehin.emregallery.ui.VideoDurationProber.parseHlsVodDuration(vodPlaylist)
+        )
+        assertNull(com.amresalehin.emregallery.ui.VideoDurationProber.parseHlsVodDuration(livePlaylist))
+    }
+
+    @Test
+    fun downloadQueueActivityKeepsPlayerDurationWithoutUsingManifestAsThumbnail() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val itemId = "video-preview-metadata-test"
+        com.amresalehin.emregallery.data.DownloadActivityManager.initialize(context)
+        com.amresalehin.emregallery.data.DownloadActivityManager.recordQueued(
+            id = itemId,
+            title = "master.m3u8",
+            mediaUrl = "https://cdn.example.net/live/master.m3u8?token=abc",
+            thumbnailUrl = null,
+            isVideo = true,
+            isStream = true,
+            format = "HLS",
+            durationMillis = 185_000L
+        )
+        val item = com.amresalehin.emregallery.data.DownloadActivityManager.activities.value
+            .first { it.id == itemId }
+        assertEquals(185_000L, item.durationMillis)
+        assertNull(item.thumbnailUrl)
+        com.amresalehin.emregallery.data.DownloadActivityManager.deleteActivity(itemId)
+    }
+
+    @Test
+    fun inboxPersistsVideoThumbnailAndDurationMetadata() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.amresalehin.emregallery.data.MediaInboxRepository(context)
+        repository.clearAll()
+        val mediaFile = File(context.cacheDir, "inbox-video-metadata-test.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val thumbnailFile = File(context.cacheDir, "inbox-video-metadata-test.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val item = MediaInboxItem(
+            id = "inbox-video-metadata-test",
+            title = "video.mp4",
+            localUri = mediaFile.absolutePath,
+            sourceUrl = "https://player.example.net/watch/1",
+            thumbnailUri = thumbnailFile.absolutePath,
+            durationMillis = 185_000L,
+            isVideo = true,
+            format = "MP4"
+        )
+        repository.addItemToStack(
+            stackId = "inbox-video-metadata-stack",
+            item = item,
+            stackTitle = "Video metadata",
+            sourceDomain = "player.example.net",
+            sourceUrl = "https://player.example.net/watch/1"
+        )
+
+        val reloaded = com.amresalehin.emregallery.data.MediaInboxRepository(context)
+            .stacks.value.single().items.single()
+        assertEquals(thumbnailFile.absolutePath, reloaded.thumbnailUri)
+        assertEquals(185_000L, reloaded.durationMillis)
+        repository.deleteStack("inbox-video-metadata-stack")
     }
 
     @Test

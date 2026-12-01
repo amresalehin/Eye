@@ -37,6 +37,19 @@ object LibVlcVideoThumbnailExtractor {
     private const val MAX_DIMENSION = 512
 
     private val extractionMutex = Mutex()
+    private val knownVideoExtensions = setOf(
+        ".3gp", ".asf", ".avi", ".flv", ".m2ts", ".m4v", ".mkv", ".mov",
+        ".mp4", ".mpeg", ".mpg", ".mts", ".ogv", ".ts", ".webm", ".wmv"
+    )
+
+    fun isVideoUri(context: Context, uri: Uri): Boolean {
+        val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (mimeType?.startsWith("video/", ignoreCase = true) == true) return true
+
+        val path = uri.path.orEmpty().substringBefore('?').substringBefore('#')
+        return path.contains("/video/", ignoreCase = true) ||
+            knownVideoExtensions.any { path.endsWith(it, ignoreCase = true) }
+    }
 
     suspend fun extract(
         context: Context,

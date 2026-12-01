@@ -2441,7 +2441,14 @@ fun DownloaderResultsPage(
                             downloadProgress = 0.2f
                             downloadStatusText = "Preparing download batch..."
                             scope.launch {
-                                val selectedItems = filteredItems.filter { it.id in selectedItemIds }
+                                val selectedItems = filteredItems
+                                    .filter { it.id in selectedItemIds }
+                                    .map { item ->
+                                        item.copy(
+                                            durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
+                                                ?: item.durationMillis
+                                        )
+                                    }
                                 val deduplicated = MediaClassifier.deduplicateScrapedItems(selectedItems)
                                 val stackId = "stack_${System.currentTimeMillis()}"
                                 val stackTitle = extractorState.pageTitle.ifBlank { extractorState.domain.ifBlank { "Media Download" } }

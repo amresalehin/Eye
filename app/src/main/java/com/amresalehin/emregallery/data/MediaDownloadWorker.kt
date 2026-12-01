@@ -83,6 +83,8 @@ class MediaDownloadWorker(
         val isAudio = inputData.getBoolean(KEY_IS_AUDIO, false)
         val isStream = inputData.getBoolean(KEY_IS_STREAM, false)
         val format = inputData.getString(KEY_FORMAT) ?: ""
+        val thumbnailUrl = inputData.getString(KEY_THUMBNAIL_URL)?.takeIf { it.isNotBlank() }
+        val durationMillis = inputData.getLong(KEY_DURATION_MILLIS, -1L).takeIf { it > 0L }
         val stackId = inputData.getString(KEY_STACK_ID) ?: "stack_${System.currentTimeMillis()}"
         val stackTitle = inputData.getString(KEY_STACK_TITLE) ?: "Discovered Media"
         val sourceDomain = inputData.getString(KEY_SOURCE_DOMAIN) ?: ""
@@ -169,11 +171,29 @@ class MediaDownloadWorker(
             if (downloadResult.isSuccessful && downloadedFile != null && downloadedFile.exists() && downloadedFile.length() > 0L) {
                 setProgress(workDataOf(KEY_PROGRESS to 1.0f, KEY_STATUS to "Saved successfully"))
 
+                // Derive a local still frame and authoritative duration from the completed
+                // file. This runs on the worker's IO dispatcher, not on a scrolling/UI path.
+                val extractedPreview = if (isVideo || isStream) {
+                    VideoPreviewExtractor.extract(
+                        context = applicationContext,
+                        videoFile = downloadedFile,
+                        itemId = itemId,
+                        fallbackDurationMillis = durationMillis
+                    )
+                } else {
+                    ExtractedVideoPreview(null, durationMillis)
+                }
+                val finalDurationMillis = extractedPreview.durationMillis ?: durationMillis
+                val finalThumbnailUri = extractedPreview.thumbnailPath
+                    ?: thumbnailUrl?.takeUnless { MediaClassifier.isStreamManifestUrl(it) }
+
                 val inboxItem = MediaInboxItem(
                     id = itemId,
                     title = title,
                     localUri = downloadedFile.absolutePath,
                     sourceUrl = mediaUrl,
+                    thumbnailUri = finalThumbnailUri,
+                    durationMillis = finalDurationMillis,
                     isVideo = isVideo,
                     isAudio = isAudio,
                     isStream = isStream,
@@ -193,7 +213,9 @@ class MediaDownloadWorker(
                 DownloadActivityManager.markFinished(
                     itemId = itemId,
                     localUri = downloadedFile.absolutePath,
-                    sizeBytes = downloadedFile.length()
+                    sizeBytes = downloadedFile.length(),
+                    thumbnailUrl = finalThumbnailUri,
+                    durationMillis = finalDurationMillis
                 )
 
                 Result.success(
@@ -261,6 +283,8 @@ class MediaDownloadWorker(
         const val KEY_IS_AUDIO = "is_audio"
         const val KEY_IS_STREAM = "is_stream"
         const val KEY_FORMAT = "format"
+        const val KEY_THUMBNAIL_URL = "thumbnail_url"
+        const val KEY_DURATION_MILLIS = "duration_millis"
         const val KEY_STACK_ID = "stack_id"
         const val KEY_STACK_TITLE = "stack_title"
         const val KEY_SOURCE_DOMAIN = "source_domain"

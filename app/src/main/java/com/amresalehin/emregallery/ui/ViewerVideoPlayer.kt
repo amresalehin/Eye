@@ -10,12 +10,16 @@ import android.os.Looper
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -59,11 +63,26 @@ import kotlinx.coroutines.isActive
  */
 enum class PlaybackEngine { MEDIA3, LIBVLC }
 
+enum class PlaybackEnginePreference { AUTOMATIC, MEDIA3_ONLY, VLC }
+
+enum class PlaybackTrackType { AUDIO, SUBTITLE }
+
+data class PlaybackTrackOption(
+    val key: String,
+    val label: String,
+    val selected: Boolean,
+    val vlcTrackId: Int? = null,
+    val mediaTrackGroup: androidx.media3.common.TrackGroup? = null,
+    val mediaTrackIndex: Int = -1,
+    val isOff: Boolean = false
+)
+
 /**
- * Shared playback state for Media3 and LibVLC.
+ * Unified playback state shared by Media3 and LibVLC.
  *
- * Media3 stays primary. LibVLC is initialized only once, and only after a decoder,
- * container, or manifest failure that is eligible for a non-DRM fallback.
+ * Automatic mode starts with Media3 and hands off to LibVLC when a demuxer,
+ * parser or decoder failure is recoverable by the alternate engine. Users can
+ * also select either engine directly from the viewer controls.
  */
 @Stable
 class ViewerVideoState(
@@ -84,9 +103,15 @@ class ViewerVideoState(
     var gestureFeedbackText by mutableStateOf<String?>(null)
     var activeEngine by mutableStateOf(PlaybackEngine.MEDIA3)
         private set
+    var enginePreference by mutableStateOf(PlaybackEnginePreference.AUTOMATIC)
+        private set
     var playbackError by mutableStateOf<String?>(null)
         private set
     var libVlcPlayer: VlcMediaPlayer? by mutableStateOf(null)
+        private set
+    var audioTrackOptions by mutableStateOf<List<PlaybackTrackOption>>(emptyList())
+        private set
+    var subtitleTrackOptions by mutableStateOf<List<PlaybackTrackOption>>(emptyList())
         private set
 
     private var libVlc: LibVLC? = null
@@ -119,6 +144,7 @@ class ViewerVideoState(
 
     fun pauseForLifecycle() {
         if (isUsingLibVlc) libVlcPlayer?.pause() else player?.pause()
+        isPlaying = false
     }
 
     fun seekTo(position: Long) {
@@ -187,30 +213,102 @@ class ViewerVideoState(
     }
 
     /**
-     * Initializes LibVLC only for failures it can realistically recover from.
-     * DRM failures and transport/authentication failures never trigger this fallback.
+     * Change engines without losing the current position or the user's Play/Pause intent.
+     * AUTOMATIC uses Media3 first and permits the guarded LibVLC fallback.
      */
-    fun tryStartLibVlcFallback(error: PlaybackException): Boolean {
-        if (fallbackAttempted) return false
-        if (!PlaybackSourceResolver.shouldAttemptLibVlcFallback(error.errorCode, mediaUri)) {
-            playbackError = "Unable to play this media (error ${error.errorCode})."
-            return false
+    fun selectEnginePreference(preference: PlaybackEnginePreference) {
+        if (enginePreference == preference &&
+            ((preference == PlaybackEnginePreference.VLC && isUsingLibVlc) ||
+                (preference != PlaybackEnginePreference.VLC && !isUsingLibVlc))
+        ) return
+
+        enginePreference = preference
+        when (preference) {
+            PlaybackEnginePreference.VLC -> startLibVlcPlayback(null)
+            PlaybackEnginePreference.MEDIA3_ONLY -> {
+                fallbackAttempted = true
+                activateMedia3()
+            }
+            PlaybackEnginePreference.AUTOMATIC -> {
+                fallbackAttempted = false
+                activateMedia3()
+            }
+        }
+    }
+
+    private fun activateMedia3() {
+        val exo = player
+        if (exo == null) {
+            playbackError = "Media3 is unavailable for this item."
+            return
+        }
+        val targetPosition = currentPositionMs()
+        runCatching {
+            libVlcPlayer?.pause()
+            if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+            exo.seekTo(targetPosition)
+            exo.volume = if (isMuted) 0f else 1f
+            exo.playWhenReady = playIntent
+            if (playIntent) exo.play() else exo.pause()
+            activeEngine = PlaybackEngine.MEDIA3
+            playbackError = null
+            isFirstFrameRendered = false
+            positionMs = targetPosition
+            isPlaying = playIntent
+            refreshTrackOptions()
+        }.onFailure {
+            playbackError = "Media3 could not restart this item."
+        }
+    }
+
+    /**
+     * Initializes LibVLC either by explicit user choice or as the automatic fallback.
+     * Cookie values are sourced from the same session cookie jar used by Media3 and Eye's
+     * browser/downloader; no unrelated host cookies are copied to the media request.
+     */
+    private fun startLibVlcPlayback(error: PlaybackException?): Boolean {
+        if (error != null) {
+            if (enginePreference != PlaybackEnginePreference.AUTOMATIC || fallbackAttempted) return false
+            if (!PlaybackSourceResolver.shouldAttemptLibVlcFallback(error.errorCode, mediaUri)) {
+                playbackError = "Media3 cannot play this media (error ${error.errorCode})."
+                return false
+            }
+            fallbackAttempted = true
         }
 
         val context = appContext?.applicationContext
         if (context == null) {
-            playbackError = "Alternative playback is unavailable."
+            playbackError = "LibVLC is unavailable on this device."
             return false
         }
 
-        fallbackAttempted = true
+        val targetPosition = currentPositionMs()
+        player?.pause()
+
+        // Reuse an already-created LibVLC instance when the user switches back to it.
+        val existingPlayer = libVlcPlayer
+        if (existingPlayer != null && playbackError == null) {
+            runCatching {
+                existingPlayer.setTime(targetPosition)
+                existingPlayer.setVolume(if (isMuted) 0 else 100)
+                activeEngine = PlaybackEngine.LIBVLC
+                isFirstFrameRendered = false
+                positionMs = targetPosition
+                if (playIntent) existingPlayer.play() else existingPlayer.pause()
+                refreshTrackOptions()
+            }.onFailure {
+                playbackError = "LibVLC could not resume this item."
+                return false
+            }
+            return true
+        }
+
         var descriptor: AssetFileDescriptor? = null
         var instance: LibVLC? = null
         var fallbackPlayer: VlcMediaPlayer? = null
 
         return try {
-            val currentPosition = player?.currentPosition?.coerceAtLeast(0L) ?: positionMs
-            fallbackStartPositionMs = currentPosition
+            fallbackStartPositionMs = targetPosition
             val vlcInstance = LibVLC(
                 context,
                 arrayListOf(
@@ -234,18 +332,23 @@ class ViewerVideoState(
                             }
                             if (!playIntent) vlcPlayer.pause()
                             if (!isVideo) isFirstFrameRendered = true
+                            refreshTrackOptions()
                         }
                         VlcMediaPlayer.Event.Paused,
-                        VlcMediaPlayer.Event.Stopped -> isPlaying = false
+                        VlcMediaPlayer.Event.Stopped,
+                        VlcMediaPlayer.Event.EndReached -> isPlaying = false
                         VlcMediaPlayer.Event.TimeChanged ->
                             positionMs = event.timeChanged.coerceAtLeast(0L)
                         VlcMediaPlayer.Event.LengthChanged ->
                             durationMs = event.lengthChanged.coerceAtLeast(0L)
                         VlcMediaPlayer.Event.Vout ->
                             if (event.voutCount > 0) isFirstFrameRendered = true
+                        VlcMediaPlayer.Event.ESAdded,
+                        VlcMediaPlayer.Event.ESDeleted,
+                        VlcMediaPlayer.Event.ESSelected -> refreshTrackOptions()
                         VlcMediaPlayer.Event.EncounteredError -> {
                             isPlaying = false
-                            playbackError = "The alternative decoder could not play this media."
+                            playbackError = "LibVLC could not decode or open this media."
                         }
                     }
                 }
@@ -266,6 +369,11 @@ class ViewerVideoState(
             try {
                 media.addOption(":http-user-agent=${OkHttpDownloader.DEFAULT_USER_AGENT}")
                 media.addOption(":network-caching=1000")
+                media.addOption(":http-forward-cookies")
+                val cookies = runCatching {
+                    OkHttpDownloader.sharedCookieJar.getCookieString(mediaUri)
+                }.getOrDefault("")
+                if (cookies.isNotBlank()) media.addOption(":http-cookie=$cookies")
                 vlcPlayer.media = media
             } finally {
                 media.release()
@@ -276,15 +384,137 @@ class ViewerVideoState(
             libVlcPlayer = vlcPlayer
             activeEngine = PlaybackEngine.LIBVLC
             playbackError = null
+            isFirstFrameRendered = false
+            isPlaying = false
+            positionMs = targetPosition
             true
         } catch (_: Throwable) {
             runCatching { fallbackPlayer?.stop() }
             runCatching { fallbackPlayer?.release() }
             runCatching { instance?.release() }
             runCatching { descriptor?.close() }
-            playbackError = "Media3 and the alternative decoder could not play this media."
+            playbackError = "Media3 and LibVLC could not open this media."
             false
         }
+    }
+
+    /** Media3 invokes this only for recoverable parser/demuxer/decoder failures. */
+    fun tryStartLibVlcFallback(error: PlaybackException): Boolean =
+        startLibVlcPlayback(error)
+
+    fun refreshTrackOptions() {
+        val vlc = libVlcPlayer
+        if (isUsingLibVlc && vlc != null) {
+            val audioTracks = runCatching { vlc.getAudioTracks()?.toList().orEmpty() }
+                .getOrDefault(emptyList())
+            val subtitleTracks = runCatching { vlc.getSpuTracks()?.toList().orEmpty() }
+                .getOrDefault(emptyList())
+
+            audioTrackOptions = buildList {
+                add(PlaybackTrackOption("audio-off", "Off", vlc.getAudioTrack() == -1, vlcTrackId = -1, isOff = true))
+                audioTracks.filter { it.id != -1 }.forEachIndexed { index, track ->
+                    add(
+                        PlaybackTrackOption(
+                            key = "vlc-audio-${track.id}",
+                            label = track.name?.takeIf { it.isNotBlank() } ?: "Audio ${index + 1}",
+                            selected = track.id == vlc.getAudioTrack(),
+                            vlcTrackId = track.id
+                        )
+                    )
+                }
+            }
+            subtitleTrackOptions = buildList {
+                add(PlaybackTrackOption("subtitle-off", "Off", vlc.getSpuTrack() == -1, vlcTrackId = -1, isOff = true))
+                subtitleTracks.filter { it.id != -1 }.forEachIndexed { index, track ->
+                    add(
+                        PlaybackTrackOption(
+                            key = "vlc-subtitle-${track.id}",
+                            label = track.name?.takeIf { it.isNotBlank() } ?: "Subtitle ${index + 1}",
+                            selected = track.id == vlc.getSpuTrack(),
+                            vlcTrackId = track.id
+                        )
+                    )
+                }
+            }
+            return
+        }
+
+        audioTrackOptions = buildMedia3TrackOptions(androidx.media3.common.C.TRACK_TYPE_AUDIO, PlaybackTrackType.AUDIO)
+        subtitleTrackOptions = buildMedia3TrackOptions(androidx.media3.common.C.TRACK_TYPE_TEXT, PlaybackTrackType.SUBTITLE)
+    }
+
+    private fun buildMedia3TrackOptions(
+        trackType: Int,
+        optionType: PlaybackTrackType
+    ): List<PlaybackTrackOption> {
+        val groups = player?.currentTracks?.groups ?: return emptyList()
+        val options = mutableListOf<PlaybackTrackOption>()
+        groups.forEachIndexed { groupIndex, group ->
+            if (group.type != trackType) return@forEachIndexed
+            for (trackIndex in 0 until group.length) {
+                if (!group.isTrackSupported(trackIndex)) continue
+                val format = group.getTrackFormat(trackIndex)
+                val language = format.language
+                    ?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                    ?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage() }
+                val prefix = if (optionType == PlaybackTrackType.AUDIO) "Audio" else "Subtitle"
+                val label = format.label?.toString()?.takeIf { it.isNotBlank() }
+                    ?: language?.takeIf { it.isNotBlank() }
+                    ?: "$prefix ${options.size + 1}"
+                options.add(
+                    PlaybackTrackOption(
+                        key = "media3-${optionType.name.lowercase()}-$groupIndex-$trackIndex",
+                        label = label,
+                        selected = group.isTrackSelected(trackIndex),
+                        mediaTrackGroup = group.mediaTrackGroup,
+                        mediaTrackIndex = trackIndex
+                    )
+                )
+            }
+        }
+
+        val selectedTrack = options.any { it.selected }
+        val offLabel = "Off"
+        return buildList {
+            add(
+                PlaybackTrackOption(
+                    key = "media3-${optionType.name.lowercase()}-off",
+                    label = offLabel,
+                    selected = !selectedTrack,
+                    isOff = true
+                )
+            )
+            addAll(options)
+        }
+    }
+
+    fun selectTrack(type: PlaybackTrackType, option: PlaybackTrackOption) {
+        if (isUsingLibVlc) {
+            val vlc = libVlcPlayer ?: return
+            val trackId = option.vlcTrackId ?: -1
+            if (type == PlaybackTrackType.AUDIO) vlc.setAudioTrack(trackId)
+            else vlc.setSpuTrack(trackId)
+        } else {
+            val exo = player ?: return
+            val mediaTrackType = if (type == PlaybackTrackType.AUDIO) {
+                androidx.media3.common.C.TRACK_TYPE_AUDIO
+            } else {
+                androidx.media3.common.C.TRACK_TYPE_TEXT
+            }
+            val builder = exo.trackSelectionParameters.buildUpon()
+            val group = option.mediaTrackGroup
+            if (group == null) {
+                builder.setTrackTypeDisabled(mediaTrackType, true)
+            } else {
+                builder
+                    .setTrackTypeDisabled(mediaTrackType, false)
+                    .setOverrideForType(
+                        androidx.media3.common.TrackSelectionOverride(group, listOf(option.mediaTrackIndex))
+                    )
+            }
+            exo.trackSelectionParameters = builder.build()
+        }
+        refreshTrackOptions()
     }
 
     fun attachLibVlcViews(layout: VLCVideoLayout) {
@@ -293,10 +523,8 @@ class ViewerVideoState(
             vlc.attachViews(layout, null, true, true)
             libVlcViewsAttached = true
         }
-        if (!libVlcPlaybackStarted) {
-            libVlcPlaybackStarted = true
-            vlc.play()
-        }
+        if (!libVlcPlaybackStarted) libVlcPlaybackStarted = true
+        if (playIntent) vlc.play() else vlc.pause()
     }
 
     fun detachLibVlcViews() {
@@ -314,6 +542,7 @@ class ViewerVideoState(
         libVlc = null
         runCatching { localAssetDescriptor?.close() }
         localAssetDescriptor = null
+        libVlcPlaybackStarted = false
     }
 
     fun toggleFullscreen() {

@@ -92,40 +92,40 @@ class MainActivity : FragmentActivity() {
         autoEnterEnabled: Boolean
     ) {
         if (!supportsPictureInPicture()) return
-        val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(autoEnterEnabled)
-            builder.setSeamlessResizeEnabled(true)
+        runCatching {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(autoEnterEnabled)
+                builder.setSeamlessResizeEnabled(true)
+            }
+            setPictureInPictureParams(builder.build())
+        }.onFailure {
+            Log.w("MainActivity", "Unable to update picture-in-picture parameters", it)
         }
-        setPictureInPictureParams(builder.build())
     }
 
     /** Manual PiP entry, also used as the fallback on Android 8–11. */
     fun enterPictureInPicture(videoWidth: Int, videoHeight: Int) {
         if (!supportsPictureInPicture() || isFinishing || isDestroyed || isInPictureInPictureMode) return
-        val params = PictureInPictureParams.Builder()
-            .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
-            .apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setAutoEnterEnabled(false)
-                    setSeamlessResizeEnabled(true)
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
+                .apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setAutoEnterEnabled(false)
+                        setSeamlessResizeEnabled(true)
+                    }
                 }
-            }
-            .build()
-        runCatching { enterPictureInPictureMode(params) }
-            .onFailure { Log.w("MainActivity", "Unable to enter picture-in-picture mode", it) }
-    }
-
-    private fun pictureInPictureAspectRatio(videoWidth: Int, videoHeight: Int): Rational {
-        if (videoWidth <= 0 || videoHeight <= 0) return Rational(16, 9)
-        val ratio = videoWidth.toFloat() / videoHeight.toFloat()
-        return when {
-            ratio < (1f / 2.39f) -> Rational(100, 239)
-            ratio > 2.39f -> Rational(239, 100)
-            else -> Rational(videoWidth, videoHeight)
+                .build()
+            enterPictureInPictureMode(params)
+        }.onFailure {
+            Log.w("MainActivity", "Unable to enter picture-in-picture mode", it)
         }
     }
+
+    private fun pictureInPictureAspectRatio(videoWidth: Int, videoHeight: Int): Rational =
+        com.amresalehin.emregallery.pictureInPictureAspectRatio(videoWidth, videoHeight)
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()

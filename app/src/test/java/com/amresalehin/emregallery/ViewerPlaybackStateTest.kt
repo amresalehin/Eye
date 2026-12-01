@@ -67,6 +67,22 @@ class ViewerPlaybackStateTest {
         assertFalse(mediaPrefersPortraitOrientation(1080, 0))
     }
 
+
+    @Test
+    fun pictureInPictureAspectRatioIsSafeForPortraitAndExtremeVideoDimensions() {
+        val portrait = pictureInPictureAspectRatio(1080, 1920)
+        assertEquals(0.5625f, portrait.toFloat(), 0.0001f)
+
+        val ultraPortrait = pictureInPictureAspectRatio(100, 1_000).toFloat()
+        assertTrue("Portrait PiP ratio must remain inside Android's supported range", ultraPortrait in 0.42f..2.38f)
+
+        val extremeLandscape = pictureInPictureAspectRatio(10_000, 100).toFloat()
+        assertTrue("Landscape PiP ratio must remain inside Android's supported range", extremeLandscape in 0.42f..2.38f)
+
+        assertEquals(16f / 9f, pictureInPictureAspectRatio(0, 1_920).toFloat(), 0.0001f)
+        assertEquals(16f / 9f, pictureInPictureAspectRatio(1_920, 0).toFloat(), 0.0001f)
+    }
+
     @Test
     fun unsupportedHighResolutionVideoCanBeOpenedAsAudioWithoutVideoDecode() {
         assertTrue(

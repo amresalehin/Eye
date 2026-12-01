@@ -828,35 +828,25 @@ fun VideoPlayerSurface(
     if (!videoState.isVideo) return
 
     if (!videoState.isPlayable) {
-        Box(
-            modifier = modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                color = Color.Black,
-                contentColor = Color.White,
-                modifier = Modifier.fillMaxSize()
+        // Keep the viewer's cached video poster visible while the native player starts.
+        // LibVLC initialization runs underneath; no full-screen loading panel obscures it.
+        val visibleError = videoState.playbackError?.takeIf { !videoState.isPreparing }
+        if (visibleError != null) {
+            Box(
+                modifier = modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (videoState.isPreparing) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            CircularProgressIndicator(color = Color.White)
-                            Text(
-                                text = videoState.playbackError ?: "Preparing VLC decoder…",
-                                modifier = Modifier.padding(horizontal = 24.dp),
-                                color = Color.White
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = videoState.playbackError ?: "Unable to play this media.",
-                            modifier = Modifier.padding(24.dp),
-                            color = Color.White
-                        )
-                    }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Text(
+                        text = visibleError,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        color = Color.White
+                    )
                 }
             }
         }
@@ -1151,12 +1141,14 @@ fun VideoPlayerControlsBar(
                     }
                 }
             } else {
-                Text(
-                    text = if (videoState.isPreparing) "Preparing player…" else "Playback unavailable · choose another engine",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.weight(1f)
-                )
+                videoState.playbackError?.takeIf { !videoState.isPreparing }?.let { error ->
+                    Text(
+                        text = error,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             Box {

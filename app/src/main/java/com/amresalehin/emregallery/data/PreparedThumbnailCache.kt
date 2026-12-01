@@ -77,7 +77,8 @@ object PreparedThumbnailCache {
         context: Context,
         uri: Uri,
         widthPx: Int,
-        heightPx: Int
+        heightPx: Int,
+        allowLibVlcFallback: Boolean = true
     ): ThumbnailResult? {
         val appContext = context.applicationContext
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
@@ -93,7 +94,7 @@ object PreparedThumbnailCache {
             readPrepared(file)?.let { return@withLock ThumbnailResult(it) }
 
             val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
-                ?: if (isVideoUri(appContext, uri)) {
+                ?: if (allowLibVlcFallback && LibVlcVideoThumbnailExtractor.isVideoUri(appContext, uri)) {
                     // Android's MediaStore thumbnail service can fail on unsupported or
                     // damaged videos. Use the bundled LibVLC codec stack before giving up.
                     LibVlcVideoThumbnailExtractor.extract(
@@ -123,7 +124,15 @@ object PreparedThumbnailCache {
         if (hasPrepared(context, uri)) return true
         if (!hasStorageHeadroom(context)) return false
 
-        val result = loadOrCreate(context, Uri.parse(uri), PREWARM_WIDTH, PREWARM_HEIGHT)
+        // Idle prewarming stays lightweight. The visible request performs the native
+        // LibVLC fallback only when Android's thumbnail service cannot decode the video.
+        val result = loadOrCreate(
+            context,
+            Uri.parse(uri),
+            PREWARM_WIDTH,
+            PREWARM_HEIGHT,
+            allowLibVlcFallback = false
+        )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
         }
@@ -234,12 +243,6 @@ object PreparedThumbnailCache {
             // A newly written file already carries its creation timestamp; no extra metadata write is needed.
         }
         if (temporary.exists()) runCatching { temporary.delete() }
-    }
-
-    private fun isVideoUri(context: Context, uri: Uri): Boolean {
-        val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-        return mimeType?.startsWith("video/", ignoreCase = true) == true ||
-            uri.path.orEmpty().contains("/video/", ignoreCase = true)
     }
 
     private suspend fun loadMediaStoreThumbnail(

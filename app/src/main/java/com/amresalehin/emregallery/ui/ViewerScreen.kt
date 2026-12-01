@@ -785,38 +785,20 @@ fun ViewerScreen(
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
-                if (videoState.isAudioOnly || isAudioItem) {
-                    IconButton(
-                        onClick = { videoState.isFullscreen = false },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(16.dp)
-                            .size(44.dp)
-                            .background(fullscreenActionSurface, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Exit fullscreen",
-                            tint = fullscreenActionContent,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                } else {
-                    IconButton(
-                        onClick = { videoState.isFullscreen = false },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(16.dp)
-                            .size(44.dp)
-                            .background(fullscreenActionSurface, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Exit fullscreen",
-                            tint = fullscreenActionContent,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = { videoState.isFullscreen = false },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .size(44.dp)
+                        .background(fullscreenActionSurface, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowBack,
+                        contentDescription = "Exit fullscreen",
+                        tint = fullscreenActionContent,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
 
                 Row(

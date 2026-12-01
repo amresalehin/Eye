@@ -50,6 +50,7 @@ class PlaybackSourceResolverTest {
         assertTrue(PlaybackSourceResolver.prefersLibVlc("android.resource://com.example/raw/sample"))
         assertFalse(PlaybackSourceResolver.prefersLibVlc("https://cdn.example/video.m3u8"))
         assertFalse(PlaybackSourceResolver.isLocalMediaUri("https://cdn.example/video.mp4"))
+        assertFalse(PlaybackSourceResolver.isLocalMediaUri(""))
     }
 
     @Test

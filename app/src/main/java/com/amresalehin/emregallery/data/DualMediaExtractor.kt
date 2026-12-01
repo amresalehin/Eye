@@ -205,17 +205,16 @@ class BrowserProvider(private val context: Context) : ExtractionProvider {
         val liveVideoItems = liveResult?.items?.filter {
             it.isVideo || it.isStream
         }.orEmpty()
-        val liveVideosHavePreviewMetadata = liveVideoItems.isNotEmpty() &&
-            liveVideoItems.all { item ->
-                !item.thumbnailUrl.isNullOrBlank() && item.durationMillis?.let { it > 0L } == true
-            }
+        val liveVideosHavePreviewMetadata = liveVideoItems.isEmpty() ||
+            liveVideoItems.all { item -> !item.thumbnailUrl.isNullOrBlank() }
         val liveHasPlayableMedia = liveResult?.items?.any {
             it.isVideo || it.isAudio || it.isStream
         } == true
 
-        // A manifest found in the visible tab is not sufficient when it has no player metadata.
-        // The top-level page cannot inspect a cross-origin iframe's <video>; continue in an
-        // isolated WebView so the bounded embedded-player pass can capture its poster/duration.
+        // A manifest found in the visible tab is not sufficient when its poster is missing.
+        // Duration is probed separately (HLS VOD has a duration; live streams may not). The
+        // top-level page cannot inspect a cross-origin iframe's <video>; continue in an isolated
+        // WebView so the bounded embedded-player pass can capture its poster.
         if (liveResult != null && liveHasPlayableMedia && liveVideosHavePreviewMetadata) {
             return liveResult
         }

@@ -928,9 +928,9 @@ class ViewerVideoState(
     }
 
     /**
-     * Switches a video between visual playback and audio-only playback without
-     * restarting LibVLC. Detaching the VLC views disables its video output while
-     * leaving the audio decoder and playback timeline running.
+     * Switches the same source between audio-only and visual playback. Reopening
+     * the media applies VLC's :no-video option before decoding and keeps the
+     * current cached playback position.
      */
     fun setAudioOnlyMode(enabled: Boolean) {
         if (!isVideo || isAudioOnly == enabled) return

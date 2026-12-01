@@ -2295,6 +2295,12 @@ class MediaDownloaderTest {
             "origin" to "https://player.example.net",
             "User-Agent" to "PlayerWebView/1.0",
             "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8",
+            "Sec-Fetch-Site" to "cross-site",
+            "Sec-Fetch-Mode" to "cors",
+            "Sec-Fetch-Dest" to "empty",
+            "Sec-CH-UA" to "\"Chromium\";v=\"140\", \"Not=A?Brand\";v=\"24\"",
+            "Sec-CH-UA-Mobile" to "?1",
+            "Sec-CH-UA-Platform" to "\"Android\"",
             "Cookie" to "player_session=abc123",
             "Authorization" to "Bearer player-token",
             "Range" to "bytes=0-1023",
@@ -2307,6 +2313,12 @@ class MediaDownloaderTest {
         assertEquals("https://player.example.net", safeHeaders["Origin"])
         assertEquals("PlayerWebView/1.0", safeHeaders["User-Agent"])
         assertEquals("en-US,en;q=0.9,hi;q=0.8", safeHeaders["Accept-Language"])
+        assertEquals("cross-site", safeHeaders["Sec-Fetch-Site"])
+        assertEquals("cors", safeHeaders["Sec-Fetch-Mode"])
+        assertEquals("empty", safeHeaders["Sec-Fetch-Dest"])
+        assertEquals("\"Chromium\";v=\"140\", \"Not=A?Brand\";v=\"24\"", safeHeaders["Sec-CH-UA"])
+        assertEquals("?1", safeHeaders["Sec-CH-UA-Mobile"])
+        assertEquals("\"Android\"", safeHeaders["Sec-CH-UA-Platform"])
         assertEquals("player_session=abc123", safeHeaders["Cookie"])
         assertEquals("Bearer player-token", safeHeaders["Authorization"])
         assertFalse(safeHeaders.containsKey("Range"))
@@ -2329,6 +2341,11 @@ class MediaDownloaderTest {
         assertEquals("https://player.example.net", item.downloadHeaders["Origin"])
         assertEquals("player_session=abc123", item.downloadHeaders["Cookie"])
         assertEquals("en-US,en;q=0.9,hi;q=0.8", item.downloadHeaders["Accept-Language"])
+        assertEquals("cross-site", item.downloadHeaders["Sec-Fetch-Site"])
+        assertEquals("cors", item.downloadHeaders["Sec-Fetch-Mode"])
+        assertEquals("empty", item.downloadHeaders["Sec-Fetch-Dest"])
+        assertEquals("\"Chromium\";v=\"140\", \"Not=A?Brand\";v=\"24\"", item.downloadHeaders["Sec-CH-UA"])
+        assertEquals("\"Android\"", item.downloadHeaders["Sec-CH-UA-Platform"])
         assertEquals("Bearer player-token", item.downloadHeaders["Authorization"])
     }
 
@@ -2356,6 +2373,51 @@ class MediaDownloaderTest {
         assertEquals(signedMasterUrl, item!!.url)
         assertTrue(item.isStream)
         assertTrue(item.isVideo)
+    }
+
+
+
+    @Test
+    fun blankCookieLookupDoesNotEraseCapturedPlayerCookie() {
+        val item = com.amresalehin.emregallery.data.MediaCaptureEngine.buildMediaItem(
+            rawUrl = "https://cdn.example.net/live/master.m3u8?token=signed",
+            source = com.amresalehin.emregallery.data.ExtractionSource.NETWORK_INTERCEPT,
+            baseUrl = "https://player.example.net/embed/clip-7",
+            mimeHint = "application/vnd.apple.mpegurl",
+            precomputedCookieHeader = "",
+            additionalHeaders = mapOf("Cookie" to "player_session=valid")
+        )
+
+        assertNotNull(item)
+        assertEquals("player_session=valid", item!!.downloadHeaders["Cookie"])
+    }
+
+    @Test
+    fun downloadActivityRetainsCapturedHeadersForLaterRetry() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val headers = mapOf(
+            "Referer" to "https://player.example.net/embed/clip-7",
+            "User-Agent" to "ChromiumWebView/140",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Cookie" to "player_session=valid"
+        )
+        val itemId = "retry-header-retention-test"
+
+        com.amresalehin.emregallery.data.DownloadActivityManager.initialize(context)
+        com.amresalehin.emregallery.data.DownloadActivityManager.recordQueued(
+            id = itemId,
+            title = "master.m3u8",
+            mediaUrl = "https://cdn.example.net/live/master.m3u8?token=signed",
+            isVideo = true,
+            isStream = true,
+            format = "HLS",
+            downloadHeaders = headers
+        )
+
+        val stored = com.amresalehin.emregallery.data.DownloadActivityManager.activities.value
+            .first { it.id == itemId }
+        assertEquals(headers, stored.downloadHeaders)
+        com.amresalehin.emregallery.data.DownloadActivityManager.deleteActivity(itemId)
     }
 
     @Test

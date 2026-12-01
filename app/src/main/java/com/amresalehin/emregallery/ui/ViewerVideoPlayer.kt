@@ -568,9 +568,10 @@ fun rememberViewerVideoState(
 ): ViewerVideoState {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val prefersLibVlc = remember(uri) { PlaybackSourceResolver.prefersLibVlc(uri) }
 
-    val player = remember(uri, isVideo, mimeType) {
-        if (isVideo) {
+    val player = remember(uri, isVideo, mimeType, prefersLibVlc) {
+        if (isVideo && !prefersLibVlc) {
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 1000,
@@ -626,6 +627,15 @@ fun rememberViewerVideoState(
             appContext = context,
             mediaUri = uri
         )
+    }
+
+    // Some network schemes (for example RTMP, RTSP and SMB) have no Media3 module
+    // in this build. Start them directly in LibVLC rather than creating a doomed
+    // Media3 player and waiting for a parser error.
+    LaunchedEffect(state, uri, prefersLibVlc) {
+        if (prefersLibVlc) {
+            state.selectEnginePreference(PlaybackEnginePreference.VLC)
+        }
     }
 
     // Attach ExoPlayer listener to current active player

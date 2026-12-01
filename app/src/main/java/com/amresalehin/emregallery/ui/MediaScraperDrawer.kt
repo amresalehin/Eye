@@ -724,13 +724,13 @@ object VideoDurationProber {
 
     private fun inheritMasterQuery(parentUrl: String, childUrl: String): String {
         return runCatching {
-            val parent = java.net.URI(parentUrl)
-            val child = java.net.URI(childUrl)
-            if (child.rawQuery.isNullOrBlank() && !parent.rawQuery.isNullOrBlank()) {
-                java.net.URI(
-                    child.scheme, child.rawAuthority, child.rawPath,
-                    parent.rawQuery, child.rawFragment
-                ).toASCIIString()
+            val parentQuery = java.net.URI(parentUrl).rawQuery
+            val childUri = java.net.URI(childUrl)
+            if (childUri.rawQuery.isNullOrBlank() && !parentQuery.isNullOrBlank()) {
+                val hashIndex = childUrl.indexOf('#')
+                val withoutFragment = if (hashIndex >= 0) childUrl.substring(0, hashIndex) else childUrl
+                val fragment = if (hashIndex >= 0) childUrl.substring(hashIndex) else ""
+                "$withoutFragment?$parentQuery$fragment"
             } else childUrl
         }.getOrDefault(childUrl)
     }

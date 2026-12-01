@@ -231,7 +231,11 @@ class ViewerVideoState(
             }
             PlaybackEnginePreference.AUTOMATIC -> {
                 fallbackAttempted = false
-                activateMedia3()
+                if (PlaybackSourceResolver.prefersLibVlc(mediaUri)) {
+                    startLibVlcPlayback(null)
+                } else {
+                    activateMedia3()
+                }
             }
         }
     }
@@ -400,6 +404,11 @@ class ViewerVideoState(
             playbackError = "Media3 and LibVLC could not open this media."
             false
         }
+    }
+
+    /** Starts the protocol-preferred VLC engine while keeping the user in Automatic mode. */
+    fun startWithPreferredLibVlc() {
+        startLibVlcPlayback(null)
     }
 
     /** Media3 invokes this only for recoverable parser/demuxer/decoder failures. */
@@ -634,7 +643,7 @@ fun rememberViewerVideoState(
     // Media3 player and waiting for a parser error.
     LaunchedEffect(state, uri, prefersLibVlc) {
         if (prefersLibVlc) {
-            state.selectEnginePreference(PlaybackEnginePreference.VLC)
+            state.startWithPreferredLibVlc()
         }
     }
 

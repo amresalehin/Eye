@@ -56,7 +56,10 @@ class MediaStoreThumbnailFetcher(
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
             val isMediaStoreUri = data.scheme == "content" &&
                 (data.authority == "media" || data.authority == MediaStore.AUTHORITY)
-            val isLocalVideoUri = data.scheme in setOf("content", "file") &&
+            // MediaStore already covers the main gallery. Avoid an extra MIME-provider
+            // lookup on every MediaStore image request while extending recovery to other URIs.
+            val isLocalVideoUri = !isMediaStoreUri &&
+                data.scheme in setOf("content", "file") &&
                 LibVlcVideoThumbnailExtractor.isVideoUri(context, data)
 
             // Keep using the prepared MediaStore path for the main gallery, and extend the

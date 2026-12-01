@@ -41,7 +41,6 @@ import org.videolan.libvlc.Media as VlcMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 /**
  * State holder for video playback in the media viewer.
@@ -358,7 +357,6 @@ class ViewerVideoState(
             val vlcPlayer = VlcMediaPlayer(vlcInstance)
             fallbackPlayer = vlcPlayer
 
-            val mainHandler = Handler(Looper.getMainLooper())
             vlcPlayer.setEventListener { event ->
                 val update = Runnable {
                     if (playbackReleased ||

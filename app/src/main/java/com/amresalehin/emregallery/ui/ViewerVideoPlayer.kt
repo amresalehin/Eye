@@ -638,7 +638,12 @@ fun rememberViewerVideoState(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     state.durationMs = player?.duration?.takeIf { it > 0L } ?: 0L
+                    state.refreshTrackOptions()
                 }
+            }
+
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                state.refreshTrackOptions()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -827,10 +832,13 @@ fun VideoPlayerControlsBar(
     onToggleFullscreenOrientation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!videoState.isVideo || !videoState.isPlayable) return
+    if (!videoState.isVideo) return
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    var trackDialog by remember { mutableStateOf<PlaybackTrackType?>(null) }
 
     val position = videoState.positionMs
-    val duration = videoState.durationMs
+    val duration = videoState.durationMs.coerceAtLeast(1L)
     val isPlaying = videoState.isPlaying
     val isMuted = videoState.isMuted
     val isFullscreen = videoState.isFullscreen
@@ -851,104 +859,243 @@ fun VideoPlayerControlsBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Play / Pause button with generous touch target
-            IconButton(
-                onClick = { videoState.togglePlayPause() },
-                modifier = Modifier.size(42.dp)
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause video" else "Play video",
-                    tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp)
+            if (videoState.isPlayable) {
+                IconButton(
+                    onClick = { videoState.togglePlayPause() },
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause media" else "Play media",
+                        tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Text(
+                    text = formatTime(position),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = Color.White,
+                    maxLines = 1
                 )
-            }
 
-            // Current time with tabular figures
-            Text(
-                text = formatTime(position),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = "tnum",
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = Color.White,
-                maxLines = 1
-            )
+                Slider(
+                    value = position.toFloat().coerceAtMost(duration.toFloat()),
+                    onValueChange = { videoState.positionMs = it.toLong() },
+                    onValueChangeFinished = { videoState.seekTo(videoState.positionMs) },
+                    valueRange = 0f..duration.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.38f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .padding(horizontal = 2.dp)
+                )
 
-            // Flexible Seek Slider that shrinks before compressing timestamps or buttons
-            Slider(
-                value = position.toFloat().coerceAtMost(duration.coerceAtLeast(1L).toFloat()),
-                onValueChange = { videoState.positionMs = it.toLong() },
-                onValueChangeFinished = { videoState.seekTo(videoState.positionMs) },
-                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.38f)
-                ),
-                modifier = Modifier
-                    .weight(1f, fill = true)
-                    .padding(horizontal = 2.dp)
-            )
+                Text(
+                    text = formatTime(videoState.durationMs),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1
+                )
 
-            // Duration with tabular figures
-            Text(
-                text = formatTime(duration),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = "tnum",
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = Color.White.copy(alpha = 0.82f),
-                maxLines = 1
-            )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isFullscreen) {
+                        IconButton(
+                            onClick = onToggleFullscreenOrientation,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapVert,
+                                contentDescription = if (isFullscreenPortrait) "Switch to landscape" else "Switch to portrait",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
 
-            // Adjacent Mute and Fullscreen buttons with distinct touch targets
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                // Switch between portrait and landscape without leaving fullscreen.
-                if (isFullscreen) {
                     IconButton(
-                        onClick = onToggleFullscreenOrientation,
+                        onClick = { videoState.toggleMute() },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = if (isFullscreenPortrait) "Switch to landscape" else "Switch to portrait",
-                            tint = Color.White,
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute media" else "Mute media",
+                            tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { videoState.toggleFullscreen() },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
+            } else {
+                Text(
+                    text = "Playback unavailable · choose another engine",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-                // Mute toggle
+            Box {
                 IconButton(
-                    onClick = { videoState.toggleMute() },
+                    onClick = { menuExpanded = true },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = if (isMuted) "Unmute video" else "Mute video",
-                        tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Playback options",
+                        tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
                     )
                 }
 
-                // Fullscreen toggle
-                IconButton(
-                    onClick = { videoState.toggleFullscreen() },
-                    modifier = Modifier.size(40.dp)
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
                 ) {
-                    Icon(
-                        imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                        tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.enginePreference == PlaybackEnginePreference.AUTOMATIC) {
+                                    "✓  Automatic player"
+                                } else "Automatic player"
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectEnginePreference(PlaybackEnginePreference.AUTOMATIC)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.enginePreference == PlaybackEnginePreference.VLC) {
+                                    "✓  VLC engine"
+                                } else "VLC engine"
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectEnginePreference(PlaybackEnginePreference.VLC)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.enginePreference == PlaybackEnginePreference.MEDIA3_ONLY) {
+                                    "✓  Media3 only"
+                                } else "Media3 only"
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectEnginePreference(PlaybackEnginePreference.MEDIA3_ONLY)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Audio track") },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.refreshTrackOptions()
+                            trackDialog = PlaybackTrackType.AUDIO
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Subtitles") },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.refreshTrackOptions()
+                            trackDialog = PlaybackTrackType.SUBTITLE
+                        }
                     )
                 }
             }
         }
+    }
+
+    val activeDialogType = trackDialog
+    if (activeDialogType != null) {
+        val options = if (activeDialogType == PlaybackTrackType.AUDIO) {
+            videoState.audioTrackOptions
+        } else {
+            videoState.subtitleTrackOptions
+        }
+        val availableTrackCount = options.count { !it.isOff }
+        AlertDialog(
+            onDismissRequest = { trackDialog = null },
+            title = {
+                Text(if (activeDialogType == PlaybackTrackType.AUDIO) "Audio track" else "Subtitles")
+            },
+            text = {
+                if (availableTrackCount == 0) {
+                    Text(
+                        if (activeDialogType == PlaybackTrackType.AUDIO) {
+                            "No alternate audio tracks have been reported by the active player."
+                        } else {
+                            "No embedded subtitle tracks have been reported by the active player."
+                        }
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        options.forEach { option ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        videoState.selectTrack(activeDialogType, option)
+                                        trackDialog = null
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = option.selected,
+                                    onClick = {
+                                        videoState.selectTrack(activeDialogType, option)
+                                        trackDialog = null
+                                    }
+                                )
+                                Text(
+                                    text = option.label,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { trackDialog = null }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 

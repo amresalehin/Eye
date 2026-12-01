@@ -57,9 +57,7 @@ class MediaStoreThumbnailFetcher(
             if (data.scheme == "content") {
                 val isMediaStoreUri =
                     data.authority == "media" || data.authority == MediaStore.AUTHORITY
-                val isVideoUri = runCatching {
-                    context.contentResolver.getType(data)?.startsWith("video/", ignoreCase = true) == true
-                }.getOrDefault(false) || data.path.orEmpty().contains("/video/", ignoreCase = true)
+                val isVideoUri = LibVlcVideoThumbnailExtractor.isVideoUri(context, data)
 
                 // Keep using the prepared MediaStore path for the main gallery, and extend the
                 // same video recovery path to document/download providers that expose video MIME.

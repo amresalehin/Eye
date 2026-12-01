@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,7 @@ import androidx.fragment.app.FragmentActivity
 import com.amresalehin.emregallery.ui.AudioNowPlayingScreen
 import com.amresalehin.emregallery.ui.ThumbnailUtils
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
+import com.amresalehin.emregallery.ui.VideoPlayerTopActions
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
@@ -121,6 +123,15 @@ class PlayerPipActivity : FragmentActivity() {
                         VideoPlayerSurface(
                             videoState = state,
                             modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    if (!isInPip && state.isVideo && !state.isAudioOnly) {
+                        VideoPlayerTopActions(
+                            videoState = state,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 12.dp, end = 12.dp)
                         )
                     }
                     if (!isInPip && !state.isAudioOnly) {

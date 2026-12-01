@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -1346,6 +1348,187 @@ fun VideoPlayerSurface(
 }
 
 /**
+ * Compact player actions anchored at the top of the video. The common audio and
+ * track controls stay one tap away; overflow is reserved for decoder preferences.
+ */
+@Composable
+fun VideoPlayerTopActions(
+    videoState: ViewerVideoState,
+    modifier: Modifier = Modifier
+) {
+    if (!videoState.isVideo || videoState.isAudioOnly || !videoState.isPlayable) return
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    var trackDialog by remember { mutableStateOf<PlaybackTrackType?>(null) }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Black.copy(alpha = 0.52f),
+        contentColor = Color.White,
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+        ) {
+            IconButton(
+                onClick = { videoState.setAudioOnlyMode(true) },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Headphones,
+                    contentDescription = "Play as audio",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    videoState.refreshTrackOptions()
+                    trackDialog = PlaybackTrackType.SUBTITLE
+                },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Subtitles,
+                    contentDescription = "Captions and subtitles",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    videoState.refreshTrackOptions()
+                    trackDialog = PlaybackTrackType.AUDIO
+                },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Audiotrack,
+                    contentDescription = "Audio track",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More playback options",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.decoderPreference == PlaybackDecoderPreference.HARDWARE) {
+                                    "✓  Hardware decoding"
+                                } else {
+                                    "Hardware decoding"
+                                }
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectDecoderPreference(PlaybackDecoderPreference.HARDWARE)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (videoState.decoderPreference == PlaybackDecoderPreference.SOFTWARE) {
+                                    "✓  Software decoding"
+                                } else {
+                                    "Software decoding"
+                                }
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            videoState.selectDecoderPreference(PlaybackDecoderPreference.SOFTWARE)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    val activeDialogType = trackDialog
+    if (activeDialogType != null) {
+        val options = if (activeDialogType == PlaybackTrackType.AUDIO) {
+            videoState.audioTrackOptions
+        } else {
+            videoState.subtitleTrackOptions
+        }
+        val availableTrackCount = options.count { !it.isOff }
+        AlertDialog(
+            onDismissRequest = { trackDialog = null },
+            title = {
+                Text(if (activeDialogType == PlaybackTrackType.AUDIO) "Audio track" else "Captions")
+            },
+            text = {
+                if (availableTrackCount == 0) {
+                    Text(
+                        if (activeDialogType == PlaybackTrackType.AUDIO) {
+                            "No alternate audio tracks have been reported by the active player."
+                        } else {
+                            "No embedded caption or subtitle tracks have been reported by the active player."
+                        }
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        options.forEach { option ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        videoState.selectTrack(activeDialogType, option)
+                                        trackDialog = null
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = option.selected,
+                                    onClick = {
+                                        videoState.selectTrack(activeDialogType, option)
+                                        trackDialog = null
+                                    }
+                                )
+                                Text(
+                                    text = option.label,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { trackDialog = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+/**
  * Floating video playback controller bar overlay (Play/Pause, timestamps, seek slider, mute, fullscreen).
  * Features spacious touch targets, adaptive seek slider compression, distinct adjacent buttons,
  * and clean translucent styling that never overlaps surrounding action bars.
@@ -1357,9 +1540,6 @@ fun VideoPlayerControlsBar(
     modifier: Modifier = Modifier
 ) {
     if (!videoState.isPlayableMedia) return
-
-    var menuExpanded by remember { mutableStateOf(false) }
-    var trackDialog by remember { mutableStateOf<PlaybackTrackType?>(null) }
 
     val position = videoState.positionMs
     val duration = videoState.durationMs.coerceAtLeast(1L)
@@ -1479,147 +1659,10 @@ fun VideoPlayerControlsBar(
                 Spacer(modifier = Modifier.weight(1f))
             }
 
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Playback options",
-                        tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
-                    )
-                }
 
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    if (videoState.isVideo) {
-                        DropdownMenuItem(
-                            text = { Text(if (videoState.isAudioOnly) "Play as video" else "Play as audio") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (videoState.isAudioOnly) Icons.Default.Videocam else Icons.Default.Audiotrack,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                videoState.setAudioOnlyMode(!videoState.isAudioOnly)
-                            }
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (videoState.decoderPreference == PlaybackDecoderPreference.HARDWARE) {
-                                    "✓  Hardware decoding"
-                                } else "Hardware decoding"
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            videoState.selectDecoderPreference(PlaybackDecoderPreference.HARDWARE)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (videoState.decoderPreference == PlaybackDecoderPreference.SOFTWARE) {
-                                    "✓  Software decoding"
-                                } else "Software decoding"
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            videoState.selectDecoderPreference(PlaybackDecoderPreference.SOFTWARE)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Audio track") },
-                        onClick = {
-                            menuExpanded = false
-                            videoState.refreshTrackOptions()
-                            trackDialog = PlaybackTrackType.AUDIO
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Subtitles") },
-                        onClick = {
-                            menuExpanded = false
-                            videoState.refreshTrackOptions()
-                            trackDialog = PlaybackTrackType.SUBTITLE
-                        }
-                    )
-                }
-            }
         }
     }
 
-    val activeDialogType = trackDialog
-    if (activeDialogType != null) {
-        val options = if (activeDialogType == PlaybackTrackType.AUDIO) {
-            videoState.audioTrackOptions
-        } else {
-            videoState.subtitleTrackOptions
-        }
-        val availableTrackCount = options.count { !it.isOff }
-        AlertDialog(
-            onDismissRequest = { trackDialog = null },
-            title = {
-                Text(if (activeDialogType == PlaybackTrackType.AUDIO) "Audio track" else "Subtitles")
-            },
-            text = {
-                if (availableTrackCount == 0) {
-                    Text(
-                        if (activeDialogType == PlaybackTrackType.AUDIO) {
-                            "No alternate audio tracks have been reported by the active player."
-                        } else {
-                            "No embedded subtitle tracks have been reported by the active player."
-                        }
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        options.forEach { option ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        videoState.selectTrack(activeDialogType, option)
-                                        trackDialog = null
-                                    }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = option.selected,
-                                    onClick = {
-                                        videoState.selectTrack(activeDialogType, option)
-                                        trackDialog = null
-                                    }
-                                )
-                                Text(
-                                    text = option.label,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { trackDialog = null }) {
-                    Text("Close")
-                }
-            }
-        )
-    }
 }
 
 private fun Context.findActivityForPictureInPicture(): Activity? {

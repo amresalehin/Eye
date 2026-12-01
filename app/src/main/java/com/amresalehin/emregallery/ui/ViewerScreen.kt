@@ -687,6 +687,18 @@ fun ViewerScreen(
                 ViewerEdgeShading(visible = ((showControls && !isStoryMode) || (isStoryMode && !isStoryHolding && !showEndOfStory)) && !isClosing)
             }
 
+            // Video-specific actions live in an upper overlay, separate from the
+            // bottom transport controls and outside the media gesture surface.
+            if (item.isVideo && showControls && !isInPictureInPictureMode && !isClosing) {
+                VideoPlayerTopActions(
+                    videoState = videoState,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 76.dp, end = 12.dp)
+                )
+            }
+
             // Top App Bar in standard or story view
             if (!videoState.isFullscreen && !isInPictureInPictureMode) {
                 if (isStoryMode) {

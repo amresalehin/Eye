@@ -228,6 +228,12 @@ class ViewerVideoState(
         seekFeedbackVersion++
     }
 
+    fun clearSeekFeedback(expectedVersion: Int, expectedFeedback: String) {
+        if (seekFeedbackVersion == expectedVersion && seekFeedback == expectedFeedback) {
+            seekFeedback = null
+        }
+    }
+
     fun setPlaybackSpeed(speed: Float) {
         val safeSpeed = speed.coerceIn(0.25f, 3f)
         val player = libVlcPlayer
@@ -1024,11 +1030,7 @@ fun VideoPlayerSurface(
     LaunchedEffect(videoState.seekFeedback, seekFeedbackVersion) {
         val message = videoState.seekFeedback ?: return@LaunchedEffect
         delay(650L)
-        if (videoState.seekFeedbackVersion == seekFeedbackVersion &&
-            videoState.seekFeedback == message
-        ) {
-            videoState.seekFeedback = null
-        }
+        videoState.clearSeekFeedback(seekFeedbackVersion, message)
     }
 
     Box(

@@ -510,18 +510,17 @@ class ViewerVideoState(
                 media.release()
             }
 
+            // Publish the native player to Compose on the main thread. Previously this
+            // mutable UI state was written from the VLC worker, and video playback itself
+            // waited for AndroidView to create/attach its surface. That made first-launch
+            // startup dependent on a later UI recomposition/surface attach.
             val accepted = synchronized(playbackHandlerLock) {
                 if (playbackReleased || requestGeneration != playerGeneration) {
                     false
                 } else {
                     localAssetDescriptor = descriptor
                     libVlc = vlcInstance
-                    libVlcPlayer = vlcPlayer
                     initializationInFlight = false
-                    playbackError = null
-                    isFirstFrameRendered = false
-                    isPlaying = false
-                    positionMs = targetPosition
                     true
                 }
             }
@@ -530,8 +529,38 @@ class ViewerVideoState(
                 initializationInFlight = false
                 return false
             }
-            if (!isVideo) {
-                if (playIntent) vlcPlayer.play() else vlcPlayer.pause()
+
+            mainHandler.post {
+                if (playbackReleased || requestGeneration != playerGeneration) {
+                    postPlayback {
+                        releaseNativeResources(vlcPlayer, vlcInstance, descriptor)
+                    }
+                    return@post
+                }
+                libVlcPlayer = vlcPlayer
+                playbackError = null
+                isFirstFrameRendered = false
+                isPlaying = false
+                positionMs = targetPosition
+                isPreparing = true
+
+                // Start audio and video immediately after publishing the player. Surface
+                // attachment is now only responsible for rendering, not for activating VLC.
+                postPlayback {
+                    if (vlcPlayer === libVlcPlayer) {
+                        runCatching {
+                            vlcPlayer.setVolume(if (isMuted) 0 else 100)
+                            if (playIntent) vlcPlayer.play() else vlcPlayer.pause()
+                        }.onFailure {
+                            mainHandler.post {
+                                if (!playbackReleased && vlcPlayer === libVlcPlayer) {
+                                    isPreparing = false
+                                    playbackError = "LibVLC could not start this file."
+                                }
+                            }
+                        }
+                    }
+                }
             }
             true
         } catch (_: Throwable) {

@@ -51,9 +51,16 @@ object PreparedThumbnailCache {
 
     fun hasPrepared(context: Context, uri: String, widthPx: Int = PREWARM_WIDTH, heightPx: Int = PREWARM_HEIGHT): Boolean {
         val file = cacheFile(context.applicationContext, uri, widthPx, heightPx)
-        // Keep the background pass cheap: full decode/validation occurs only on a cache hit
-        // that is actually requested by Coil. Corrupt entries are removed by readPrepared().
-        return file.isFile && file.length() > 0L
+        if (!file.isFile || file.length() <= 0L) return false
+
+        // Reject obviously corrupt cache entries during idle prewarming. A full pixel decode
+        // still happens on the visible request in readPrepared(), where truncated payloads
+        // are detected and regenerated.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+        val valid = bounds.outWidth > 0 && bounds.outHeight > 0
+        if (!valid) runCatching { file.delete() }
+        return valid
     }
 
     fun hasStorageHeadroom(context: Context): Boolean = runCatching {
@@ -66,23 +73,6 @@ object PreparedThumbnailCache {
      * would be violated. Per-URI/size locks prevent the UI request and background prewarmer from
      * generating the same thumbnail concurrently.
      */
-    suspend fun loadOrCreateFile(
-        context: Context,
-        uri: Uri,
-        widthPx: Int,
-        heightPx: Int
-    ): File? {
-        val appContext = context.applicationContext
-        val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
-        val key = cacheKey(uri.toString(), targetWidth, targetHeight)
-        val file = File(cacheDirectory(appContext), "$key.webp")
-        // Keep cache hits read-only: the prepared cache is an opportunistic cache, not a database.
-        if (file.isFile && file.length() > 0L) return file
-        val result = loadOrCreate(appContext, uri, widthPx, heightPx) ?: return null
-        if (!result.bitmap.isRecycled) result.bitmap.recycle()
-        return if (file.isFile && file.length() > 0L) file else null
-    }
-
     suspend fun loadOrCreate(
         context: Context,
         uri: Uri,
@@ -103,6 +93,18 @@ object PreparedThumbnailCache {
             readPrepared(file)?.let { return@withLock ThumbnailResult(it) }
 
             val bitmap = loadMediaStoreThumbnail(appContext, uri, targetWidth, targetHeight)
+                ?: if (isVideoUri(appContext, uri)) {
+                    // Android's MediaStore thumbnail service can fail on unsupported or
+                    // damaged videos. Use the bundled LibVLC codec stack before giving up.
+                    LibVlcVideoThumbnailExtractor.extract(
+                        appContext,
+                        uri,
+                        targetWidth,
+                        targetHeight
+                    )
+                } else {
+                    null
+                }
                 ?: return@withLock null
             if (bitmap.width <= 0 || bitmap.height <= 0) {
                 return@withLock null
@@ -232,6 +234,12 @@ object PreparedThumbnailCache {
             // A newly written file already carries its creation timestamp; no extra metadata write is needed.
         }
         if (temporary.exists()) runCatching { temporary.delete() }
+    }
+
+    private fun isVideoUri(context: Context, uri: Uri): Boolean {
+        val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        return mimeType?.startsWith("video/", ignoreCase = true) == true ||
+            uri.path.orEmpty().contains("/video/", ignoreCase = true)
     }
 
     private suspend fun loadMediaStoreThumbnail(

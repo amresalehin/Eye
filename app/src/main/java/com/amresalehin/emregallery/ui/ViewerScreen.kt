@@ -758,7 +758,9 @@ fun ViewerScreen(
 
             // Keep all fullscreen actions in one top-right row. Audio mode uses a dedicated
             // fullscreen-exit icon here instead of the standard top-left back button.
-            if (videoState.isFullscreen && showControls && !isInPictureInPictureMode) {
+            if (videoState.isFullscreen && (showControls || videoState.isAudioOnly || isAudioItem) &&
+                !isInPictureInPictureMode
+            ) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.app.PictureInPictureParams
+import android.util.Rational
 import android.content.res.Configuration
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
@@ -26,6 +28,8 @@ class MainActivity : FragmentActivity() {
 
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
     private var nextBrowserRequestId = 0L
+    private var pictureInPictureRequestHandler: (() -> Unit)? = null
+    val pictureInPictureModeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +75,72 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    fun setPictureInPictureRequestHandler(handler: (() -> Unit)?) {
+        pictureInPictureRequestHandler = handler
+    }
+
+    /** Updates Android's PiP entry policy while a video is actively rendering. */
+    fun updatePictureInPictureParams(
+        videoWidth: Int,
+        videoHeight: Int,
+        autoEnterEnabled: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnterEnabled)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        setPictureInPictureParams(builder.build())
+    }
+
+    /** Manual PiP entry, also used as the fallback on Android 8–11. */
+    fun enterPictureInPicture(videoWidth: Int, videoHeight: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isFinishing || isDestroyed || isInPictureInPictureMode) return
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(false)
+                    setSeamlessResizeEnabled(true)
+                }
+            }
+            .build()
+        runCatching { enterPictureInPictureMode(params) }
+            .onFailure { Log.w("MainActivity", "Unable to enter picture-in-picture mode", it) }
+    }
+
+    private fun pictureInPictureAspectRatio(videoWidth: Int, videoHeight: Int): Rational {
+        if (videoWidth <= 0 || videoHeight <= 0) return Rational(16, 9)
+        val ratio = videoWidth.toFloat() / videoHeight.toFloat()
+        return when {
+            ratio < (1f / 2.39f) -> Rational(100, 239)
+            ratio > 2.39f -> Rational(239, 100)
+            else -> Rational(videoWidth, videoHeight)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ uses the auto-enter flag set while playback is active.
+        // Older supported versions enter PiP from this lifecycle callback.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode
+        ) {
+            pictureInPictureRequestHandler?.invoke()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pictureInPictureModeState.value = isInPictureInPictureMode
     }
 
     override fun onResume() {

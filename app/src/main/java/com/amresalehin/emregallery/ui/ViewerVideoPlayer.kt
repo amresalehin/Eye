@@ -1,8 +1,11 @@
 package com.amresalehin.emregallery.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.AssetFileDescriptor
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -865,6 +869,7 @@ fun rememberViewerVideoState(
     onPlayIntentChange: (Boolean) -> Unit = {}
 ): ViewerVideoState {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivityForPictureInPicture() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val state = remember(uri, isVideo, isAudio) {
@@ -890,7 +895,9 @@ fun rememberViewerVideoState(
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                state.pauseForLifecycle()
+                val isInPictureInPicture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    activity?.isInPictureInPictureMode == true
+                if (!isInPictureInPicture) state.pauseForLifecycle()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1184,6 +1191,7 @@ fun VideoPlayerSurface(
 @Composable
 fun VideoPlayerControlsBar(
     videoState: ViewerVideoState,
+    onEnterPictureInPicture: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (!videoState.isPlayableMedia) return
@@ -1275,6 +1283,20 @@ fun VideoPlayerControlsBar(
                             tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+
+                    if (onEnterPictureInPicture != null) {
+                        IconButton(
+                            onClick = onEnterPictureInPicture,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Enter picture-in-picture",
+                                tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     IconButton(
@@ -1419,6 +1441,15 @@ fun VideoPlayerControlsBar(
             }
         )
     }
+}
+
+private fun Context.findActivityForPictureInPicture(): Activity? {
+    var current = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }
 
 private fun formatTime(millis: Long): String {

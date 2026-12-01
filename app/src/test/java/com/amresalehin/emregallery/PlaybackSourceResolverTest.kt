@@ -66,6 +66,18 @@ class PlaybackSourceResolverTest {
                 "https://cdn.example/clip.avi"
             )
         )
+        assertTrue(
+            PlaybackSourceResolver.shouldAttemptLibVlcFallback(
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                "https://cdn.example/odd-container.bin"
+            )
+        )
+        assertTrue(
+            PlaybackSourceResolver.shouldAttemptLibVlcFallback(
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                "https://cdn.example/live-manifest"
+            )
+        )
         assertFalse(
             PlaybackSourceResolver.shouldAttemptLibVlcFallback(
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

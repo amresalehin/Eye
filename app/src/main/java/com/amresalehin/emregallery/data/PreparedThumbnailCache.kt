@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -98,6 +99,11 @@ object PreparedThumbnailCache {
                     // Android's MediaStore thumbnail service can fail on unsupported or
                     // damaged videos. Use the bundled LibVLC codec stack before giving up.
                     LibVlcVideoThumbnailExtractor.extract(
+                        appContext,
+                        uri,
+                        targetWidth,
+                        targetHeight
+                    ) ?: extractPlatformVideoFrame(
                         appContext,
                         uri,
                         targetWidth,
@@ -243,6 +249,82 @@ object PreparedThumbnailCache {
             // A newly written file already carries its creation timestamp; no extra metadata write is needed.
         }
         if (temporary.exists()) runCatching { temporary.delete() }
+    }
+
+    /**
+     * Additional platform decoder fallback for videos whose first sync frame is not usable.
+     * Unlike Coil's default video decoder (frame zero), try useful positions through the clip.
+     * This path is reached only after MediaStore and LibVLC fail.
+     */
+    private suspend fun extractPlatformVideoFrame(
+        context: Context,
+        uri: Uri,
+        widthPx: Int,
+        heightPx: Int
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            when (uri.scheme?.lowercase()) {
+                "file" -> retriever.setDataSource(uri.path ?: return@withContext null)
+                else -> retriever.setDataSource(context, uri)
+            }
+
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            val candidates = buildList {
+                add(1_000_000L)
+                if (durationMs != null) {
+                    add((durationMs * 100L).coerceAtLeast(0L) * 1_000L / 100L)
+                    add((durationMs * 500L).coerceAtLeast(0L) * 1_000L / 1_000L)
+                }
+                add(500_000L)
+                add(0L)
+            }.distinct()
+
+            for (timeUs in candidates) {
+                val frame = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            widthPx.coerceIn(96, 512),
+                            heightPx.coerceIn(96, 512)
+                        )
+                    } else {
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
+                }.getOrNull() ?: continue
+
+                if (frame.width <= 0 || frame.height <= 0) {
+                    frame.recycle()
+                    continue
+                }
+
+                val maxWidth = widthPx.coerceIn(96, 512)
+                val maxHeight = heightPx.coerceIn(96, 512)
+                val scale = minOf(
+                    1f,
+                    maxWidth.toFloat() / frame.width,
+                    maxHeight.toFloat() / frame.height
+                )
+                if (scale >= 1f) return@withContext frame
+
+                val scaled = Bitmap.createScaledBitmap(
+                    frame,
+                    (frame.width * scale).toInt().coerceAtLeast(1),
+                    (frame.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== frame) frame.recycle()
+                return@withContext scaled
+            }
+        } catch (_: Exception) {
+            // The decoder is a best-effort third route; the gallery remains usable on failure.
+        } finally {
+            runCatching { retriever.release() }
+        }
+        null
     }
 
     private suspend fun loadMediaStoreThumbnail(

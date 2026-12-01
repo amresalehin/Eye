@@ -1016,6 +1016,8 @@ private fun ZoomableMediaItem(
 
                     var lastTapTime = 0L
                     var lastTapPos = Offset.Zero
+                    var lastTapSeekDirection = 0
+                    val seekTapSequence = VideoSeekTapSequence()
 
                     coroutineScope {
                         awaitEachGesture {
@@ -1157,55 +1159,102 @@ private fun ZoomableMediaItem(
                                         onStoryTapRight()
                                     }
                                 } else {
-                                    val now = System.currentTimeMillis()
-                                    val isDoubleTap = now - lastTapTime < 280L &&
-                                        (down.position - lastTapPos).getDistance() < touchSlop * 3f
-                                    if (isDoubleTap) {
-                                        lastTapTime = 0L
-                                        if (isVideo && videoState != null) {
-                                            when {
-                                                down.position.x < width * 0.34f -> videoState.seekBy(-10_000L)
-                                                down.position.x > width * 0.66f -> videoState.seekBy(10_000L)
-                                                else -> videoState.togglePlayPause()
-                                            }
-                                        } else if (scale > 1.2f) {
-                                            launch {
-                                                val startScale = scale
-                                                val startX = offsetX
-                                                val startY = offsetY
-                                                animate(0f, 1f, animationSpec = tween(200)) { fraction, _ ->
-                                                    scale = startScale + (1f - startScale) * fraction
-                                                    offsetX = startX * (1f - fraction)
-                                                    offsetY = startY * (1f - fraction)
-                                                }
-                                            }
-                                        } else {
-                                            launch {
-                                                val targetScale = 2.5f
-                                                val focalX = down.position.x - width / 2f
-                                                val focalY = down.position.y - height / 2f
-                                                val maxX = (width * (targetScale - 1f)) / 2f
-                                                val maxY = (height * (targetScale - 1f)) / 2f
-                                                val targetOffsetX = (-focalX * (targetScale - 1f)).coerceIn(-maxX, maxX)
-                                                val targetOffsetY = (-focalY * (targetScale - 1f)).coerceIn(-maxY, maxY)
+                                    val now = down.uptimeMillis
+                                    if (isVideo && videoState != null) {
+                                        val tapSeekDirection = when {
+                                            down.position.x < width * 0.34f -> -1
+                                            down.position.x > width * 0.66f -> 1
+                                            else -> 0
+                                        }
 
-                                                val startScale = scale
-                                                val startX = offsetX
-                                                val startY = offsetY
-                                                animate(0f, 1f, animationSpec = tween(220)) { fraction, _ ->
-                                                    scale = startScale + (targetScale - startScale) * fraction
-                                                    offsetX = startX + (targetOffsetX - startX) * fraction
-                                                    offsetY = startY + (targetOffsetY - startY) * fraction
+                                        // After the initial double-tap, each additional tap on
+                                        // that same side immediately adds another 10 seconds.
+                                        val accumulatedSeekMs = seekTapSequence.addTap(tapSeekDirection, now)
+                                        if (accumulatedSeekMs != null) {
+                                            videoState.seekBy(
+                                                deltaMs = tapSeekDirection * 10_000L,
+                                                feedbackAmountMs = accumulatedSeekMs
+                                            )
+                                            lastTapTime = 0L
+                                            lastTapSeekDirection = 0
+                                        } else {
+                                            val isDoubleTap = lastTapTime > 0L &&
+                                                now - lastTapTime < 280L &&
+                                                lastTapSeekDirection == tapSeekDirection &&
+                                                (down.position - lastTapPos).getDistance() < touchSlop * 3f
+                                            if (isDoubleTap) {
+                                                lastTapTime = 0L
+                                                lastTapSeekDirection = 0
+                                                if (tapSeekDirection != 0) {
+                                                    val initialSeekMs = seekTapSequence.start(tapSeekDirection, now)
+                                                    videoState.seekBy(
+                                                        deltaMs = tapSeekDirection * 10_000L,
+                                                        feedbackAmountMs = initialSeekMs
+                                                    )
+                                                } else {
+                                                    videoState.togglePlayPause()
+                                                }
+                                            } else {
+                                                lastTapTime = now
+                                                lastTapPos = down.position
+                                                lastTapSeekDirection = tapSeekDirection
+                                                launch {
+                                                    delay(280L)
+                                                    if (lastTapTime == now) {
+                                                        lastTapTime = 0L
+                                                        lastTapSeekDirection = 0
+                                                        onToggleControls()
+                                                    }
                                                 }
                                             }
                                         }
                                     } else {
-                                        lastTapTime = now
-                                        lastTapPos = down.position
-                                        launch {
-                                            delay(280L)
-                                            if (lastTapTime == now) {
-                                                onToggleControls()
+                                        val isDoubleTap = lastTapTime > 0L &&
+                                            now - lastTapTime < 280L &&
+                                            (down.position - lastTapPos).getDistance() < touchSlop * 3f
+                                        if (isDoubleTap) {
+                                            lastTapTime = 0L
+                                            lastTapSeekDirection = 0
+                                            if (scale > 1.2f) {
+                                                launch {
+                                                    val startScale = scale
+                                                    val startX = offsetX
+                                                    val startY = offsetY
+                                                    animate(0f, 1f, animationSpec = tween(200)) { fraction, _ ->
+                                                        scale = startScale + (1f - startScale) * fraction
+                                                        offsetX = startX * (1f - fraction)
+                                                        offsetY = startY * (1f - fraction)
+                                                    }
+                                                }
+                                            } else {
+                                                launch {
+                                                    val targetScale = 2.5f
+                                                    val focalX = down.position.x - width / 2f
+                                                    val focalY = down.position.y - height / 2f
+                                                    val maxX = (width * (targetScale - 1f)) / 2f
+                                                    val maxY = (height * (targetScale - 1f)) / 2f
+                                                    val targetOffsetX = (-focalX * (targetScale - 1f)).coerceIn(-maxX, maxX)
+                                                    val targetOffsetY = (-focalY * (targetScale - 1f)).coerceIn(-maxY, maxY)
+
+                                                    val startScale = scale
+                                                    val startX = offsetX
+                                                    val startY = offsetY
+                                                    animate(0f, 1f, animationSpec = tween(220)) { fraction, _ ->
+                                                        scale = startScale + (targetScale - startScale) * fraction
+                                                        offsetX = startX + (targetOffsetX - startX) * fraction
+                                                        offsetY = startY + (targetOffsetY - startY) * fraction
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            lastTapTime = now
+                                            lastTapPos = down.position
+                                            launch {
+                                                delay(280L)
+                                                if (lastTapTime == now) {
+                                                    lastTapTime = 0L
+                                                    onToggleControls()
+                                                }
                                             }
                                         }
                                     }

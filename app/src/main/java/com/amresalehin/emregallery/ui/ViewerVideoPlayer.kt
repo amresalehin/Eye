@@ -80,6 +80,50 @@ data class PlaybackTrackOption(
 )
 
 /**
+ * Tracks the extra taps that follow YouTube-style double-tap seeking.
+ * The first double-tap is 10 seconds; each rapid same-side tap adds 10 seconds.
+ */
+internal class VideoSeekTapSequence(
+    private val continuationWindowMs: Long = 650L,
+    private val stepMs: Long = 10_000L
+) {
+    var direction: Int = 0
+        private set
+    var cumulativeSeekMs: Long = 0L
+        private set
+    private var lastTapAtMs: Long = 0L
+
+    fun start(direction: Int, timestampMs: Long): Long {
+        require(direction == -1 || direction == 1) { "Seek direction must be -1 or 1" }
+        this.direction = direction
+        cumulativeSeekMs = stepMs
+        lastTapAtMs = timestampMs
+        return cumulativeSeekMs
+    }
+
+    fun addTap(direction: Int, timestampMs: Long): Long? {
+        val isContinuation = direction == this.direction &&
+            this.direction != 0 &&
+            timestampMs >= lastTapAtMs &&
+            timestampMs - lastTapAtMs <= continuationWindowMs
+        if (!isContinuation) {
+            reset()
+            return null
+        }
+
+        cumulativeSeekMs += stepMs
+        lastTapAtMs = timestampMs
+        return cumulativeSeekMs
+    }
+
+    fun reset() {
+        direction = 0
+        cumulativeSeekMs = 0L
+        lastTapAtMs = 0L
+    }
+}
+
+/**
  * Playback state for Eye's single LibVLC media engine.
  */
 @Stable
@@ -100,6 +144,8 @@ class ViewerVideoState(
     var isFullscreen by mutableStateOf(false)
     var isSpeedBoostActive by mutableStateOf(false)
     var seekFeedback by mutableStateOf<String?>(null)
+        private set
+    var seekFeedbackAmountMs by mutableLongStateOf(10_000L)
         private set
     var seekFeedbackVersion by mutableIntStateOf(0)
         private set
@@ -217,7 +263,7 @@ class ViewerVideoState(
         }
     }
 
-    fun seekBy(deltaMs: Long) {
+    fun seekBy(deltaMs: Long, feedbackAmountMs: Long = kotlin.math.abs(deltaMs)) {
         if (!isPlayable) return
         val current = currentPositionMs()
         val maxPosition = currentDurationMs().takeIf { it > 0L } ?: Long.MAX_VALUE
@@ -228,7 +274,8 @@ class ViewerVideoState(
         }
         seekTo(target)
         seekFeedback = if (deltaMs < 0L) "−10s" else "+10s"
-        // Increment for every seek, including repeated taps on the same side.
+        seekFeedbackAmountMs = feedbackAmountMs.coerceAtLeast(10_000L)
+        // Increment for every seek, including successive taps in one seek burst.
         seekFeedbackVersion++
     }
 
@@ -1087,6 +1134,7 @@ fun VideoPlayerSurface(
 
         // YouTube-style seek feedback. Only the side that was double-tapped lights up.
         val currentSeekFeedback = videoState.seekFeedback
+        val currentSeekFeedbackAmountSeconds = (videoState.seekFeedbackAmountMs / 1_000L).coerceAtLeast(10L)
         val currentSeekFeedbackVersion = videoState.seekFeedbackVersion
 
         Box(
@@ -1118,12 +1166,12 @@ fun VideoPlayerSurface(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Replay10,
-                                contentDescription = "Rewind 10 seconds",
+                                contentDescription = "Rewind $currentSeekFeedbackAmountSeconds seconds",
                                 modifier = Modifier.size(48.dp),
                                 tint = Color.White
                             )
                             Text(
-                                text = "10 seconds",
+                                text = "$currentSeekFeedbackAmountSeconds seconds",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold
                                 ),
@@ -1164,12 +1212,12 @@ fun VideoPlayerSurface(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Forward10,
-                                contentDescription = "Forward 10 seconds",
+                                contentDescription = "Forward $currentSeekFeedbackAmountSeconds seconds",
                                 modifier = Modifier.size(48.dp),
                                 tint = Color.White
                             )
                             Text(
-                                text = "10 seconds",
+                                text = "$currentSeekFeedbackAmountSeconds seconds",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold
                                 ),

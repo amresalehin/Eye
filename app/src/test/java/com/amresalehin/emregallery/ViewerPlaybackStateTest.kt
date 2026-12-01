@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.ContentScale
 import com.amresalehin.emregallery.ui.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
+import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
 import org.junit.Assert.*
@@ -120,6 +121,34 @@ class ViewerPlaybackStateTest {
             onPlayIntentChange = { intentCalls.add(it) }
         )
         assertFalse("Next video must initialize as paused", video2State.isPlaying)
+    }
+
+    @Test
+    fun successiveSameSideVideoTapsAccumulateTenSecondSeekSteps() {
+        val sequence = VideoSeekTapSequence()
+
+        assertEquals(10_000L, sequence.start(direction = 1, timestampMs = 1_000L))
+        assertEquals(20_000L, sequence.addTap(direction = 1, timestampMs = 1_250L))
+        assertEquals(30_000L, sequence.addTap(direction = 1, timestampMs = 1_500L))
+        assertEquals(40_000L, sequence.addTap(direction = 1, timestampMs = 1_900L))
+    }
+
+    @Test
+    fun oppositeSideTapStartsANewSeekSequence() {
+        val sequence = VideoSeekTapSequence()
+        assertEquals(10_000L, sequence.start(direction = 1, timestampMs = 1_000L))
+        assertNull(sequence.addTap(direction = -1, timestampMs = 1_200L))
+        assertEquals(10_000L, sequence.start(direction = -1, timestampMs = 1_300L))
+        assertEquals(20_000L, sequence.addTap(direction = -1, timestampMs = 1_500L))
+    }
+
+    @Test
+    fun seekSequenceResetsAfterContinuationWindowExpires() {
+        val sequence = VideoSeekTapSequence()
+        assertEquals(10_000L, sequence.start(direction = -1, timestampMs = 1_000L))
+        assertNull(sequence.addTap(direction = -1, timestampMs = 1_651L))
+        assertEquals(0, sequence.direction)
+        assertEquals(0L, sequence.cumulativeSeekMs)
     }
 
     @Test

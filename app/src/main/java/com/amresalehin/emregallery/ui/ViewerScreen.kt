@@ -226,31 +226,6 @@ fun ViewerScreen(
             !videoState.manualTranscodeInProgress &&
             !isClosing
     )
-    val enterPictureInPicture by rememberUpdatedState<() -> Unit>(
-        newValue = { mainActivity?.enterPictureInPicture(item.width, item.height) }
-    )
-
-    DisposableEffect(mainActivity) {
-        mainActivity?.setPictureInPictureRequestHandler {
-            if (shouldAutoEnterPictureInPicture) enterPictureInPicture()
-        }
-        onDispose { mainActivity?.setPictureInPictureRequestHandler(null) }
-    }
-
-    LaunchedEffect(
-        mainActivity,
-        item.uri,
-        item.width,
-        item.height,
-        shouldAutoEnterPictureInPicture
-    ) {
-        mainActivity?.updatePictureInPictureParams(
-            videoWidth = item.width,
-            videoHeight = item.height,
-            autoEnterEnabled = shouldAutoEnterPictureInPicture
-        )
-    }
-
     LaunchedEffect(item.uri) {
         ThumbnailBoundsTracker.activeViewerUri = item.uri
         transitionProgress.animateTo(
@@ -489,6 +464,34 @@ fun ViewerScreen(
                     onBack()
                 }
             }
+        }
+
+        // The viewer closes only after the dedicated player confirms that Android actually
+        // accepted PiP. If PiP is disabled or rejected, the current viewer stays on screen.
+        val enterPictureInPicture by rememberUpdatedState<() -> Unit>(
+            newValue = {
+                if (
+                    item.isVideo &&
+                    videoState.isFirstFrameRendered &&
+                    !videoState.isPreparing &&
+                    !videoState.isHighResolutionPlaybackBlocked &&
+                    !isClosing
+                ) {
+                    mainActivity?.startPictureInPicturePlayback(
+                        state = videoState,
+                        videoWidth = item.width,
+                        videoHeight = item.height,
+                        onPictureInPictureEntered = { initiateClose() }
+                    )
+                }
+            }
+        )
+
+        DisposableEffect(mainActivity) {
+            mainActivity?.setPictureInPictureRequestHandler {
+                if (shouldAutoEnterPictureInPicture) enterPictureInPicture()
+            }
+            onDispose { mainActivity?.setPictureInPictureRequestHandler(null) }
         }
 
         // --- Android Back Handling Priority ---

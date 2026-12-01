@@ -176,6 +176,11 @@ class ViewerVideoState(
 
     private var localAssetDescriptor: AssetFileDescriptor? = null
     private var libVlcViewsAttached = false
+    private var libVlcViewsOwner: Any? = null
+    @Volatile var isHandingOffToPip by mutableStateOf(false)
+        private set
+    var surfaceAttachmentGeneration by mutableIntStateOf(0)
+        private set
     private var softwareFallbackAttempted = false
     private var alternateDemuxAttempted = false
     private var forceAvFormatDemux = false
@@ -853,8 +858,28 @@ class ViewerVideoState(
         }
     }
 
-    fun attachLibVlcViews(layout: VLCVideoLayout) {
+    fun prepareForPictureInPictureHandoff(): Boolean {
+        if (!isVideo || playbackReleased || libVlcPlayer == null || isHandingOffToPip) return false
+        isHandingOffToPip = true
+        detachLibVlcViews()
+        return true
+    }
+
+    fun cancelPictureInPictureHandoff() {
+        if (!isHandingOffToPip) return
+        isHandingOffToPip = false
+        // Recreate the viewer's AndroidView after a rejected PiP request so its old surface
+        // is attached again without restarting the VLC player.
+        surfaceAttachmentGeneration++
+    }
+
+    fun attachLibVlcViews(layout: VLCVideoLayout, owner: Any) {
         val vlc = libVlcPlayer ?: return
+        if (libVlcViewsAttached && libVlcViewsOwner !== owner) {
+            runCatching { vlc.detachViews() }
+            libVlcViewsAttached = false
+            libVlcViewsOwner = null
+        }
         if (!libVlcViewsAttached) {
             runCatching { vlc.attachViews(layout, null, true, true) }
                 .onFailure {
@@ -867,13 +892,16 @@ class ViewerVideoState(
                     return
                 }
             libVlcViewsAttached = true
+            libVlcViewsOwner = owner
         }
     }
 
-    fun detachLibVlcViews() {
+    fun detachLibVlcViews(owner: Any? = null) {
         if (!libVlcViewsAttached) return
+        if (owner != null && libVlcViewsOwner !== owner) return
         runCatching { libVlcPlayer?.detachViews() }
         libVlcViewsAttached = false
+        libVlcViewsOwner = null
     }
 
     private fun releaseLibVlcBlocking() {
@@ -891,6 +919,7 @@ class ViewerVideoState(
         }
         if (playbackReleased) return
         detachLibVlcViews()
+        isHandingOffToPip = false
         localVideoTranscoder?.cancel()
         localVideoTranscoder = null
 
@@ -990,7 +1019,9 @@ fun rememberViewerVideoState(
     }
 
     DisposableEffect(state) {
-        onDispose { state.releaseLibVlc() }
+        onDispose {
+            if (!state.isHandingOffToPip) state.releaseLibVlc()
+        }
     }
 
     DisposableEffect(lifecycleOwner, state) {
@@ -998,7 +1029,7 @@ fun rememberViewerVideoState(
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 val isInPictureInPicture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     activity?.isInPictureInPictureMode == true
-                if (!isInPictureInPicture) state.pauseForLifecycle()
+                if (!isInPictureInPicture && !state.isHandingOffToPip) state.pauseForLifecycle()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1151,6 +1182,7 @@ fun VideoPlayerSurface(
     )
     val isFullscreen = videoState.isFullscreen
     val vlcPlayer = videoState.libVlcPlayer
+    val surfaceAttachmentGeneration = videoState.surfaceAttachmentGeneration
 
     val seekFeedbackVersion = videoState.seekFeedbackVersion
     LaunchedEffect(videoState.seekFeedback, seekFeedbackVersion) {
@@ -1165,11 +1197,12 @@ fun VideoPlayerSurface(
     ) {
         val activeVlc = vlcPlayer
         if (activeVlc != null) {
-            key(activeVlc) {
+            val surfaceOwner = remember(activeVlc, surfaceAttachmentGeneration) { Any() }
+            key(activeVlc, surfaceAttachmentGeneration) {
                 AndroidView(
                     factory = { ctx ->
                         VLCVideoLayout(ctx).apply {
-                            videoState.attachLibVlcViews(this)
+                            videoState.attachLibVlcViews(this, surfaceOwner)
                         }
                     },
                     modifier = Modifier
@@ -1177,8 +1210,8 @@ fun VideoPlayerSurface(
                         .alpha(surfaceAlpha)
                 )
             }
-            DisposableEffect(activeVlc) {
-                onDispose { videoState.detachLibVlcViews() }
+            DisposableEffect(activeVlc, surfaceOwner) {
+                onDispose { videoState.detachLibVlcViews(surfaceOwner) }
             }
         }
 

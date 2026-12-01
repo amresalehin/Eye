@@ -4,8 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
-import android.app.PictureInPictureParams
-import android.util.Rational
 import android.content.res.Configuration
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
@@ -85,69 +83,40 @@ class MainActivity : FragmentActivity() {
         pictureInPictureRequestHandler = handler
     }
 
-    /** Updates Android's PiP entry policy while a video is actively rendering. */
-    fun updatePictureInPictureParams(
+    /**
+     * Hands the existing VLC player to a dedicated PiP activity. MainActivity itself never
+     * enters PiP, so its underlying gallery screen remains full-size and visible.
+     */
+    fun startPictureInPicturePlayback(
+        state: com.amresalehin.emregallery.ui.ViewerVideoState,
         videoWidth: Int,
         videoHeight: Int,
-        autoEnterEnabled: Boolean
-    ) {
-        if (!supportsPictureInPicture()) return
-        runCatching {
-            val builder = PictureInPictureParams.Builder()
-                .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                builder.setAutoEnterEnabled(autoEnterEnabled)
-                builder.setSeamlessResizeEnabled(true)
-            }
-            setPictureInPictureParams(builder.build())
-        }.onFailure {
-            Log.w("MainActivity", "Unable to update picture-in-picture parameters", it)
-        }
-    }
+        onPictureInPictureEntered: () -> Unit
+    ): Boolean {
+        if (!supportsPictureInPicture() || isFinishing || isDestroyed) return false
+        if (!state.prepareForPictureInPictureHandoff()) return false
 
-    /** Manual PiP entry, also used as the fallback on Android 8–11. */
-    fun enterPictureInPicture(videoWidth: Int, videoHeight: Int) {
-        if (!supportsPictureInPicture() || isFinishing || isDestroyed || isInPictureInPictureMode) return
-        runCatching {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(pictureInPictureAspectRatio(videoWidth, videoHeight))
-                .apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        setAutoEnterEnabled(false)
-                        setSeamlessResizeEnabled(true)
-                    }
-                }
-                .build()
-            enterPictureInPictureMode(params)
+        PictureInPicturePlaybackHandoff.offer(state, onPictureInPictureEntered)
+        return runCatching {
+            startActivity(
+                Intent(this, PlayerPipActivity::class.java)
+                    .putExtra(PlayerPipActivity.EXTRA_VIDEO_WIDTH, videoWidth)
+                    .putExtra(PlayerPipActivity.EXTRA_VIDEO_HEIGHT, videoHeight)
+            )
+            true
         }.onFailure {
-            Log.w("MainActivity", "Unable to enter picture-in-picture mode", it)
-        }
-    }
-
-    private fun pictureInPictureAspectRatio(videoWidth: Int, videoHeight: Int): Rational {
-        val (numerator, denominator) =
-            com.amresalehin.emregallery.safePictureInPictureAspectRatio(videoWidth, videoHeight)
-        return Rational(numerator, denominator)
+            Log.w("MainActivity", "Unable to start the dedicated PiP player", it)
+            PictureInPicturePlaybackHandoff.notifyFailed(state)
+        }.getOrDefault(false)
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Android 12+ uses the auto-enter flag set while playback is active.
-        // Older supported versions enter PiP from this lifecycle callback.
-        if (supportsPictureInPicture() &&
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
-            !isInPictureInPictureMode
-        ) {
+        // MainActivity is intentionally not a PiP activity. When the user leaves while a
+        // video is actively playing, a separate top activity takes over the PiP window.
+        if (supportsPictureInPicture() && !isFinishing && !isDestroyed) {
             pictureInPictureRequestHandler?.invoke()
         }
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        pictureInPictureModeState.value = isInPictureInPictureMode
     }
 
     override fun onResume() {

@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.database.Cursor
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 internal data class MediaIndexSyncState(
     val volumeName: String,
@@ -489,6 +491,43 @@ internal class MediaIndexStore(context: Context) :
             while (cursor.moveToNext()) result.add(cursor.toMediaItem())
         }
         return result
+    }
+
+    /**
+     * Streams the committed index in display order without materialising the entire table
+     * before the first result is available. The first batch is intentionally small so Home
+     * can render real media early; subsequent batches are larger to limit UI rebuild churn.
+     */
+    fun loadAllMediaBatches(
+        firstBatchSize: Int = 180,
+        batchSize: Int = 2_048
+    ): Flow<List<MediaItem>> = flow {
+        val firstLimit = firstBatchSize.coerceAtLeast(1)
+        val nextLimit = batchSize.coerceAtLeast(1)
+        val pending = ArrayList<MediaItem>(firstLimit)
+        var firstBatchEmitted = false
+
+        readableDatabase.rawQuery(
+            """
+            SELECT media_id, uri, name, mime_type, date_added_seconds, date_taken_millis,
+                   size_bytes, width, height, relative_path, is_video, duration_millis, is_trashed
+            FROM media_index
+            ORDER BY date_added_seconds DESC, media_id DESC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                pending.add(cursor.toMediaItem())
+                val targetSize = if (firstBatchEmitted) nextLimit else firstLimit
+                if (pending.size >= targetSize) {
+                    emit(pending.toList())
+                    pending.clear()
+                    firstBatchEmitted = true
+                }
+            }
+        }
+
+        if (pending.isNotEmpty()) emit(pending.toList())
     }
 
     /**

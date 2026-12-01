@@ -14,6 +14,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import java.util.UUID
@@ -98,6 +100,20 @@ class MediaRepository(
 
     suspend fun loadIndexedMedia(): List<MediaItem> = withContext(Dispatchers.IO) {
         if (appContext == null) emptyList() else indexStore.loadAllMedia()
+    }
+
+    /**
+     * Reads the persistent index as ordered batches. A rendezvous buffer prevents the
+     * database cursor from racing far ahead and retaining a queue of not-yet-consumed pages.
+     */
+    fun loadIndexedMediaBatches(
+        firstBatchSize: Int = 180,
+        batchSize: Int = 2_048
+    ): Flow<List<MediaItem>> {
+        if (appContext == null) return emptyFlow()
+        return indexStore.loadAllMediaBatches(firstBatchSize, batchSize)
+            .flowOn(Dispatchers.IO)
+            .buffer(Channel.RENDEZVOUS)
     }
 
     /**

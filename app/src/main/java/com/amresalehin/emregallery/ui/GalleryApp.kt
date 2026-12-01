@@ -53,7 +53,6 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MediaLoadEvent
 import com.amresalehin.emregallery.data.MediaLoadResult
 import com.amresalehin.emregallery.data.MediaRepository
-import com.amresalehin.emregallery.data.MediaSnapshotCache
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.SearchFilterState
@@ -107,7 +106,6 @@ fun GalleryApp(
     val scope = rememberCoroutineScope()
     val prefs = remember { PreferencesRepository(context.applicationContext) }
     val mediaRepository = remember { MediaRepository(context.contentResolver, context.applicationContext) }
-    val mediaSnapshotContext = remember(context) { context.applicationContext }
     val lockedVaultManager = remember { LockedVaultManager(context.applicationContext) }
     var destination by remember { mutableStateOf(Destination.HOME) }
     var previousDestination by remember { mutableStateOf(Destination.HOME) }
@@ -242,7 +240,9 @@ fun GalleryApp(
                 isRefreshing = true
                 mediaLoadError = false
             } else {
-                loading = true
+                // A background index synchronisation must not blank or cover a gallery
+                // that has already been restored and displayed.
+                if (media.isEmpty()) loading = true
                 mediaLoadError = false
             }
             val startTime = System.currentTimeMillis()
@@ -372,9 +372,6 @@ fun GalleryApp(
                     mediaLoadError = false
 
                     if (completed.isCompleteSnapshot || dataChanged || previousMedia.isEmpty()) {
-                        withContext(Dispatchers.IO) {
-                            MediaSnapshotCache.writeRecent(mediaSnapshotContext, loadedMedia)
-                        }
                         scope.launch(Dispatchers.Default) {
                             ThumbnailPrewarmManager.start(context.applicationContext, loadedMedia)
                         }
@@ -437,33 +434,34 @@ fun GalleryApp(
                 mediaRepository.hasIndexedSnapshot()
             }
 
-            // Publish the bounded recent-media snapshot first, even when a complete SQLite
-            // index exists. This gives Home real media to render while the full index is read.
-            val startupSnapshot = withContext(Dispatchers.IO) {
-                MediaSnapshotCache.read(mediaSnapshotContext).orEmpty()
-            }
-            if (startupSnapshot.isNotEmpty()) {
-                media = startupSnapshot
-                if (!hasCompleteIndex) {
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailPrewarmManager.start(
-                            context.applicationContext,
-                            startupSnapshot.take(36),
-                            isCompleteSnapshot = false
-                        )
+            if (hasCompleteIndex) {
+                // Restore directly from SQLite. The first cursor batch is published immediately;
+                // the remaining rows continue loading on IO while Home prepares its first grid.
+                val indexedItems = ArrayList<MediaItem>()
+                var lastPublishedCount = 0
+                mediaRepository.loadIndexedMediaBatches().collect { batch ->
+                    if (batch.isNotEmpty()) {
+                        indexedItems.addAll(batch)
+                        val isFirstBatch = lastPublishedCount == 0
+                        val hasEnoughNewItems = indexedItems.size - lastPublishedCount >= 8_192
+                        if (isFirstBatch || hasEnoughNewItems) {
+                            media = indexedItems.toList()
+                            lastPublishedCount = indexedItems.size
+                            if (isFirstBatch) {
+                                loading = false
+                                mediaLoadError = false
+                            }
+                        }
                     }
                 }
-            }
 
-            if (hasCompleteIndex) {
-                // Replace the quick first-page snapshot with the complete indexed collection.
-                // The checkpoint-based MediaStore sync below then applies only pending changes.
-                val indexedMedia = withContext(Dispatchers.IO) {
-                    mediaRepository.loadIndexedMedia()
-                }
-                media = indexedMedia
-                if (indexedMedia.isNotEmpty()) {
-                    // Fingerprinting and checkpoint I/O must not delay the first Home frame.
+                if (indexedItems.isNotEmpty()) {
+                    // Publish the final remainder exactly once; Home then progressively prepares
+                    // rows for the complete collection without repeated snapshot-cache handoffs.
+                    val indexedMedia = indexedItems.toList()
+                    if (indexedMedia.size != lastPublishedCount) media = indexedMedia
+                    loading = false
+                    mediaLoadError = false
                     scope.launch(Dispatchers.Default) {
                         ThumbnailPrewarmManager.start(context.applicationContext, indexedMedia)
                     }

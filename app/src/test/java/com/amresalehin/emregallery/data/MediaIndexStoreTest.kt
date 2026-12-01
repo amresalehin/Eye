@@ -12,6 +12,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.toList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -90,6 +92,37 @@ class MediaIndexStoreTest {
         )
         assertEquals(20L, store.getSyncState("external_primary")?.generation)
         assertEquals(5L, store.getSyncState("ABCD-1234")?.generation)
+    }
+
+    @Test
+    fun indexedMediaIsEmittedInOrderedBatchesWithFinalRemainder() = runBlocking {
+        val records = (1L..5L).map { id ->
+            record(id, "content://media/external/images/media/$id", "external_primary")
+        }
+        store.stageFullSyncBatch("streaming-index", records)
+        store.commitFullSync(
+            volumeName = "external_primary",
+            syncToken = "streaming-index",
+            version = "version-1",
+            generation = 5L,
+            permissionScope = "all",
+            auditMillis = 100L
+        )
+
+        val batches = store.loadAllMediaBatches(
+            firstBatchSize = 2,
+            batchSize = 2
+        ).toList()
+
+        assertEquals(listOf(2, 2, 1), batches.map { it.size })
+        assertEquals(
+            store.loadAllMedia().map { it.uri },
+            batches.flatten().map { it.uri }
+        )
+        assertEquals(
+            listOf(5L, 4L, 3L, 2L, 1L),
+            batches.flatten().map { it.id }
+        )
     }
 
     @Test

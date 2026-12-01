@@ -511,13 +511,13 @@ object MediaCaptureEngine {
                         return Math.round(numeric * 1000);
                     }
                     var value = String(raw).trim();
-                    var iso = value.match(/^PT(?:(\\d+(?:\\.\\d+)?)H)?(?:(\\d+(?:\\.\\d+)?)M)?(?:(\\d+(?:\\.\\d+)?)S)?$/i);
+                    var iso = value.match(/^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/i);
                     if (iso) {
                         var seconds = (Number(iso[1] || 0) * 3600) +
                             (Number(iso[2] || 0) * 60) + Number(iso[3] || 0);
                         return seconds > 0 ? Math.round(seconds * 1000) : null;
                     }
-                    if (/^\\d+(?:\\.\\d+)?(?::\\d+(?:\\.\\d+)?){1,2}$/.test(value)) {
+                    if (/^\d+(?:\.\d+)?(?::\d+(?:\.\d+)?){1,2}$/.test(value)) {
                         var parts = value.split(':').map(Number);
                         var seconds = parts.length === 3
                             ? parts[0] * 3600 + parts[1] * 60 + parts[2]
@@ -600,7 +600,7 @@ object MediaCaptureEngine {
     ): List<PlayerMediaMetadata> {
         if (resultJson.isNullOrBlank() || resultJson == "null") return emptyList()
         return runCatching {
-            val unescaped = if (resultJson.startsWith("\\\"") && resultJson.endsWith("\\\"")) {
+            val unescaped = if (resultJson.startsWith("\"") && resultJson.endsWith("\"")) {
                 org.json.JSONTokener(resultJson).nextValue().toString()
             } else resultJson
             val array = JSONArray(unescaped)

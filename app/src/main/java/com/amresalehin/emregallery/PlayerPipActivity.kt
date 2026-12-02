@@ -487,7 +487,7 @@ class PlayerPipActivity : FragmentActivity() {
                 }
 
                 LaunchedEffect(state) {
-                    // Give Compose two frames to attach the already-running VLC player surface.
+                    // Give Compose two frames to attach the already-running Media3 or LibVLC surface.
                     withFrameNanos { }
                     if (!state.isPlaying) {
                         state.nudgePausedSurfaceFrame()
@@ -510,7 +510,7 @@ class PlayerPipActivity : FragmentActivity() {
         val previousState = playbackStateHolder.value
         if (previousState != null && previousState !== nextState) {
             PictureInPicturePlaybackHandoff.clear(previousState)
-            previousState.releaseLibVlc()
+            previousState.releasePlayback()
         }
 
         playbackStateHolder.value = nextState
@@ -874,7 +874,7 @@ class PlayerPipActivity : FragmentActivity() {
                 PictureInPicturePlaybackHandoff.notifyFailed(state)
             } else {
                 PictureInPicturePlaybackHandoff.clear(state)
-                state.releaseLibVlc()
+                state.releasePlayback()
             }
         }
         playbackStateHolder.value = null

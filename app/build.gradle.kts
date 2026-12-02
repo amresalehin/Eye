@@ -119,7 +119,13 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    // LibVLC is the sole in-app media playback engine.
+    // Media3 is the first-choice player for supported containers and streaming formats.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    // LibVLC remains available for unsupported protocols and Media3 decoder/container fallback.
     implementation("org.videolan.android:libvlc-all:3.7.8")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("io.coil-kt:coil-compose:2.7.0")

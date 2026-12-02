@@ -159,6 +159,7 @@ fun ViewerScreen(
         isVideo = item.isVideo,
         showControls = showControls,
         isAudio = isAudioItem,
+        mimeType = item.mimeType,
         sessionPlayIntent = sessionPlayIntent,
         initialDurationMs = item.durationMillis,
         onPlayIntentChange = { sessionPlayIntent = it }

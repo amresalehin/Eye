@@ -201,6 +201,19 @@ fun HomeScreen(
     var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
+
+    // Each grouped section can be collapsed independently. The grouping inputs are
+    // saveable keys so the state resets when the active collection or grouping changes.
+    var collapsedGroupKeys by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    val toggleGroupCollapse: (Long) -> Unit = { groupKey ->
+        collapsedGroupKeys = if (groupKey in collapsedGroupKeys) {
+            collapsedGroupKeys - groupKey
+        } else {
+            collapsedGroupKeys + groupKey
+        }
+    }
     val showCollectionBackToTop by remember(listState, isCollectionMediaView) {
         derivedStateOf {
             isCollectionMediaView && (listState.firstVisibleItemIndex > 4 || listState.firstVisibleItemScrollOffset > 1200)
@@ -752,9 +765,14 @@ fun HomeScreen(
                 }
             } else if (sortedMedia.isNotEmpty()) {
                 groupedRows.forEach { (group, rowChunks) ->
+                    val isGroupExpanded = group.dayKey !in collapsedGroupKeys
                     if (group.dayLabel.isNotBlank()) {
                         item(key = "header_${group.dayKey}", contentType = "header") {
-                            HomeGroupHeader(group)
+                            HomeGroupHeader(
+                                group = group,
+                                isExpanded = isGroupExpanded,
+                                onToggleExpand = { toggleGroupCollapse(group.dayKey) }
+                            )
                         }
                     }
 
@@ -764,19 +782,25 @@ fun HomeScreen(
                             key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
                             contentType = { "collection_list_row" }
                         ) { itemIndex ->
-                            val item = group.items[itemIndex]
-                            CollectionMediaListRow(
-                                item = item,
-                                selected = item.uri in selectedUris,
-                                onClick = {
-                                    if (selectionMode) {
-                                        onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
-                                    } else {
-                                        onOpen(item, viewerOrderedMedia)
-                                    }
-                                },
-                                onLongClick = { onSelectionChange(selectedUris + item.uri) }
-                            )
+                            AnimatedVisibility(
+                                visible = isGroupExpanded,
+                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
+                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                            ) {
+                                val item = group.items[itemIndex]
+                                CollectionMediaListRow(
+                                    item = item,
+                                    selected = item.uri in selectedUris,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
+                                        } else {
+                                            onOpen(item, viewerOrderedMedia)
+                                        }
+                                    },
+                                    onLongClick = { onSelectionChange(selectedUris + item.uri) }
+                                )
+                            }
                         }
                     } else {
                         items(
@@ -784,17 +808,23 @@ fun HomeScreen(
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
                             contentType = { "photo_row" }
                         ) { rowIndex ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                JustifiedMosaicRow(
-                                    items = rowChunks[rowIndex],
-                                    containerWidth = containerWidth,
-                                    rowIndex = rowIndex,
-                                    isSquare = (gridStyle == "square"),
-                                    selectedUris = selectedUris,
-                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
-                                )
+                            AnimatedVisibility(
+                                visible = isGroupExpanded,
+                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
+                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                            ) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    JustifiedMosaicRow(
+                                        items = rowChunks[rowIndex],
+                                        containerWidth = containerWidth,
+                                        rowIndex = rowIndex,
+                                        isSquare = (gridStyle == "square"),
+                                        selectedUris = selectedUris,
+                                        onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                        onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                        onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                    )
+                                }
                             }
                         }
                     }

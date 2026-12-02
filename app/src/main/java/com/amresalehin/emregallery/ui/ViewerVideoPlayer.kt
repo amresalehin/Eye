@@ -1884,49 +1884,70 @@ fun VideoPlayerSurface(
             }
         }
 
-        // YouTube-style seek feedback. Only the side that was double-tapped lights up.
+        // YouTube-style curved side scrim. The concave edge is kept in the
+        // foreground so the feedback reads as a full-height gesture response.
         val currentSeekFeedback = videoState.seekFeedback
         val currentSeekFeedbackAmountSeconds = (videoState.seekFeedbackAmountMs / 1_000L).coerceAtLeast(10L)
         val currentSeekFeedbackVersion = videoState.seekFeedbackVersion
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(0.5f)
-                .fillMaxHeight(),
-            contentAlignment = Alignment.Center
-        ) {
+        @Composable
+        fun SeekGestureOverlay(isForward: Boolean) {
+            val isVisible = currentSeekFeedback == if (isForward) "+10s" else "−10s"
+            val shape = remember(isForward) {
+                androidx.compose.ui.graphics.GenericShape { size, _ ->
+                    if (isForward) {
+                        moveTo(size.width, 0f)
+                        lineTo(size.width, size.height)
+                        lineTo(0f, size.height)
+                        cubicTo(size.width * 0.34f, size.height * 0.79f,
+                            size.width * 0.34f, size.height * 0.21f, 0f, 0f)
+                    } else {
+                        moveTo(0f, 0f)
+                        lineTo(0f, size.height)
+                        lineTo(size.width, size.height)
+                        cubicTo(size.width * 0.66f, size.height * 0.79f,
+                            size.width * 0.66f, size.height * 0.21f, size.width, 0f)
+                    }
+                    close()
+                }
+            }
+
             key(currentSeekFeedbackVersion) {
                 AnimatedVisibility(
-                    visible = currentSeekFeedback == "−10s",
-                    enter = fadeIn(animationSpec = tween(120)) +
-                        scaleIn(initialScale = 0.78f, animationSpec = tween(150)),
-                    exit = fadeOut(animationSpec = tween(180)) +
-                        scaleOut(targetScale = 0.90f, animationSpec = tween(180))
+                    visible = isVisible,
+                    modifier = Modifier
+                        .align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+                        .fillMaxWidth(0.57f)
+                        .fillMaxHeight(),
+                    enter = fadeIn(animationSpec = tween(100)),
+                    exit = fadeOut(animationSpec = tween(220))
                 ) {
-                    Surface(
-                        modifier = Modifier.size(108.dp),
-                        color = Color.Black.copy(alpha = 0.56f),
-                        contentColor = Color.White,
-                        shape = CircleShape,
-                        tonalElevation = 0.dp
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.58f), shape),
+                        contentAlignment = Alignment.Center
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(0.62f)
+                                .then(if (isForward) Modifier.padding(start = 22.dp)
+                                      else Modifier.padding(end = 22.dp)),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Replay10,
-                                contentDescription = "Rewind $currentSeekFeedbackAmountSeconds seconds",
-                                modifier = Modifier.size(48.dp),
+                                imageVector = if (isForward) Icons.Default.Forward10 else Icons.Default.Replay10,
+                                contentDescription = if (isForward) "Forward $currentSeekFeedbackAmountSeconds seconds"
+                                    else "Rewind $currentSeekFeedbackAmountSeconds seconds",
+                                modifier = Modifier.size(42.dp),
                                 tint = Color.White
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "$currentSeekFeedbackAmountSeconds seconds",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold
-                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White
                             )
                         }
@@ -1935,50 +1956,8 @@ fun VideoPlayerSurface(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxWidth(0.5f)
-                .fillMaxHeight(),
-            contentAlignment = Alignment.Center
-        ) {
-            key(currentSeekFeedbackVersion) {
-                AnimatedVisibility(
-                    visible = currentSeekFeedback == "+10s",
-                    enter = fadeIn(animationSpec = tween(120)) +
-                        scaleIn(initialScale = 0.78f, animationSpec = tween(150)),
-                    exit = fadeOut(animationSpec = tween(180)) +
-                        scaleOut(targetScale = 0.90f, animationSpec = tween(180))
-                ) {
-                    Surface(
-                        modifier = Modifier.size(108.dp),
-                        color = Color.Black.copy(alpha = 0.56f),
-                        contentColor = Color.White,
-                        shape = CircleShape,
-                        tonalElevation = 0.dp
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Forward10,
-                                contentDescription = "Forward $currentSeekFeedbackAmountSeconds seconds",
-                                modifier = Modifier.size(48.dp),
-                                tint = Color.White
-                            )
-                            Text(
-                                text = "$currentSeekFeedbackAmountSeconds seconds",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
+        SeekGestureOverlay(isForward = false)
+        SeekGestureOverlay(isForward = true)
         }
     }
 }

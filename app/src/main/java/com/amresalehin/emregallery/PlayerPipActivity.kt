@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
 
 /**
  * Owns the persistent player surface in both PiP and expanded Player Mode.
- * MainActivity remains a normal gallery activity behind this dedicated player activity.
+ * MainActivity keeps the original media viewer mounted underneath for a seamless return.
  */
 class PlayerPipActivity : FragmentActivity() {
     companion object {
@@ -114,6 +114,7 @@ class PlayerPipActivity : FragmentActivity() {
     private val controlsOverlayOpenState = mutableStateOf(false)
     private var pipEntryAttempted = false
     private var wasInPip = false
+    private var returningToViewer = false
     private var originalRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var intentVideoWidth = 16
     private var intentVideoHeight = 9
@@ -178,13 +179,7 @@ class PlayerPipActivity : FragmentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val currentState = playbackStateHolder.value
-                if (currentState?.isFullscreen == true && !isInPictureInPictureMode) {
-                    currentState.isFullscreen = false
-                    portraitOverrideState.value = null
-                } else {
-                    finishAndRemoveTask()
-                }
+                returnToViewer()
             }
         })
 
@@ -339,7 +334,8 @@ class PlayerPipActivity : FragmentActivity() {
                         ) {
                             VideoPlayerSurface(
                                 videoState = state,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                allowDuringPipHandoff = true
                             )
                         }
 
@@ -361,19 +357,11 @@ class PlayerPipActivity : FragmentActivity() {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 IconButton(
-                                    onClick = {
-                                        if (state.isFullscreen) {
-                                            controlsInteractionVersionState.intValue++
-                                            state.isFullscreen = false
-                                            portraitOverrideState.value = null
-                                        } else {
-                                            finishAndRemoveTask()
-                                        }
-                                    }
+                                    onClick = { returnToViewer() }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowBack,
-                                        contentDescription = if (state.isFullscreen) "Exit fullscreen" else "Close player",
+                                        contentDescription = "Return to viewer",
                                         tint = Color.White
                                     )
                                 }
@@ -409,6 +397,7 @@ class PlayerPipActivity : FragmentActivity() {
                                     null
                                 },
                                 onUserInteraction = { controlsInteractionVersionState.intValue++ },
+                                onExitFullscreen = { returnToViewer() },
                                 onOverlayOpenChanged = { open -> controlsOverlayOpenState.value = open },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -620,6 +609,15 @@ class PlayerPipActivity : FragmentActivity() {
             session.isActive = false
             session.release()
         }
+    }
+
+    private fun returnToViewer() {
+        if (isFinishing || isDestroyed) return
+        returningToViewer = true
+        playbackStateHolder.value?.isFullscreen = false
+        portraitOverrideState.value = null
+        controlsInteractionVersionState.intValue++
+        finishAndRemoveTask()
     }
 
     private fun registerPipReceiver() {
@@ -848,11 +846,12 @@ class PlayerPipActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            // Pause when backgrounded, screen-locked, or dismissed from PiP.
-            playbackStateHolder.value?.pauseForLifecycle()
+            // Preserve playback when explicitly returning to the original viewer.
+            // Still pause when the PiP window is dismissed or the activity is backgrounded.
+            if (!returningToViewer) playbackStateHolder.value?.pauseForLifecycle()
             if (wasInPip && !isInPictureInPictureMode && !isFinishing) {
-                // On API 26–29, onPictureInPictureModeChanged(false) can fire while still
-                // STARTED just before onStop(); finish now so LibVLC is released.
+                // On API 26–29, PiP dismissal may be reported just before onStop();
+                // finish here so the viewer can reclaim the playback surface.
                 finishAndRemoveTask()
             }
         }
@@ -874,7 +873,7 @@ class PlayerPipActivity : FragmentActivity() {
                 PictureInPicturePlaybackHandoff.notifyFailed(state)
             } else {
                 PictureInPicturePlaybackHandoff.clear(state)
-                state.releasePlayback()
+                state.completePictureInPictureHandoff()
             }
         }
         playbackStateHolder.value = null

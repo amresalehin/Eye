@@ -212,6 +212,7 @@ fun ViewerScreen(
     }
     DisposableEffect(
         videoState.isFullscreen,
+        videoState.isHandingOffToPip,
         activity,
         item.uri,
         item.width,
@@ -222,7 +223,7 @@ fun ViewerScreen(
         val insetsController = window?.let {
             WindowCompat.getInsetsController(it, it.decorView)
         }
-        if (videoState.isFullscreen) {
+        if (videoState.isFullscreen && !videoState.isHandingOffToPip) {
             isFullscreenPortrait = prefersPortraitFullscreen
             activity?.requestedOrientation = if (prefersPortraitFullscreen) {
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -490,8 +491,8 @@ fun ViewerScreen(
             }
         }
 
-        // The viewer closes only after the dedicated player confirms that Android actually
-        // accepted PiP. If PiP is disabled or rejected, the current viewer stays on screen.
+        // Keep the original viewer mounted beneath PlayerPipActivity. Its video surface is
+        // detached during the handoff, then recreated when the dedicated player returns.
         val enterPictureInPicture by rememberUpdatedState<() -> Unit>(
             newValue = {
                 if (
@@ -509,12 +510,8 @@ fun ViewerScreen(
                         videoHeight = item.height,
                         videoRotationDegrees = item.orientationDegrees,
                         onPictureInPictureEntered = {
-                            if (!isClosing) {
-                                isClosing = true
-                                if (showDetails) onToggleDetails()
-                                ThumbnailBoundsTracker.activeViewerUri = null
-                                onBack()
-                            }
+                            // Keep this ViewerScreen mounted. PlayerPipActivity temporarily owns
+                            // the video surface; exiting Player Mode returns to this exact viewer.
                         }
                     )
                 }

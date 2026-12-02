@@ -215,6 +215,7 @@ class ViewerVideoState(
     private var libVlcViewsOwner: Any? = null
     var isHandingOffToPip by mutableStateOf(false)
         private set
+    private var viewerOwnerAttached = false
     var surfaceAttachmentGeneration by mutableIntStateOf(0)
         private set
     var videoWidth by mutableIntStateOf(0)
@@ -1381,8 +1382,36 @@ class ViewerVideoState(
         }
     }
 
+    fun attachViewerOwner() {
+        viewerOwnerAttached = true
+    }
+
+    fun detachViewerOwner() {
+        viewerOwnerAttached = false
+        if (isHandingOffToPip) detachViewerCallbacks()
+    }
+
     fun detachViewerCallbacks() {
         onPlayIntentChangeCallback = null
+    }
+
+    /**
+     * Returns playback ownership to the still-mounted ViewerScreen.
+     * If the user navigated away while PiP was active, release the orphaned session.
+     */
+    fun completePictureInPictureHandoff() {
+        if (!isHandingOffToPip) return
+        if (isUsingLibVlc) {
+            detachLibVlcViews()
+        } else {
+            runCatching { player?.clearVideoSurface() }
+        }
+        isHandingOffToPip = false
+        surfaceAttachmentGeneration++
+        if (!viewerOwnerAttached) {
+            detachViewerCallbacks()
+            releasePlayback()
+        }
     }
 
     fun prepareForPictureInPictureHandoff(): Boolean {
@@ -1628,7 +1657,9 @@ fun rememberViewerVideoState(
     }
 
     DisposableEffect(state) {
+        state.attachViewerOwner()
         onDispose {
+            state.detachViewerOwner()
             if (!state.isHandingOffToPip) state.releasePlayback()
         }
     }
@@ -1686,9 +1717,11 @@ fun rememberViewerVideoState(
 @Composable
 fun VideoPlayerSurface(
     videoState: ViewerVideoState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowDuringPipHandoff: Boolean = false
 ) {
     if (!videoState.isVideo) return
+    if (videoState.isHandingOffToPip && !allowDuringPipHandoff) return
 
     var showTranscodeOptions by remember(videoState) { mutableStateOf(false) }
     var requestedTranscodeHeight by remember(videoState) { mutableIntStateOf(1080) }
@@ -2031,6 +2064,7 @@ fun VideoPlayerControlsBar(
     onEnterPictureInPicture: (() -> Unit)? = null,
     onUserInteraction: (() -> Unit)? = null,
     onOverlayOpenChanged: ((Boolean) -> Unit)? = null,
+    onExitFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (!videoState.isPlayableMedia) return
@@ -2166,7 +2200,14 @@ fun VideoPlayerControlsBar(
 
                     if (!videoState.isAudioOnly) {
                         IconButton(
-                            onClick = { onUserInteraction?.invoke(); videoState.toggleFullscreen() },
+                            onClick = {
+                                onUserInteraction?.invoke()
+                                if (isFullscreen && onExitFullscreen != null) {
+                                    onExitFullscreen()
+                                } else {
+                                    videoState.toggleFullscreen()
+                                }
+                            },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(

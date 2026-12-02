@@ -3,7 +3,7 @@ package com.amresalehin.emregallery
 import com.amresalehin.emregallery.ui.ViewerVideoState
 
 /**
- * Passes the in-memory VLC state between the viewer and the dedicated PiP activity.
+ * Passes the in-memory playback state between the viewer and the dedicated PiP activity.
  * Keeping the same player instance avoids a second decoder, audio overlap, and seek drift.
  */
 internal object PictureInPicturePlaybackHandoff {
@@ -62,7 +62,6 @@ internal object PictureInPicturePlaybackHandoff {
             pending = null
             current.onEntered
         }
-        state.detachViewerCallbacks()
         callback()
     }
 

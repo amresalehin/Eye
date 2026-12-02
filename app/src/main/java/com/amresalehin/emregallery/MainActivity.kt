@@ -96,8 +96,8 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Hands the existing VLC player to a dedicated PiP activity. MainActivity itself never
-     * enters PiP, so its underlying gallery screen remains full-size and visible.
+     * Hands the existing player to a dedicated PiP activity. MainActivity itself never
+     * enters PiP, so its original media viewer remains mounted underneath and can be restored.
      */
     fun startPictureInPicturePlayback(
         state: com.amresalehin.emregallery.ui.ViewerVideoState,

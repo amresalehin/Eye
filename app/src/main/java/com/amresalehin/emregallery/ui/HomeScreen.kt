@@ -204,14 +204,14 @@ fun HomeScreen(
 
     // Each grouped section can be collapsed independently. The grouping inputs are
     // saveable keys so the state resets when the active collection or grouping changes.
-    var collapsedGroupKeys by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
-        mutableStateOf<Set<Long>>(emptySet())
+    var collapsedGroupLabels by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
+        mutableStateOf<Set<String>>(emptySet())
     }
-    val toggleGroupCollapse: (Long) -> Unit = { groupKey ->
-        collapsedGroupKeys = if (groupKey in collapsedGroupKeys) {
-            collapsedGroupKeys - groupKey
+    val toggleGroupCollapse: (String) -> Unit = { groupLabel ->
+        collapsedGroupLabels = if (groupLabel in collapsedGroupLabels) {
+            collapsedGroupLabels - groupLabel
         } else {
-            collapsedGroupKeys + groupKey
+            collapsedGroupLabels + groupLabel
         }
     }
     val showCollectionBackToTop by remember(listState, isCollectionMediaView) {
@@ -765,13 +765,13 @@ fun HomeScreen(
                 }
             } else if (sortedMedia.isNotEmpty()) {
                 groupedRows.forEach { (group, rowChunks) ->
-                    val isGroupExpanded = group.dayKey !in collapsedGroupKeys
+                    val isGroupExpanded = group.dayLabel !in collapsedGroupLabels
                     if (group.dayLabel.isNotBlank()) {
                         item(key = "header_${group.dayKey}", contentType = "header") {
                             HomeGroupHeader(
                                 group = group,
                                 isExpanded = isGroupExpanded,
-                                onToggleExpand = { toggleGroupCollapse(group.dayKey) }
+                                onToggleExpand = { toggleGroupCollapse(group.dayLabel) }
                             )
                         }
                     }

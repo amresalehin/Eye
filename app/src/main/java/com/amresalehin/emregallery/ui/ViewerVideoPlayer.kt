@@ -1645,21 +1645,20 @@ fun rememberViewerVideoState(
 }
 
 /**
- * Full-height curved seek feedback matching YouTube's double-tap gesture treatment.
- * The caller owns the BoxScope positioning so this helper remains reusable and
- * does not depend on a local composable's implicit receiver.
+ * Concave edge used by the full-height seek feedback scrim.
+ *
+ * Implemented with Shape.createOutline rather than GenericShape to remain
+ * compatible with the Compose UI graphics version used by this project.
  */
-@Composable
-private fun SeekGestureOverlay(
-    isForward: Boolean,
-    feedback: String?,
-    amountSeconds: Long,
-    version: Int,
-    modifier: Modifier
-) {
-    val isVisible = feedback == if (isForward) "+10s" else "−10s"
-    val shape = remember(isForward) {
-        androidx.compose.ui.graphics.GenericShape { size, _ ->
+private class CurvedSeekFeedbackShape(
+    private val isForward: Boolean
+) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density
+    ): androidx.compose.ui.graphics.Outline {
+        val path = androidx.compose.ui.graphics.Path().apply {
             if (isForward) {
                 moveTo(size.width, 0f)
                 lineTo(size.width, size.height)
@@ -1681,7 +1680,25 @@ private fun SeekGestureOverlay(
             }
             close()
         }
+        return androidx.compose.ui.graphics.Outline.Generic(path)
     }
+}
+
+/**
+ * Full-height curved seek feedback matching YouTube's double-tap gesture treatment.
+ * The caller owns the BoxScope positioning so this helper remains reusable and
+ * does not depend on a local composable's implicit receiver.
+ */
+@Composable
+private fun SeekGestureOverlay(
+    isForward: Boolean,
+    feedback: String?,
+    amountSeconds: Long,
+    version: Int,
+    modifier: Modifier
+) {
+    val isVisible = feedback == if (isForward) "+10s" else "−10s"
+    val shape = remember(isForward) { CurvedSeekFeedbackShape(isForward) }
 
     key(version) {
         AnimatedVisibility(

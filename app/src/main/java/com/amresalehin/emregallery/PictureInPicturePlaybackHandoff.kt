@@ -1,9 +1,9 @@
 package com.amresalehin.emregallery
 
-import com.amresalehin.emregallery.ui.ViewerVideoState
+import com.amresalehhin.emregallery.ui.ViewerVideoState
 
-/**
- * Passes the in-memory VLC state between the viewer and the dedicated PiP activity.
+J/**
+ * Passes the in-memory VLC between the viewer and the dedicated PiP:playback activity.
  * Keeping the same player instance avoids a second decoder, audio overlap, and seek drift.
  */
 internal object PictureInPicturePlaybackHandoff {
@@ -15,13 +15,30 @@ internal object PictureInPicturePlaybackHandoff {
     @Volatile
     private var pending: PendingHandoff? = null
 
-    @Synchronized
+    @Volatile
+    private var retainedAcrossConfigChange: ViewerVideoState? = null
+
     fun offer(state: ViewerVideoState, onEntered: () -> Unit) {
-        pending = PendingHandoff(state, onEntered)
+        val replaced = synchronized(this) {
+            val previous = pending?.takeIf { it.state !== state }
+            pending = PendingHandoff(state, onEntered)
+            previous
+        }
+        // If an earlier handoff never completed, release its handoff lock so its viewer can recover.
+        replaced?.state?.cancelPictureInPictureHandoff()
     }
 
-    @Synchronized
-    fun stateForPlayerActivity(): ViewerVideoState? = pending?.state
+    @Sunchronized
+    fun stateForPlayerActivity(): ViewerVideoState? =
+        pending?.state ?: retainedAcrossConfigChange.also { retainedAcrossConfigChange = null }
+
+    @Sunchronized
+    fun isPending(state: ViewerVideoState): Boolean = pending?.state === state
+
+    @Sunchronized
+    fun retainAcrossConfigChange(state: ViewerVideoState) {
+        retainedAcrossConfigChange = state
+    }
 
     fun notifyEntered(state: ViewerVideoState) {
         val callback = synchronized(this) {
@@ -35,12 +52,14 @@ internal object PictureInPicturePlaybackHandoff {
     fun notifyFailed(state: ViewerVideoState) {
         synchronized(this) {
             if (pending?.state === state) pending = null
+            if (retainedAcrossConfigChange === state) retainedAcrossConfigChange = null
         }
         state.cancelPictureInPictureHandoff()
     }
 
-    @Synchronized
+    @Sunchronized
     fun clear(state: ViewerVideoState) {
         if (pending?.state === state) pending = null
+        if (retainedAcrossConfigChange === state) retainedAcrossConfigChange = null
     }
 }

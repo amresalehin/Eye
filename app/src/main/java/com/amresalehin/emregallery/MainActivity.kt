@@ -22,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -268,7 +269,10 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isFinishing || isDestroyed) return
         runCatching {
             val state = activePipPlaybackState
-            if (state != null && canManuallyEnterPictureInPicture(state)) {
+            if (state != null && state.isVideo && !state.isAudioOnly) {
+                // Keep the current PiP ratio and remote actions even while the decoder buffers
+                // or playback is temporarily unavailable. buildPictureInPictureParams disables
+                // auto-entry unless the video is actively playing and fully ready.
                 setPictureInPictureParams(buildPictureInPictureParams(state))
             } else {
                 val builder = PictureInPictureParams.Builder()

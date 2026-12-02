@@ -76,6 +76,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.amresalehin.emregallery.data.OkHttpDownloader
+import com.amresalehin.emregallery.shouldPausePlaybackForLifecycle
 import org.videolan.libvlc.Media as VlcMedia
 import org.videolan.libvlc.interfaces.IMedia as VlcIMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer

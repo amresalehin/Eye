@@ -16,12 +16,15 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -91,6 +95,7 @@ class PlayerPipActivity : FragmentActivity() {
 
         private const val STATE_PIP_CONFIRMED = "pip_entry_confirmed"
         private const val CONTROLS_AUTO_HIDE_MS = 3_500L
+        private const val NEW_INTENT_PIP_REENTRY_WINDOW_MS = 1_000L
         private const val MEDIA_SESSION_ACTIONS =
             PlaybackState.ACTION_PLAY or
                 PlaybackState.ACTION_PAUSE or
@@ -114,7 +119,8 @@ class PlayerPipActivity : FragmentActivity() {
     private var intentVideoHeight = 9
     private var intentVideoRotation = 0
     private var videoPrefersPortrait = false
-    private var sourceRectHint: Rect? = null
+    private var containerBoundsInWindow: Rect? = null
+    private var lastNewIntentWhileInPipUptimeMs = 0L
     private var receiverRegistered = false
     private var mediaSession: MediaSession? = null
 
@@ -212,17 +218,18 @@ class PlayerPipActivity : FragmentActivity() {
 
                                     coroutineScope {
                                         awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val down = awaitFirstDown(requireUnconsumed = true)
                                             val width = size.width.toFloat()
                                             var totalMovementX = 0f
                                             var totalMovementY = 0f
                                             var multiTouch = false
+                                            var consumedByChild = false
                                             var longPressTriggered = false
                                             var speedBoostStarted = false
 
                                             val longPressJob = launch {
                                                 delay(500L)
-                                                if (!multiTouch && totalMovementX <= touchSlop && totalMovementY <= touchSlop) {
+                                                if (!multiTouch && !consumedByChild && totalMovementX <= touchSlop && totalMovementY <= touchSlop) {
                                                     longPressTriggered = true
                                                     speedBoostStarted = true
                                                     state.setPlaybackSpeed(2f)
@@ -239,6 +246,11 @@ class PlayerPipActivity : FragmentActivity() {
                                                     }
                                                     if (event.changes.isEmpty()) break
                                                     val change = event.changes.first()
+                                                    if (change.isConsumed) {
+                                                        consumedByChild = true
+                                                        longPressJob.cancel()
+                                                        break
+                                                    }
                                                     if (!change.pressed) break
                                                     val delta = change.positionChange()
                                                     totalMovementX += abs(delta.x)
@@ -254,7 +266,7 @@ class PlayerPipActivity : FragmentActivity() {
                                                 }
                                             }
 
-                                            if (!multiTouch && !longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
+                                            if (!multiTouch && !consumedByChild && !longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
                                                 val now = down.uptimeMillis
                                                 val tapSeekDirection = when {
                                                     width > 0f && down.position.x < width * 0.34f -> -1
@@ -319,8 +331,8 @@ class PlayerPipActivity : FragmentActivity() {
                                         bounds.right.roundToInt(),
                                         bounds.bottom.roundToInt()
                                     )
-                                    if (!rect.isEmpty && sourceRectHint != rect) {
-                                        sourceRectHint = rect
+                                    if (!rect.isEmpty && containerBoundsInWindow != rect) {
+                                        containerBoundsInWindow = rect
                                         updatePictureInPictureParams()
                                     }
                                 }
@@ -338,15 +350,30 @@ class PlayerPipActivity : FragmentActivity() {
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { controlsInteractionVersionState.intValue++ }
+                                    )
                                     .statusBarsPadding()
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                IconButton(onClick = { finishAndRemoveTask() }) {
+                                IconButton(
+                                    onClick = {
+                                        if (state.isFullscreen) {
+                                            controlsInteractionVersionState.intValue++
+                                            state.isFullscreen = false
+                                            portraitOverrideState.value = null
+                                        } else {
+                                            finishAndRemoveTask()
+                                        }
+                                    }
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowBack,
-                                        contentDescription = "Close player",
+                                        contentDescription = if (state.isFullscreen) "Exit fullscreen" else "Close player",
                                         tint = Color.White
                                     )
                                 }
@@ -418,11 +445,19 @@ class PlayerPipActivity : FragmentActivity() {
                             seekVersion = state.seekFeedbackVersion
                         )
                     }.distinctUntilChanged().collect { snapshot ->
-                        if (snapshot.videoWidth > 0 && snapshot.videoHeight > 0) {
+                        val geometry = resolvePictureInPictureVideoGeometry(
+                            stateWidth = snapshot.videoWidth,
+                            stateHeight = snapshot.videoHeight,
+                            stateRotationDegrees = snapshot.videoRotation,
+                            fallbackWidth = intentVideoWidth,
+                            fallbackHeight = intentVideoHeight,
+                            fallbackRotationDegrees = intentVideoRotation
+                        )
+                        if (geometry.width > 0 && geometry.height > 0) {
                             videoPrefersPortrait = mediaPrefersPortraitOrientation(
-                                snapshot.videoWidth,
-                                snapshot.videoHeight,
-                                snapshot.videoRotation
+                                geometry.width,
+                                geometry.height,
+                                geometry.rotationDegrees
                             )
                         }
                         updateMediaSessionPlaybackState(state)
@@ -483,7 +518,7 @@ class PlayerPipActivity : FragmentActivity() {
         showControlsState.value = true
         controlsOverlayOpenState.value = false
         controlsInteractionVersionState.intValue++
-        sourceRectHint = null
+        containerBoundsInWindow = null
         pipEntryAttempted = false
         updateMediaSessionPlaybackState(nextState)
 
@@ -491,9 +526,11 @@ class PlayerPipActivity : FragmentActivity() {
             pipModeState.value = true
             pipEntryConfirmedState.value = true
             wasInPip = true
+            lastNewIntentWhileInPipUptimeMs = SystemClock.uptimeMillis()
             PictureInPicturePlaybackHandoff.notifyEntered(nextState)
             updatePictureInPictureParams()
         } else {
+            lastNewIntentWhileInPipUptimeMs = 0L
             pipEntryConfirmedState.value = false
             updatePictureInPictureParams()
         }
@@ -653,20 +690,31 @@ class PlayerPipActivity : FragmentActivity() {
     }
 
     private fun buildPictureInPictureParams(state: ViewerVideoState): PictureInPictureParams {
-        val effectiveWidth = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoWidth else intentVideoWidth
-        val effectiveHeight = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoHeight else intentVideoHeight
-        val effectiveRotation = when {
-            state.videoWidth > 0 && state.videoHeight > 0 && state.videoRotationDegrees != 0 ->
-                state.videoRotationDegrees
-            intentVideoWidth > 0 && intentVideoHeight > 0 && intentVideoRotation != 0 ->
-                intentVideoRotation
-            else -> state.videoRotationDegrees
-        }
-        val (numerator, denominator) = safePictureInPictureAspectRatio(
-            effectiveWidth,
-            effectiveHeight,
-            effectiveRotation
+        val geometry = resolvePictureInPictureVideoGeometry(
+            stateWidth = state.videoWidth,
+            stateHeight = state.videoHeight,
+            stateRotationDegrees = state.videoRotationDegrees,
+            fallbackWidth = intentVideoWidth,
+            fallbackHeight = intentVideoHeight,
+            fallbackRotationDegrees = intentVideoRotation
         )
+        val (numerator, denominator) = safePictureInPictureAspectRatio(
+            geometry.width,
+            geometry.height,
+            geometry.rotationDegrees
+        )
+        val fittedSourceRect = containerBoundsInWindow?.takeIf { !it.isEmpty }?.let { container ->
+            val fitted = computeFittedSourceRect(
+                containerLeft = container.left,
+                containerTop = container.top,
+                containerWidth = container.width(),
+                containerHeight = container.height(),
+                videoWidth = geometry.width,
+                videoHeight = geometry.height,
+                rotationDegrees = geometry.rotationDegrees
+            )
+            Rect(fitted.left, fitted.top, fitted.right, fitted.bottom).takeIf { !it.isEmpty }
+        }
         val actions = listOf(
             buildRemoteAction(CONTROL_REWIND_10, R.drawable.ic_pip_replay_10, "Rewind 10 seconds"),
             buildRemoteAction(
@@ -680,7 +728,7 @@ class PlayerPipActivity : FragmentActivity() {
             .setAspectRatio(Rational(numerator, denominator))
             .setActions(actions)
             .apply {
-                sourceRectHint?.takeIf { !it.isEmpty }?.let { setSourceRectHint(it) }
+                fittedSourceRect?.let { setSourceRectHint(it) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     setSeamlessResizeEnabled(true)
                     setAutoEnterEnabled(!isInPictureInPictureMode && shouldAutomaticallyEnterPictureInPicture(state))
@@ -750,12 +798,37 @@ class PlayerPipActivity : FragmentActivity() {
             pipEntryAttempted = false
             // On Android 11+, dismissing PiP transitions to CREATED before this callback.
             if (lifecycle.currentState == Lifecycle.State.CREATED) {
+                lastNewIntentWhileInPipUptimeMs = 0L
                 playbackStateHolder.value?.pauseForLifecycle()
                 finishAndRemoveTask()
                 return
             }
+            // If Android expanded the singleTask PiP activity as a side effect of handing off
+            // a new video via onNewIntent, immediately re-enter PiP with the updated aspect ratio.
+            val now = SystemClock.uptimeMillis()
+            if (lastNewIntentWhileInPipUptimeMs > 0L &&
+                now - lastNewIntentWhileInPipUptimeMs <= NEW_INTENT_PIP_REENTRY_WINDOW_MS
+            ) {
+                lastNewIntentWhileInPipUptimeMs = 0L
+                showControlsState.value = false
+                window.decorView.post {
+                    if (!isFinishing && !isDestroyed && !isInPictureInPictureMode) {
+                        requestPictureInPicture()
+                    }
+                }
+                return
+            }
+            lastNewIntentWhileInPipUptimeMs = 0L
             showControlsState.value = true
             controlsInteractionVersionState.intValue++
+            val currentState = playbackStateHolder.value
+            if (currentState != null && !currentState.isPlaying) {
+                window.decorView.post {
+                    if (!isFinishing && !isDestroyed && !isInPictureInPictureMode && !currentState.isPlaying) {
+                        currentState.nudgePausedSurfaceFrame()
+                    }
+                }
+            }
         }
         updatePictureInPictureParams()
     }

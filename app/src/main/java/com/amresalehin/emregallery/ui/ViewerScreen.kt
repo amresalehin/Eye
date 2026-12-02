@@ -21,6 +21,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.displayOrientedVideoDimensions
+import com.amresalehin.emregallery.resolvePictureInPictureVideoGeometry
 import com.amresalehin.emregallery.data.StoryGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -171,13 +172,32 @@ fun ViewerScreen(
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
     val prefersPortraitFullscreen = remember(
-        item.uri, item.width, item.height, item.orientationDegrees, item.isVideo
+        item.uri,
+        item.width,
+        item.height,
+        item.orientationDegrees,
+        item.isVideo,
+        videoState.videoWidth,
+        videoState.videoHeight,
+        videoState.videoRotationDegrees
     ) {
-        item.isVideo && mediaPrefersPortraitOrientation(
-            item.width,
-            item.height,
-            item.orientationDegrees
-        )
+        if (!item.isVideo) {
+            false
+        } else {
+            val geometry = resolvePictureInPictureVideoGeometry(
+                stateWidth = videoState.videoWidth,
+                stateHeight = videoState.videoHeight,
+                stateRotationDegrees = videoState.videoRotationDegrees,
+                fallbackWidth = item.width,
+                fallbackHeight = item.height,
+                fallbackRotationDegrees = item.orientationDegrees
+            )
+            mediaPrefersPortraitOrientation(
+                geometry.width,
+                geometry.height,
+                geometry.rotationDegrees
+            )
+        }
     }
     var isFullscreenPortrait by remember(activity) { mutableStateOf(false) }
     val toggleFullscreenOrientation: () -> Unit = {
@@ -1042,7 +1062,7 @@ private fun ZoomableMediaItem(
 
                     coroutineScope {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             val velocityTracker = VelocityTracker()
                             velocityTracker.addPosition(down.uptimeMillis, down.position)
 
@@ -1050,6 +1070,7 @@ private fun ZoomableMediaItem(
                             var isDragging = false
                             var isVerticalSwipe = false
                             var isHorizontalBrowse = false
+                            var consumedByChild = false
                             var swipeDirection = 0 // 1 = down (dismiss), -1 = up (drawer)
                             var totalMovementX = 0f
                             var totalMovementY = 0f
@@ -1058,7 +1079,7 @@ private fun ZoomableMediaItem(
 
                             val longPressJob = launch {
                                 delay(if (isStoryMode) 180L else 500L)
-                                if (!isDragging && !isPinching && scale <= 1.02f) {
+                                if (!isDragging && !isPinching && !consumedByChild && scale <= 1.02f) {
                                     if (isStoryMode) {
                                         onStoryHoldingChanged(true)
                                     } else if (isVideo && videoState != null) {
@@ -1107,6 +1128,11 @@ private fun ZoomableMediaItem(
                                     event.changes.forEach { it.consume() }
                                 } else if (pointerCount == 1) {
                                     val change = event.changes.first()
+                                    if (change.isConsumed) {
+                                        consumedByChild = true
+                                        longPressJob.cancel()
+                                        break
+                                    }
                                     if (!change.pressed) break
 
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
@@ -1172,7 +1198,7 @@ private fun ZoomableMediaItem(
                                 } else {
                                     onSwipeDownRelease(velocityY)
                                 }
-                            } else if (!isPinching && !longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
+                            } else if (!isPinching && !consumedByChild && !longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
                                 if (isStoryMode) {
                                     if (down.position.x < width * 0.30f) {
                                         onStoryTapLeft()

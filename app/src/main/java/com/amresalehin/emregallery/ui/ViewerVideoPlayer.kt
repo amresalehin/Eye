@@ -27,6 +27,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -1610,6 +1611,11 @@ fun VideoPlayerControlsBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { onUserInteraction?.invoke() }
+            )
             .padding(horizontal = 14.dp, vertical = 4.dp),
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,

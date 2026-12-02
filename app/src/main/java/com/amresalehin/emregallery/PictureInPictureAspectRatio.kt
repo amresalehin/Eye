@@ -54,6 +54,104 @@ internal fun safePictureInPictureAspectRatio(
  * is actively running (never in audio-only mode). Manual PiP entry is intentionally governed
  * by a less restrictive predicate in PlayerPipActivity so paused videos can still enter PiP.
  */
+internal data class PictureInPictureVideoGeometry(
+    val width: Int,
+    val height: Int,
+    val rotationDegrees: Int
+)
+
+/**
+ * Resolves the effective video dimensions and rotation without double-rotating portrait videos.
+ * MediaStore rotation is only inherited when LibVLC reports the exact same unrotated track
+ * dimensions with 0° orientation; already-oriented decoded dimensions keep their own rotation.
+ */
+internal fun resolvePictureInPictureVideoGeometry(
+    stateWidth: Int,
+    stateHeight: Int,
+    stateRotationDegrees: Int,
+    fallbackWidth: Int,
+    fallbackHeight: Int,
+    fallbackRotationDegrees: Int
+): PictureInPictureVideoGeometry {
+    if (stateWidth > 0 && stateHeight > 0) {
+        val normalizedStateRotation = ((stateRotationDegrees % 360) + 360) % 360
+        val normalizedFallbackRotation = ((fallbackRotationDegrees % 360) + 360) % 360
+        val resolvedRotation = when {
+            normalizedStateRotation != 0 -> normalizedStateRotation
+            fallbackWidth > 0 &&
+                fallbackHeight > 0 &&
+                stateWidth == fallbackWidth &&
+                stateHeight == fallbackHeight &&
+                normalizedFallbackRotation != 0 -> normalizedFallbackRotation
+            else -> 0
+        }
+        return PictureInPictureVideoGeometry(stateWidth, stateHeight, resolvedRotation)
+    }
+    return PictureInPictureVideoGeometry(fallbackWidth, fallbackHeight, fallbackRotationDegrees)
+}
+
+internal data class IntRectBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+)
+
+/**
+ * Computes the aspect-fitted video frame inside a window container so PiP seamless resize
+ * animates from the actual video rectangle instead of letterbox/pillarbox bars.
+ */
+internal fun computeFittedSourceRect(
+    containerLeft: Int,
+    containerTop: Int,
+    containerWidth: Int,
+    containerHeight: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+    rotationDegrees: Int = 0
+): IntRectBounds {
+    if (containerWidth <= 0 || containerHeight <= 0) {
+        return IntRectBounds(containerLeft, containerTop, containerLeft, containerTop)
+    }
+    val (displayWidth, displayHeight) = displayOrientedVideoDimensions(
+        videoWidth,
+        videoHeight,
+        rotationDegrees
+    )
+    if (displayWidth <= 0 || displayHeight <= 0) {
+        return IntRectBounds(
+            containerLeft,
+            containerTop,
+            containerLeft + containerWidth,
+            containerTop + containerHeight
+        )
+    }
+    val videoAspect = displayWidth.toDouble() / displayHeight.toDouble()
+    val containerAspect = containerWidth.toDouble() / containerHeight.toDouble()
+    if (!videoAspect.isFinite() || videoAspect <= 0.0 || !containerAspect.isFinite() || containerAspect <= 0.0) {
+        return IntRectBounds(
+            containerLeft,
+            containerTop,
+            containerLeft + containerWidth,
+            containerTop + containerHeight
+        )
+    }
+    val fittedWidth: Int
+    val fittedHeight: Int
+    if (videoAspect >= containerAspect) {
+        fittedWidth = containerWidth
+        fittedHeight = (containerWidth / videoAspect).roundToInt().coerceIn(1, containerHeight)
+    } else {
+        fittedHeight = containerHeight
+        fittedWidth = (containerHeight * videoAspect).roundToInt().coerceIn(1, containerWidth)
+    }
+    val offsetX = (containerWidth - fittedWidth) / 2
+    val offsetY = (containerHeight - fittedHeight) / 2
+    val left = containerLeft + offsetX
+    val top = containerTop + offsetY
+    return IntRectBounds(left, top, left + fittedWidth, top + fittedHeight)
+}
+
 internal fun shouldAutoEnterPictureInPicture(
     isPlaying: Boolean,
     isFirstFrameRendered: Boolean,

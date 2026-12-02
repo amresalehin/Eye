@@ -98,6 +98,75 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun pictureInPictureVideoGeometryAvoidsDoubleRotatingOrientedDecodedDimensions() {
+        // LibVLC already reports portrait 1080x1920 (0°) while MediaStore still has 1920x1080 (90°).
+        val alreadyOriented = resolvePictureInPictureVideoGeometry(
+            stateWidth = 1080,
+            stateHeight = 1920,
+            stateRotationDegrees = 0,
+            fallbackWidth = 1920,
+            fallbackHeight = 1080,
+            fallbackRotationDegrees = 90
+        )
+        assertEquals(PictureInPictureVideoGeometry(1080, 1920, 0), alreadyOriented)
+
+        // LibVLC reports raw unrotated 1920x1080 (0°) matching MediaStore's 1920x1080 (90°).
+        val unrotatedTrack = resolvePictureInPictureVideoGeometry(
+            stateWidth = 1920,
+            stateHeight = 1080,
+            stateRotationDegrees = 0,
+            fallbackWidth = 1920,
+            fallbackHeight = 1080,
+            fallbackRotationDegrees = 90
+        )
+        assertEquals(PictureInPictureVideoGeometry(1920, 1080, 90), unrotatedTrack)
+
+        // Decoded dimensions not ready yet: fall back to MediaStore intent geometry.
+        val fallbackOnly = resolvePictureInPictureVideoGeometry(
+            stateWidth = 0,
+            stateHeight = 0,
+            stateRotationDegrees = 0,
+            fallbackWidth = 1920,
+            fallbackHeight = 1080,
+            fallbackRotationDegrees = 270
+        )
+        assertEquals(PictureInPictureVideoGeometry(1920, 1080, 270), fallbackOnly)
+    }
+
+    @Test
+    fun fittedSourceRectMatchesLetterboxedAndPillarboxedVideoBounds() {
+        // 16:9 landscape video inside a 1080x2400 portrait screen -> centered 1080x608 rect.
+        val landscapeInPortrait = computeFittedSourceRect(
+            containerLeft = 0,
+            containerTop = 0,
+            containerWidth = 1080,
+            containerHeight = 2400,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            rotationDegrees = 0
+        )
+        assertEquals(0, landscapeInPortrait.left)
+        assertEquals(1080, landscapeInPortrait.right)
+        assertEquals(896, landscapeInPortrait.top)
+        assertEquals(1504, landscapeInPortrait.bottom)
+
+        // 9:16 portrait video (encoded 1920x1080 @ 90°) inside a 2400x1080 landscape screen -> centered 608x1080 rect.
+        val portraitInLandscape = computeFittedSourceRect(
+            containerLeft = 0,
+            containerTop = 0,
+            containerWidth = 2400,
+            containerHeight = 1080,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            rotationDegrees = 90
+        )
+        assertEquals(896, portraitInLandscape.left)
+        assertEquals(1504, portraitInLandscape.right)
+        assertEquals(0, portraitInLandscape.top)
+        assertEquals(1080, portraitInLandscape.bottom)
+    }
+
+    @Test
     fun automaticPictureInPictureRequiresActiveReadyPlayback() {
         assertTrue(
             shouldAutoEnterPictureInPicture(

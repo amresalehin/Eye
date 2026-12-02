@@ -57,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1537,71 +1536,59 @@ private fun ZoomableMediaItem(
                             }
                         }
                     } else {
-                        AsyncImage(
-                            model = imageRequest,
-                            contentDescription = item.name,
-                            onSuccess = { state ->
-                                val d = state.result.drawable
-                                val w = if (d.intrinsicWidth > 0) d.intrinsicWidth.toFloat() else state.painter.intrinsicSize.width
-                                val h = if (d.intrinsicHeight > 0) d.intrinsicHeight.toFloat() else state.painter.intrinsicSize.height
-                                if (w > 0f && h > 0f && !w.isNaN() && !h.isNaN()) {
-                                    intrinsicWidth = w.roundToInt()
-                                    intrinsicHeight = h.roundToInt()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (isVideo && videoState?.isAudioOnly == true) {
-                                        Modifier
-                                            .graphicsLayer {
-                                                scaleX = 1.08f
-                                                scaleY = 1.08f
-                                            }
-                                            .blur(40.dp)
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            contentScale = ContentScale.Fit
-                        )
-
-                        // Video output can be switched off while keeping the same
-                        // LibVLC audio decoder and playback timeline alive.
-                        if (isVideo && videoState != null) {
-                            if (videoState.isAudioOnly) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.55f)),
-                                    contentAlignment = Alignment.Center
+                        // Audio-only mode deliberately has no full-screen thumbnail layer.
+                        // The disc below keeps its own sharp copy of the same thumbnail.
+                        if (isVideo && videoState?.isAudioOnly == true) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.padding(horizontal = 32.dp)
                                 ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                        modifier = Modifier.padding(horizontal = 32.dp)
-                                    ) {
-                                        SpinningAudioDisc(
-                                            imageRequest = imageRequest,
-                                            isPlaying = videoState.isPlaying,
-                                            contentDescription = item.name,
-                                            modifier = Modifier.size(208.dp)
-                                        )
-                                        Text(
-                                            text = "Playing as audio",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            maxLines = 2
-                                        )
-                                    }
+                                    SpinningAudioDisc(
+                                        imageRequest = imageRequest,
+                                        isPlaying = videoState.isPlaying,
+                                        contentDescription = item.name,
+                                        modifier = Modifier.size(208.dp)
+                                    )
+                                    Text(
+                                        text = "Playing as audio",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        maxLines = 2
+                                    )
                                 }
-                            } else {
+                            }
+                        } else {
+                            AsyncImage(
+                                model = imageRequest,
+                                contentDescription = item.name,
+                                onSuccess = { state ->
+                                    val d = state.result.drawable
+                                    val w = if (d.intrinsicWidth > 0) d.intrinsicWidth.toFloat() else state.painter.intrinsicSize.width
+                                    val h = if (d.intrinsicHeight > 0) d.intrinsicHeight.toFloat() else state.painter.intrinsicSize.height
+                                    if (w > 0f && h > 0f && !w.isNaN() && !h.isNaN()) {
+                                        intrinsicWidth = w.roundToInt()
+                                        intrinsicHeight = h.roundToInt()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+
+                            // Keep normal video playback unchanged.
+                            if (isVideo && videoState != null) {
                                 VideoPlayerSurface(videoState = videoState)
                             }
                         }

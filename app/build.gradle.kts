@@ -168,3 +168,4 @@ chaquopy {
         }
     }
 }
+// CI-only no-op marker: validate the curved seek overlay build on this exact source tree.

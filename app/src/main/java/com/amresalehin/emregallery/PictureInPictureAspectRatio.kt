@@ -51,18 +51,20 @@ internal fun safePictureInPictureAspectRatio(
 
 /**
  * Android 12+ should only auto-enter PiP while a visible video frame is ready and playback
- * is actively running. Manual PiP entry is intentionally governed by a less restrictive
- * predicate in PlayerPipActivity so paused videos can still be placed in PiP.
+ * is actively running (never in audio-only mode). Manual PiP entry is intentionally governed
+ * by a less restrictive predicate in PlayerPipActivity so paused videos can still enter PiP.
  */
 internal fun shouldAutoEnterPictureInPicture(
     isPlaying: Boolean,
     isFirstFrameRendered: Boolean,
     isPreparing: Boolean,
     isHighResolutionPlaybackBlocked: Boolean,
-    manualTranscodeInProgress: Boolean
+    manualTranscodeInProgress: Boolean,
+    isAudioOnly: Boolean = false
 ): Boolean =
     isPlaying &&
         isFirstFrameRendered &&
         !isPreparing &&
         !isHighResolutionPlaybackBlocked &&
-        !manualTranscodeInProgress
+        !manualTranscodeInProgress &&
+        !isAudioOnly

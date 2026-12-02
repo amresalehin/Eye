@@ -55,6 +55,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -1557,11 +1558,28 @@ private fun ZoomableMediaItem(
                         if (isVideo && videoState != null) {
                             if (videoState.isAudioOnly) {
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    // Reuse the current video thumbnail as a soft, full-screen
+                                    // backdrop behind the rotating disc.
+                                    AsyncImage(
+                                        model = imageRequest,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = 1.12f
+                                                scaleY = 1.12f
+                                            }
+                                            .blur(30.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.62f))
+                                    )
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1585,6 +1603,7 @@ private fun ZoomableMediaItem(
                                             color = Color.White.copy(alpha = 0.78f),
                                             maxLines = 2
                                         )
+                                    }
                                     }
                                 }
                             } else {

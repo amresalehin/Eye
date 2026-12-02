@@ -46,6 +46,7 @@ internal object PictureInPicturePlaybackHandoff {
             pending = null
             current.onEntered
         }
+        state.detachViewerCallbacks()
         callback()
     }
 

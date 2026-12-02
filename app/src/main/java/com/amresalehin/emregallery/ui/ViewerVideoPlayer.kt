@@ -1,8 +1,11 @@
 package com.amresalehin.emregallery.ui
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.AssetFileDescriptor
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -51,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -137,7 +141,7 @@ class ViewerVideoState(
     val isVideo: Boolean,
     val isAudio: Boolean = false,
     initialPlayIntent: Boolean,
-    private val onPlayIntentChange: (Boolean) -> Unit,
+    onPlayIntentChange: (Boolean) -> Unit,
     private val appContext: Context? = null,
     private val mediaUri: String = "",
     initialDurationMs: Long = 0L
@@ -204,6 +208,7 @@ class ViewerVideoState(
     private var localVideoFormat: LocalVideoFormat? = null
     private var localVideoTranscoder: LocalVideoTranscoder? = null
     @Volatile private var playIntent = initialPlayIntent
+    @Volatile private var onPlayIntentChangeCallback: ((Boolean) -> Unit)? = onPlayIntentChange
     private var fallbackStartPositionMs = 0L
 
     // All potentially blocking LibVLC calls run on one serialized native worker.
@@ -352,7 +357,7 @@ class ViewerVideoState(
         val player = libVlcPlayer
         playIntent = targetPlay
         isPlaying = targetPlay
-        onPlayIntentChange(targetPlay)
+        onPlayIntentChangeCallback?.invoke(targetPlay)
         if (targetPlay) requestAudioFocus() else abandonAudioFocus()
         if (player != null) {
             postPlayback {
@@ -631,7 +636,10 @@ class ViewerVideoState(
                         }
                         VlcMediaPlayer.Event.Paused,
                         VlcMediaPlayer.Event.Stopped,
-                        VlcMediaPlayer.Event.EndReached -> isPlaying = false
+                        VlcMediaPlayer.Event.EndReached -> {
+                            isPlaying = false
+                            abandonAudioFocus()
+                        }
                         VlcMediaPlayer.Event.TimeChanged ->
                             positionMs = event.timeChanged.coerceAtLeast(0L)
                         VlcMediaPlayer.Event.Vout ->
@@ -645,6 +653,7 @@ class ViewerVideoState(
                         VlcMediaPlayer.Event.ESSelected -> refreshTrackOptions()
                         VlcMediaPlayer.Event.EncounteredError -> {
                             isPlaying = false
+                            abandonAudioFocus()
                             if (localHighResolutionVideo && !isAudioOnly) {
                                 isPreparing = false
                                 isFirstFrameRendered = false
@@ -846,7 +855,7 @@ class ViewerVideoState(
         isPreparing = true
         isPlaying = true
         playIntent = true
-        onPlayIntentChange(true)
+        onPlayIntentChangeCallback?.invoke(true)
         startLibVlcPlayback()
     }
 
@@ -967,6 +976,10 @@ class ViewerVideoState(
             else vlc.setSpuTrack(trackId)
             refreshTrackOptions()
         }
+    }
+
+    fun detachViewerCallbacks() {
+        onPlayIntentChangeCallback = null
     }
 
     fun prepareForPictureInPictureHandoff(): Boolean {
@@ -1148,6 +1161,30 @@ fun rememberViewerVideoState(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(context, state, isVideo, isAudio) {
+        if (!isVideo && !isAudio) {
+            onDispose { }
+        } else {
+            val appCtx = context.applicationContext
+            val noisyReceiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && state.isPlaying) {
+                        state.pauseForLifecycle()
+                    }
+                }
+            }
+            ContextCompat.registerReceiver(
+                appCtx,
+                noisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            onDispose {
+                runCatching { appCtx.unregisterReceiver(noisyReceiver) }
+            }
+        }
     }
 
     return state
@@ -1459,6 +1496,7 @@ fun VideoPlayerSurface(
 fun VideoPlayerControlsBar(
     videoState: ViewerVideoState,
     onEnterPictureInPicture: (() -> Unit)? = null,
+    onUserInteraction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (!videoState.isPlayableMedia) return
@@ -1490,7 +1528,7 @@ fun VideoPlayerControlsBar(
         ) {
             if (videoState.isPlayable) {
                 IconButton(
-                    onClick = { videoState.togglePlayPause() },
+                    onClick = { onUserInteraction?.invoke(); videoState.togglePlayPause() },
                     modifier = Modifier.size(42.dp)
                 ) {
                     Icon(
@@ -1513,8 +1551,8 @@ fun VideoPlayerControlsBar(
 
                 Slider(
                     value = position.toFloat().coerceAtMost(duration.toFloat()),
-                    onValueChange = { videoState.positionMs = it.toLong() },
-                    onValueChangeFinished = { videoState.seekTo(videoState.positionMs) },
+                    onValueChange = { onUserInteraction?.invoke(); videoState.positionMs = it.toLong() },
+                    onValueChangeFinished = { onUserInteraction?.invoke(); videoState.seekTo(videoState.positionMs) },
                     valueRange = 0f..duration.toFloat(),
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,
@@ -1541,7 +1579,7 @@ fun VideoPlayerControlsBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
-                        onClick = { videoState.toggleMute() },
+                        onClick = { onUserInteraction?.invoke(); videoState.toggleMute() },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
@@ -1568,7 +1606,7 @@ fun VideoPlayerControlsBar(
 
                     if (!videoState.isAudioOnly) {
                         IconButton(
-                            onClick = { videoState.toggleFullscreen() },
+                            onClick = { onUserInteraction?.invoke(); videoState.toggleFullscreen() },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
@@ -1586,7 +1624,7 @@ fun VideoPlayerControlsBar(
 
             Box {
                 IconButton(
-                    onClick = { menuExpanded = true },
+                    onClick = { onUserInteraction?.invoke(); menuExpanded = true },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(

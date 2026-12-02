@@ -12,6 +12,8 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -20,8 +22,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -38,15 +40,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -56,11 +61,15 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
+import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -81,6 +90,13 @@ class PlayerPipActivity : FragmentActivity() {
 
         private const val STATE_PIP_CONFIRMED = "pip_entry_confirmed"
         private const val CONTROLS_AUTO_HIDE_MS = 3_500L
+        private const val MEDIA_SESSION_ACTIONS =
+            PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SEEK_TO or
+                PlaybackState.ACTION_FAST_FORWARD or
+                PlaybackState.ACTION_REWIND
     }
 
     private val playbackStateHolder = mutableStateOf<ViewerVideoState?>(null)
@@ -88,7 +104,9 @@ class PlayerPipActivity : FragmentActivity() {
     private val pipEntryConfirmedState = mutableStateOf(false)
     private val portraitOverrideState = mutableStateOf<Boolean?>(null)
     private val showControlsState = mutableStateOf(true)
+    private val controlsInteractionVersionState = mutableIntStateOf(0)
     private var pipEntryAttempted = false
+    private var wasInPip = false
     private var originalRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var intentVideoWidth = 16
     private var intentVideoHeight = 9
@@ -96,6 +114,7 @@ class PlayerPipActivity : FragmentActivity() {
     private var videoPrefersPortrait = false
     private var sourceRectHint: Rect? = null
     private var receiverRegistered = false
+    private var mediaSession: MediaSession? = null
 
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -134,11 +153,13 @@ class PlayerPipActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
             pipModeState.value = true
             pipEntryConfirmedState.value = true
+            wasInPip = true
         }
 
         window.setBackgroundDrawableResource(android.R.color.black)
         readVideoDimensionsFromIntent(intent)
         registerPipReceiver()
+        initMediaSession(initialState)
         updatePictureInPictureParams()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -159,27 +180,107 @@ class PlayerPipActivity : FragmentActivity() {
             val pipConfirmed by pipEntryConfirmedState
             val portraitOverride by portraitOverrideState
             val showControls by showControlsState
+            val controlsInteractionVersion by controlsInteractionVersionState
+            val touchSlop = LocalViewConfiguration.current.scaledTouchSlop.toFloat()
 
             EmreGalleryTheme(theme = "dark", surfaceColor = Color.Black, window = window) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black)
-                        .clickable(
-                            enabled = pipConfirmed && !isInPip,
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() }
-                        ) {
-                            showControlsState.value = !showControlsState.value
-                        },
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
                     if (state != null) {
-                        VideoPlayerSurface(
-                            videoState = state,
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .pointerInput(state, pipConfirmed, isInPip) {
+                                    if (!pipConfirmed || isInPip) return@pointerInput
+                                    var lastTapTime = 0L
+                                    var lastTapSeekDirection = 0
+                                    val seekTapSequence = VideoSeekTapSequence()
+
+                                    coroutineScope {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val width = size.width.toFloat()
+                                            var totalMovementX = 0f
+                                            var totalMovementY = 0f
+                                            var longPressTriggered = false
+                                            var speedBoostStarted = false
+
+                                            val longPressJob = launch {
+                                                delay(500L)
+                                                if (totalMovementX <= touchSlop && totalMovementY <= touchSlop) {
+                                                    longPressTriggered = true
+                                                    speedBoostStarted = true
+                                                    state.setPlaybackSpeed(2f)
+                                                }
+                                            }
+
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    if (event.changes.size != 1) break
+                                                    val change = event.changes.first()
+                                                    if (!change.pressed) break
+                                                    val delta = change.positionChange()
+                                                    totalMovementX += abs(delta.x)
+                                                    totalMovementY += abs(delta.y)
+                                                    if (totalMovementX > touchSlop || totalMovementY > touchSlop) {
+                                                        longPressJob.cancel()
+                                                    }
+                                                }
+                                            } finally {
+                                                longPressJob.cancel()
+                                                if (speedBoostStarted) {
+                                                    state.setPlaybackSpeed(1f)
+                                                }
+                                            }
+
+                                            if (!longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
+                                                val now = down.uptimeMillis
+                                                val tapSeekDirection = when {
+                                                    width > 0f && down.position.x < width * 0.34f -> -1
+                                                    width > 0f && down.position.x > width * 0.66f -> 1
+                                                    else -> 0
+                                                }
+                                                val accumulatedSeekMs = seekTapSequence.addTap(tapSeekDirection, now)
+                                                if (accumulatedSeekMs != null) {
+                                                    state.seekBy(
+                                                        deltaMs = tapSeekDirection * 10_000L,
+                                                        feedbackAmountMs = accumulatedSeekMs
+                                                    )
+                                                    lastTapTime = 0L
+                                                    lastTapSeekDirection = 0
+                                                } else {
+                                                    val isDoubleTap = lastTapTime > 0L &&
+                                                        now - lastTapTime < 280L &&
+                                                        tapSeekDirection != 0 &&
+                                                        tapSeekDirection == lastTapSeekDirection
+                                                    if (isDoubleTap) {
+                                                        val initialSeekMs = seekTapSequence.start(tapSeekDirection, now)
+                                                        state.seekBy(
+                                                            deltaMs = tapSeekDirection * 10_000L,
+                                                            feedbackAmountMs = initialSeekMs
+                                                        )
+                                                        lastTapTime = 0L
+                                                        lastTapSeekDirection = 0
+                                                    } else {
+                                                        lastTapTime = now
+                                                        lastTapSeekDirection = tapSeekDirection
+                                                        showControlsState.value = !showControlsState.value
+                                                        if (showControlsState.value) {
+                                                            controlsInteractionVersionState.intValue++
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 .onGloballyPositioned { coords ->
+                                    if (isInPip || isInPictureInPictureMode) return@onGloballyPositioned
                                     val bounds = coords.boundsInWindow()
                                     val rect = Rect(
                                         bounds.left.roundToInt(),
@@ -192,7 +293,12 @@ class PlayerPipActivity : FragmentActivity() {
                                         updatePictureInPictureParams()
                                     }
                                 }
-                        )
+                        ) {
+                            VideoPlayerSurface(
+                                videoState = state,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
                         // Only render expanded Player Mode chrome after PiP has been confirmed and
                         // expanded, preventing a 2-frame full-screen controls flash on initial entry.
@@ -217,6 +323,7 @@ class PlayerPipActivity : FragmentActivity() {
                                 if (state.isFullscreen) {
                                     IconButton(
                                         onClick = {
+                                            controlsInteractionVersionState.intValue++
                                             val currentPortrait = portraitOverride ?: videoPrefersPortrait
                                             portraitOverrideState.value = !currentPortrait
                                         }
@@ -243,6 +350,7 @@ class PlayerPipActivity : FragmentActivity() {
                                 } else {
                                     null
                                 },
+                                onUserInteraction = { controlsInteractionVersionState.intValue++ },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
@@ -257,15 +365,15 @@ class PlayerPipActivity : FragmentActivity() {
             }
 
             if (state != null) {
-                // Auto-hide expanded Player Mode controls while playing so they don't obstruct video.
-                LaunchedEffect(pipConfirmed, isInPip, showControls, state.isPlaying) {
+                // Auto-hide expanded Player Mode controls while playing; reset timer on interaction.
+                LaunchedEffect(pipConfirmed, isInPip, showControls, state.isPlaying, controlsInteractionVersion) {
                     if (pipConfirmed && !isInPip && showControls && state.isPlaying) {
                         delay(CONTROLS_AUTO_HIDE_MS)
                         showControlsState.value = false
                     }
                 }
 
-                // Keep PiP actions, aspect ratio, and Android 12+ auto-PiP synchronized with live VLC state.
+                // Keep PiP actions, MediaSession state, aspect ratio, and auto-PiP in sync.
                 LaunchedEffect(state) {
                     snapshotFlow {
                         PipParamsSnapshot(
@@ -284,6 +392,7 @@ class PlayerPipActivity : FragmentActivity() {
                                 snapshot.videoRotation
                             )
                         }
+                        updateMediaSessionPlaybackState(state)
                         updatePictureInPictureParams()
                     }
                 }
@@ -339,10 +448,12 @@ class PlayerPipActivity : FragmentActivity() {
         playbackStateHolder.value = nextState
         portraitOverrideState.value = null
         pipEntryAttempted = false
+        updateMediaSessionPlaybackState(nextState)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
             pipModeState.value = true
             pipEntryConfirmedState.value = true
+            wasInPip = true
             PictureInPicturePlaybackHandoff.notifyEntered(nextState)
             updatePictureInPictureParams()
         } else {
@@ -356,6 +467,13 @@ class PlayerPipActivity : FragmentActivity() {
         outState.putBoolean(STATE_PIP_CONFIRMED, pipEntryConfirmedState.value)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!isInPictureInPictureMode) {
+            wasInPip = false
+        }
+    }
+
     private fun readVideoDimensionsFromIntent(sourceIntent: Intent) {
         intentVideoWidth = sourceIntent.getIntExtra(EXTRA_VIDEO_WIDTH, 16)
         intentVideoHeight = sourceIntent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
@@ -365,6 +483,63 @@ class PlayerPipActivity : FragmentActivity() {
             intentVideoHeight,
             intentVideoRotation
         )
+    }
+
+    private fun initMediaSession(initialState: ViewerVideoState) {
+        if (mediaSession != null) return
+        mediaSession = runCatching {
+            MediaSession(this, "EmreGalleryPip").apply {
+                setCallback(object : MediaSession.Callback() {
+                    override fun onPlay() {
+                        val state = playbackStateHolder.value ?: return
+                        if (!state.isPlaying) state.togglePlayPause()
+                    }
+
+                    override fun onPause() {
+                        val state = playbackStateHolder.value ?: return
+                        if (state.isPlaying) state.togglePlayPause()
+                    }
+
+                    override fun onSeekTo(pos: Long) {
+                        playbackStateHolder.value?.seekTo(pos)
+                    }
+
+                    override fun onFastForward() {
+                        playbackStateHolder.value?.seekBy(10_000L)
+                    }
+
+                    override fun onRewind() {
+                        playbackStateHolder.value?.seekBy(-10_000L)
+                    }
+                })
+                isActive = true
+            }
+        }.getOrNull()
+        updateMediaSessionPlaybackState(initialState)
+    }
+
+    private fun updateMediaSessionPlaybackState(state: ViewerVideoState) {
+        val session = mediaSession ?: return
+        runCatching {
+            val playbackState = PlaybackState.Builder()
+                .setActions(MEDIA_SESSION_ACTIONS)
+                .setState(
+                    if (state.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                    state.currentPositionMs(),
+                    if (state.isPlaying) 1f else 0f
+                )
+                .build()
+            session.setPlaybackState(playbackState)
+        }
+    }
+
+    private fun releaseMediaSession() {
+        val session = mediaSession ?: return
+        mediaSession = null
+        runCatching {
+            session.isActive = false
+            session.release()
+        }
     }
 
     private fun registerPipReceiver() {
@@ -520,21 +695,21 @@ class PlayerPipActivity : FragmentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipModeState.value = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
+            wasInPip = true
             if (!pipEntryConfirmedState.value) {
                 pipEntryConfirmedState.value = true
                 playbackStateHolder.value?.let(PictureInPicturePlaybackHandoff::notifyEntered)
             }
         } else {
             pipEntryAttempted = false
-            // When the user dismisses the PiP window (X / drag-to-close), Android transitions
-            // the activity to CREATED/STOPPED rather than RESUMED. Pause and finish immediately
-            // so LibVLC does not keep playing audio in the background.
+            // On Android 11+, dismissing PiP transitions to CREATED before this callback.
             if (lifecycle.currentState == Lifecycle.State.CREATED) {
                 playbackStateHolder.value?.pauseForLifecycle()
                 finishAndRemoveTask()
                 return
             }
             showControlsState.value = true
+            controlsInteractionVersionState.intValue++
         }
         updatePictureInPictureParams()
     }
@@ -556,11 +731,17 @@ class PlayerPipActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             // Pause when backgrounded, screen-locked, or dismissed from PiP.
             playbackStateHolder.value?.pauseForLifecycle()
+            if (wasInPip && !isInPictureInPictureMode && !isFinishing) {
+                // On API 26–29, onPictureInPictureModeChanged(false) can fire while still
+                // STARTED just before onStop(); finish now so LibVLC is released.
+                finishAndRemoveTask()
+            }
         }
     }
 
     override fun onDestroy() {
         unregisterPipReceiver()
+        releaseMediaSession()
         runCatching {
             WindowCompat.getInsetsController(window, window.decorView)
                 .show(WindowInsetsCompat.Type.systemBars())

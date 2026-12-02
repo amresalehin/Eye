@@ -166,11 +166,12 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
-    fun pictureInPictureHandoffNotifiesEnteredOnceAndClearsPending() {
+    fun pictureInPictureHandoffNotifiesEnteredOnceDetachesViewerCallbackAndClearsPending() {
+        var viewerIntentUpdates = 0
         val state = ViewerVideoState(
             isVideo = true,
             initialPlayIntent = true,
-            onPlayIntentChange = {}
+            onPlayIntentChange = { viewerIntentUpdates++ }
         )
         var enterCount = 0
         PictureInPicturePlaybackHandoff.offer(state) { enterCount++ }
@@ -179,8 +180,10 @@ class ViewerPlaybackStateTest {
 
         PictureInPicturePlaybackHandoff.notifyEntered(state)
         PictureInPicturePlaybackHandoff.notifyEntered(state)
+        state.togglePlayPause()
 
         assertEquals(1, enterCount)
+        assertEquals(0, viewerIntentUpdates)
         assertFalse(PictureInPicturePlaybackHandoff.isPending(state))
         assertNull(PictureInPicturePlaybackHandoff.stateForPlayerActivity())
     }

@@ -70,6 +70,7 @@
             android:name=".PlayerPipActivity"
             android:exported="false"
             android:launchMode="singleTask"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:autoRemoveFromRecents="true"
             android:resizeableActivity="true"

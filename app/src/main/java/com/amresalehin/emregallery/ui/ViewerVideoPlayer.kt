@@ -64,6 +64,7 @@ import org.videolan.libvlc.interfaces.IMedia as VlcIMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlinx.coroutines.delay
+import java.io.File
 
 /**
  * State holder for video playback in the media viewer.
@@ -157,6 +158,7 @@ class ViewerVideoState(
     var isOutputModeTransitioning by mutableStateOf(false)
         private set
     var isSpeedBoostActive by mutableStateOf(false)
+    var isUserScrubbing by mutableStateOf(false)
     var seekFeedback by mutableStateOf<String?>(null)
         private set
     var seekFeedbackAmountMs by mutableLongStateOf(10_000L)
@@ -239,6 +241,14 @@ class ViewerVideoState(
         if (playbackReleased) return
         nativeHandler().post {
             if (!playbackReleased) action()
+        }
+    }
+
+    private fun postToMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post(action)
         }
     }
 
@@ -363,7 +373,7 @@ class ViewerVideoState(
         val shouldRestartFromEnd = targetPlay && playbackEnded
         if (shouldRestartFromEnd) {
             playbackEnded = false
-            positionMs = 0L
+            positionMs = fallbackStartPositionMs
         }
         if (player != null) {
             postPlayback {
@@ -396,9 +406,24 @@ class ViewerVideoState(
 
     fun seekTo(position: Long) {
         val safePosition = position.coerceAtLeast(0L)
-        playbackEnded = false
         positionMs = safePosition
         val player = libVlcPlayer
+        if (playbackEnded) {
+            // LibVLC ignores setTime() once in libvlc_Ended state until stop() + play() runs.
+            fallbackStartPositionMs = safePosition
+            if (isPlaying && player != null) {
+                playbackEnded = false
+                postPlayback {
+                    if (player === libVlcPlayer) {
+                        runCatching {
+                            player.stop()
+                            player.play()
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (player != null) {
             postPlayback {
                 if (player === libVlcPlayer) runCatching { player.setTime(safePosition) }
@@ -491,7 +516,6 @@ class ViewerVideoState(
                         if (!playbackReleased && existingPlayer === libVlcPlayer) {
                             playbackError = null
                             isPreparing = false
-                            isFirstFrameRendered = false
                             positionMs = targetPosition
                             refreshTrackOptions()
                         }
@@ -523,7 +547,9 @@ class ViewerVideoState(
         val requestGeneration = ++playerGeneration
         nativeHandler().post {
             if (playbackReleased || requestGeneration != playerGeneration) {
-                initializationInFlight = false
+                if (requestGeneration == playerGeneration) {
+                    initializationInFlight = false
+                }
                 return@post
             }
             startLibVlcPlaybackOnNativeThread(requestGeneration)
@@ -534,12 +560,15 @@ class ViewerVideoState(
     private fun startLibVlcPlaybackOnNativeThread(requestGeneration: Long): Boolean {
         val context = appContext?.applicationContext
         if (context == null) {
-            isPreparing = false
-            playbackError = "LibVLC is unavailable on this device."
+            if (requestGeneration == playerGeneration) initializationInFlight = false
+            postToMain {
+                if (!playbackReleased && requestGeneration == playerGeneration) {
+                    isPreparing = false
+                    playbackError = "LibVLC is unavailable on this device."
+                }
+            }
             return false
         }
-
-        isPreparing = true
 
         // Inspect local 4K/8K files off the UI thread before creating a VLC player.
         // If the device has no hardware decoder for the actual codec, resolution and frame rate,
@@ -584,21 +613,31 @@ class ViewerVideoState(
         // Reuse the current player when retrying does not require a decoder reset.
         val existingPlayer = libVlcPlayer
         if (existingPlayer != null && playbackError == null && !forceMediaRecreation) {
+            var resumeError: Throwable? = null
             runCatching {
                 existingPlayer.setTime(targetPosition)
                 existingPlayer.setVolume(if (isMuted) 0 else 100)
-                playbackError = null
-                isPreparing = false
-                isFirstFrameRendered = false
-                positionMs = targetPosition
                 if (!isVideo) {
                     if (playIntent) existingPlayer.play() else existingPlayer.pause()
                 }
-                refreshTrackOptions()
-            }.onFailure {
-                isPreparing = false
-                playbackError = "LibVLC could not resume this item."
+            }.onFailure { resumeError = it }
+            if (requestGeneration == playerGeneration) initializationInFlight = false
+            if (resumeError != null) {
+                postToMain {
+                    if (!playbackReleased && existingPlayer === libVlcPlayer && requestGeneration == playerGeneration) {
+                        isPreparing = false
+                        playbackError = "LibVLC could not resume this item."
+                    }
+                }
                 return false
+            }
+            postToMain {
+                if (!playbackReleased && existingPlayer === libVlcPlayer && requestGeneration == playerGeneration) {
+                    playbackError = null
+                    isPreparing = false
+                    positionMs = targetPosition
+                    refreshTrackOptions()
+                }
             }
             return true
         }
@@ -662,7 +701,15 @@ class ViewerVideoState(
                             abandonAudioFocus()
                         }
                         VlcMediaPlayer.Event.TimeChanged ->
-                            positionMs = event.timeChanged.coerceAtLeast(0L)
+                            if (!isUserScrubbing) {
+                                positionMs = event.timeChanged.coerceAtLeast(0L)
+                            }
+                        VlcMediaPlayer.Event.LengthChanged -> {
+                            val length = event.lengthChanged
+                            if (length > 0L) {
+                                durationMs = length
+                            }
+                        }
                         VlcMediaPlayer.Event.Vout ->
                             if (event.voutCount > 0) {
                                 isPreparing = false
@@ -704,7 +751,12 @@ class ViewerVideoState(
                 descriptor = openedDescriptor
                 VlcMedia(vlcInstance, openedDescriptor)
             } else {
-                VlcMedia(vlcInstance, parsedUri)
+                val sourceUri = if (parsedUri.scheme.isNullOrBlank()) {
+                    Uri.fromFile(File(mediaUri))
+                } else {
+                    parsedUri
+                }
+                VlcMedia(vlcInstance, sourceUri)
             }
 
             try {
@@ -800,9 +852,13 @@ class ViewerVideoState(
             true
         } catch (_: Throwable) {
             releaseNativeResources(fallbackPlayer, descriptor)
-            initializationInFlight = false
-            isPreparing = false
-            playbackError = "LibVLC could not initialise a decoder for this file."
+            if (requestGeneration == playerGeneration) initializationInFlight = false
+            postToMain {
+                if (!playbackReleased && requestGeneration == playerGeneration) {
+                    isPreparing = false
+                    playbackError = "LibVLC could not initialise a decoder for this file."
+                }
+            }
             false
         }
     }
@@ -838,6 +894,7 @@ class ViewerVideoState(
         if (isHighResolutionPlaybackBlocked) return
         if (decoderPreference == preference && playbackError == null) return
         decoderPreference = preference
+        forceMediaRecreation = libVlcPlayer != null
         softwareFallbackAttempted = preference == PlaybackDecoderPreference.SOFTWARE
         alternateDemuxAttempted = false
         forceAvFormatDemux = false
@@ -1052,8 +1109,12 @@ class ViewerVideoState(
     private fun releaseLibVlcBlocking() {
         val player = libVlcPlayer
         val descriptor = localAssetDescriptor
-        libVlcPlayer = null
         localAssetDescriptor = null
+        postToMain {
+            if (libVlcPlayer === player) {
+                libVlcPlayer = null
+            }
+        }
         releaseNativeResources(player, descriptor)
     }
 
@@ -1375,6 +1436,9 @@ fun VideoPlayerSurface(
                     factory = { ctx ->
                         VLCVideoLayout(ctx).apply {
                             videoState.attachLibVlcViews(this, surfaceOwner)
+                            if (!videoState.isPlaying && videoState.isFirstFrameRendered) {
+                                videoState.nudgePausedSurfaceFrame()
+                            }
                         }
                     },
                     modifier = Modifier
@@ -1530,8 +1594,11 @@ fun VideoPlayerControlsBar(
     LaunchedEffect(menuExpanded, trackDialog, isScrubbing) {
         onOverlayOpenChanged?.invoke(menuExpanded || trackDialog != null || isScrubbing)
     }
-    DisposableEffect(Unit) {
-        onDispose { onOverlayOpenChanged?.invoke(false) }
+    DisposableEffect(videoState) {
+        onDispose {
+            videoState.isUserScrubbing = false
+            onOverlayOpenChanged?.invoke(false)
+        }
     }
 
     val position = videoState.positionMs
@@ -1581,8 +1648,18 @@ fun VideoPlayerControlsBar(
 
                 Slider(
                     value = position.toFloat().coerceAtMost(duration.toFloat()),
-                    onValueChange = { isScrubbing = true; onUserInteraction?.invoke(); videoState.positionMs = it.toLong() },
-                    onValueChangeFinished = { isScrubbing = false; onUserInteraction?.invoke(); videoState.seekTo(videoState.positionMs) },
+                    onValueChange = {
+                        isScrubbing = true
+                        videoState.isUserScrubbing = true
+                        onUserInteraction?.invoke()
+                        videoState.positionMs = it.toLong()
+                    },
+                    onValueChangeFinished = {
+                        isScrubbing = false
+                        videoState.isUserScrubbing = false
+                        onUserInteraction?.invoke()
+                        videoState.seekTo(videoState.positionMs)
+                    },
                     valueRange = 0f..duration.toFloat(),
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,

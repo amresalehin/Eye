@@ -480,6 +480,10 @@ class PlayerPipActivity : FragmentActivity() {
 
         playbackStateHolder.value = nextState
         portraitOverrideState.value = null
+        showControlsState.value = true
+        controlsOverlayOpenState.value = false
+        controlsInteractionVersionState.intValue++
+        sourceRectHint = null
         pipEntryAttempted = false
         updateMediaSessionPlaybackState(nextState)
 
@@ -737,6 +741,7 @@ class PlayerPipActivity : FragmentActivity() {
         pipModeState.value = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
             wasInPip = true
+            pipEntryAttempted = false
             if (!pipEntryConfirmedState.value) {
                 pipEntryConfirmedState.value = true
                 playbackStateHolder.value?.let(PictureInPicturePlaybackHandoff::notifyEntered)

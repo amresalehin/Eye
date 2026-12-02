@@ -114,6 +114,7 @@ class MainActivity : FragmentActivity() {
             cancelHandoffWatchdog()
             onPictureInPictureEntered()
         }
+        suppressNextUserLeaveAutoPip()
         return runCatching {
             startActivity(
                 Intent(this, PlayerPipActivity::class.java)
@@ -138,6 +139,7 @@ class MainActivity : FragmentActivity() {
             true
         }.onFailure {
             Log.w("MainActivity", "Unable to start the dedicated PiP player", it)
+            suppressNextUserLeaveAutoPip = false
             cancelHandoffWatchdog()
             PictureInPicturePlaybackHandoff.notifyFailed(state)
         }.getOrDefault(false)

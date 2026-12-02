@@ -1573,7 +1573,7 @@ private fun ZoomableMediaItem(
                                                 scaleX = 1.12f
                                                 scaleY = 1.12f
                                             }
-                                            .blur(30.dp)
+                                            .blur(50.dp)
                                     )
                                     Box(
                                         modifier = Modifier

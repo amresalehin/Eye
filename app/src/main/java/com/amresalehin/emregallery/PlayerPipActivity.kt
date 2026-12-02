@@ -68,6 +68,7 @@ import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -105,6 +106,7 @@ class PlayerPipActivity : FragmentActivity() {
     private val portraitOverrideState = mutableStateOf<Boolean?>(null)
     private val showControlsState = mutableStateOf(true)
     private val controlsInteractionVersionState = mutableIntStateOf(0)
+    private val controlsOverlayOpenState = mutableStateOf(false)
     private var pipEntryAttempted = false
     private var wasInPip = false
     private var originalRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -128,8 +130,14 @@ class PlayerPipActivity : FragmentActivity() {
                 ACTION_PIP_CONTROL -> {
                     when (intent.getIntExtra(EXTRA_CONTROL_TYPE, 0)) {
                         CONTROL_PLAY_PAUSE -> state.togglePlayPause()
-                        CONTROL_REWIND_10 -> state.seekBy(-10_000L)
-                        CONTROL_FORWARD_10 -> state.seekBy(10_000L)
+                        CONTROL_REWIND_10 -> {
+                            state.seekBy(-10_000L)
+                            updateMediaSessionPlaybackState(state)
+                        }
+                        CONTROL_FORWARD_10 -> {
+                            state.seekBy(10_000L)
+                            updateMediaSessionPlaybackState(state)
+                        }
                     }
                 }
             }
@@ -181,6 +189,7 @@ class PlayerPipActivity : FragmentActivity() {
             val portraitOverride by portraitOverrideState
             val showControls by showControlsState
             val controlsInteractionVersion by controlsInteractionVersionState
+            val controlsOverlayOpen by controlsOverlayOpenState
             val touchSlop = LocalViewConfiguration.current.scaledTouchSlop.toFloat()
 
             EmreGalleryTheme(theme = "dark", surfaceColor = Color.Black, window = window) {
@@ -198,6 +207,7 @@ class PlayerPipActivity : FragmentActivity() {
                                     if (!pipConfirmed || isInPip) return@pointerInput
                                     var lastTapTime = 0L
                                     var lastTapSeekDirection = 0
+                                    var pendingSingleTapJob: Job? = null
                                     val seekTapSequence = VideoSeekTapSequence()
 
                                     coroutineScope {
@@ -206,12 +216,13 @@ class PlayerPipActivity : FragmentActivity() {
                                             val width = size.width.toFloat()
                                             var totalMovementX = 0f
                                             var totalMovementY = 0f
+                                            var multiTouch = false
                                             var longPressTriggered = false
                                             var speedBoostStarted = false
 
                                             val longPressJob = launch {
                                                 delay(500L)
-                                                if (totalMovementX <= touchSlop && totalMovementY <= touchSlop) {
+                                                if (!multiTouch && totalMovementX <= touchSlop && totalMovementY <= touchSlop) {
                                                     longPressTriggered = true
                                                     speedBoostStarted = true
                                                     state.setPlaybackSpeed(2f)
@@ -221,7 +232,12 @@ class PlayerPipActivity : FragmentActivity() {
                                             try {
                                                 while (true) {
                                                     val event = awaitPointerEvent()
-                                                    if (event.changes.size != 1) break
+                                                    if (event.changes.size > 1) {
+                                                        multiTouch = true
+                                                        longPressJob.cancel()
+                                                        break
+                                                    }
+                                                    if (event.changes.isEmpty()) break
                                                     val change = event.changes.first()
                                                     if (!change.pressed) break
                                                     val delta = change.positionChange()
@@ -238,7 +254,7 @@ class PlayerPipActivity : FragmentActivity() {
                                                 }
                                             }
 
-                                            if (!longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
+                                            if (!multiTouch && !longPressTriggered && totalMovementX < touchSlop && totalMovementY < touchSlop) {
                                                 val now = down.uptimeMillis
                                                 val tapSeekDirection = when {
                                                     width > 0f && down.position.x < width * 0.34f -> -1
@@ -247,6 +263,8 @@ class PlayerPipActivity : FragmentActivity() {
                                                 }
                                                 val accumulatedSeekMs = seekTapSequence.addTap(tapSeekDirection, now)
                                                 if (accumulatedSeekMs != null) {
+                                                    pendingSingleTapJob?.cancel()
+                                                    pendingSingleTapJob = null
                                                     state.seekBy(
                                                         deltaMs = tapSeekDirection * 10_000L,
                                                         feedbackAmountMs = accumulatedSeekMs
@@ -259,6 +277,8 @@ class PlayerPipActivity : FragmentActivity() {
                                                         tapSeekDirection != 0 &&
                                                         tapSeekDirection == lastTapSeekDirection
                                                     if (isDoubleTap) {
+                                                        pendingSingleTapJob?.cancel()
+                                                        pendingSingleTapJob = null
                                                         val initialSeekMs = seekTapSequence.start(tapSeekDirection, now)
                                                         state.seekBy(
                                                             deltaMs = tapSeekDirection * 10_000L,
@@ -269,9 +289,20 @@ class PlayerPipActivity : FragmentActivity() {
                                                     } else {
                                                         lastTapTime = now
                                                         lastTapSeekDirection = tapSeekDirection
-                                                        showControlsState.value = !showControlsState.value
-                                                        if (showControlsState.value) {
-                                                            controlsInteractionVersionState.intValue++
+                                                        pendingSingleTapJob?.cancel()
+                                                        if (tapSeekDirection == 0) {
+                                                            showControlsState.value = !showControlsState.value
+                                                            if (showControlsState.value) {
+                                                                controlsInteractionVersionState.intValue++
+                                                            }
+                                                        } else {
+                                                            pendingSingleTapJob = launch {
+                                                                delay(260L)
+                                                                showControlsState.value = !showControlsState.value
+                                                                if (showControlsState.value) {
+                                                                    controlsInteractionVersionState.intValue++
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -351,6 +382,7 @@ class PlayerPipActivity : FragmentActivity() {
                                     null
                                 },
                                 onUserInteraction = { controlsInteractionVersionState.intValue++ },
+                                onOverlayOpenChanged = { open -> controlsOverlayOpenState.value = open },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
@@ -365,9 +397,9 @@ class PlayerPipActivity : FragmentActivity() {
             }
 
             if (state != null) {
-                // Auto-hide expanded Player Mode controls while playing; reset timer on interaction.
-                LaunchedEffect(pipConfirmed, isInPip, showControls, state.isPlaying, controlsInteractionVersion) {
-                    if (pipConfirmed && !isInPip && showControls && state.isPlaying) {
+                // Auto-hide expanded Player Mode controls while playing; pause timer while menus, dialogs, or scrubbing are active.
+                LaunchedEffect(pipConfirmed, isInPip, showControls, state.isPlaying, controlsInteractionVersion, controlsOverlayOpen) {
+                    if (pipConfirmed && !isInPip && showControls && state.isPlaying && !controlsOverlayOpen) {
                         delay(CONTROLS_AUTO_HIDE_MS)
                         showControlsState.value = false
                     }
@@ -382,7 +414,8 @@ class PlayerPipActivity : FragmentActivity() {
                             autoEnter = shouldAutomaticallyEnterPictureInPicture(state),
                             videoWidth = state.videoWidth,
                             videoHeight = state.videoHeight,
-                            videoRotation = state.videoRotationDegrees
+                            videoRotation = state.videoRotationDegrees,
+                            seekVersion = state.seekFeedbackVersion
                         )
                     }.distinctUntilChanged().collect { snapshot ->
                         if (snapshot.videoWidth > 0 && snapshot.videoHeight > 0) {
@@ -501,15 +534,21 @@ class PlayerPipActivity : FragmentActivity() {
                     }
 
                     override fun onSeekTo(pos: Long) {
-                        playbackStateHolder.value?.seekTo(pos)
+                        val state = playbackStateHolder.value ?: return
+                        state.seekTo(pos)
+                        updateMediaSessionPlaybackState(state)
                     }
 
                     override fun onFastForward() {
-                        playbackStateHolder.value?.seekBy(10_000L)
+                        val state = playbackStateHolder.value ?: return
+                        state.seekBy(10_000L)
+                        updateMediaSessionPlaybackState(state)
                     }
 
                     override fun onRewind() {
-                        playbackStateHolder.value?.seekBy(-10_000L)
+                        val state = playbackStateHolder.value ?: return
+                        state.seekBy(-10_000L)
+                        updateMediaSessionPlaybackState(state)
                     }
                 })
                 isActive = true
@@ -612,10 +651,12 @@ class PlayerPipActivity : FragmentActivity() {
     private fun buildPictureInPictureParams(state: ViewerVideoState): PictureInPictureParams {
         val effectiveWidth = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoWidth else intentVideoWidth
         val effectiveHeight = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoHeight else intentVideoHeight
-        val effectiveRotation = if (state.videoWidth > 0 && state.videoHeight > 0) {
-            state.videoRotationDegrees
-        } else {
-            intentVideoRotation
+        val effectiveRotation = when {
+            state.videoWidth > 0 && state.videoHeight > 0 && state.videoRotationDegrees != 0 ->
+                state.videoRotationDegrees
+            intentVideoWidth > 0 && intentVideoHeight > 0 && intentVideoRotation != 0 ->
+                intentVideoRotation
+            else -> state.videoRotationDegrees
         }
         val (numerator, denominator) = safePictureInPictureAspectRatio(
             effectiveWidth,
@@ -768,6 +809,7 @@ class PlayerPipActivity : FragmentActivity() {
         val autoEnter: Boolean,
         val videoWidth: Int,
         val videoHeight: Int,
-        val videoRotation: Int
+        val videoRotation: Int,
+        val seekVersion: Int
     )
 }

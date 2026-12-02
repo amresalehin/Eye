@@ -9,7 +9,8 @@ import com.amresalehin.emregallery.ui.ViewerVideoState
 internal object PictureInPicturePlaybackHandoff {
     private data class PendingHandoff(
         val state: ViewerVideoState,
-        val onEntered: () -> Unit
+        val onEntered: () -> Unit,
+        val claimedByPlayer: Boolean = false
     )
 
     @Volatile
@@ -21,7 +22,7 @@ internal object PictureInPicturePlaybackHandoff {
     fun offer(state: ViewerVideoState, onEntered: () -> Unit) {
         val replaced = synchronized(this) {
             val previous = pending?.takeIf { it.state !== state }
-            pending = PendingHandoff(state, onEntered)
+            pending = PendingHandoff(state, onEntered, claimedByPlayer = false)
             previous
         }
         // If an earlier handoff never completed, release its handoff lock so its viewer can recover.
@@ -29,11 +30,26 @@ internal object PictureInPicturePlaybackHandoff {
     }
 
     @Synchronized
-    fun stateForPlayerActivity(): ViewerVideoState? =
-        pending?.state ?: retainedAcrossConfigChange.also { retainedAcrossConfigChange = null }
+    fun stateForPlayerActivity(): ViewerVideoState? {
+        val current = pending
+        if (current != null) {
+            pending = current.copy(claimedByPlayer = true)
+            return current.state
+        }
+        return retainedAcrossConfigChange.also { retainedAcrossConfigChange = null }
+    }
 
     @Synchronized
     fun isPending(state: ViewerVideoState): Boolean = pending?.state === state
+
+    /**
+     * Returns true only when the handoff is still waiting for PlayerPipActivity to even launch
+     * (e.g., if Android's BAL protection silently dropped startActivity). Once PlayerPipActivity
+     * claims the state, PlayerPipActivity owns failure/cleanup without racing the watchdog.
+     */
+    @Synchronized
+    fun isUnclaimedPending(state: ViewerVideoState): Boolean =
+        pending?.let { it.state === state && !it.claimedByPlayer } == true
 
     @Synchronized
     fun retainAcrossConfigChange(state: ViewerVideoState) {

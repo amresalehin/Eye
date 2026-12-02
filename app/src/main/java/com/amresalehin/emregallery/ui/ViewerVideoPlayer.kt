@@ -197,6 +197,7 @@ class ViewerVideoState(
         private set
     private var audioFocusRequest: AudioFocusRequest? = null
     private var isAudioDucked = false
+    @Volatile private var playbackEnded = false
     private var softwareFallbackAttempted = false
     private var alternateDemuxAttempted = false
     private var forceAvFormatDemux = false
@@ -359,10 +360,24 @@ class ViewerVideoState(
         isPlaying = targetPlay
         onPlayIntentChangeCallback?.invoke(targetPlay)
         if (targetPlay) requestAudioFocus() else abandonAudioFocus()
+        val shouldRestartFromEnd = targetPlay && playbackEnded
+        if (shouldRestartFromEnd) {
+            playbackEnded = false
+            positionMs = 0L
+        }
         if (player != null) {
             postPlayback {
                 if (player === libVlcPlayer) {
-                    runCatching { if (targetPlay) player.play() else player.pause() }
+                    runCatching {
+                        if (shouldRestartFromEnd) {
+                            player.stop()
+                            player.play()
+                        } else if (targetPlay) {
+                            player.play()
+                        } else {
+                            player.pause()
+                        }
+                    }
                 }
             }
         }
@@ -381,6 +396,7 @@ class ViewerVideoState(
 
     fun seekTo(position: Long) {
         val safePosition = position.coerceAtLeast(0L)
+        playbackEnded = false
         positionMs = safePosition
         val player = libVlcPlayer
         if (player != null) {
@@ -612,6 +628,7 @@ class ViewerVideoState(
                     when (event.type) {
                         VlcMediaPlayer.Event.Playing -> {
                             isPreparing = false
+                            playbackEnded = false
                             playbackError = null
                             isPlaying = true
                             if (playIntent) requestAudioFocus()
@@ -635,9 +652,13 @@ class ViewerVideoState(
                             refreshTrackOptions()
                         }
                         VlcMediaPlayer.Event.Paused,
-                        VlcMediaPlayer.Event.Stopped,
+                        VlcMediaPlayer.Event.Stopped -> {
+                            isPlaying = false
+                            abandonAudioFocus()
+                        }
                         VlcMediaPlayer.Event.EndReached -> {
                             isPlaying = false
+                            playbackEnded = true
                             abandonAudioFocus()
                         }
                         VlcMediaPlayer.Event.TimeChanged ->
@@ -1497,12 +1518,21 @@ fun VideoPlayerControlsBar(
     videoState: ViewerVideoState,
     onEnterPictureInPicture: (() -> Unit)? = null,
     onUserInteraction: (() -> Unit)? = null,
+    onOverlayOpenChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (!videoState.isPlayableMedia) return
 
     var menuExpanded by remember { mutableStateOf(false) }
     var trackDialog by remember { mutableStateOf<PlaybackTrackType?>(null) }
+    var isScrubbing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(menuExpanded, trackDialog, isScrubbing) {
+        onOverlayOpenChanged?.invoke(menuExpanded || trackDialog != null || isScrubbing)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onOverlayOpenChanged?.invoke(false) }
+    }
 
     val position = videoState.positionMs
     val duration = videoState.durationMs.coerceAtLeast(1L)
@@ -1551,8 +1581,8 @@ fun VideoPlayerControlsBar(
 
                 Slider(
                     value = position.toFloat().coerceAtMost(duration.toFloat()),
-                    onValueChange = { onUserInteraction?.invoke(); videoState.positionMs = it.toLong() },
-                    onValueChangeFinished = { onUserInteraction?.invoke(); videoState.seekTo(videoState.positionMs) },
+                    onValueChange = { isScrubbing = true; onUserInteraction?.invoke(); videoState.positionMs = it.toLong() },
+                    onValueChangeFinished = { isScrubbing = false; onUserInteraction?.invoke(); videoState.seekTo(videoState.positionMs) },
                     valueRange = 0f..duration.toFloat(),
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,

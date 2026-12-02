@@ -125,7 +125,7 @@ class MainActivity : FragmentActivity() {
             // if PlayerPipActivity never confirms entry within 1.5s, roll back cleanly so
             // ViewerScreen reclaims its surface and never leaks LibVLC.
             val watchdog = Runnable {
-                if (PictureInPicturePlaybackHandoff.isPending(state)) {
+                if (PictureInPicturePlaybackHandoff.isUnclaimedPending(state)) {
                     Log.w("MainActivity", "PiP handoff timed out; restoring viewer playback state")
                     PictureInPicturePlaybackHandoff.notifyFailed(state)
                     if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {

@@ -176,7 +176,9 @@ class ViewerPlaybackStateTest {
         var enterCount = 0
         PictureInPicturePlaybackHandoff.offer(state) { enterCount++ }
         assertTrue(PictureInPicturePlaybackHandoff.isPending(state))
+        assertTrue(PictureInPicturePlaybackHandoff.isUnclaimedPending(state))
         assertSame(state, PictureInPicturePlaybackHandoff.stateForPlayerActivity())
+        assertFalse(PictureInPicturePlaybackHandoff.isUnclaimedPending(state))
 
         PictureInPicturePlaybackHandoff.notifyEntered(state)
         PictureInPicturePlaybackHandoff.notifyEntered(state)

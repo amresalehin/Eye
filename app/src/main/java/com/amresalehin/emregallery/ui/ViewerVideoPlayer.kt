@@ -1659,24 +1659,40 @@ private class CurvedSeekFeedbackShape(
         density: androidx.compose.ui.unit.Density
     ): androidx.compose.ui.graphics.Outline {
         val path = androidx.compose.ui.graphics.Path().apply {
+            // Geometry measured from the supplied reference SVG. The dark
+            // overlay begins inset at the top and bottom, then reaches its
+            // pointed apex at the vertical midpoint of the video.
+            val inset = size.width * 0.198f
+            val control = size.width * 0.057f
             if (isForward) {
-                moveTo(size.width, 0f)
+                moveTo(inset, 0f)
+                lineTo(size.width, 0f)
                 lineTo(size.width, size.height)
-                lineTo(0f, size.height)
+                lineTo(inset, size.height)
                 cubicTo(
-                    size.width * 0.34f, size.height * 0.79f,
-                    size.width * 0.34f, size.height * 0.21f,
-                    0f, 0f
+                    control, size.height * 0.811f,
+                    0f, size.height * 0.617f,
+                    0f, size.height * 0.5f
+                )
+                cubicTo(
+                    0f, size.height * 0.322f,
+                    control, size.height * 0.15f,
+                    inset, 0f
                 )
             } else {
                 moveTo(0f, 0f)
-                lineTo(0f, size.height)
-                lineTo(size.width, size.height)
+                lineTo(size.width - inset, 0f)
                 cubicTo(
-                    size.width * 0.66f, size.height * 0.79f,
-                    size.width * 0.66f, size.height * 0.21f,
-                    size.width, 0f
+                    size.width - control, size.height * 0.15f,
+                    size.width, size.height * 0.322f,
+                    size.width, size.height * 0.5f
                 )
+                cubicTo(
+                    size.width, size.height * 0.617f,
+                    size.width - control, size.height * 0.811f,
+                    size.width - inset, size.height
+                )
+                lineTo(0f, size.height)
             }
             close()
         }

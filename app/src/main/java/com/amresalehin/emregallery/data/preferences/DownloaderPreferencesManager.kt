@@ -40,7 +40,7 @@ internal fun normalizeBrowserDesktopSiteHost(raw: String): String? {
     val canonical = asciiHost.removePrefix("www.")
     return canonical.takeIf {
         it.isNotBlank() && it.length <= 253 && !it.startsWith('.') &&
-            !it.endsWith('.') && !it.any(Char::isWhitespace)
+            !it.endsWith('.') && it.none { character -> character.isWhitespace() }
     }
 }
 
@@ -344,13 +344,16 @@ class DownloaderPreferencesManager(private val context: Context) {
         val host = normalizeBrowserDesktopSiteHost(rawHost) ?: return
         var updatedEntries: Set<String> = emptySet()
         appContext.galleryDataStore.edit { prefs ->
-            val entries = prefs[KEY_BROWSER_DESKTOP_SITE_OVERRIDES].orEmpty().toMutableSet()
+            val entries = (
+                prefs[KEY_BROWSER_DESKTOP_SITE_OVERRIDES]
+                    ?: syncPrefs.getStringSet(PREF_BROWSER_DESKTOP_SITE_OVERRIDES, emptySet()).orEmpty()
+                ).toMutableSet()
             entries.removeAll { entry ->
                 val separator = entry.lastIndexOf('|')
                 separator > 0 &&
                     normalizeBrowserDesktopSiteHost(entry.substring(0, separator)) == host
             }
-            entries.add("$host|\${if (enabled) "1" else "0"}")
+            entries.add("$host|${if (enabled) "1" else "0"}")
             updatedEntries = entries.toSet()
             prefs[KEY_BROWSER_DESKTOP_SITE_OVERRIDES] = updatedEntries
         }

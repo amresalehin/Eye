@@ -424,7 +424,11 @@ internal fun mosaicRowHeight(
 }
 
 @Composable
-fun HomeGroupHeader(group: DayGroup) {
+fun HomeGroupHeader(
+    group: DayGroup,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -443,6 +447,18 @@ fun HomeGroupHeader(group: DayGroup) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(Modifier.weight(1f))
+        IconButton(
+            onClick = onToggleExpand,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = if (isExpanded) "Collapse group" else "Expand group",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+        }
     }
 }
 

@@ -12,6 +12,64 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.util.Locale
+import java.net.IDN
+import java.net.URI
+
+
+/**
+ * Canonicalizes a browser URL or hostname for per-site preferences.
+ * Scheme, path, query, port, case, and a leading www. do not create separate site entries.
+ */
+internal fun normalizeBrowserDesktopSiteHost(raw: String): String? {
+    val value = raw.trim()
+    if (value.isBlank()) return null
+
+    val hasScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(value)
+    val candidate = if (hasScheme) value else "https://$value"
+    val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)
+    if (scheme != "http" && scheme != "https") return null
+
+    val parsedHost = uri.host?.trimEnd('.')?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotBlank() } ?: return null
+    val asciiHost = if (parsedHost.contains(':')) {
+        parsedHost
+    } else {
+        runCatching { IDN.toASCII(parsedHost) }.getOrNull() ?: return null
+    }
+    val canonical = asciiHost.removePrefix("www.")
+    return canonical.takeIf {
+        it.isNotBlank() && it.length <= 253 && !it.startsWith('.') &&
+            !it.endsWith('.') && !it.any(Char::isWhitespace)
+    }
+}
+
+/** Stored as host|1 or host|0 so an explicit mobile choice is distinct from no override. */
+internal fun decodeBrowserDesktopSiteOverrides(entries: Set<String>): Map<String, Boolean> =
+    buildMap {
+        entries.forEach { entry ->
+            val separator = entry.lastIndexOf('|')
+            if (separator <= 0 || separator == entry.lastIndex) return@forEach
+            val host = normalizeBrowserDesktopSiteHost(entry.substring(0, separator))
+                ?: return@forEach
+            val enabled = when (entry.substring(separator + 1)) {
+                "1" -> true
+                "0" -> false
+                else -> return@forEach
+            }
+            put(host, enabled)
+        }
+    }
+
+/** Resolves a site's saved choice before falling back to the browser-wide default. */
+internal fun resolveBrowserDesktopSiteMode(
+    host: String?,
+    overrides: Map<String, Boolean>,
+    defaultEnabled: Boolean
+): Boolean {
+    val canonicalHost = host?.let(::normalizeBrowserDesktopSiteHost) ?: return defaultEnabled
+    return overrides[canonicalHost] ?: defaultEnabled
+}
 
 enum class DownloaderVideoQuality(val id: String, val label: String, val maxHeight: Int) {
     BEST("BEST", "Best Available (Up to 8K)", 0),
@@ -127,6 +185,15 @@ class DownloaderPreferencesManager(private val context: Context) {
     val browserDesktopSiteByDefault: Flow<Boolean> = appContext.galleryDataStore.data.map { prefs ->
         prefs[KEY_BROWSER_DESKTOP_BY_DEFAULT] ?: syncPrefs.getBoolean(PREF_BROWSER_DESKTOP_BY_DEFAULT, false)
     }.distinctUntilChanged()
+
+    /** Explicit desktop/mobile choices saved for individual website hosts. */
+    val browserDesktopSiteOverrides: Flow<Map<String, Boolean>> =
+        appContext.galleryDataStore.data.map { prefs ->
+            decodeBrowserDesktopSiteOverrides(
+                prefs[KEY_BROWSER_DESKTOP_SITE_OVERRIDES]
+                    ?: syncPrefs.getStringSet(PREF_BROWSER_DESKTOP_SITE_OVERRIDES, emptySet()).orEmpty()
+            )
+        }.distinctUntilChanged()
 
     val browserTextZoom: Flow<Int> = appContext.galleryDataStore.data.map { prefs ->
         (prefs[KEY_BROWSER_TEXT_ZOOM] ?: syncPrefs.getInt(PREF_BROWSER_TEXT_ZOOM, 100)).coerceIn(50, 200)
@@ -269,6 +336,29 @@ class DownloaderPreferencesManager(private val context: Context) {
         appContext.galleryDataStore.edit { it[KEY_BROWSER_DESKTOP_BY_DEFAULT] = enabled }
     }
 
+    /**
+     * Saves an explicit desktop/mobile choice for one host. A saved false value is
+     * retained as an override instead of falling back to the global default.
+     */
+    suspend fun setBrowserDesktopSiteForHost(rawHost: String, enabled: Boolean) {
+        val host = normalizeBrowserDesktopSiteHost(rawHost) ?: return
+        var updatedEntries: Set<String> = emptySet()
+        appContext.galleryDataStore.edit { prefs ->
+            val entries = prefs[KEY_BROWSER_DESKTOP_SITE_OVERRIDES].orEmpty().toMutableSet()
+            entries.removeAll { entry ->
+                val separator = entry.lastIndexOf('|')
+                separator > 0 &&
+                    normalizeBrowserDesktopSiteHost(entry.substring(0, separator)) == host
+            }
+            entries.add("$host|\${if (enabled) "1" else "0"}")
+            updatedEntries = entries.toSet()
+            prefs[KEY_BROWSER_DESKTOP_SITE_OVERRIDES] = updatedEntries
+        }
+        syncPrefs.edit()
+            .putStringSet(PREF_BROWSER_DESKTOP_SITE_OVERRIDES, updatedEntries)
+            .apply()
+    }
+
     suspend fun setBrowserTextZoom(zoom: Int) {
         val clamped = zoom.coerceIn(50, 200)
         syncPrefs.edit().putInt(PREF_BROWSER_TEXT_ZOOM, clamped).apply()
@@ -344,6 +434,7 @@ class DownloaderPreferencesManager(private val context: Context) {
         private const val PREF_BROWSER_THIRD_PARTY_COOKIES = "browser_third_party_cookies"
         private const val PREF_BROWSER_SAVE_HISTORY = "browser_save_history"
         private const val PREF_BROWSER_DESKTOP_BY_DEFAULT = "browser_desktop_site_by_default"
+        private const val PREF_BROWSER_DESKTOP_SITE_OVERRIDES = "browser_desktop_site_overrides"
         private const val PREF_BROWSER_TEXT_ZOOM = "browser_text_zoom"
         private const val PREF_BROWSER_SAFE_BROWSING = "browser_safe_browsing"
         private const val PREF_BROWSER_BLOCK_POPUPS = "browser_block_popups"
@@ -374,6 +465,7 @@ class DownloaderPreferencesManager(private val context: Context) {
         private val KEY_BROWSER_THIRD_PARTY_COOKIES = booleanPreferencesKey(PREF_BROWSER_THIRD_PARTY_COOKIES)
         private val KEY_BROWSER_SAVE_HISTORY = booleanPreferencesKey(PREF_BROWSER_SAVE_HISTORY)
         private val KEY_BROWSER_DESKTOP_BY_DEFAULT = booleanPreferencesKey(PREF_BROWSER_DESKTOP_BY_DEFAULT)
+        private val KEY_BROWSER_DESKTOP_SITE_OVERRIDES = stringSetPreferencesKey(PREF_BROWSER_DESKTOP_SITE_OVERRIDES)
         private val KEY_BROWSER_TEXT_ZOOM = intPreferencesKey(PREF_BROWSER_TEXT_ZOOM)
         private val KEY_BROWSER_SAFE_BROWSING = booleanPreferencesKey(PREF_BROWSER_SAFE_BROWSING)
         private val KEY_BROWSER_BLOCK_POPUPS = booleanPreferencesKey(PREF_BROWSER_BLOCK_POPUPS)
@@ -422,6 +514,14 @@ class DownloaderPreferencesManager(private val context: Context) {
         fun getBrowserDesktopSiteByDefaultSync(context: Context): Boolean =
             context.applicationContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREF_BROWSER_DESKTOP_BY_DEFAULT, false)
+
+        fun getBrowserDesktopSiteOverridesSync(context: Context): Map<String, Boolean> =
+            decodeBrowserDesktopSiteOverrides(
+                context.applicationContext
+                    .getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getStringSet(PREF_BROWSER_DESKTOP_SITE_OVERRIDES, emptySet())
+                    .orEmpty()
+            )
 
         fun getBrowserHomepageUrlSync(context: Context): String =
             context.applicationContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)

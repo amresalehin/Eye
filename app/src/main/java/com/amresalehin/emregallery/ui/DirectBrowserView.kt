@@ -69,6 +69,8 @@ import com.amresalehin.emregallery.data.BrowserHistoryManager
 import com.amresalehin.emregallery.data.LiveBrowserWebViewRegistry
 import com.amresalehin.emregallery.data.BrowserSearchEngine
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
+import com.amresalehin.emregallery.data.preferences.normalizeBrowserDesktopSiteHost
+import com.amresalehin.emregallery.data.preferences.resolveBrowserDesktopSiteMode
 import com.amresalehin.emregallery.data.BrowserMediaExtractor
 import com.amresalehin.emregallery.data.BrowserSite
 import com.amresalehin.emregallery.data.DownloaderSession
@@ -163,6 +165,9 @@ fun DirectBrowserView(
     val browserDesktopSiteByDefault by downloaderPreferences.browserDesktopSiteByDefault.collectAsState(
         initial = DownloaderPreferencesManager.getBrowserDesktopSiteByDefaultSync(context)
     )
+    val browserDesktopSiteOverrides by downloaderPreferences.browserDesktopSiteOverrides.collectAsState(
+        initial = DownloaderPreferencesManager.getBrowserDesktopSiteOverridesSync(context)
+    )
     val browserTextZoom by downloaderPreferences.browserTextZoom.collectAsState(initial = 100)
     val browserSafeBrowsingEnabled by downloaderPreferences.browserSafeBrowsingEnabled.collectAsState(initial = true)
     val browserBlockPopups by downloaderPreferences.browserBlockPopups.collectAsState(initial = true)
@@ -190,6 +195,12 @@ fun DirectBrowserView(
 
     var currentUrl by remember { mutableStateOf(startUrl) }
     var addressInput by remember { mutableStateOf(startUrl) }
+    val currentSiteHost = remember(currentUrl) { normalizeBrowserDesktopSiteHost(currentUrl) }
+    val isDesktopMode = resolveBrowserDesktopSiteMode(
+        host = currentSiteHost,
+        overrides = browserDesktopSiteOverrides,
+        defaultEnabled = browserDesktopSiteByDefault
+    )
     var pageTitle by remember { mutableStateOf("") }
     var browserTabs by remember {
         mutableStateOf(listOf(BrowserTabSession(id = 1, url = startUrl, title = "")))
@@ -209,9 +220,6 @@ fun DirectBrowserView(
     var browserMenuExpanded by remember { mutableStateOf(false) }
     var showBrowserSettings by remember { mutableStateOf(false) }
     var pageZoomPercent by remember { mutableIntStateOf(100) }
-    var isDesktopMode by remember(browserDesktopSiteByDefault) {
-        mutableStateOf(browserDesktopSiteByDefault)
-    }
     var isAddressBarFocused by remember { mutableStateOf(false) }
     var browserToolbarFirstFrameReady by remember { mutableStateOf(false) }
 
@@ -251,9 +259,7 @@ fun DirectBrowserView(
     val clipboardManager = LocalClipboardManager.current
     val historyManager = remember { BrowserHistoryManager(context) }
     val savedSites by historyManager.savedSites.collectAsState(initial = emptyList())
-    val currentSiteDomain = remember(currentUrl) {
-        runCatching { URL(currentUrl).host.removePrefix("www.").lowercase() }.getOrDefault("")
-    }
+    val currentSiteDomain = currentSiteHost.orEmpty()
     val currentSiteIsSaved = savedSites.any { it.domain.equals(currentSiteDomain, ignoreCase = true) }
     val configuredHomeUrl = remember(browserHomepageUrl, defaultSearchEngine) {
         browserHomepageUrl.trim().takeIf { it.isNotBlank() }?.let {
@@ -1116,7 +1122,20 @@ fun DirectBrowserView(
                                 },
                                 onClick = {
                                     browserMenuExpanded = false
-                                    isDesktopMode = !isDesktopMode
+                                    val enabledForSite = !isDesktopMode
+                                    coroutineScope.launch {
+                                        val siteHost = currentSiteHost
+                                        if (siteHost != null) {
+                                            downloaderPreferences.setBrowserDesktopSiteForHost(
+                                                siteHost,
+                                                enabledForSite
+                                            )
+                                        } else {
+                                            // On the internal browser home page, this controls the
+                                            // fallback default because there is no site to remember.
+                                            downloaderPreferences.setBrowserDesktopSiteByDefault(enabledForSite)
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.testTag("browser_menu_desktop_site")
                             )
@@ -2057,7 +2076,6 @@ fun DirectBrowserView(
                     coroutineScope.launch { downloaderPreferences.setBrowserSaveHistory(enabled) }
                 },
                 onDesktopSiteByDefaultChange = { enabled ->
-                    isDesktopMode = enabled
                     coroutineScope.launch { downloaderPreferences.setBrowserDesktopSiteByDefault(enabled) }
                 },
                 onTextZoomChange = { zoom ->
@@ -2374,7 +2392,7 @@ private fun BrowserSettingsScreen(
             BrowserSettingsSectionTitle("Appearance")
             BrowserSettingsSwitchRow(
                 title = "Desktop site by default",
-                description = "Request desktop versions of websites when possible",
+                description = "Default for sites without a saved desktop/mobile choice",
                 checked = desktopSiteByDefault,
                 onCheckedChange = onDesktopSiteByDefaultChange
             )

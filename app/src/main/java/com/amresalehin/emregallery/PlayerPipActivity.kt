@@ -190,7 +190,7 @@ class PlayerPipActivity : FragmentActivity() {
             val showControls by showControlsState
             val controlsInteractionVersion by controlsInteractionVersionState
             val controlsOverlayOpen by controlsOverlayOpenState
-            val touchSlop = LocalViewConfiguration.current.scaledTouchSlop.toFloat()
+            val touchSlop = LocalViewConfiguration.current.touchSlop.toFloat()
 
             EmreGalleryTheme(theme = "dark", surfaceColor = Color.Black, window = window) {
                 Box(

@@ -98,6 +98,64 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun automaticPictureInPictureRequiresActiveReadyPlayback() {
+        assertTrue(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = true,
+                isFirstFrameRendered = true,
+                isPreparing = false,
+                isHighResolutionPlaybackBlocked = false,
+                manualTranscodeInProgress = false
+            )
+        )
+        assertFalse(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = false,
+                isFirstFrameRendered = true,
+                isPreparing = false,
+                isHighResolutionPlaybackBlocked = false,
+                manualTranscodeInProgress = false
+            )
+        )
+        assertFalse(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = true,
+                isFirstFrameRendered = false,
+                isPreparing = false,
+                isHighResolutionPlaybackBlocked = false,
+                manualTranscodeInProgress = false
+            )
+        )
+        assertFalse(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = true,
+                isFirstFrameRendered = true,
+                isPreparing = true,
+                isHighResolutionPlaybackBlocked = false,
+                manualTranscodeInProgress = false
+            )
+        )
+        assertFalse(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = true,
+                isFirstFrameRendered = true,
+                isPreparing = false,
+                isHighResolutionPlaybackBlocked = true,
+                manualTranscodeInProgress = false
+            )
+        )
+        assertFalse(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = true,
+                isFirstFrameRendered = true,
+                isPreparing = false,
+                isHighResolutionPlaybackBlocked = false,
+                manualTranscodeInProgress = true
+            )
+        )
+    }
+
+    @Test
     fun unsupportedHighResolutionVideoCanBeOpenedAsAudioWithoutVideoDecode() {
         assertTrue(
             shouldBlockHighResolutionVideo(

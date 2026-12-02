@@ -22,11 +22,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
@@ -54,6 +56,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
@@ -1736,78 +1740,113 @@ private fun SeekGestureOverlay(
     val actionLabel = if (isForward) "Skip forward $amountSeconds seconds"
         else "Rewind $amountSeconds seconds"
 
-    key(version) {
-        AnimatedVisibility(
-            visible = isVisible,
-            modifier = modifier,
-            enter = fadeIn(animationSpec = tween(100)),
-            exit = fadeOut(animationSpec = tween(220))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(shape)
-                    .background(Color.Black.copy(alpha = 0.58f))
-                    // The curved scrim is a full-panel seek target, not just decoration.
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = androidx.compose.ui.semantics.Role.Button,
-                        onClick = onTapSeek
-                    )
-                    .semantics { contentDescription = actionLabel },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(0.62f)
-                        .then(
-                            if (isForward) Modifier.padding(start = 22.dp)
-                            else Modifier.padding(end = 22.dp)
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    // A separate 48dp icon target sits over the larger interactive scrim.
-                    // The glyph itself reproduces the two solid triangular arrows in the SVG.
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics { contentDescription = actionLabel }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = androidx.compose.ui.semantics.Role.Button,
-                                onClick = onTapSeek
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.size(width = 34.dp, height = 20.dp)) {
-                            val arrowWidth = size.width * (15f / 34f)
-                            val secondArrowStart = size.width * (19f / 34f)
+    // Every seek increments version. Restart the pulse from its current value so
+    // closely repeated taps feel continuous instead of flashing or remounting.
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(version, isVisible) {
+        if (isVisible) {
+            pulse.animateTo(1f, animationSpec = tween(95))
+            pulse.animateTo(0f, animationSpec = tween(225))
+        } else {
+            pulse.snapTo(0f)
+        }
+    }
 
-                            fun arrowPath(left: Float): Path = Path().apply {
-                                if (isForward) {
-                                    moveTo(left, 0f)
-                                    lineTo(left, size.height)
-                                    lineTo(left + arrowWidth, size.height / 2f)
-                                } else {
-                                    moveTo(left + arrowWidth, 0f)
-                                    lineTo(left + arrowWidth, size.height)
-                                    lineTo(left, size.height / 2f)
-                                }
-                                close()
-                            }
-
-                            drawPath(arrowPath(0f), Color.White)
-                            drawPath(arrowPath(secondArrowStart), Color.White)
-                        }
+    AnimatedVisibility(
+        visible = isVisible,
+        modifier = modifier,
+        enter = fadeIn(animationSpec = tween(100)),
+        exit = fadeOut(animationSpec = tween(220))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // Pivot on the screen's outer edge: the curved inner edge briefly
+                // pushes into the video, then settles back to its resting geometry.
+                .graphicsLayer {
+                    val expansion = pulse.value
+                    val panelScale = 1f + expansion * 0.055f
+                    scaleX = panelScale
+                    scaleY = 1f + expansion * 0.012f
+                    transformOrigin = if (isForward) {
+                        TransformOrigin(1f, 0.5f)
+                    } else {
+                        TransformOrigin(0f, 0.5f)
                     }
+                }
+                .clip(shape)
+                .background(Color.Black.copy(alpha = 0.58f + pulse.value * 0.12f))
+                // The curved scrim is a full-panel seek target, not just decoration.
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClick = onTapSeek
+                )
+                .semantics { contentDescription = actionLabel },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.62f)
+                    .then(
+                        if (isForward) Modifier.padding(start = 22.dp)
+                        else Modifier.padding(end = 22.dp)
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                // The arrows have their own 48dp target and move a few dp in the
+                // seek direction on each pulse while remaining inside the scrim.
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics { contentDescription = actionLabel }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClick = onTapSeek
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 20.dp)
+                            .graphicsLayer {
+                                translationX = (if (isForward) 1f else -1f) *
+                                    4.dp.toPx() * pulse.value
+                            }
+                    ) {
+                        val arrowWidth = size.width * (15f / 34f)
+                        val secondArrowStart = size.width * (19f / 34f)
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                        fun arrowPath(left: Float): Path = Path().apply {
+                            if (isForward) {
+                                moveTo(left, 0f)
+                                lineTo(left, size.height)
+                                lineTo(left + arrowWidth, size.height / 2f)
+                            } else {
+                                moveTo(left + arrowWidth, 0f)
+                                lineTo(left + arrowWidth, size.height)
+                                lineTo(left, size.height / 2f)
+                            }
+                            close()
+                        }
+
+                        drawPath(arrowPath(0f), Color.White)
+                        drawPath(arrowPath(secondArrowStart), Color.White)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                AnimatedContent(
+                    targetState = amountSeconds,
+                    label = "seek feedback amount"
+                ) { displayedAmount ->
                     Text(
-                        text = "$amountSeconds seconds",
+                        text = "$displayedAmount seconds",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold
                         ),

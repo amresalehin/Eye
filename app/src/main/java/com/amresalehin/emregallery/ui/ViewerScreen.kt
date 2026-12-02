@@ -15,11 +15,14 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.displayOrientedVideoDimensions
 import com.amresalehin.emregallery.resolvePictureInPictureVideoGeometry
@@ -52,9 +55,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -71,12 +76,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import coil.size.Size
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -1560,20 +1567,12 @@ private fun ZoomableMediaItem(
                                         verticalArrangement = Arrangement.spacedBy(14.dp),
                                         modifier = Modifier.padding(horizontal = 32.dp)
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.Black.copy(alpha = 0.48f),
-                                            contentColor = Color.White,
-                                            modifier = Modifier.size(112.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Audiotrack,
-                                                    contentDescription = "Audio-only playback",
-                                                    modifier = Modifier.size(54.dp)
-                                                )
-                                            }
-                                        }
+                                        SpinningAudioDisc(
+                                            imageRequest = imageRequest,
+                                            isPlaying = videoState.isPlaying,
+                                            contentDescription = item.name,
+                                            modifier = Modifier.size(208.dp)
+                                        )
                                         Text(
                                             text = "Playing as audio",
                                             style = MaterialTheme.typography.titleMedium,
@@ -1595,6 +1594,87 @@ private fun ZoomableMediaItem(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Rotating audio artwork for a video switched to audio-only playback.
+ * The existing cached video thumbnail is reused; rotation pauses in place with playback.
+ */
+@Composable
+private fun SpinningAudioDisc(
+    imageRequest: ImageRequest,
+    isPlaying: Boolean,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val rotation = remember { Animatable(0f) }
+
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            while (isActive) {
+                rotation.animateTo(
+                    targetValue = rotation.value + 360f,
+                    animationSpec = tween(durationMillis = 6_500, easing = LinearEasing)
+                )
+                // Keep the value bounded without changing its visible angle.
+                rotation.snapTo(rotation.value % 360f)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                rotationZ = rotation.value
+                shadowElevation = 14.dp.toPx()
+                shape = CircleShape
+                clip = true
+            }
+            .background(Color(0xFF111318), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+        )
+
+        // Subtle concentric grooves and rim make the circular thumbnail read as a disc.
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val diameter = size.minDimension
+            val stroke = 1.dp.toPx()
+            listOf(0.46f, 0.39f, 0.31f).forEach { radiusFraction ->
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.20f),
+                    radius = diameter * radiusFraction,
+                    style = Stroke(width = stroke)
+                )
+            }
+            drawCircle(
+                color = Color.White.copy(alpha = 0.26f),
+                radius = diameter / 2f - stroke,
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+        }
+
+        // Centre spindle / hub.
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(Color(0xFF24262B).copy(alpha = 0.96f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.62f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(Color(0xFFD7D9DE), CircleShape)
+            )
         }
     }
 }

@@ -7,6 +7,7 @@ import com.amresalehin.emregallery.ui.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.VideoSeekTapSequence
+import com.amresalehin.emregallery.ui.nextSeekFeedbackAmountMs
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
 import com.amresalehin.emregallery.ui.shouldBlockHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
@@ -341,6 +342,18 @@ class ViewerPlaybackStateTest {
         assertEquals(20_000L, sequence.addTap(direction = 1, timestampMs = 1_250L))
         assertEquals(30_000L, sequence.addTap(direction = 1, timestampMs = 1_500L))
         assertEquals(40_000L, sequence.addTap(direction = 1, timestampMs = 1_900L))
+    }
+
+    @Test
+    fun directSeekOverlayTapsAccumulateOnlyOnTheActiveSide() {
+        assertEquals(10_000L, nextSeekFeedbackAmountMs(null, 0L, isForward = true))
+        assertEquals(20_000L, nextSeekFeedbackAmountMs("+10s", 10_000L, isForward = true))
+        assertEquals(30_000L, nextSeekFeedbackAmountMs("+10s", 20_000L, isForward = true))
+
+        // Changing sides starts a fresh ten-second feedback count.
+        assertEquals(10_000L, nextSeekFeedbackAmountMs("+10s", 30_000L, isForward = false))
+        assertEquals(20_000L, nextSeekFeedbackAmountMs("−10s", 10_000L, isForward = false))
+        assertEquals(10_000L, nextSeekFeedbackAmountMs("−10s", 20_000L, isForward = true))
     }
 
     @Test

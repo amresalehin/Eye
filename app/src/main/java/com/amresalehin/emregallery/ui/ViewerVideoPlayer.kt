@@ -17,6 +17,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -43,8 +44,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.*
@@ -52,9 +51,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -154,6 +157,20 @@ internal class VideoSeekTapSequence(
         direction = 0
         cumulativeSeekMs = 0L
         lastTapAtMs = 0L
+    }
+}
+
+/** Computes the visible seek total for a direct tap on the active gesture overlay. */
+internal fun nextSeekFeedbackAmountMs(
+    currentFeedback: String?,
+    currentAmountMs: Long,
+    isForward: Boolean
+): Long {
+    val requestedFeedback = if (isForward) "+10s" else "−10s"
+    return if (currentFeedback == requestedFeedback) {
+        (currentAmountMs + 10_000L).coerceAtLeast(10_000L)
+    } else {
+        10_000L
     }
 }
 
@@ -1711,10 +1728,13 @@ private fun SeekGestureOverlay(
     feedback: String?,
     amountSeconds: Long,
     version: Int,
-    modifier: Modifier
+    modifier: Modifier,
+    onTapSeek: () -> Unit
 ) {
     val isVisible = feedback == if (isForward) "+10s" else "−10s"
     val shape = remember(isForward) { CurvedSeekFeedbackShape(isForward) }
+    val actionLabel = if (isForward) "Skip forward $amountSeconds seconds"
+        else "Rewind $amountSeconds seconds"
 
     key(version) {
         AnimatedVisibility(
@@ -1726,7 +1746,16 @@ private fun SeekGestureOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.58f), shape),
+                    .clip(shape)
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    // The curved scrim is a full-panel seek target, not just decoration.
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = androidx.compose.ui.semantics.Role.Button,
+                        onClick = onTapSeek
+                    )
+                    .semantics { contentDescription = actionLabel },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -1740,13 +1769,42 @@ private fun SeekGestureOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = if (isForward) Icons.Default.Forward10 else Icons.Default.Replay10,
-                        contentDescription = if (isForward) "Forward $amountSeconds seconds"
-                        else "Rewind $amountSeconds seconds",
-                        modifier = Modifier.size(42.dp),
-                        tint = Color.White
-                    )
+                    // A separate 48dp icon target sits over the larger interactive scrim.
+                    // The glyph itself reproduces the two solid triangular arrows in the SVG.
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = actionLabel }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClick = onTapSeek
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(width = 34.dp, height = 20.dp)) {
+                            val arrowWidth = size.width * (15f / 34f)
+                            val secondArrowStart = size.width * (19f / 34f)
+
+                            fun arrowPath(left: Float): Path = Path().apply {
+                                if (isForward) {
+                                    moveTo(left, 0f)
+                                    lineTo(left, size.height)
+                                    lineTo(left + arrowWidth, size.height / 2f)
+                                } else {
+                                    moveTo(left + arrowWidth, 0f)
+                                    lineTo(left + arrowWidth, size.height)
+                                    lineTo(left, size.height / 2f)
+                                }
+                                close()
+                            }
+
+                            drawPath(arrowPath(0f), Color.White)
+                            drawPath(arrowPath(secondArrowStart), Color.White)
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "$amountSeconds seconds",
@@ -2015,7 +2073,15 @@ fun VideoPlayerSurface(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxWidth(0.528f)
-                .fillMaxHeight()
+                .fillMaxHeight(),
+            onTapSeek = {
+                val nextAmount = nextSeekFeedbackAmountMs(
+                    currentFeedback = videoState.seekFeedback,
+                    currentAmountMs = videoState.seekFeedbackAmountMs,
+                    isForward = false
+                )
+                videoState.seekBy(deltaMs = -10_000L, feedbackAmountMs = nextAmount)
+            }
         )
         SeekGestureOverlay(
             isForward = true,
@@ -2025,7 +2091,15 @@ fun VideoPlayerSurface(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxWidth(0.528f)
-                .fillMaxHeight()
+                .fillMaxHeight(),
+            onTapSeek = {
+                val nextAmount = nextSeekFeedbackAmountMs(
+                    currentFeedback = videoState.seekFeedback,
+                    currentAmountMs = videoState.seekFeedbackAmountMs,
+                    isForward = true
+                )
+                videoState.seekBy(deltaMs = 10_000L, feedbackAmountMs = nextAmount)
+            }
         )
     }
 }

@@ -17,6 +17,18 @@ class BrowserDesktopSitePreferencesTest {
     }
 
     @Test
+    fun ignoresTrailingDnsDotAndPortWhenMatchingSite() {
+        assertEquals(
+            "example.com",
+            normalizeBrowserDesktopSiteHost("https://www.example.com.:8443/path")
+        )
+        assertEquals(
+            "192.168.1.10",
+            normalizeBrowserDesktopSiteHost("http://192.168.1.10:8080/")
+        )
+    }
+
+    @Test
     fun rejectsNonWebAndMalformedTargets() {
         assertEquals(null, normalizeBrowserDesktopSiteHost(""))
         assertEquals(null, normalizeBrowserDesktopSiteHost("about:blank"))

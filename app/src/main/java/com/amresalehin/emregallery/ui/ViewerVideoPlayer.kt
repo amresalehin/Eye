@@ -2014,7 +2014,7 @@ fun VideoPlayerSurface(
             version = currentSeekFeedbackVersion,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .fillMaxWidth(0.57f)
+                .fillMaxWidth(0.528f)
                 .fillMaxHeight()
         )
         SeekGestureOverlay(
@@ -2024,7 +2024,7 @@ fun VideoPlayerSurface(
             version = currentSeekFeedbackVersion,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .fillMaxWidth(0.57f)
+                .fillMaxWidth(0.528f)
                 .fillMaxHeight()
         )
     }

@@ -213,11 +213,6 @@ class ViewerVideoState(
     private var localAssetDescriptor: AssetFileDescriptor? = null
     private var libVlcViewsAttached = false
     private var libVlcViewsOwner: Any? = null
-    var isHandingOffToPip by mutableStateOf(false)
-        private set
-    private var viewerOwnerAttached = false
-    var surfaceAttachmentGeneration by mutableIntStateOf(0)
-        private set
     var videoWidth by mutableIntStateOf(0)
         private set
     var videoHeight by mutableIntStateOf(0)
@@ -1382,65 +1377,6 @@ class ViewerVideoState(
         }
     }
 
-    fun attachViewerOwner() {
-        viewerOwnerAttached = true
-    }
-
-    fun detachViewerOwner() {
-        viewerOwnerAttached = false
-        if (isHandingOffToPip) detachViewerCallbacks()
-    }
-
-    fun detachViewerCallbacks() {
-        onPlayIntentChangeCallback = null
-    }
-
-    /**
-     * Returns playback ownership to the still-mounted ViewerScreen.
-     * If the user navigated away while PiP was active, release the orphaned session.
-     */
-    fun completePictureInPictureHandoff() {
-        if (!isHandingOffToPip) return
-        if (isUsingLibVlc) {
-            detachLibVlcViews()
-        } else {
-            runCatching { player?.clearVideoSurface() }
-        }
-        isHandingOffToPip = false
-        surfaceAttachmentGeneration++
-        if (!viewerOwnerAttached) {
-            detachViewerCallbacks()
-            releasePlayback()
-        }
-    }
-
-    fun prepareForPictureInPictureHandoff(): Boolean {
-        if (!isVideo || playbackReleased || isAudioOnly || isHandingOffToPip) return false
-        val ready = if (isUsingLibVlc) {
-            libVlcPlayer != null && isFirstFrameRendered && !isPreparing
-        } else {
-            player != null && isFirstFrameRendered && !isPreparing
-        }
-        if (!ready) return false
-        isHandingOffToPip = true
-        if (isUsingLibVlc) {
-            detachLibVlcViews()
-        } else {
-            // PlayerPipActivity will attach a new PlayerView to this same ExoPlayer.
-            // Clear the viewer surface first so the two activities never compete for it.
-            runCatching { player?.clearVideoSurface() }
-        }
-        return true
-    }
-
-    fun cancelPictureInPictureHandoff() {
-        if (!isHandingOffToPip) return
-        isHandingOffToPip = false
-        // Recreate the viewer's rendering host after a rejected PiP request. The Media3
-        // surface was cleared before the attempt; the new PlayerView will attach it again.
-        surfaceAttachmentGeneration++
-    }
-
     fun attachLibVlcViews(layout: VLCVideoLayout, owner: Any) {
         val vlc = libVlcPlayer ?: return
         if (libVlcViewsAttached && libVlcViewsOwner !== owner) {
@@ -1506,7 +1442,6 @@ class ViewerVideoState(
         if (playbackReleased) return
         abandonAudioFocus()
         detachLibVlcViews()
-        isHandingOffToPip = false
         localVideoTranscoder?.cancel()
         localVideoTranscoder = null
 
@@ -1657,21 +1592,18 @@ fun rememberViewerVideoState(
     }
 
     DisposableEffect(state) {
-        state.attachViewerOwner()
-        onDispose {
-            state.detachViewerOwner()
-            if (!state.isHandingOffToPip) state.releasePlayback()
-        }
+        onDispose { state.releasePlayback() }
     }
 
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP ||
-                (event == Lifecycle.Event.ON_PAUSE && activity?.isInMultiWindowMode != true)
-            ) {
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
                 val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     activity?.isInPictureInPictureMode == true
-                if (!inPip && !state.isHandingOffToPip) state.pauseForLifecycle()
+                val inMultiWindow = activity?.isInMultiWindowMode == true
+                if (shouldPausePlaybackForLifecycle(inPip, inMultiWindow)) {
+                    state.pauseForLifecycle()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1717,11 +1649,9 @@ fun rememberViewerVideoState(
 @Composable
 fun VideoPlayerSurface(
     videoState: ViewerVideoState,
-    modifier: Modifier = Modifier,
-    allowDuringPipHandoff: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     if (!videoState.isVideo) return
-    if (videoState.isHandingOffToPip && !allowDuringPipHandoff) return
 
     var showTranscodeOptions by remember(videoState) { mutableStateOf(false) }
     var requestedTranscodeHeight by remember(videoState) { mutableIntStateOf(1080) }
@@ -1857,7 +1787,6 @@ fun VideoPlayerSurface(
     val isFullscreen = videoState.isFullscreen
     val vlcPlayer = videoState.libVlcPlayer
     val media3Player = videoState.player
-    val surfaceAttachmentGeneration = videoState.surfaceAttachmentGeneration
     val resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
     val playerBackground = if (isFullscreen) {
         android.graphics.Color.BLACK
@@ -1879,8 +1808,8 @@ fun VideoPlayerSurface(
         if (videoState.isUsingLibVlc) {
             val activeVlc = vlcPlayer
             if (activeVlc != null) {
-                val surfaceOwner = remember(activeVlc, surfaceAttachmentGeneration) { Any() }
-                key(activeVlc, surfaceAttachmentGeneration) {
+                val surfaceOwner = remember(activeVlc) { Any() }
+                key(activeVlc) {
                     AndroidView(
                         factory = { ctx ->
                             VLCVideoLayout(ctx).apply {
@@ -1900,7 +1829,7 @@ fun VideoPlayerSurface(
                 }
             }
         } else if (media3Player != null) {
-            key(media3Player, surfaceAttachmentGeneration) {
+            key(media3Player) {
                 AndroidView(
                     factory = { ctx ->
                         PlayerView(ctx).apply {

@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import android.app.Activity
+import android.graphics.Rect
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.ContextWrapper
@@ -59,6 +60,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -169,6 +172,8 @@ fun ViewerScreen(
     // long axis. The rotation control remains available for an intentional override.
     val activity = remember(context) { context.findActivity() }
     val mainActivity = activity as? MainActivity
+    val isInPipMode = mainActivity?.isInPipMode == true
+    var pipContainerBounds by remember(item.uri) { mutableStateOf<Rect?>(null) }
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -212,41 +217,78 @@ fun ViewerScreen(
     }
     DisposableEffect(
         videoState.isFullscreen,
-        videoState.isHandingOffToPip,
+        isInPipMode,
         activity,
         item.uri,
         item.width,
         item.height,
         prefersPortraitFullscreen
     ) {
-        val window = activity?.window
-        val insetsController = window?.let {
-            WindowCompat.getInsetsController(it, it.decorView)
-        }
-        if (videoState.isFullscreen && !videoState.isHandingOffToPip) {
-            isFullscreenPortrait = prefersPortraitFullscreen
-            activity?.requestedOrientation = if (prefersPortraitFullscreen) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-            insetsController?.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        if (isInPipMode) {
+            onDispose { }
         } else {
-            isFullscreenPortrait = false
-            activity?.requestedOrientation = originalRequestedOrientation
-            insetsController?.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            val window = activity?.window
+            val insetsController = window?.let {
+                WindowCompat.getInsetsController(it, it.decorView)
+            }
             if (videoState.isFullscreen) {
+                isFullscreenPortrait = prefersPortraitFullscreen
+                activity?.requestedOrientation = if (prefersPortraitFullscreen) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                insetsController?.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                isFullscreenPortrait = false
                 activity?.requestedOrientation = originalRequestedOrientation
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose {
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
+                if (videoState.isFullscreen) {
+                    activity?.requestedOrientation = originalRequestedOrientation
+                }
             }
         }
     }
 
     var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(
+        mainActivity,
+        videoState,
+        item.uri,
+        item.width,
+        item.height,
+        item.orientationDegrees,
+        videoState.isPlaying,
+        videoState.isFirstFrameRendered,
+        videoState.isPreparing,
+        videoState.isHighResolutionPlaybackBlocked,
+        videoState.manualTranscodeInProgress,
+        videoState.isAudioOnly,
+        videoState.videoWidth,
+        videoState.videoHeight,
+        videoState.videoRotationDegrees,
+        pipContainerBounds
+    ) {
+        if (item.isVideo) {
+            mainActivity?.updatePictureInPicturePlayback(
+                videoState,
+                item.width,
+                item.height,
+                item.orientationDegrees,
+                pipContainerBounds
+            )
+        }
+    }
+
+    DisposableEffect(mainActivity, videoState) {
+        onDispose { mainActivity?.clearPictureInPicturePlayback(videoState) }
+    }
 
     val shouldAutoEnterPictureInPicture by rememberUpdatedState(
         item.isVideo &&
@@ -491,8 +533,7 @@ fun ViewerScreen(
             }
         }
 
-        // Keep the original viewer mounted beneath PlayerPipActivity. Its video surface is
-        // detached during the handoff, then recreated when the dedicated player returns.
+        // Enter native PiP on MainActivity without replacing the Activity or player surface.
         val enterPictureInPicture by rememberUpdatedState<() -> Unit>(
             newValue = {
                 if (
@@ -504,15 +545,12 @@ fun ViewerScreen(
                     !videoState.manualTranscodeInProgress &&
                     !isClosing
                 ) {
-                    mainActivity?.startPictureInPicturePlayback(
-                        state = videoState,
-                        videoWidth = item.width,
-                        videoHeight = item.height,
-                        videoRotationDegrees = item.orientationDegrees,
-                        onPictureInPictureEntered = {
-                            // Keep this ViewerScreen mounted. PlayerPipActivity temporarily owns
-                            // the video surface; exiting Player Mode returns to this exact viewer.
-                        }
+                    mainActivity?.enterPictureInPicturePlayback(
+                        videoState,
+                        item.width,
+                        item.height,
+                        item.orientationDegrees,
+                        pipContainerBounds
                     )
                 }
             }
@@ -527,12 +565,12 @@ fun ViewerScreen(
 
         // --- Android Back Handling Priority ---
         // Priority 1: Video fullscreen mode exits first
-        BackHandler(enabled = videoState.isFullscreen) {
+        BackHandler(enabled = videoState.isFullscreen && !isInPipMode) {
             videoState.isFullscreen = false
         }
 
         // Priority 2: Only when details sheet is NOT showing does Predictive Back exit the viewer
-        PredictiveBackHandler(enabled = !videoState.isFullscreen && !showDetails && !isClosing) { progressFlow: Flow<BackEventCompat> ->
+        PredictiveBackHandler(enabled = !isInPipMode && !videoState.isFullscreen && !showDetails && !isClosing) { progressFlow: Flow<BackEventCompat> ->
             try {
                 ThumbnailBoundsTracker.activeViewerUri = item.uri
                 progressFlow.collect { backEvent ->
@@ -555,7 +593,7 @@ fun ViewerScreen(
         }
 
         // Standard Back when details sheet is NOT showing
-        BackHandler(enabled = !videoState.isFullscreen && !showDetails && !isClosing) {
+        BackHandler(enabled = !isInPipMode && !videoState.isFullscreen && !showDetails && !isClosing) {
             initiateClose()
         }
 
@@ -565,8 +603,18 @@ fun ViewerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInWindow()
+                    val nextBounds = Rect(
+                        bounds.left.roundToInt(),
+                        bounds.top.roundToInt(),
+                        bounds.right.roundToInt(),
+                        bounds.bottom.roundToInt()
+                    ).takeIf { !it.isEmpty }
+                    if (pipContainerBounds != nextBounds) pipContainerBounds = nextBounds
+                }
                 .drawBehind {
-                    if (videoState.isFullscreen) {
+                    if (isInPipMode || videoState.isFullscreen) {
                         drawRect(Color.Black)
                     } else {
                         val p = transitionProgress.value
@@ -583,7 +631,7 @@ fun ViewerScreen(
                 state = pagerState,
                 beyondViewportPageCount = 1,
                 flingBehavior = PagerDefaults.flingBehavior(state = pagerState),
-                userScrollEnabled = !isCurrentZoomed && !videoState.isFullscreen && !showDetails && !isClosing && transitionProgress.value >= 0.99f,
+                userScrollEnabled = !isCurrentZoomed && !videoState.isFullscreen && !showDetails && !isClosing && !isInPipMode && transitionProgress.value >= 0.99f,
                 pageSpacing = 16.dp,
                 modifier = Modifier.fillMaxSize(),
                 key = { pageIndex ->
@@ -698,12 +746,12 @@ fun ViewerScreen(
             }
 
             // Edge gradient shading behind top and bottom bars (hidden in fullscreen or when sheet rises)
-            if (!videoState.isFullscreen) {
+            if (!videoState.isFullscreen && !isInPipMode) {
                 ViewerEdgeShading(visible = ((showControls && !isStoryMode) || (isStoryMode && !isStoryHolding && !showEndOfStory)) && !isClosing)
             }
 
             // Top App Bar in standard or story view
-            if (!videoState.isFullscreen) {
+            if (!videoState.isFullscreen && !isInPipMode) {
                 if (isStoryMode) {
                     val showStoryBar = !isStoryHolding && !isClosing && !showEndOfStory
                     AnimatedVisibility(
@@ -748,7 +796,7 @@ fun ViewerScreen(
             }
 
             // Theme-aware fullscreen actions stay in the upper corners, away from playback controls.
-            if (videoState.isFullscreen && showControls) {
+            if (videoState.isFullscreen && showControls && !isInPipMode) {
                 val fullscreenActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                 val fullscreenActionContent = MaterialTheme.colorScheme.onSurface
 
@@ -790,7 +838,7 @@ fun ViewerScreen(
             }
 
             // Coordinated bottom controls cluster: Video Player Controls Bar stacked cleanly above ViewerBottomActionBar.
-            if (showControls) {
+            if (showControls && !isInPipMode) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -845,7 +893,7 @@ fun ViewerScreen(
             }
 
             // Native Media Details Drawer (Modal Bottom Sheet)
-            if (showDetails && !videoState.isFullscreen && !isClosing) {
+            if (showDetails && !videoState.isFullscreen && !isClosing && !isInPipMode) {
                 ViewerDetailsDrawer(
                     item = item,
                     items = items,
@@ -881,7 +929,7 @@ fun ViewerScreen(
             }
 
             // End-of-memory constellation screen
-            if (isStoryMode && showEndOfStory && !isClosing) {
+            if (isStoryMode && showEndOfStory && !isClosing && !isInPipMode) {
                 EndOfStoryOverlay(
                     storyItems = allStoryItems,
                     storyTitle = currentStoryTitle,
@@ -901,7 +949,7 @@ fun ViewerScreen(
     }
 
     // "More" options modal bottom sheet
-    if (showMore) {
+    if (showMore && !isInPipMode) {
         ViewerMoreBottomSheet(
             isBin = isBin,
             isHidden = isHidden,
@@ -923,7 +971,7 @@ fun ViewerScreen(
     }
 
     // Confirmation dialog for moving to Bin
-    if (confirmMoveToBin) {
+    if (confirmMoveToBin && !isInPipMode) {
         AlertDialog(
             onDismissRequest = { confirmMoveToBin = false },
             icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
@@ -952,7 +1000,7 @@ fun ViewerScreen(
     }
 
     // Confirmation dialog for permanent delete
-    if (confirmPermanentDelete) {
+    if (confirmPermanentDelete && !isInPipMode) {
         AlertDialog(
             onDismissRequest = { confirmPermanentDelete = false },
             icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },

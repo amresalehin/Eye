@@ -2,6 +2,8 @@ package com.amresalehin.emregallery.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.BrowserTabOpenRequest
+import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaItem
@@ -103,6 +106,8 @@ fun GalleryApp(
     onExternalBrowserOpenRequestConsumed: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val mainActivity = remember(context) { context.findMainActivity() }
+    val isInPipMode = mainActivity?.isInPipMode == true
     val scope = rememberCoroutineScope()
     val prefs = remember { PreferencesRepository(context.applicationContext) }
     val mediaRepository = remember { MediaRepository(context.contentResolver, context.applicationContext) }
@@ -2152,7 +2157,7 @@ fun GalleryApp(
         val showEdgeBlurs by remember(destination) {
             derivedStateOf { (destination != Destination.VIEWER) || viewerTransitionProgress.value < 0.99f }
         }
-        if (showEdgeBlurs) {
+        if (showEdgeBlurs && !isInPipMode) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -2327,7 +2332,7 @@ fun GalleryApp(
             }
         }
 
-        SideNavigationDrawer(
+        if (!isInPipMode) SideNavigationDrawer(
             visible = showSidePanel,
             destination = destination,
             albumFilter = albumFilter,
@@ -2353,7 +2358,7 @@ fun GalleryApp(
             onClose = { showSidePanel = false }
         )
 
-        if (hasOpenedAlbumBrowser) {
+        if (hasOpenedAlbumBrowser && !isInPipMode) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2379,16 +2384,18 @@ fun GalleryApp(
             }
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = bottomContentPadding)
-        )
+        if (!isInPipMode) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomContentPadding)
+            )
+        }
     }
 }
 
-    if (showLockedFolderSetupPrompt) {
+    if (showLockedFolderSetupPrompt && !isInPipMode) {
         AlertDialog(
             onDismissRequest = { showLockedFolderSetupPrompt = false },
             icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
@@ -2423,7 +2430,7 @@ fun GalleryApp(
         )
     }
 
-    if (showCreateAlbumDialog) {
+    if (showCreateAlbumDialog && !isInPipMode) {
         CreateAlbumDialog(
             presetParent = createAlbumPresetParent,
             existingAlbums = customAlbums,
@@ -2441,7 +2448,7 @@ fun GalleryApp(
     }
 
     val activeMediaForAlbum = mediaForAddToAlbum
-    if (showAddToAlbumSheet && activeMediaForAlbum != null) {
+    if (showAddToAlbumSheet && activeMediaForAlbum != null && !isInPipMode) {
         AddToAlbumBottomSheet(
             item = activeMediaForAlbum,
             customAlbums = customAlbums,
@@ -2467,7 +2474,7 @@ fun GalleryApp(
     }
 
     val activeAlbumForPicker = showAddPhotosPickerForAlbum
-    if (activeAlbumForPicker != null) {
+    if (activeAlbumForPicker != null && !isInPipMode) {
         AddPhotosToAlbumDialog(
             album = activeAlbumForPicker,
             allMedia = media.filter { it.uri !in hidden && it.uri !in inBin },
@@ -2482,7 +2489,7 @@ fun GalleryApp(
         )
     }
 
-    if (showHomeViewOptionsSheet) {
+    if (showHomeViewOptionsSheet && !isInPipMode) {
         HomeViewOptionsBottomSheet(
             sortOrder = sortOrderPref,
             groupBy = groupByPref,
@@ -2526,4 +2533,14 @@ private fun shareMultipleMediaItems(context: android.content.Context, items: Lis
             )
         }
     }
+}
+
+
+private fun Context.findMainActivity(): MainActivity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is MainActivity) return current
+        current = current.baseContext
+    }
+    return current as? MainActivity
 }

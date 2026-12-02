@@ -52,7 +52,7 @@ internal fun safePictureInPictureAspectRatio(
 /**
  * Android 12+ should only auto-enter PiP while a visible video frame is ready and playback
  * is actively running (never in audio-only mode). Manual PiP entry is intentionally governed
- * by a less restrictive predicate in PlayerPipActivity so paused videos can still enter PiP.
+ * by a less restrictive predicate in MainActivity so paused videos can still enter PiP.
  */
 internal data class PictureInPictureVideoGeometry(
     val width: Int,
@@ -166,3 +166,13 @@ internal fun shouldAutoEnterPictureInPicture(
         !isHighResolutionPlaybackBlocked &&
         !manualTranscodeInProgress &&
         !isAudioOnly
+
+
+/**
+ * In the single-Activity PiP model, PiP is a multi-window state.
+ * Do not treat it as ordinary backgrounding and pause the active player.
+ */
+internal fun shouldPausePlaybackForLifecycle(
+    isInPictureInPictureMode: Boolean,
+    isInMultiWindowMode: Boolean
+): Boolean = !isInPictureInPictureMode && !isInMultiWindowMode

@@ -1768,10 +1768,12 @@ private fun SeekGestureOverlay(
                     val panelScale = 1f + expansion * 0.055f
                     scaleX = panelScale
                     scaleY = 1f + expansion * 0.012f
+                    // Anchor the pulse at the inner apex so the curved boundary
+                    // sweeps outward, matching the direction of the seek arrows.
                     transformOrigin = if (isForward) {
-                        TransformOrigin(1f, 0.5f)
-                    } else {
                         TransformOrigin(0f, 0.5f)
+                    } else {
+                        TransformOrigin(1f, 0.5f)
                     }
                 }
                 .clip(shape)

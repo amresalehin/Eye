@@ -1680,11 +1680,11 @@ private class CurvedSeekFeedbackShape(
         density: androidx.compose.ui.unit.Density
     ): androidx.compose.ui.graphics.Outline {
         val path = androidx.compose.ui.graphics.Path().apply {
-            // Geometry measured from the supplied reference SVG. The dark
-            // overlay begins inset at the top and bottom, then reaches its
-            // pointed apex at the vertical midpoint of the video.
-            val inset = size.width * 0.198f
-            val control = size.width * 0.057f
+            // A softened version of the reference curve: reduce the
+            // top/bottom inset and Bézier control offset while keeping the
+            // central tip fixed at the midpoint of the video.
+            val inset = size.width * 0.14f
+            val control = size.width * 0.04f
             if (isForward) {
                 moveTo(inset, 0f)
                 lineTo(size.width, 0f)

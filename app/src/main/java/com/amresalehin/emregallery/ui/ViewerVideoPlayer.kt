@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.AssetFileDescriptor
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +56,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amresalehin.emregallery.data.OkHttpDownloader
 import org.videolan.libvlc.Media as VlcMedia
+import org.videolan.libvlc.interfaces.IMedia as VlcIMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlinx.coroutines.delay
@@ -181,6 +185,14 @@ class ViewerVideoState(
         private set
     var surfaceAttachmentGeneration by mutableIntStateOf(0)
         private set
+    var videoWidth by mutableIntStateOf(0)
+        private set
+    var videoHeight by mutableIntStateOf(0)
+        private set
+    var videoRotationDegrees by mutableIntStateOf(0)
+        private set
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var isAudioDucked = false
     private var softwareFallbackAttempted = false
     private var alternateDemuxAttempted = false
     private var forceAvFormatDemux = false
@@ -240,12 +252,108 @@ class ViewerVideoState(
     val isPlayable: Boolean
         get() = playbackError == null && libVlcPlayer != null
 
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            if (playbackReleased) return@post
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    isAudioDucked = false
+                    if (isPlaying) pauseForLifecycle()
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    isAudioDucked = true
+                    val player = libVlcPlayer
+                    if (player != null && !isMuted) {
+                        postPlayback {
+                            if (player === libVlcPlayer) runCatching { player.setVolume(25) }
+                        }
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    if (isAudioDucked) {
+                        isAudioDucked = false
+                        val player = libVlcPlayer
+                        if (player != null && !isMuted) {
+                            postPlayback {
+                                if (player === libVlcPlayer) runCatching { player.setVolume(100) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val manager = appContext?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return
+        val existing = audioFocusRequest
+        val request = existing ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener(audioFocusChangeListener)
+            .build()
+            .also { audioFocusRequest = it }
+        runCatching { manager.requestAudioFocus(request) }
+    }
+
+    private fun abandonAudioFocus() {
+        val request = audioFocusRequest ?: return
+        val manager = appContext?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return
+        isAudioDucked = false
+        runCatching { manager.abandonAudioFocusRequest(request) }
+    }
+
+    fun nudgePausedSurfaceFrame() {
+        val player = libVlcPlayer ?: return
+        if (isPlaying || playbackReleased) return
+        val target = currentPositionMs()
+        postPlayback {
+            if (player === libVlcPlayer && !isPlaying) {
+                runCatching { player.setTime(target) }
+            }
+        }
+    }
+
+    private fun refreshDecodedVideoDimensions(player: VlcMediaPlayer, generation: Long) {
+        postPlayback {
+            if (player !== libVlcPlayer || generation != playerGeneration) return@postPlayback
+            val track = runCatching { player.currentVideoTrack }.getOrNull() ?: return@postPlayback
+            val w = track.width
+            val h = track.height
+            if (w <= 0 || h <= 0) return@postPlayback
+            val rotation = when (track.orientation) {
+                VlcIMedia.VideoTrack.Orientation.RightTop,
+                VlcIMedia.VideoTrack.Orientation.LeftTop -> 90
+                VlcIMedia.VideoTrack.Orientation.BottomRight,
+                VlcIMedia.VideoTrack.Orientation.BottomLeft -> 180
+                VlcIMedia.VideoTrack.Orientation.LeftBottom,
+                VlcIMedia.VideoTrack.Orientation.RightBottom -> 270
+                else -> 0
+            }
+            mainHandler.post {
+                if (!playbackReleased && player === libVlcPlayer && generation == playerGeneration) {
+                    videoWidth = w
+                    videoHeight = h
+                    videoRotationDegrees = rotation
+                }
+            }
+        }
+    }
+
     fun togglePlayPause() {
         val targetPlay = !isPlaying
         val player = libVlcPlayer
         playIntent = targetPlay
         isPlaying = targetPlay
         onPlayIntentChange(targetPlay)
+        if (targetPlay) requestAudioFocus() else abandonAudioFocus()
         if (player != null) {
             postPlayback {
                 if (player === libVlcPlayer) {
@@ -256,6 +364,7 @@ class ViewerVideoState(
     }
 
     fun pauseForLifecycle() {
+        abandonAudioFocus()
         val player = libVlcPlayer
         isPlaying = false
         if (player != null) {
@@ -500,6 +609,7 @@ class ViewerVideoState(
                             isPreparing = false
                             playbackError = null
                             isPlaying = true
+                            if (playIntent) requestAudioFocus()
                             if (fallbackStartPositionMs > 0L) {
                                 val resumeAt = fallbackStartPositionMs
                                 fallbackStartPositionMs = 0L
@@ -528,6 +638,7 @@ class ViewerVideoState(
                             if (event.voutCount > 0) {
                                 isPreparing = false
                                 isFirstFrameRendered = true
+                                refreshDecodedVideoDimensions(vlcPlayer, requestGeneration)
                             }
                         VlcMediaPlayer.Event.ESAdded,
                         VlcMediaPlayer.Event.ESDeleted,
@@ -918,6 +1029,7 @@ class ViewerVideoState(
             return
         }
         if (playbackReleased) return
+        abandonAudioFocus()
         detachLibVlcViews()
         isHandingOffToPip = false
         localVideoTranscoder?.cancel()
@@ -1008,7 +1120,7 @@ fun rememberViewerVideoState(
             isAudio = isAudio,
             initialPlayIntent = sessionPlayIntent,
             onPlayIntentChange = onPlayIntentChange,
-            appContext = context,
+            appContext = context.applicationContext,
             mediaUri = uri,
             initialDurationMs = initialDurationMs
         )
@@ -1026,7 +1138,9 @@ fun rememberViewerVideoState(
 
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_STOP ||
+                (event == Lifecycle.Event.ON_PAUSE && activity?.isInMultiWindowMode != true)
+            ) {
                 val isInPictureInPicture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     activity?.isInPictureInPictureMode == true
                 if (!isInPictureInPicture && !state.isHandingOffToPip) state.pauseForLifecycle()

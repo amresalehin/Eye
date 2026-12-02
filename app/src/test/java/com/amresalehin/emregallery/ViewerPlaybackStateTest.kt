@@ -153,6 +153,73 @@ class ViewerPlaybackStateTest {
                 manualTranscodeInProgress = true
             )
         )
+        assertFalse(
+            shouldAutoEnterPictureInPicture(
+                isPlaying = true,
+                isFirstFrameRendered = true,
+                isPreparing = false,
+                isHighResolutionPlaybackBlocked = false,
+                manualTranscodeInProgress = false,
+                isAudioOnly = true
+            )
+        )
+    }
+
+    @Test
+    fun pictureInPictureHandoffNotifiesEnteredOnceAndClearsPending() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+        var enterCount = 0
+        PictureInPicturePlaybackHandoff.offer(state) { enterCount++ }
+        assertTrue(PictureInPicturePlaybackHandoff.isPending(state))
+        assertSame(state, PictureInPicturePlaybackHandoff.stateForPlayerActivity())
+
+        PictureInPicturePlaybackHandoff.notifyEntered(state)
+        PictureInPicturePlaybackHandoff.notifyEntered(state)
+
+        assertEquals(1, enterCount)
+        assertFalse(PictureInPicturePlaybackHandoff.isPending(state))
+        assertNull(PictureInPicturePlaybackHandoff.stateForPlayerActivity())
+    }
+
+    @Test
+    fun pictureInPictureHandoffFailureAndReplacementClearStaleEntries() {
+        val first = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+        val second = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        PictureInPicturePlaybackHandoff.offer(first) {}
+        PictureInPicturePlaybackHandoff.offer(second) {}
+
+        assertFalse(PictureInPicturePlaybackHandoff.isPending(first))
+        assertTrue(PictureInPicturePlaybackHandoff.isPending(second))
+
+        PictureInPicturePlaybackHandoff.notifyFailed(second)
+        assertFalse(PictureInPicturePlaybackHandoff.isPending(second))
+        assertNull(PictureInPicturePlaybackHandoff.stateForPlayerActivity())
+    }
+
+    @Test
+    fun pictureInPictureHandoffRetainsStateAcrossConfigChangeOnce() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        PictureInPicturePlaybackHandoff.retainAcrossConfigChange(state)
+        assertSame(state, PictureInPicturePlaybackHandoff.stateForPlayerActivity())
+        assertNull(PictureInPicturePlaybackHandoff.stateForPlayerActivity())
     }
 
     @Test

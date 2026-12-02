@@ -15,13 +15,30 @@ internal object PictureInPicturePlaybackHandoff {
     @Volatile
     private var pending: PendingHandoff? = null
 
-    @Synchronized
+    @Volatile
+    private var retainedAcrossConfigChange: ViewerVideoState? = null
+
     fun offer(state: ViewerVideoState, onEntered: () -> Unit) {
-        pending = PendingHandoff(state, onEntered)
+        val replaced = synchronized(this) {
+            val previous = pending?.takeIf { it.state !== state }
+            pending = PendingHandoff(state, onEntered)
+            previous
+        }
+        // If an earlier handoff never completed, release its handoff lock so its viewer can recover.
+        replaced?.state?.cancelPictureInPictureHandoff()
     }
 
     @Synchronized
-    fun stateForPlayerActivity(): ViewerVideoState? = pending?.state
+    fun stateForPlayerActivity(): ViewerVideoState? =
+        pending?.state ?: retainedAcrossConfigChange.also { retainedAcrossConfigChange = null }
+
+    @Synchronized
+    fun isPending(state: ViewerVideoState): Boolean = pending?.state === state
+
+    @Synchronized
+    fun retainAcrossConfigChange(state: ViewerVideoState) {
+        retainedAcrossConfigChange = state
+    }
 
     fun notifyEntered(state: ViewerVideoState) {
         val callback = synchronized(this) {
@@ -35,6 +52,7 @@ internal object PictureInPicturePlaybackHandoff {
     fun notifyFailed(state: ViewerVideoState) {
         synchronized(this) {
             if (pending?.state === state) pending = null
+            if (retainedAcrossConfigChange === state) retainedAcrossConfigChange = null
         }
         state.cancelPictureInPictureHandoff()
     }
@@ -42,5 +60,6 @@ internal object PictureInPicturePlaybackHandoff {
     @Synchronized
     fun clear(state: ViewerVideoState) {
         if (pending?.state === state) pending = null
+        if (retainedAcrossConfigChange === state) retainedAcrossConfigChange = null
     }
 }

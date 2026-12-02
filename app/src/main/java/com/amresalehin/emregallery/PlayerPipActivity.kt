@@ -1,15 +1,27 @@
 package com.amresalehin.emregallery
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
-import android.util.Rational
 import android.util.Log
+import android.util.Rational
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,23 +39,29 @@ import androidx.compose.material3.IconButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
-import androidx.fragment.app.FragmentActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
 import com.amresalehin.emregallery.ui.VideoPlayerSurface
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import androidx.compose.runtime.withFrameNanos
+import kotlin.math.roundToInt
 
 /**
  * Owns the persistent player surface in both PiP and expanded Player Mode.
@@ -54,158 +72,320 @@ class PlayerPipActivity : FragmentActivity() {
         const val EXTRA_VIDEO_WIDTH = "com.amresalehin.emregallery.extra.PIP_VIDEO_WIDTH"
         const val EXTRA_VIDEO_HEIGHT = "com.amresalehin.emregallery.extra.PIP_VIDEO_HEIGHT"
         const val EXTRA_VIDEO_ROTATION = "com.amresalehin.emregallery.extra.PIP_VIDEO_ROTATION"
+
+        private const val ACTION_PIP_CONTROL = "com.amresalehin.emregallery.action.PIP_CONTROL"
+        private const val EXTRA_CONTROL_TYPE = "com.amresalehin.emregallery.extra.PIP_CONTROL_TYPE"
+        private const val CONTROL_PLAY_PAUSE = 1
+        private const val CONTROL_REWIND_10 = 2
+        private const val CONTROL_FORWARD_10 = 3
+
+        private const val STATE_PIP_CONFIRMED = "pip_entry_confirmed"
+        private const val CONTROLS_AUTO_HIDE_MS = 3_500L
     }
 
-    private var playbackState: ViewerVideoState? = null
+    private val playbackStateHolder = mutableStateOf<ViewerVideoState?>(null)
     private val pipModeState = mutableStateOf(false)
+    private val pipEntryConfirmedState = mutableStateOf(false)
     private val portraitOverrideState = mutableStateOf<Boolean?>(null)
+    private val showControlsState = mutableStateOf(true)
     private var pipEntryAttempted = false
-    private var pipEntryConfirmed = false
     private var originalRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var intentVideoWidth = 16
+    private var intentVideoHeight = 9
+    private var intentVideoRotation = 0
     private var videoPrefersPortrait = false
+    private var sourceRectHint: Rect? = null
+    private var receiverRegistered = false
+
+    private val pipControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val state = playbackStateHolder.value ?: return
+            when (intent.action) {
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                    if (state.isPlaying) {
+                        state.pauseForLifecycle()
+                    }
+                }
+                ACTION_PIP_CONTROL -> {
+                    when (intent.getIntExtra(EXTRA_CONTROL_TYPE, 0)) {
+                        CONTROL_PLAY_PAUSE -> state.togglePlayPause()
+                        CONTROL_REWIND_10 -> state.seekBy(-10_000L)
+                        CONTROL_FORWARD_10 -> state.seekBy(10_000L)
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         originalRequestedOrientation = requestedOrientation
-        playbackState = PictureInPicturePlaybackHandoff.stateForPlayerActivity()
-        val state = playbackState
-        if (state == null) {
-            finish()
+
+        val initialState = PictureInPicturePlaybackHandoff.stateForPlayerActivity()
+        if (initialState == null) {
+            finishAndRemoveTask()
             return
+        }
+        playbackStateHolder.value = initialState
+        if (savedInstanceState != null) {
+            pipEntryConfirmedState.value = savedInstanceState.getBoolean(STATE_PIP_CONFIRMED, false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+            pipModeState.value = true
+            pipEntryConfirmedState.value = true
         }
 
         window.setBackgroundDrawableResource(android.R.color.black)
-        val width = intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16)
-        val height = intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
-        val rotationDegrees = intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
-        videoPrefersPortrait = mediaPrefersPortraitOrientation(width, height, rotationDegrees)
-
+        readVideoDimensionsFromIntent(intent)
+        registerPipReceiver()
         updatePictureInPictureParams()
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val currentState = playbackState
+                val currentState = playbackStateHolder.value
                 if (currentState?.isFullscreen == true && !isInPictureInPictureMode) {
                     currentState.isFullscreen = false
                     portraitOverrideState.value = null
                 } else {
-                    finish()
+                    finishAndRemoveTask()
                 }
             }
         })
 
         setContent {
+            val state = playbackStateHolder.value
             val isInPip by pipModeState
+            val pipConfirmed by pipEntryConfirmedState
             val portraitOverride by portraitOverrideState
+            val showControls by showControlsState
+
             EmreGalleryTheme(theme = "dark", surfaceColor = Color.Black, window = window) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black),
+                        .background(Color.Black)
+                        .clickable(
+                            enabled = pipConfirmed && !isInPip,
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() }
+                        ) {
+                            showControlsState.value = !showControlsState.value
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    VideoPlayerSurface(
-                        videoState = state,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    if (!isInPip) {
-                        Row(
+                    if (state != null) {
+                        VideoPlayerSurface(
+                            videoState = state,
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            IconButton(onClick = { finish() }) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowBack,
-                                    contentDescription = "Close player",
-                                    tint = Color.White
-                                )
-                            }
-
-                            if (state.isFullscreen) {
-                                IconButton(
-                                    onClick = {
-                                        val currentPortrait = portraitOverride ?: videoPrefersPortrait
-                                        portraitOverrideState.value = !currentPortrait
+                                .fillMaxSize()
+                                .onGloballyPositioned { coords ->
+                                    val bounds = coords.boundsInWindow()
+                                    val rect = Rect(
+                                        bounds.left.roundToInt(),
+                                        bounds.top.roundToInt(),
+                                        bounds.right.roundToInt(),
+                                        bounds.bottom.roundToInt()
+                                    )
+                                    if (!rect.isEmpty && sourceRectHint != rect) {
+                                        sourceRectHint = rect
+                                        updatePictureInPictureParams()
                                     }
-                                ) {
+                                }
+                        )
+
+                        // Only render expanded Player Mode chrome after PiP has been confirmed and
+                        // expanded, preventing a 2-frame full-screen controls flash on initial entry.
+                        if (pipConfirmed && !isInPip && showControls) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                IconButton(onClick = { finishAndRemoveTask() }) {
                                     Icon(
-                                        imageVector = Icons.Default.ScreenRotation,
-                                        contentDescription = if (portraitOverride ?: videoPrefersPortrait) {
-                                            "Switch to landscape"
-                                        } else {
-                                            "Switch to portrait"
-                                        },
+                                        imageVector = Icons.Default.ArrowBack,
+                                        contentDescription = "Close player",
                                         tint = Color.White
                                     )
                                 }
-                            } else {
-                                Spacer(modifier = Modifier.padding(20.dp))
+
+                                if (state.isFullscreen) {
+                                    IconButton(
+                                        onClick = {
+                                            val currentPortrait = portraitOverride ?: videoPrefersPortrait
+                                            portraitOverrideState.value = !currentPortrait
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ScreenRotation,
+                                            contentDescription = if (portraitOverride ?: videoPrefersPortrait) {
+                                                "Switch to landscape"
+                                            } else {
+                                                "Switch to portrait"
+                                            },
+                                            tint = Color.White
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.padding(20.dp))
+                                }
                             }
+
+                            VideoPlayerControlsBar(
+                                videoState = state,
+                                onEnterPictureInPicture = if (canManuallyEnterPictureInPicture(state)) {
+                                    { requestPictureInPicture() }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (state.isFullscreen) Modifier
+                                        else Modifier.navigationBarsPadding()
+                                    )
+                            )
                         }
+                    }
+                }
+            }
 
-                        VideoPlayerControlsBar(
-                            videoState = state,
-                            onEnterPictureInPicture = if (canManuallyEnterPictureInPicture(state)) {
-                                { requestPictureInPicture() }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .then(
-                                    if (state.isFullscreen) Modifier
-                                    else Modifier.navigationBarsPadding()
-                                )
+            if (state != null) {
+                // Auto-hide expanded Player Mode controls while playing so they don't obstruct video.
+                LaunchedEffect(pipConfirmed, isInPip, showControls, state.isPlaying) {
+                    if (pipConfirmed && !isInPip && showControls && state.isPlaying) {
+                        delay(CONTROLS_AUTO_HIDE_MS)
+                        showControlsState.value = false
+                    }
+                }
+
+                // Keep PiP actions, aspect ratio, and Android 12+ auto-PiP synchronized with live VLC state.
+                LaunchedEffect(state) {
+                    snapshotFlow {
+                        PipParamsSnapshot(
+                            isPlaying = state.isPlaying,
+                            isAudioOnly = state.isAudioOnly,
+                            autoEnter = shouldAutomaticallyEnterPictureInPicture(state),
+                            videoWidth = state.videoWidth,
+                            videoHeight = state.videoHeight,
+                            videoRotation = state.videoRotationDegrees
                         )
+                    }.distinctUntilChanged().collect { snapshot ->
+                        if (snapshot.videoWidth > 0 && snapshot.videoHeight > 0) {
+                            videoPrefersPortrait = mediaPrefersPortraitOrientation(
+                                snapshot.videoWidth,
+                                snapshot.videoHeight,
+                                snapshot.videoRotation
+                            )
+                        }
+                        updatePictureInPictureParams()
                     }
                 }
-            }
 
-            // Keep Android 12+ automatic PiP eligibility synchronized with live VLC state.
-            // This matters after the user expands PiP, pauses/resumes, or starts a new frame.
-            LaunchedEffect(state) {
-                snapshotFlow {
-                    shouldAutomaticallyEnterPictureInPicture(state)
-                }.distinctUntilChanged().collect {
-                    updatePictureInPictureParams()
-                }
-            }
+                // Restore immersive orientation/system bars only when expanded after PiP confirmation.
+                LaunchedEffect(isInPip, pipConfirmed, state.isFullscreen, portraitOverride) {
+                    if (isInPip || !pipConfirmed) return@LaunchedEffect
 
-            // Restore immersive orientation/system bars when the PiP window expands back to Player Mode.
-            LaunchedEffect(isInPip, state.isFullscreen, portraitOverride) {
-                if (isInPip) return@LaunchedEffect
-
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                if (state.isFullscreen) {
-                    val usePortrait = portraitOverride ?: videoPrefersPortrait
-                    requestedOrientation = if (usePortrait) {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    if (state.isFullscreen) {
+                        val usePortrait = portraitOverride ?: videoPrefersPortrait
+                        requestedOrientation = if (usePortrait) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                        controller.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
                     } else {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        requestedOrientation = originalRequestedOrientation
+                        controller.show(WindowInsetsCompat.Type.systemBars())
                     }
-                    controller.systemBarsBehavior =
-                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    controller.hide(WindowInsetsCompat.Type.systemBars())
-                } else {
-                    requestedOrientation = originalRequestedOrientation
-                    controller.show(WindowInsetsCompat.Type.systemBars())
                 }
-            }
 
-            LaunchedEffect(state) {
-                // Give Compose two frames to attach the same, already-running VLC player surface.
-                withFrameNanos { }
-                withFrameNanos { }
-                requestPictureInPicture()
+                LaunchedEffect(state) {
+                    // Give Compose two frames to attach the already-running VLC player surface.
+                    withFrameNanos { }
+                    if (!state.isPlaying) {
+                        state.nudgePausedSurfaceFrame()
+                    }
+                    withFrameNanos { }
+                    if (!pipEntryConfirmedState.value && !isInPictureInPictureMode) {
+                        requestPictureInPicture()
+                    }
+                }
             }
         }
+    }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readVideoDimensionsFromIntent(intent)
+
+        val nextState = PictureInPicturePlaybackHandoff.stateForPlayerActivity() ?: return
+        val previousState = playbackStateHolder.value
+        if (previousState != null && previousState !== nextState) {
+            PictureInPicturePlaybackHandoff.clear(previousState)
+            previousState.releaseLibVlc()
+        }
+
+        playbackStateHolder.value = nextState
+        portraitOverrideState.value = null
+        pipEntryAttempted = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+            pipModeState.value = true
+            pipEntryConfirmedState.value = true
+            PictureInPicturePlaybackHandoff.notifyEntered(nextState)
+            updatePictureInPictureParams()
+        } else {
+            pipEntryConfirmedState.value = false
+            updatePictureInPictureParams()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PIP_CONFIRMED, pipEntryConfirmedState.value)
+    }
+
+    private fun readVideoDimensionsFromIntent(sourceIntent: Intent) {
+        intentVideoWidth = sourceIntent.getIntExtra(EXTRA_VIDEO_WIDTH, 16)
+        intentVideoHeight = sourceIntent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9)
+        intentVideoRotation = sourceIntent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
+        videoPrefersPortrait = mediaPrefersPortraitOrientation(
+            intentVideoWidth,
+            intentVideoHeight,
+            intentVideoRotation
+        )
+    }
+
+    private fun registerPipReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PIP_CONTROL)
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            pipControlReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        receiverRegistered = true
+    }
+
+    private fun unregisterPipReceiver() {
+        if (!receiverRegistered) return
+        runCatching { unregisterReceiver(pipControlReceiver) }
+        receiverRegistered = false
     }
 
     private fun supportsPictureInPicture(): Boolean =
@@ -215,6 +395,7 @@ class PlayerPipActivity : FragmentActivity() {
     private fun canManuallyEnterPictureInPicture(state: ViewerVideoState): Boolean =
         supportsPictureInPicture() &&
             state.isVideo &&
+            !state.isAudioOnly &&
             state.isFirstFrameRendered &&
             !state.isPreparing &&
             !state.isHighResolutionPlaybackBlocked &&
@@ -227,18 +408,59 @@ class PlayerPipActivity : FragmentActivity() {
                 isFirstFrameRendered = state.isFirstFrameRendered,
                 isPreparing = state.isPreparing,
                 isHighResolutionPlaybackBlocked = state.isHighResolutionPlaybackBlocked,
-                manualTranscodeInProgress = state.manualTranscodeInProgress
+                manualTranscodeInProgress = state.manualTranscodeInProgress,
+                isAudioOnly = state.isAudioOnly
             )
 
+    private fun buildRemoteAction(
+        controlType: Int,
+        iconRes: Int,
+        title: String
+    ): RemoteAction {
+        val actionIntent = Intent(ACTION_PIP_CONTROL)
+            .setPackage(packageName)
+            .putExtra(EXTRA_CONTROL_TYPE, controlType)
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            controlType,
+            actionIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return RemoteAction(
+            Icon.createWithResource(this, iconRes),
+            title,
+            title,
+            pendingIntent
+        )
+    }
+
     private fun buildPictureInPictureParams(state: ViewerVideoState): PictureInPictureParams {
+        val effectiveWidth = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoWidth else intentVideoWidth
+        val effectiveHeight = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoHeight else intentVideoHeight
+        val effectiveRotation = if (state.videoWidth > 0 && state.videoHeight > 0) {
+            state.videoRotationDegrees
+        } else {
+            intentVideoRotation
+        }
         val (numerator, denominator) = safePictureInPictureAspectRatio(
-            intent.getIntExtra(EXTRA_VIDEO_WIDTH, 16),
-            intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 9),
-            intent.getIntExtra(EXTRA_VIDEO_ROTATION, 0)
+            effectiveWidth,
+            effectiveHeight,
+            effectiveRotation
+        )
+        val actions = listOf(
+            buildRemoteAction(CONTROL_REWIND_10, R.drawable.ic_pip_replay_10, "Rewind 10 seconds"),
+            buildRemoteAction(
+                CONTROL_PLAY_PAUSE,
+                if (state.isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play,
+                if (state.isPlaying) "Pause" else "Play"
+            ),
+            buildRemoteAction(CONTROL_FORWARD_10, R.drawable.ic_pip_forward_10, "Forward 10 seconds")
         )
         return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(numerator, denominator))
+            .setActions(actions)
             .apply {
+                sourceRectHint?.takeIf { !it.isEmpty }?.let { setSourceRectHint(it) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     setSeamlessResizeEnabled(true)
                     setAutoEnterEnabled(!isInPictureInPictureMode && shouldAutomaticallyEnterPictureInPicture(state))
@@ -248,8 +470,8 @@ class PlayerPipActivity : FragmentActivity() {
     }
 
     private fun updatePictureInPictureParams() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val state = playbackState ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isFinishing || isDestroyed) return
+        val state = playbackStateHolder.value ?: return
         runCatching {
             setPictureInPictureParams(buildPictureInPictureParams(state))
         }.onFailure {
@@ -259,8 +481,13 @@ class PlayerPipActivity : FragmentActivity() {
 
     private fun requestPictureInPicture() {
         if (pipEntryAttempted || isFinishing || isDestroyed || isInPictureInPictureMode) return
-        val state = playbackState ?: return
-        if (!canManuallyEnterPictureInPicture(state)) return
+        val state = playbackStateHolder.value ?: return
+        if (!canManuallyEnterPictureInPicture(state)) {
+            if (!pipEntryConfirmedState.value) {
+                handlePictureInPictureEntryFailure(state)
+            }
+            return
+        }
         pipEntryAttempted = true
 
         runCatching {
@@ -276,10 +503,10 @@ class PlayerPipActivity : FragmentActivity() {
 
     private fun handlePictureInPictureEntryFailure(state: ViewerVideoState) {
         pipEntryAttempted = false
-        if (!pipEntryConfirmed) {
+        if (!pipEntryConfirmedState.value) {
             // Initial handoff failed: let the original ViewerScreen reclaim its VLC surface.
             PictureInPicturePlaybackHandoff.notifyFailed(state)
-            finish()
+            finishAndRemoveTask()
         } else {
             // A later re-entry attempt must not destroy the already-working expanded player.
             updatePictureInPictureParams()
@@ -292,12 +519,22 @@ class PlayerPipActivity : FragmentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipModeState.value = isInPictureInPictureMode
-        if (isInPictureInPictureMode && !pipEntryConfirmed) {
-            pipEntryConfirmed = true
-            playbackState?.let(PictureInPicturePlaybackHandoff::notifyEntered)
-        } else if (!isInPictureInPictureMode) {
-            // Allow the in-app PiP control and legacy Home callback to enter PiP again.
+        if (isInPictureInPictureMode) {
+            if (!pipEntryConfirmedState.value) {
+                pipEntryConfirmedState.value = true
+                playbackStateHolder.value?.let(PictureInPicturePlaybackHandoff::notifyEntered)
+            }
+        } else {
             pipEntryAttempted = false
+            // When the user dismisses the PiP window (X / drag-to-close), Android transitions
+            // the activity to CREATED/STOPPED rather than RESUMED. Pause and finish immediately
+            // so LibVLC does not keep playing audio in the background.
+            if (lifecycle.currentState == Lifecycle.State.CREATED) {
+                playbackStateHolder.value?.pauseForLifecycle()
+                finishAndRemoveTask()
+                return
+            }
+            showControlsState.value = true
         }
         updatePictureInPictureParams()
     }
@@ -307,29 +544,49 @@ class PlayerPipActivity : FragmentActivity() {
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             !isInPictureInPictureMode &&
-            playbackState?.let(::shouldAutomaticallyEnterPictureInPicture) == true
+            playbackStateHolder.value?.let(::shouldAutomaticallyEnterPictureInPicture) == true
         ) {
             pipEntryAttempted = false
             requestPictureInPicture()
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            // Pause when backgrounded, screen-locked, or dismissed from PiP.
+            playbackStateHolder.value?.pauseForLifecycle()
+        }
+    }
+
     override fun onDestroy() {
+        unregisterPipReceiver()
         runCatching {
             WindowCompat.getInsetsController(window, window.decorView)
                 .show(WindowInsetsCompat.Type.systemBars())
             requestedOrientation = originalRequestedOrientation
         }
-        val state = playbackState
+        val state = playbackStateHolder.value
         if (state != null) {
-            if (!pipEntryConfirmed) {
+            if (isChangingConfigurations) {
+                PictureInPicturePlaybackHandoff.retainAcrossConfigChange(state)
+            } else if (!pipEntryConfirmedState.value) {
                 PictureInPicturePlaybackHandoff.notifyFailed(state)
             } else {
                 PictureInPicturePlaybackHandoff.clear(state)
                 state.releaseLibVlc()
             }
         }
-        playbackState = null
+        playbackStateHolder.value = null
         super.onDestroy()
     }
+
+    private data class PipParamsSnapshot(
+        val isPlaying: Boolean,
+        val isAudioOnly: Boolean,
+        val autoEnter: Boolean,
+        val videoWidth: Int,
+        val videoHeight: Int,
+        val videoRotation: Int
+    )
 }

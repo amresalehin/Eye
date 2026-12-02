@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.content.res.Configuration
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
@@ -27,7 +29,9 @@ class MainActivity : FragmentActivity() {
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
     private var nextBrowserRequestId = 0L
     private var pictureInPictureRequestHandler: (() -> Unit)? = null
-    val pictureInPictureModeState = mutableStateOf(false)
+    private var suppressNextUserLeaveAutoPip = false
+    private val handoffWatchdogHandler = Handler(Looper.getMainLooper())
+    private var handoffWatchdogRunnable: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +88,14 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
+     * Suppresses auto-PiP for the next outbound in-app navigation (e.g., Share sheet,
+     * SAF document picker, or external map) where onUserLeaveHint() fires unintentionally.
+     */
+    fun suppressNextUserLeaveAutoPip() {
+        suppressNextUserLeaveAutoPip = true
+    }
+
+    /**
      * Hands the existing VLC player to a dedicated PiP activity. MainActivity itself never
      * enters PiP, so its underlying gallery screen remains full-size and visible.
      */
@@ -97,7 +109,11 @@ class MainActivity : FragmentActivity() {
         if (!supportsPictureInPicture() || isFinishing || isDestroyed) return false
         if (!state.prepareForPictureInPictureHandoff()) return false
 
-        PictureInPicturePlaybackHandoff.offer(state, onPictureInPictureEntered)
+        cancelHandoffWatchdog()
+        PictureInPicturePlaybackHandoff.offer(state) {
+            cancelHandoffWatchdog()
+            onPictureInPictureEntered()
+        }
         return runCatching {
             startActivity(
                 Intent(this, PlayerPipActivity::class.java)
@@ -105,15 +121,39 @@ class MainActivity : FragmentActivity() {
                     .putExtra(PlayerPipActivity.EXTRA_VIDEO_HEIGHT, videoHeight)
                     .putExtra(PlayerPipActivity.EXTRA_VIDEO_ROTATION, videoRotationDegrees)
             )
+            // Guard against silent Background Activity Launch (BAL) drops on Android 10–15:
+            // if PlayerPipActivity never confirms entry within 1.5s, roll back cleanly so
+            // ViewerScreen reclaims its surface and never leaks LibVLC.
+            val watchdog = Runnable {
+                if (PictureInPicturePlaybackHandoff.isPending(state)) {
+                    Log.w("MainActivity", "PiP handoff timed out; restoring viewer playback state")
+                    PictureInPicturePlaybackHandoff.notifyFailed(state)
+                    if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                        state.pauseForLifecycle()
+                    }
+                }
+            }
+            handoffWatchdogRunnable = watchdog
+            handoffWatchdogHandler.postDelayed(watchdog, PIP_HANDOFF_TIMEOUT_MS)
             true
         }.onFailure {
             Log.w("MainActivity", "Unable to start the dedicated PiP player", it)
+            cancelHandoffWatchdog()
             PictureInPicturePlaybackHandoff.notifyFailed(state)
         }.getOrDefault(false)
     }
 
+    private fun cancelHandoffWatchdog() {
+        handoffWatchdogRunnable?.let(handoffWatchdogHandler::removeCallbacks)
+        handoffWatchdogRunnable = null
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (suppressNextUserLeaveAutoPip) {
+            suppressNextUserLeaveAutoPip = false
+            return
+        }
         // MainActivity is intentionally not a PiP activity. When the user leaves while a
         // video is actively playing, a separate top activity takes over the PiP window.
         if (supportsPictureInPicture() && !isFinishing && !isDestroyed) {
@@ -123,7 +163,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        suppressNextUserLeaveAutoPip = false
         applyMaximumRefreshRate()
+    }
+
+    override fun onDestroy() {
+        cancelHandoffWatchdog()
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -195,6 +241,7 @@ class MainActivity : FragmentActivity() {
         intent.removeExtra(BrowserTabIntent.EXTRA_URL)
     }
 
+    companion object {
+        private const val PIP_HANDOFF_TIMEOUT_MS = 1_500L
+    }
 }
-
-

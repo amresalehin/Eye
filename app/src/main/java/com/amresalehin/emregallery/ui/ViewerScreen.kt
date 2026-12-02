@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1548,7 +1549,20 @@ private fun ZoomableMediaItem(
                                     intrinsicHeight = h.roundToInt()
                                 }
                             },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isVideo && videoState?.isAudioOnly == true) {
+                                        Modifier
+                                            .graphicsLayer {
+                                                scaleX = 1.08f
+                                                scaleY = 1.08f
+                                            }
+                                            .blur(26.dp)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             contentScale = ContentScale.Fit
                         )
 

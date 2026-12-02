@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.BrowserTabOpenRequest
+import com.amresalehin.emregallery.LaunchState
 import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.LockedVaultManager
@@ -209,8 +210,8 @@ fun GalleryApp(
             prefs.isWelcomeCompletedSync()
         }
     }
-    val hasCompletedWelcomeFlow by prefs.hasCompletedWelcome.collectAsStateWithLifecycle(initialValue = false)
-    val hasCompletedWelcome = hasCompletedWelcomeFlow || isWelcomeCompletedInit == true
+    val hasCompletedWelcomeFlow by prefs.hasCompletedWelcome.collectAsStateWithLifecycle(initialValue = LaunchState.welcomeCompleted)
+    val hasCompletedWelcome = hasCompletedWelcomeFlow || isWelcomeCompletedInit == true || LaunchState.welcomeCompleted
     var homeSelectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val snackbarHostState = remember { SnackbarHostState() }
     var showLockedFolderSetupPrompt by remember { mutableStateOf(false) }
@@ -1260,24 +1261,11 @@ fun GalleryApp(
     val topContentPadding = statusBarTop + 68.dp
     val bottomContentPadding = navBarBottom + 88.dp
 
-    LaunchedEffect(Unit) {
-        prefs.clearHomeScrollPosition()
-    }
-
     // Avoid briefly showing the welcome flow for returning users while the legacy
-    // onboarding preference is loaded on IO. The activity remains responsive meanwhile.
-    if (isWelcomeCompletedInit == null && !hasCompletedWelcomeFlow) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        }
+    // onboarding preference is loaded on IO. A static frame is used instead of a
+    // progress indicator so launch does not animate before the first real screen.
+    if (!hasCompletedWelcome && isWelcomeCompletedInit == null && !hasCompletedWelcomeFlow) {
+        Box(modifier = Modifier.fillMaxSize())
         return
     }
 

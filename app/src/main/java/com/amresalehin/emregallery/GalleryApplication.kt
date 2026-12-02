@@ -20,6 +20,9 @@ class GalleryApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Read the two startup flags before any heavier work so the first
+        // activity frame can paint the saved theme without waiting on DataStore.
+        LaunchState.warm(this)
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isLowRam = activityManager?.isLowRamDevice ?: false
 
@@ -56,7 +59,9 @@ class GalleryApplication : Application() {
             .bitmapConfig(if (isLowRam) android.graphics.Bitmap.Config.RGB_565 else android.graphics.Bitmap.Config.ARGB_8888)
             .allowRgb565(true)
             .allowHardware(true)
-            .crossfade(150)
+            // Grid requests already disable crossfade. A loader-wide fade makes every
+            // other list thumbnail animate its alpha while the user is scrolling.
+            .crossfade(false)
             .respectCacheHeaders(false)
             .build()
         Coil.setImageLoader(imageLoader)

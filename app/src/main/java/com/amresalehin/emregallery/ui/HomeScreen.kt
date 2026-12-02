@@ -33,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.awaitPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
@@ -607,13 +609,28 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
+                    val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var zooming = false
+                        while (true) {
                             val event = awaitPointerEvent()
-                            // Pinch-to-zoom requires 2 or more touches. Single-finger vertical scrolls
-                            // are NEVER consumed or intercepted, preserving native Android system scroll physics,
-                            // fling decay, touch slop, and overscroll on LazyColumn.
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount == 0) break
+                            if (!zooming) {
+                                if (pressedCount >= 2) {
+                                    zooming = true
+                                } else {
+                                    // A one-finger drag past touch slop belongs to the list.
+                                    // Leave the gesture so the fling is not resumed on every move.
+                                    val moved = event.changes.any { change ->
+                                        val delta = change.position - down.position
+                                        abs(delta.x) > touchSlop || abs(delta.y) > touchSlop
+                                    }
+                                    if (moved) break
+                                    continue
+                                }
+                            }
                             if (event.changes.size >= 2) {
                                 val zoomChange = event.calculateZoom()
                                 if (zoomChange != 1f) {
@@ -628,7 +645,7 @@ fun HomeScreen(
                                     event.changes.forEach { it.consume() }
                                 }
                             }
-                        } while (event.changes.any { it.pressed })
+                        }
                     }
                 },
             contentPadding = PaddingValues(
@@ -777,16 +794,12 @@ fun HomeScreen(
                     }
 
                     if (isCollectionMediaView && collectionListView) {
-                        items(
-                            count = group.items.size,
-                            key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
-                            contentType = { "collection_list_row" }
-                        ) { itemIndex ->
-                            AnimatedVisibility(
-                                visible = isGroupExpanded,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
-                            ) {
+                        if (isGroupExpanded) {
+                            items(
+                                count = group.items.size,
+                                key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
+                                contentType = { "collection_list_row" }
+                            ) { itemIndex ->
                                 val item = group.items[itemIndex]
                                 CollectionMediaListRow(
                                     item = item,
@@ -802,30 +815,22 @@ fun HomeScreen(
                                 )
                             }
                         }
-                    } else {
+                    } else if (isGroupExpanded) {
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
                             contentType = { "photo_row" }
                         ) { rowIndex ->
-                            AnimatedVisibility(
-                                visible = isGroupExpanded,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
-                            ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    JustifiedMosaicRow(
-                                        items = rowChunks[rowIndex],
-                                        containerWidth = containerWidth,
-                                        rowIndex = rowIndex,
-                                        isSquare = (gridStyle == "square"),
-                                        selectedUris = selectedUris,
-                                        onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                        onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                        onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
-                                    )
-                                }
-                            }
+                            JustifiedMosaicRow(
+                                items = rowChunks[rowIndex],
+                                containerWidth = containerWidth,
+                                rowIndex = rowIndex,
+                                isSquare = (gridStyle == "square"),
+                                selectedUris = selectedUris,
+                                onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                            )
                         }
                     }
                 }

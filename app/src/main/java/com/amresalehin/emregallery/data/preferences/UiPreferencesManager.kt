@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.data.preferences
 
 import android.content.Context
 import androidx.datastore.preferences.core.*
+import com.amresalehin.emregallery.LaunchState
 import com.amresalehin.emregallery.data.galleryDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,7 +55,7 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun setCompletedWelcome(completed: Boolean) {
-        sharedPrefs.edit().putBoolean("welcome_completed", completed).apply()
+        LaunchState.persistWelcome(context, completed)
         context.galleryDataStore.edit { prefs ->
             prefs[welcomeCompletedKey] = completed
         }
@@ -85,6 +86,7 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun setTheme(value: String) {
+        LaunchState.persistTheme(context, value)
         context.galleryDataStore.edit { it[themeKey] = value }
     }
 

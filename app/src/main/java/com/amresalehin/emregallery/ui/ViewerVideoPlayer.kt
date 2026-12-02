@@ -1958,7 +1958,6 @@ fun VideoPlayerSurface(
 
         SeekGestureOverlay(isForward = false)
         SeekGestureOverlay(isForward = true)
-        }
     }
 }
 

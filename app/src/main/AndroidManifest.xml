@@ -69,9 +69,12 @@
         <activity
             android:name=".PlayerPipActivity"
             android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|layoutDirection" />
         <activity
             android:name=".ShareReceiverActivity"
             android:exported="true"

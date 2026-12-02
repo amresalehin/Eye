@@ -1775,7 +1775,7 @@ private fun SeekGestureOverlay(
                     }
                 }
                 .clip(shape)
-                .background(Color.Black.copy(alpha = 0.58f + pulse.value * 0.12f))
+                .background(Color.Black.copy(alpha = 0.28f + pulse.value * 0.08f))
                 // The curved scrim is a full-panel seek target, not just decoration.
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

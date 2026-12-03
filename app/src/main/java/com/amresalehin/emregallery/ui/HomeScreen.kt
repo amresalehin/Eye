@@ -468,7 +468,7 @@ fun HomeScreen(
         // Preserve their exact global ordering by completing the index load on demand.
         if (sortOrder != "date_desc" ||
             groupBy == "folder" ||
-            (sortedMedia.isEmpty() && isCollectionMediaView) ||
+            (isCollectionMediaView && sortedMedia.size < 20) ||
             ((albumTitle == "Videos" || albumTitle == "Recently added") && sortedMedia.size < 20)
         ) {
             onLoadAllMedia?.invoke()

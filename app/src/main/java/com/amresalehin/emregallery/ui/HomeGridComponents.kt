@@ -383,6 +383,11 @@ internal fun HomeFastScrollbar(
             val scrollbarMetricsState = remember(listState) {
                 mutableStateOf(FastScrollbarMetrics())
             }
+            // Synchronous draw/layer-phase thumb position while dragging so the thumb
+            // tracks finger movement 1:1 without waiting for LazyListState round-trips.
+            val dragThumbTopState = remember(listState) {
+                mutableFloatStateOf(Float.NaN)
+            }
             LaunchedEffect(listState) {
                 // Geometry and scroll position share one frame-coalesced stream. Updating
                 // cached layout geometry no longer cancels/restarts the scroll collector,
@@ -457,7 +462,9 @@ internal fun HomeFastScrollbar(
 
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
                     val thumbWidth = 5.dp.toPx()
-                    val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
+                    val liveDragTop = dragThumbTopState.floatValue
+                    val effectiveThumbTop = if (!liveDragTop.isNaN()) liveDragTop else metrics.thumbTopPx
+                    val thumbTop = effectiveThumbTop.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
                         color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
                         topLeft = Offset(size.width - thumbWidth, thumbTop),
@@ -477,7 +484,12 @@ internal fun HomeFastScrollbar(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .graphicsLayer {
-                            translationY = scrollbarMetricsState.value.thumbTopPx
+                            val liveDragTop = dragThumbTopState.floatValue
+                            translationY = if (!liveDragTop.isNaN()) {
+                                liveDragTop
+                            } else {
+                                scrollbarMetricsState.value.thumbTopPx
+                            }
                         }
                         .fillMaxWidth()
                         .height(thumbHeightDp)
@@ -500,6 +512,8 @@ internal fun HomeFastScrollbar(
 
                                 if (dragStart != null) {
                                     dragging = true
+                                    var currentThumbTop = initialMetrics.thumbTopPx
+                                    dragThumbTopState.floatValue = currentThumbTop
                                     try {
                                         verticalDrag(down.id) { change ->
                                             change.consume()
@@ -512,28 +526,34 @@ internal fun HomeFastScrollbar(
                                                 visibleCount > 0 &&
                                                 trackHeight > 0f
                                             ) {
-                                                val current = scrollbarMetricsState.value
-                                                val thumbHeight = current.thumbHeightPx
+                                                val thumbHeight = geometry.thumbHeightPx
                                                     .coerceIn(minThumbPx, trackHeight)
                                                 val maxThumbTravel =
                                                     (trackHeight - thumbHeight).coerceAtLeast(1f)
 
-                                                // Convert the moving hitbox's local pointer coordinate
-                                                // back into track coordinates before mapping to an item.
+                                                // Apply the exact finger delta against the synchronous
+                                                // thumb translation so the thumb follows 1:1 at finger speed.
                                                 val pointerYInTrack =
-                                                    current.thumbTopPx + change.position.y
+                                                    currentThumbTop + change.position.y
                                                 val desiredThumbTop = (pointerYInTrack - grabOffsetPx)
                                                     .coerceIn(0f, maxThumbTravel)
+                                                currentThumbTop = desiredThumbTop
+                                                dragThumbTopState.floatValue = desiredThumbTop
+
                                                 val maxItemIndex =
                                                     (totalItems - visibleCount).coerceAtLeast(1)
-                                                var targetIndex = (
-                                                    desiredThumbTop / maxThumbTravel * maxItemIndex
-                                                ).roundToInt()
-
-                                                // Magnetic landing: gently pull the thumb onto nearby section starts.
-                                                val magnetRadiusPx = with(density) { 22.dp.toPx() }
                                                 val targetItemPosition =
                                                     desiredThumbTop / maxThumbTravel * maxItemIndex
+                                                var targetIndex = targetItemPosition
+                                                    .toInt()
+                                                    .coerceIn(0, totalItems - 1)
+                                                var targetOffsetPx = (
+                                                    (targetItemPosition - targetIndex).coerceIn(0f, 1f) *
+                                                        geometry.firstVisibleItemSizePx
+                                                ).roundToInt().coerceAtLeast(0)
+
+                                                // Magnetic landing: gently pull list landing onto nearby section starts.
+                                                val magnetRadiusPx = with(density) { 22.dp.toPx() }
                                                 val nearestSection = findNearestFastScrollSection(
                                                     sectionSnapshot,
                                                     targetItemPosition
@@ -545,18 +565,20 @@ internal fun HomeFastScrollbar(
                                                     ).coerceIn(0f, 1f) * maxThumbTravel
                                                     if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
                                                         targetIndex = nearestSection.itemIndex
+                                                            .coerceIn(0, totalItems - 1)
+                                                        targetOffsetPx = 0
                                                     }
                                                 }
 
-                                                val target = targetIndex.coerceIn(0, totalItems - 1)
                                                 scrollJob?.cancel()
                                                 scrollJob = scope.launch {
-                                                    listState.scrollToItem(target)
+                                                    listState.scrollToItem(targetIndex, targetOffsetPx)
                                                 }
                                             }
                                         }
                                     } finally {
                                         dragging = false
+                                        dragThumbTopState.floatValue = Float.NaN
                                         scrollJob?.cancel()
                                     }
                                 }
@@ -606,9 +628,11 @@ internal fun HomeFastScrollbar(
                         .heightIn(min = 42.dp)
                         .graphicsLayer {
                             val metrics = scrollbarMetricsState.value
+                            val liveDragTop = dragThumbTopState.floatValue
+                            val effectiveThumbTop = if (!liveDragTop.isNaN()) liveDragTop else metrics.thumbTopPx
                             val bubbleHeightPx = 42.dp.toPx()
                             val bubbleTopPx = (
-                                metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                                effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
                             ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
                             translationX = -44.dp.toPx()
                             translationY = bubbleTopPx

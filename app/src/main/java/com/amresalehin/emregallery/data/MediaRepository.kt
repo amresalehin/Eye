@@ -11,13 +11,22 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 data class MediaLoadResult(val items: List<MediaItem>, val successfulCollections: Int)
-internal data class MediaPageCursor(val displayTimestampMillis: Long, val mediaId: Long)
+internal data class MediaPageCursor(
+    val displayTimestampMillis: Long,
+    val mediaId: Long,
+    val volumeName: String = ""
+)
 internal data class MediaPage(val items: List<MediaItem>, val nextCursor: MediaPageCursor?, val hasMore: Boolean, val successful: Boolean)
 
 internal fun mediaDisplayTimestamp(dateTakenMillis: Long, dateAddedSeconds: Long): Long =
     if (dateTakenMillis > 0L) dateTakenMillis else dateAddedSeconds * 1_000L
 internal fun mediaDisplayTimestamp(item: MediaItem): Long =
     mediaDisplayTimestamp(item.dateTakenMillis, item.dateAddedSeconds)
+
+internal fun mediaPageCursorFor(item: MediaItem): MediaPageCursor {
+    val volumeName = android.net.Uri.parse(item.uri).pathSegments.firstOrNull().orEmpty()
+    return MediaPageCursor(mediaDisplayTimestamp(item), item.id, volumeName)
+}
 
 /**
  * MediaStore is the sole catalogue for device photos and videos. No local database mirrors
@@ -62,8 +71,8 @@ class MediaRepository(
 
     private fun queryMediaPage(pageSize: Int, after: MediaPageCursor?): MediaPage {
         val filesUri = MediaStore.Files.getContentUri(LEGACY_EXTERNAL_VOLUME)
-        val imageUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val videoUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val legacyImageUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val legacyVideoUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = buildList {
             add(MediaStore.MediaColumns._ID)
             add(MediaStore.MediaColumns.DISPLAY_NAME)
@@ -76,6 +85,9 @@ class MediaRepository(
             add(MediaStore.MediaColumns.RELATIVE_PATH)
             add(MediaStore.MediaColumns.DATE_TAKEN)
             add(MediaStore.Files.FileColumns.MEDIA_TYPE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.MediaColumns.VOLUME_NAME)
+            }
             add(MediaStore.Video.VideoColumns.DURATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaStore.MediaColumns.IS_TRASHED)
         }.toTypedArray()
@@ -87,7 +99,11 @@ class MediaRepository(
             append("${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)")
             if (after != null) {
                 append(" AND (").append(timestampExpression).append(" < ? OR (")
-                    .append(timestampExpression).append(" = ? AND ${MediaStore.MediaColumns._ID} < ?))")
+                    .append(timestampExpression).append(" = ? AND (${MediaStore.MediaColumns._ID} < ?")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && after.volumeName.isNotBlank()) {
+                    append(" OR (${MediaStore.MediaColumns._ID} = ? AND ${MediaStore.MediaColumns.VOLUME_NAME} > ?)")
+                }
+                append(")))")
             }
         }
         val args = buildList {
@@ -97,9 +113,18 @@ class MediaRepository(
                 add(after.displayTimestampMillis.toString())
                 add(after.displayTimestampMillis.toString())
                 add(after.mediaId.toString())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && after.volumeName.isNotBlank()) {
+                    add(after.mediaId.toString())
+                    add(after.volumeName)
+                }
             }
         }.toTypedArray()
-        val sortOrder = "$timestampExpression DESC, ${MediaStore.MediaColumns._ID} DESC"
+        val sortOrder = buildString {
+            append("$timestampExpression DESC, ${MediaStore.MediaColumns._ID} DESC")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                append(", ${MediaStore.MediaColumns.VOLUME_NAME} ASC")
+            }
+        }
         val sqlLimit = pageSize + 64
         val sqlLimitApplied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         val cursor = try {
@@ -136,9 +161,15 @@ class MediaRepository(
                 val pathCol = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
                 val takenCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
                 val typeCol = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val volumeCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.MediaColumns.VOLUME_NAME)
+                } else {
+                    -1
+                }
                 val durationCol = c.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
                 val trashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED) else -1
                 val rows = ArrayList<MediaItem>(pageSize + 1)
+                val seenUris = HashSet<String>(pageSize + 1)
                 var rawRowsRead = 0
                 var lastRawCursor: MediaPageCursor? = null
                 while (c.moveToNext() && rows.size <= pageSize) {
@@ -146,7 +177,16 @@ class MediaRepository(
                     val id = c.getLong(idCol)
                     val dateAddedSeconds = if (addedCol >= 0 && !c.isNull(addedCol)) c.getLong(addedCol) else 0L
                     val dateTakenMillis = if (takenCol >= 0 && !c.isNull(takenCol)) c.getLong(takenCol) else 0L
-                    lastRawCursor = MediaPageCursor(mediaDisplayTimestamp(dateTakenMillis, dateAddedSeconds), id)
+                    val volumeName = if (volumeCol >= 0 && !c.isNull(volumeCol)) {
+                        c.getString(volumeCol)?.takeIf { it.isNotBlank() } ?: LEGACY_EXTERNAL_VOLUME
+                    } else {
+                        LEGACY_EXTERNAL_VOLUME
+                    }
+                    lastRawCursor = MediaPageCursor(
+                        mediaDisplayTimestamp(dateTakenMillis, dateAddedSeconds),
+                        id,
+                        volumeName
+                    )
 
                     val type = c.getInt(typeCol)
                     val isVideo = type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
@@ -154,10 +194,20 @@ class MediaRepository(
                     val name = c.getString(nameCol) ?: "Untitled"
                     val mime = if (mimeCol >= 0 && !c.isNull(mimeCol)) c.getString(mimeCol) else null
                     if (!isSupportedMedia(name, mime, isVideo)) continue
+                    val collectionUri = when {
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> {
+                            if (isVideo) legacyVideoUri else legacyImageUri
+                        }
+                        isVideo -> MediaStore.Video.Media.getContentUri(volumeName)
+                        else -> MediaStore.Images.Media.getContentUri(volumeName)
+                    }
+                    val itemUri = ContentUris.withAppendedId(collectionUri, id).toString()
+                    // Duplicate provider rows must not generate duplicate gallery tiles.
+                    if (!seenUris.add(itemUri)) continue
                     rows.add(
                         MediaItem(
                             id = id,
-                            uri = ContentUris.withAppendedId(if (isVideo) videoUri else imageUri, id).toString(),
+                            uri = itemUri,
                             name = name,
                             mimeType = mime,
                             dateAddedSeconds = dateAddedSeconds,
@@ -176,9 +226,9 @@ class MediaRepository(
                 val hasMore = rows.size > pageSize || (sqlLimitApplied && rawRowsRead >= sqlLimit)
                 val items = if (rows.size > pageSize) rows.subList(0, pageSize).toList() else rows.toList()
                 val nextCursor = if (rows.size > pageSize) {
-                    items.lastOrNull()?.let { MediaPageCursor(mediaDisplayTimestamp(it), it.id) }
+                    items.lastOrNull()?.let(::mediaPageCursorFor)
                 } else {
-                    lastRawCursor ?: items.lastOrNull()?.let { MediaPageCursor(mediaDisplayTimestamp(it), it.id) }
+                    lastRawCursor ?: items.lastOrNull()?.let(::mediaPageCursorFor)
                 }
                 MediaPage(items, nextCursor, hasMore, true)
             }

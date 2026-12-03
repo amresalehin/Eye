@@ -1528,7 +1528,17 @@ class ViewerVideoState(
             return
         }
 
-        // Do not reopen LibVLC or replace its player. Removing VideoPlayerSurface
+        if (libVlcPlayer == null && appContext != null) {
+            // The high-resolution recovery action can request audio before a
+            // LibVLC player exists. Start that audio session without video output.
+            isOutputModeTransitioning = true
+            isPreparing = true
+            isFirstFrameRendered = false
+            startLibVlcPlayback()
+            return
+        }
+
+        // Do not reopen an active LibVLC player. Removing VideoPlayerSurface
         // detaches its VLCVideoLayout; restoring it reattaches video output while
         // preserving the current audio session, position, rate and selected tracks.
         isOutputModeTransitioning = false

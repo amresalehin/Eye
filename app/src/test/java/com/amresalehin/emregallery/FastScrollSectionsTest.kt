@@ -2,6 +2,8 @@ package com.amresalehin.emregallery
 
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
+import com.amresalehin.emregallery.ui.FastScrollSection
+import com.amresalehin.emregallery.ui.findNearestFastScrollSection
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollPreviewSections
 import com.amresalehin.emregallery.ui.hasReachedNormalScrollDatePillThreshold
@@ -137,6 +139,21 @@ class FastScrollSectionsTest {
         )
         assertTrue(sections.isEmpty())
     }
+    @Test
+    fun nearestMagneticSectionSearchChecksAdjacentSortedAnchors() {
+        val sections = listOf(
+            FastScrollSection(itemIndex = 10, label = "January"),
+            FastScrollSection(itemIndex = 30, label = "February"),
+            FastScrollSection(itemIndex = 70, label = "March"),
+            FastScrollSection(itemIndex = 120, label = "April")
+        )
+
+        assertEquals(10, findNearestFastScrollSection(sections, 18.0f)?.itemIndex)
+        assertEquals(30, findNearestFastScrollSection(sections, 28.0f)?.itemIndex)
+        assertEquals(120, findNearestFastScrollSection(sections, 150.0f)?.itemIndex)
+        assertEquals(null, findNearestFastScrollSection(emptyList(), 5.0f))
+    }
+
     @Test
     fun scrollbarMarkerSamplingIsBoundedButAlwaysKeepsTheActiveSection() {
         assertTrue(shouldDrawFastScrollMarker(index = 0, markerCount = 120, sectionItemIndex = 10, activeItemIndex = 999))

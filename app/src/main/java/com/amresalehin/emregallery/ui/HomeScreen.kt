@@ -439,6 +439,13 @@ fun HomeScreen(
         )
     }
 
+    LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
+        if (isCollectionMediaView) onCollectionGridColumnsChange(pinchGridColumns)
+    }
+    val sortedMedia = gridData.sortedMedia
+    val viewerOrderedMedia = gridData.viewerOrderedMedia
+    val groupedRows = gridData.groupedRows
+
     // Fetch another SQLite page only when the user approaches the end of the
     // currently rendered window. The page-size state restarts this observer after
     // each append, allowing a small amount of continuous scrolling without loading
@@ -463,13 +470,6 @@ fun HomeScreen(
             if (nearEnd) onLoadMoreMedia()
         }
     }
-
-    LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
-        if (isCollectionMediaView) onCollectionGridColumnsChange(pinchGridColumns)
-    }
-    val sortedMedia = gridData.sortedMedia
-    val viewerOrderedMedia = gridData.viewerOrderedMedia
-    val groupedRows = gridData.groupedRows
 
     // Track dots and magnetic anchors mirror the user's Group by selection.
     val scrollbarSections = remember(

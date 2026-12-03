@@ -565,10 +565,12 @@ internal fun HomeFastScrollbar(
                     Icon(
                         imageVector = Icons.Default.UnfoldMore,
                         contentDescription = "Drag to scroll",
-                        tint = thumbColor.copy(alpha = if (dragging) 1f else 0.88f),
+                        tint = thumbColor,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(start = 7.dp)
+                            // Center the icon in the horizontal gap between the 5 dp
+                            // scrollbar thumb and the preview pill's right edge.
+                            .padding(start = 4.dp)
                             .size(18.dp)
                             .graphicsLayer { alpha = scrollbarAlpha }
                     )

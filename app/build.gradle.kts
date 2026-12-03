@@ -19,6 +19,8 @@ android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
     compileSdk = 36
+    // Keep native stripping available on both CMake and cached-JNI build paths.
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"

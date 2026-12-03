@@ -179,6 +179,9 @@ fun HomeScreen(
     loading: Boolean,
     isRefreshing: Boolean = false,
     mediaLoadError: Boolean = false,
+    hasMoreMedia: Boolean = false,
+    isLoadingMoreMedia: Boolean = false,
+    onLoadMoreMedia: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     albumTitle: String? = null,
     sortOrder: String = "date_desc",
@@ -434,6 +437,31 @@ fun HomeScreen(
             isCollectionMediaView = isCollectionMediaView,
             collectionListView = collectionListView
         )
+    }
+
+    // Fetch another SQLite page only when the user approaches the end of the
+    // currently rendered window. The page-size state restarts this observer after
+    // each append, allowing a small amount of continuous scrolling without loading
+    // the entire index in advance.
+    LaunchedEffect(
+        isVisible,
+        listState,
+        sortedMedia.size,
+        hasMoreMedia,
+        isLoadingMoreMedia
+    ) {
+        if (!isVisible || !hasMoreMedia || isLoadingMoreMedia ||
+            sortedMedia.isEmpty() || onLoadMoreMedia == null
+        ) return@LaunchedEffect
+
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val totalItems = layoutInfo.totalItemsCount
+            totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd) onLoadMoreMedia()
+        }
     }
 
     LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
@@ -842,6 +870,19 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+            if (isLoadingMoreMedia) {
+                item(key = "media_page_loading", contentType = "media_page_loading") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
                     }
                 }
             }

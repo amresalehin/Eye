@@ -51,7 +51,7 @@ class MediaRepository(
             cursor = page.nextCursor
             if (!page.hasMore) break
         } while (true)
-        MediaLoadResult(all, 1)
+        MediaLoadResult(all.distinctBy { it.uri }, 1)
     }
 
     suspend fun loadMedia(): List<MediaItem> = loadMediaResult().items
@@ -63,7 +63,7 @@ class MediaRepository(
             if (!page.successful) return@withContext MediaLoadResult(emptyList(), 0)
             val images = page.items.filterNot { it.isVideo }.take(limit)
             val videos = page.items.filter { it.isVideo }.take(limit)
-            MediaLoadResult((images + videos).sortedWith(mediaDisplayOrder), 1)
+            MediaLoadResult((images + videos).distinctBy { it.uri }.sortedWith(mediaDisplayOrder), 1)
         }
 
     suspend fun loadMediaInitial(limitPerCollection: Int = 60): List<MediaItem> =
@@ -102,6 +102,7 @@ class MediaRepository(
                     .append(timestampExpression).append(" = ? AND (${MediaStore.MediaColumns._ID} < ?")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && after.volumeName.isNotBlank()) {
                     append(" OR (${MediaStore.MediaColumns._ID} = ? AND ${MediaStore.MediaColumns.VOLUME_NAME} > ?)")
+                    append(")")
                 }
                 append(")))")
             }

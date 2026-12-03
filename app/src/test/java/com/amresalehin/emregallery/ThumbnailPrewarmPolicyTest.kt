@@ -42,6 +42,17 @@ class ThumbnailPrewarmPolicyTest {
     }
 
     @Test
+    fun pausesPrewarmWhenHomeIsNotVisible() {
+        assertFalse(
+            shouldAllowBackgroundThumbnailPreparation(
+                isScrolling = false,
+                activeVisibleRequests = 0,
+                isGalleryActive = false
+            )
+        )
+    }
+
+    @Test
     fun lookAheadIsBoundedAndDeduplicatedByUri() {
         val first = item(1L)
         val duplicateUri = item(2L, first.uri)

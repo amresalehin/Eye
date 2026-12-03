@@ -854,7 +854,7 @@ class ViewerVideoState(
                         isFirstFrameRendered = false
                         isPreparing = false
                         isOutputModeTransitioning = false
-                        playbackError = "This device cannot hardware-decode this high-resolution video."
+                        playbackError = "This video could not be decoded. Audio-only playback is unavailable."
                     }
                 }
             }

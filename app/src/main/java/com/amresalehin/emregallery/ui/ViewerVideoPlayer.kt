@@ -41,8 +41,6 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -2204,12 +2202,6 @@ fun VideoPlayerControlsBar(
                     if (videoState.isVideo) {
                         DropdownMenuItem(
                             text = { Text(if (videoState.isAudioOnly) "Play as video" else "Play as audio") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (videoState.isAudioOnly) Icons.Default.Videocam else Icons.Default.Audiotrack,
-                                    contentDescription = null
-                                )
-                            },
                             onClick = {
                                 menuExpanded = false
                                 videoState.setAudioOnlyMode(!videoState.isAudioOnly)

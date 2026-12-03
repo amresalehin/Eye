@@ -1244,15 +1244,13 @@ fun SearchDateGroupHeader(
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
+        MiddleEllipsizedText(
             text = label,
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             ),
             color = textColor,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))

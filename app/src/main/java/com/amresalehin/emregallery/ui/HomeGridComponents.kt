@@ -751,13 +751,11 @@ fun HomeGroupHeader(
             // from the fast-scroll rail, which overlays the rightmost 36 dp.
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
-        Text(
+        MiddleEllipsizedText(
             text = group.dayLabel,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))

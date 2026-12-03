@@ -5,7 +5,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.database.Cursor
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 internal data class MediaIndexSyncState(

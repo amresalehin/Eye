@@ -482,6 +482,7 @@ fun GalleryApp(
                     loading = false
                     mediaLoadError = false
                 }
+            }
             // Use generation checkpoints on relaunch; the repository falls back to a
             // full scan only when its saved sync state is missing or no longer trustworthy.
             refreshMedia()

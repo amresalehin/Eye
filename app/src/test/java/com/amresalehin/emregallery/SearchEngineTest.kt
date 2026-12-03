@@ -107,7 +107,6 @@ class SearchEngineTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        context.deleteDatabase("media_index.db")
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
         context.deleteDatabase(FaceClusterStore.DATABASE_NAME)
@@ -115,19 +114,8 @@ class SearchEngineTest {
     }
 
     @Test
-    fun testSearchMedia_usesSqliteMediaMetadataIndex() = runBlocking {
+    fun testSearchMedia_usesMediaStoreMetadataSnapshot() = runBlocking {
         val indexedItems = sampleMedia.take(2)
-        val index = MediaIndexStore(context)
-        index.applyIncrementalBatch(
-            indexedItems.map { item ->
-                MediaStoreMediaRecord(
-                    item = item,
-                    volumeName = "external_primary",
-                    generationAdded = 0L,
-                    generationModified = 0L
-                )
-            }
-        )
 
         val results = searchEngine.searchMedia(
             query = "Camera",
@@ -158,20 +146,9 @@ class SearchEngineTest {
     }
 
     @Test
-    fun testLiveSuggestions_useSqliteForFileMatches() = runBlocking {
+    fun testLiveSuggestions_searchesCurrentMediaSnapshot() = runBlocking {
         val indexedItem = sampleMedia[0]
         val unindexedMatch = sampleMedia[1].copy(name = "Mount_Unindexed.jpg")
-        MediaIndexStore(context).applyIncrementalBatch(
-            listOf(
-                MediaStoreMediaRecord(
-                    item = indexedItem,
-                    volumeName = "external_primary",
-                    generationAdded = 0L,
-                    generationModified = 0L
-                )
-            )
-        )
-
         val suggestions = searchEngine.getLiveSuggestions(
             query = "Mount",
             media = listOf(indexedItem, unindexedMatch),
@@ -182,25 +159,14 @@ class SearchEngineTest {
         )
         val fileSuggestions = suggestions.filter { it.type == SuggestionType.FILE }
 
-        assertEquals(1, fileSuggestions.size)
-        assertEquals(indexedItem.name, fileSuggestions.single().title)
+        assertEquals(2, fileSuggestions.size)
+        assertTrue(fileSuggestions.any { it.title == indexedItem.name })
+        assertTrue(fileSuggestions.any { it.title == unindexedMatch.name })
     }
 
     @Test
     fun testSearchMedia_usesIndexedCustomTagsAndPeople() = runBlocking {
         val item = sampleMedia[0]
-        MediaIndexStore(context).applyIncrementalBatch(
-            listOf(
-                MediaStoreMediaRecord(
-                    item = item,
-                    volumeName = "external_primary",
-                    generationAdded = 0L,
-                    generationModified = 0L
-                )
-            )
-        )
-        assertTrue(searchEngine.syncCustomMetadataIndex(sampleTags, samplePeople))
-
         val tagResults = searchEngine.searchMedia(
             query = "trekking",
             media = listOf(item),

@@ -54,8 +54,7 @@ import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaItem
-import com.amresalehin.emregallery.data.MediaLoadEvent
-import com.amresalehin.emregallery.data.MediaLoadResult
+import com.amresalehin.emregallery.data.MediaPage
 import com.amresalehin.emregallery.data.MediaPageCursor
 import com.amresalehin.emregallery.data.MediaRepository
 import com.amresalehin.emregallery.data.PreferencesRepository
@@ -125,7 +124,6 @@ fun GalleryApp(
     var mediaPaginationGeneration by remember { mutableIntStateOf(0) }
     var lockedVaultItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(hasMediaPermission(context)) }
-    var isIndexRestoring by remember { mutableStateOf(false) }
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
     var viewerMediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var viewerStoryTitle by remember { mutableStateOf<String?>(null) }
@@ -245,24 +243,22 @@ fun GalleryApp(
     var isRefreshing by remember { mutableStateOf(false) }
     var mediaLoadError by remember { mutableStateOf(false) }
 
-    suspend fun loadMediaWindow(targetItemCount: Int) {
+    suspend fun loadMediaWindow(targetItemCount: Int): Boolean {
         val targetCount = targetItemCount.coerceAtLeast(MEDIA_INDEX_PAGE_SIZE)
         val loadedItems = ArrayList<MediaItem>(targetCount)
         var cursor: MediaPageCursor? = null
         var hasMore = false
         do {
-            val page = mediaRepository.loadIndexedMediaPage(
-                pageSize = MEDIA_INDEX_PAGE_SIZE,
-                after = cursor
-            )
+            val page = mediaRepository.loadMediaPage(pageSize = MEDIA_INDEX_PAGE_SIZE, after = cursor)
+            if (!page.successful) return false
             loadedItems.addAll(page.items)
             cursor = page.nextCursor
             hasMore = page.hasMore
         } while (hasMore && loadedItems.size < targetCount)
-
         media = loadedItems
         mediaPageCursor = cursor
         hasMoreMedia = hasMore
+        return true
     }
 
     fun loadMoreMedia() {
@@ -272,7 +268,7 @@ fun GalleryApp(
         isLoadingMoreMedia = true
         scope.launch {
             try {
-                val page = mediaRepository.loadIndexedMediaPage(
+                val page = mediaRepository.loadMediaPage(
                     pageSize = MEDIA_INDEX_PAGE_SIZE,
                     after = requestCursor
                 )
@@ -304,7 +300,7 @@ fun GalleryApp(
             var hasMore = hasMoreMedia
             try {
                 while (hasMore) {
-                    val page = mediaRepository.loadIndexedMediaPage(
+                    val page = mediaRepository.loadMediaPage(
                         pageSize = MEDIA_INDEX_PAGE_SIZE,
                         after = cursor
                     )
@@ -335,10 +331,7 @@ fun GalleryApp(
         }
     }
 
-    fun refreshMedia(
-        userInitiated: Boolean = false,
-        forceMembershipAudit: Boolean = false
-    ) {
+    fun refreshMedia(userInitiated: Boolean = false) {
         scope.launch {
             mediaPaginationGeneration++
             isLoadingMoreMedia = false
@@ -358,20 +351,9 @@ fun GalleryApp(
             }
 
             if (hasMediaPermission(context)) {
-                var loadedResult: MediaLoadResult? = null
                 try {
-                    mediaRepository.loadMediaBatches(
-                        forceMembershipAudit = forceMembershipAudit,
-                        publishBatches = false
-                    ).collect { event ->
-                        if (event is MediaLoadEvent.Completed) loadedResult = event.result
-                    }
-
-                    val completed = loadedResult
-                    if (completed != null && completed.successfulCollections > 0) {
-                        // Refresh only the already-opened window. The remaining rows stay
-                        // in SQLite and are fetched later as the user approaches the end.
-                        loadMediaWindow(maxOf(previousLoadedCount, MEDIA_INDEX_PAGE_SIZE))
+                    val loaded = loadMediaWindow(maxOf(previousLoadedCount, MEDIA_INDEX_PAGE_SIZE))
+                    if (loaded) {
                         loading = false
                         mediaLoadError = false
                     } else {
@@ -383,8 +365,6 @@ fun GalleryApp(
                 } catch (_: Exception) {
                     mediaLoadError = media.isEmpty()
                     if (media.isNotEmpty()) loading = false
-                } finally {
-                    isIndexRestoring = false
                 }
             }
             if (userInitiated) {
@@ -407,7 +387,7 @@ fun GalleryApp(
                 pendingRefresh?.let(handler::removeCallbacks)
                 val task = Runnable {
                     pendingRefresh = null
-                    refreshMedia(forceMembershipAudit = true)
+                    refreshMedia()
                 }
                 pendingRefresh = task
                 handler.postDelayed(task, 450L)
@@ -435,28 +415,17 @@ fun GalleryApp(
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
         }
         if (hasMediaPermission(context)) {
-            isIndexRestoring = true
-            val hasCompleteIndex = withContext(Dispatchers.IO) {
-                mediaRepository.hasIndexedSnapshot()
-            }
-
-            if (hasCompleteIndex) {
-                // Restore one bounded page. Remaining rows stay in SQLite until
-                // the user approaches the end of the loaded gallery window.
-                loadMediaWindow(MEDIA_INDEX_PAGE_SIZE)
-                if (media.isNotEmpty()) {
-                    loading = false
-                    mediaLoadError = false
-                    val startupUris = media.map { it.uri }
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailUtils.prefetchStartupThumbnails(
-                            context.applicationContext,
-                            startupUris
-                        )
-                    }
+            // Read the first page directly from MediaStore; no local catalogue restore
+            // or database warm-up is required before thumbnails can begin loading.
+            val loaded = loadMediaWindow(MEDIA_INDEX_PAGE_SIZE)
+            if (loaded && media.isNotEmpty()) {
+                loading = false
+                mediaLoadError = false
+                val startupUris = media.map { it.uri }
+                scope.launch(Dispatchers.Default) {
+                    ThumbnailUtils.prefetchStartupThumbnails(context.applicationContext, startupUris)
                 }
             }
-            // Sync MediaStore into SQLite without materialising the full index in memory.
             refreshMedia()
         }
     }

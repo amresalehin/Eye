@@ -142,7 +142,7 @@ fun SearchScreen(
 
     // Load Discovery Data when entering Search / changing media / updating AI metadata
     var aiUpdateTick by remember { mutableIntStateOf(0) }
-    var searchIndexTick by remember { mutableIntStateOf(0) }
+    var ocrIndexTick by remember { mutableIntStateOf(0) }
 
     // A request key changes immediately when any search input changes, so stale empty
     // results are never rendered during the frame before the new search coroutine starts.
@@ -157,7 +157,7 @@ fun SearchScreen(
         customPeopleMap,
         favourites,
         aiUpdateTick,
-        searchIndexTick,
+        ocrIndexTick,
         faceEngineId,
         faceStoreUpdateTick
     ) { Any() }
@@ -186,15 +186,6 @@ fun SearchScreen(
         }
     }
 
-    // Keep user-defined tags and people labels searchable in SQLite. This index is
-    // refreshed only when the DataStore-backed maps change, never while typing.
-    LaunchedEffect(customTagsMap, customPeopleMap) {
-        val indexed = withContext(Dispatchers.IO) {
-            searchEngine.syncCustomMetadataIndex(customTagsMap, customPeopleMap)
-        }
-        if (indexed) searchIndexTick++
-    }
-
     // Import OCR cache files created by older app versions into the searchable SQLite FTS
     // index. This runs off the UI thread and is incremental; new OCR results index on save.
     LaunchedEffect(allMedia) {
@@ -203,7 +194,7 @@ fun SearchScreen(
             val imported = withContext(Dispatchers.IO) {
                 TesseractOcr.indexExistingCachedResults(context, allMedia)
             }
-            if (imported > 0) searchIndexTick++
+            if (imported > 0) ocrIndexTick++
         }
     }
     LaunchedEffect(
@@ -249,7 +240,7 @@ fun SearchScreen(
         customPeopleMap,
         recentSearches,
         aiUpdateTick,
-        searchIndexTick,
+        ocrIndexTick,
         faceEngineId,
         faceStoreUpdateTick
     ) {

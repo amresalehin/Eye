@@ -241,17 +241,6 @@ class SearchEngine(private val context: Context) {
     private val faceStore = FaceClusterStore(context.applicationContext)
     private val locationCache = PhotoMapLocationCache(context.applicationContext)
     private val aiStore = AiMetadataStore(context.applicationContext)
-    private val mediaIndexStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        MediaIndexStore(context.applicationContext)
-    }
-
-    suspend fun syncCustomMetadataIndex(
-        customTagsMap: Map<String, Set<String>>,
-        customPeopleMap: Map<String, Set<String>>
-    ): Boolean = withContext(Dispatchers.IO) {
-        mediaIndexStore.replaceCustomMetadataIndex(customTagsMap, customPeopleMap)
-    }
-
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!
@@ -512,8 +501,6 @@ class SearchEngine(private val context: Context) {
 
     private data class LiveSuggestionIndexHits(
         val people: List<PersonSummary>,
-        val customMetadataUris: Set<String>?,
-        val fileScores: Map<String, Int>?,
         val ocrUris: Set<String>,
         val aiMatches: Map<String, AiMediaAnalysis>
     )
@@ -547,12 +534,6 @@ class SearchEngine(private val context: Context) {
                     engineId = faceEngineId
                 )
             }.getOrDefault(emptyList()) }
-            val customMetadata = async { runCatching {
-                mediaIndexStore.searchCustomMetadataUris(q)
-            }.getOrNull() }
-            val files = async { runCatching {
-                mediaIndexStore.searchMetadataMatchScores(q, limit = 2)
-            }.getOrNull() }
             val ocr = async { runCatching {
                 TesseractOcr.searchCachedResults(context, q, limit = 2)
             }.getOrDefault(emptySet()) }
@@ -561,14 +542,10 @@ class SearchEngine(private val context: Context) {
             }.getOrDefault(emptyMap()) }
             LiveSuggestionIndexHits(
                 people = people.await(),
-                customMetadataUris = customMetadata.await()
-                    ?.filterTo(LinkedHashSet()) { it in mediaLookup },
-                fileScores = files.await(),
                 ocrUris = ocr.await(),
                 aiMatches = ai.await()
             )
         }
-        val indexedCustomMetadataUris = liveIndexHits.customMetadataUris
 
         // 1. Recent matching searches
         val matchingRecents = recentSearches.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }.take(2)
@@ -635,14 +612,8 @@ class SearchEngine(private val context: Context) {
         // Custom people suggestions use matching URIs from FTS when the enrichment
         // index is ready. Before its first sync, retain the in-memory compatibility path.
         if (matchingPeople.size < 2) {
-            val peopleUris = (indexedCustomMetadataUris ?: customPeopleMap.keys)
-                .filter { mediaLookup[it]?.isVideo == false }
-            val peopleNames = if (indexedCustomMetadataUris != null) {
-                indexedCustomMetadataUris.asSequence()
-                    .flatMap { customPeopleMap[it].orEmpty().asSequence() }
-            } else {
-                customPeopleMap.values.asSequence().flatten()
-            }
+            val peopleUris = customPeopleMap.keys.filter { mediaLookup[it]?.isVideo == false }
+            val peopleNames = customPeopleMap.values.asSequence().flatten()
             val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
             peopleNames.distinct()
                 .filter { it.contains(q, ignoreCase = true) }
@@ -707,15 +678,10 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 5. Matching Files from the indexed SQLite search result.
-        val indexedFileScores = liveIndexHits.fileScores
-        val matchingFiles = if (indexedFileScores != null) {
-            indexedFileScores.keys.mapNotNull(mediaLookup::get)
-        } else {
-            media.filter {
-                it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
-            }.take(2)
-        }
+        // 5. Matching files are resolved from the current MediaStore-backed snapshot.
+        val matchingFiles = media.filter {
+            it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
+        }.take(2)
         for (file in matchingFiles) {
             val dateStr = formatItemDate(file)
             suggestions.add(
@@ -730,14 +696,9 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 6. Matching Tags. Search only the URI hits from SQLite when ready.
-        val tagUris = indexedCustomMetadataUris ?: customTagsMap.keys
-        val tagNames = if (indexedCustomMetadataUris != null) {
-            indexedCustomMetadataUris.asSequence()
-                .flatMap { customTagsMap[it].orEmpty().asSequence() }
-        } else {
-            customTagsMap.values.asSequence().flatten()
-        }
+        // 6. Matching tags are derived from the user metadata maps already in memory.
+        val tagUris = customTagsMap.keys
+        val tagNames = customTagsMap.values.asSequence().flatten()
         val matchingTags = tagNames.distinct()
             .filter { it.contains(q, ignoreCase = true) }
             .take(2)
@@ -830,80 +791,42 @@ class SearchEngine(private val context: Context) {
         val q = query.trim()
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
 
-        // Resolve all text sources before applying facet filters. When the media index is
-        // ready, only matching URI candidates are materialized from the prebuilt map.
-        data class QueryIndexHits(
-            val core: Map<String, Int>?,
-            val ai: Map<String, AiMediaAnalysis>,
-            val customMetadata: Set<String>?,
-            val ocr: Set<String>
-        )
-
+        // MediaStore supplies core metadata; Kotlin evaluates filename, folder, and
+        // user-defined labels against the loaded snapshot. AI and OCR retain their own
+        // enrichment stores because they contain derived text, not media rows.
+        data class QueryIndexHits(val ai: Map<String, AiMediaAnalysis>, val ocr: Set<String>)
         val indexHits = if (q.isBlank()) {
-            QueryIndexHits(
-                core = emptyMap(),
-                ai = emptyMap(),
-                customMetadata = emptySet(),
-                ocr = emptySet()
-            )
+            QueryIndexHits(ai = emptyMap(), ocr = emptySet())
         } else {
-            // Each index is an independent on-device SQLite database. Run the reads
-            // concurrently on I/O threads so query latency is not the sum of four waits.
             coroutineScope {
-                val core = async(Dispatchers.IO) {
-                    try {
-                        mediaIndexStore.searchMetadataMatchScores(q)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
                 val ai = async(Dispatchers.IO) {
-                    try {
-                        aiStore.searchCompleted(q)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        emptyMap()
-                    }
-                }
-                val customMetadata = async(Dispatchers.IO) {
-                    try {
-                        mediaIndexStore.searchCustomMetadataUris(q)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        null
-                    }
+                    try { aiStore.searchCompleted(q) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyMap() }
                 }
                 val ocr = async(Dispatchers.IO) {
-                    try {
-                        TesseractOcr.searchCachedResults(context, q)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        emptySet()
-                    }
+                    try { TesseractOcr.searchCachedResults(context, q) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptySet() }
                 }
-                QueryIndexHits(
-                    core = core.await(),
-                    ai = ai.await(),
-                    customMetadata = customMetadata.await(),
-                    ocr = ocr.await()
-                )
+                QueryIndexHits(ai = ai.await(), ocr = ocr.await())
             }
         }
-        val coreMatchScores = indexHits.core
         val aiQueryMatches = indexHits.ai
-        val customMetadataMatchUris = indexHits.customMetadata
         val ocrMatchUris = indexHits.ocr
-
-        val nonTrashSource = if (
-            q.isBlank() || coreMatchScores == null || customMetadataMatchUris == null
-        ) {
-            // Until both index snapshots are ready, keep the current in-memory source as a
-            // compatibility path. Once indexed, query candidates are assembled from URI hits.
+        val coreMatchScores = if (q.isBlank()) emptyMap() else {
+            media.asSequence().mapNotNull { item ->
+                val score = computeCoreMatchScore(item, q)
+                if (score > 0) item.uri to score else null
+            }.toMap()
+        }
+        val customMetadataMatchUris = if (q.isBlank()) emptySet() else {
+            (customTagsMap.entries.asSequence() + customPeopleMap.entries.asSequence())
+                .filter { (_, values) -> values.any { it.contains(q, ignoreCase = true) } }
+                .map { it.key }
+                .toSet()
+        }
+        val nonTrashSource = if (q.isBlank()) {
             media
         } else {
             val matchingUris = LinkedHashSet<String>()
@@ -911,13 +834,10 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
             matchingUris.addAll(customMetadataMatchUris)
-
             customAlbums.asSequence()
                 .filter { it.name.contains(q, ignoreCase = true) }
                 .forEach { matchingUris.addAll(it.mediaUris) }
-            PlaceLocationResolver.searchCachedPlaces(q).values
-                .forEach { matchingUris.addAll(it) }
-
+            PlaceLocationResolver.searchCachedPlaces(q).values.forEach { matchingUris.addAll(it) }
             matchingUris.mapNotNull(mediaLookup::get)
         }
         val nonTrash = nonTrashSource.filterNot { it.isTrashed }
@@ -1103,8 +1023,7 @@ class SearchEngine(private val context: Context) {
             candidateList
         } else {
             val scoredItems = candidateList.mapNotNull { item ->
-                val coreScore = coreMatchScores?.get(item.uri)
-                    ?: if (coreMatchScores == null) computeCoreMatchScore(item, q) else 0
+                val coreScore = coreMatchScores[item.uri] ?: 0
                 val enrichmentScore = computeMatchScore(
                     item = item,
                     query = q,

@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -18,6 +19,28 @@ object ThumbnailUtils {
     const val THUMBNAIL_DIMENSION = 420
 
     fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
+
+    /**
+     * Warm a bounded launch batch in Coil's memory cache before the Home grid is composed.
+     * The exact same request builder/cache keys are used by MosaicMediaItem, allowing the
+     * first visible cells to reuse decoded images instead of starting from a cold request.
+     */
+    fun prefetchStartupThumbnails(
+        context: Context,
+        uris: List<String>,
+        maxItems: Int = 24
+    ) {
+        if (maxItems <= 0 || uris.isEmpty()) return
+        val appContext = context.applicationContext
+        val loader = Coil.imageLoader(appContext)
+        uris.asSequence()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(maxItems)
+            .forEach { uri ->
+                loader.enqueue(buildThumbnailRequest(appContext, uri))
+            }
+    }
 
     fun buildThumbnailRequest(
         context: Context,

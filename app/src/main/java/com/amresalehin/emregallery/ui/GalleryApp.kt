@@ -294,6 +294,10 @@ fun GalleryApp(
                                                 initialBatch,
                                                 isCompleteSnapshot = false
                                             )
+                                            ThumbnailUtils.prefetchStartupThumbnails(
+                                                context.applicationContext,
+                                                initialBatch.map { it.uri }
+                                            )
                                         }
                                     }
                                     // This collector resumes on Main. Build/update the working
@@ -478,6 +482,10 @@ fun GalleryApp(
                                     context.applicationContext,
                                     initialSnapshot,
                                     isCompleteSnapshot = false
+                                )
+                                ThumbnailUtils.prefetchStartupThumbnails(
+                                    context.applicationContext,
+                                    initialSnapshot.map { it.uri }
                                 )
                             }
                         }

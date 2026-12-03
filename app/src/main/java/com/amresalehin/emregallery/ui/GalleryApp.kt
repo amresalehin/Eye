@@ -312,22 +312,19 @@ fun GalleryApp(
                                             lastVisibleIndex >= totalVisibleRows - MEDIA_TAIL_NEAR_END_ROWS)
                                     val publishProgress = previousMedia.isEmpty() || previousMedia.size <= 180
 
-                                    val (batchChanged, publishedMedia) = withContext(Dispatchers.Default) {
+                                    val publishedMedia = withContext(Dispatchers.Default) {
                                         ensureWorkingSet()
                                         val working = progressiveItems!!
                                         val positions = uriPositions!!
-                                        var changed = false
                                         event.items.forEach { item ->
                                             val existingIndex = positions[item.uri]
                                             if (existingIndex != null) {
                                                 if (working[existingIndex] != item) {
                                                     working[existingIndex] = item
-                                                    changed = true
                                                 }
                                             } else {
                                                 positions[item.uri] = working.size
                                                 working.add(item)
-                                                changed = true
                                             }
                                         }
                                         val snapshot = if (
@@ -342,7 +339,7 @@ fun GalleryApp(
                                             lastPublishedCount = working.size
                                             working.toList()
                                         } else null
-                                        changed to snapshot
+                                        snapshot
                                     }
                                     loading = false
                                     mediaLoadError = false
@@ -351,7 +348,7 @@ fun GalleryApp(
                             }
                             is MediaLoadEvent.Removed -> {
                                 if (event.uris.isNotEmpty()) {
-                                    val removedAny = withContext(Dispatchers.Default) {
+                                    withContext(Dispatchers.Default) {
                                         ensureWorkingSet()
                                         val removedUris = event.uris.toHashSet()
                                         val working = progressiveItems!!
@@ -359,8 +356,7 @@ fun GalleryApp(
                                             val positions = uriPositions!!
                                             positions.clear()
                                             working.forEachIndexed { index, item -> positions[item.uri] = index }
-                                            true
-                                        } else false
+                                        }
                                     }
                                 }
                             }

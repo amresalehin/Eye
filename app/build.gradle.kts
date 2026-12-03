@@ -21,8 +21,6 @@ android {
     compileSdk = 36
     // Keep native stripping available on both CMake and cached-JNI build paths.
     ndkVersion = "27.2.12479018"
-    // Keep native stripping available on both CMake and cached-JNI build paths.
-    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"
@@ -70,6 +68,13 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        create("optimized") {
+            // Use the exact release shrinker configuration, but sign with the debug key
+            // so the optimized APK remains directly installable from GitHub releases.
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
 

@@ -184,10 +184,10 @@ jobs:
               strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
               strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
             done
-            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false -PprebuiltLlamaDir="$GITHUB_WORKSPACE/$PREBUILT_LLAMA_DIR" testDebugUnitTest assembleDebug
+            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false -PprebuiltLlamaDir="$GITHUB_WORKSPACE/$PREBUILT_LLAMA_DIR" testDebugUnitTest assembleDebug assembleOptimized
           else
             echo "Building llama.cpp native libraries from source ($TARGET_ABIS)"
-            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true -PllamaCppDir="$GITHUB_WORKSPACE/third_party/llama.cpp" testDebugUnitTest assembleDebug
+            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true -PllamaCppDir="$GITHUB_WORKSPACE/third_party/llama.cpp" testDebugUnitTest assembleDebug assembleOptimized
 
             # Extract and strip compiled native libraries before storing the cache.
             rm -rf "$PREBUILT_LLAMA_DIR"
@@ -248,68 +248,99 @@ jobs:
                           print(failure.text)
           PY
 
-      # Fail rather than publish an APK containing native debug sections or unexpected size growth.
-      - name: Verify APK native symbols and size
+      # Verify both installable APKs, native symbols, signatures, and R8 size reduction.
+      - name: Verify debug and optimized APKs
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
             echo "Debug APK was not produced"
             exit 1
           fi
-
-          APK_BYTES=$(stat -c '%s' "$APK_PATH")
-          MAX_APK_BYTES=$((105 * 1024 * 1024))
-          echo "APK size: $APK_BYTES bytes (budget: $MAX_APK_BYTES)"
-          if [ "$APK_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "APK exceeds the 105 MiB regression budget"
+          if [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; then
+            echo "R8 optimized APK was not produced"
             exit 1
           fi
 
-          IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
-          for ABI in "${ABIS[@]}"; do
-            for LIB in libemre_llama_vlm.so libc++_shared.so; do
-              unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/$LIB" || {
-                echo "Required native library missing: lib/$ABI/$LIB"
-                exit 1
-              }
-            done
-          done
+          MAX_APK_BYTES=$((105 * 1024 * 1024))
+          DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
+          OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
+          echo "Debug APK: $DEBUG_BYTES bytes"
+          echo "Optimized APK: $OPTIMIZED_BYTES bytes"
+          if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ] || [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
+            echo "An APK exceeds the 105 MiB regression budget"
+            exit 1
+          fi
+          if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then
+            echo "R8 optimized APK is not smaller than the debug APK"
+            exit 1
+          fi
+          echo "R8/resource shrinking reduced APK size by $((DEBUG_BYTES - OPTIMIZED_BYTES)) bytes"
 
-          TMP_NATIVE_DIR=$(mktemp -d)
-          trap 'rm -rf "$TMP_NATIVE_DIR"' EXIT
-          NATIVE_COUNT=0
-          while IFS= read -r APK_ENTRY; do
-            [ -n "$APK_ENTRY" ] || continue
-            DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
-            mkdir -p "$(dirname "$DEST")"
-            unzip -p "$APK_PATH" "$APK_ENTRY" > "$DEST"
-            NATIVE_COUNT=$((NATIVE_COUNT + 1))
-            if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
-              echo "Unstripped native library found in APK: $APK_ENTRY"
+          verify_apk() {
+            local APK_PATH="$1"
+            local APK_LABEL="$2"
+            IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
+            for ABI in "${ABIS[@]}"; do
+              for LIB in libemre_llama_vlm.so libc++_shared.so; do
+                unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/$LIB" || {
+                  echo "$APK_LABEL is missing required native library: lib/$ABI/$LIB"
+                  exit 1
+                }
+              done
+            done
+
+            local TMP_NATIVE_DIR
+            TMP_NATIVE_DIR=$(mktemp -d)
+            local NATIVE_COUNT=0
+            while IFS= read -r APK_ENTRY; do
+              [ -n "$APK_ENTRY" ] || continue
+              local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
+              mkdir -p "$(dirname "$DEST")"
+              unzip -p "$APK_PATH" "$APK_ENTRY" > "$DEST"
+              NATIVE_COUNT=$((NATIVE_COUNT + 1))
+              if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
+                echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
+                rm -rf "$TMP_NATIVE_DIR"
+                exit 1
+              fi
+            done < <(unzip -Z1 "$APK_PATH" | grep -E '^lib/[^/]+/[^/]+[.]so$')
+            rm -rf "$TMP_NATIVE_DIR"
+            if [ "$NATIVE_COUNT" -eq 0 ]; then
+              echo "$APK_LABEL contains no native libraries"
               exit 1
             fi
-          done < <(unzip -Z1 "$APK_PATH" | grep -E '^lib/[^/]+/[^/]+[.]so$')
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries with no debug sections."
+          }
 
-          if [ "$NATIVE_COUNT" -eq 0 ]; then
-            echo "No native libraries were found in the APK"
+          verify_apk "$DEBUG_APK" "Debug APK"
+          verify_apk "$OPTIMIZED_APK" "Optimized APK"
+
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "Android apksigner was not found"
             exit 1
           fi
-          echo "Verified $NATIVE_COUNT native libraries: no debug sections remain."
-          echo "APK passed native-symbol and size checks."
+          "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
+          echo "Optimized APK signature is valid."
 
-      # Upload temporary artifact without re-compressing the already-zipped APK
-      - name: Upload debug APK artifact
+      # Upload both APK variants without re-compressing the already-zipped APKs.
+      - name: Upload debug and optimized APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: emre-gallery-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
+          name: emre-gallery-apks-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/optimized/*.apk
           compression-level: 0
           if-no-files-found: error
           retention-days: 90
 
-      # Permanently archive successful builds as GitHub Releases
+      # Permanently archive both successful APK variants as GitHub Releases.
       - name: Publish permanent APK release
         if: success() && github.event_name == 'push'
         env:
@@ -318,36 +349,37 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-
-          if [ -z "$APK_PATH" ]; then
-            echo "No APK found!"
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$DEBUG_APK" ] || [ ! -f "$DEBUG_APK" ]; then
+            echo "No debug APK found"
+            exit 1
+          fi
+          if [ -z "$OPTIMIZED_APK" ] || [ ! -f "$OPTIMIZED_APK" ]; then
+            echo "No optimized APK found"
             exit 1
           fi
 
           SHORT_SHA="${GITHUB_SHA:0:12}"
           SAFE_BRANCH=$(echo "$GITHUB_REF_NAME" | tr '/ ' '--')
           TAG="build-${SAFE_BRANCH}-${SHORT_SHA}"
-
           RELEASE_TITLE="Emre Gallery - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
-          RELEASE_NOTES="Automated successful Android debug build.
+          RELEASE_NOTES="Automated Android build with debug and R8-optimized APKs.
+
+          The optimized APK uses R8 and resource shrinking, signed with the standard Android debug certificate for direct installation/testing.
 
           Branch: ${GITHUB_REF_NAME}
           Commit: ${GITHUB_SHA}
           Workflow: Android Build"
 
-          # A rerun or duplicate push can target a release that already exists.
-          # Update its APK asset instead of failing on the existing tag.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; replacing its APK asset."
-            gh release upload "$TAG" "$APK_PATH" \
-              --clobber \
-              --repo "$GITHUB_REPOSITORY"
+            echo "Release $TAG already exists; replacing both APK assets."
+            gh release upload "$TAG" "$OPTIMIZED_APK" "$DEBUG_APK" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$APK_PATH" \
+            gh release create "$TAG" "$OPTIMIZED_APK" "$DEBUG_APK" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$RELEASE_TITLE" \
               --notes "$RELEASE_NOTES"
           fi
 
-          echo "Successfully published APK release: $TAG"
+          echo "Published optimized and debug APKs: $TAG"

@@ -410,6 +410,28 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
+    fun audioOnlyModePreservesFullscreenStateAndFullscreenRemainsToggleable() {
+        val state = ViewerVideoState(
+            isVideo = true,
+            initialPlayIntent = true,
+            onPlayIntentChange = {}
+        )
+
+        state.toggleFullscreen()
+        state.setAudioOnlyMode(true)
+        assertTrue(state.isAudioOnly)
+        assertTrue(state.isFullscreen)
+
+        state.toggleFullscreen()
+        assertFalse(state.isFullscreen)
+
+        state.toggleFullscreen()
+        state.setAudioOnlyMode(false)
+        assertFalse(state.isAudioOnly)
+        assertTrue(state.isFullscreen)
+    }
+
+    @Test
     fun nonVideoMediaCannotEnterVideoAudioOnlyMode() {
         val audioState = ViewerVideoState(
             isVideo = false,

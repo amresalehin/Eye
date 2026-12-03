@@ -460,6 +460,27 @@ fun GalleryApp(
             refreshMedia()
         }
     }
+    LaunchedEffect(destination, hasMoreMedia, isLoadingMoreMedia) {
+        val destinationNeedsCompleteMedia = destination in setOf(
+            Destination.ALBUMS,
+            Destination.FAVOURITES,
+            Destination.BIN,
+            Destination.ARCHIVE,
+            Destination.MAP,
+            Destination.PEOPLE,
+            Destination.DEVICE_FOLDERS,
+            Destination.ALBUM_CATALOG,
+            Destination.LIBRARY_OVERVIEW,
+            Destination.INDEXING_STATUS,
+            Destination.SEARCH
+        )
+        if (destinationNeedsCompleteMedia && hasMoreMedia && !isLoadingMoreMedia) {
+            // These legacy destinations still calculate their contents from the shared
+            // in-memory list. Hydrate them only when opened; Home itself remains paged.
+            loadAllMedia()
+        }
+    }
+
     // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the
     // user opens the Map destination; a second app-wide scan on every non-Home screen
     // duplicated EXIF reads and SQLite writes while Albums and other screens were active.
@@ -788,6 +809,13 @@ fun GalleryApp(
                 )
             )
             previousDestination = destination
+        }
+        if (dest == Destination.HOME && destination != Destination.HOME &&
+            media.size > MEDIA_INDEX_PAGE_SIZE
+        ) {
+            mediaPaginationGeneration++
+            isLoadingMoreMedia = false
+            scope.launch { loadMediaWindow(MEDIA_INDEX_PAGE_SIZE) }
         }
         destination = dest
         selectedMedia = newSelectedMedia

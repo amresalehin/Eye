@@ -465,7 +465,9 @@ fun HomeScreen(
         // Non-default sorts cannot be keyset-paged by the default date index order.
         // Preserve their exact global ordering by completing the index load on demand.
         if (sortOrder != "date_desc" ||
-            (sortedMedia.isEmpty() && (isCollectionMediaView || albumTitle == "Videos"))
+            groupBy == "folder" ||
+            (sortedMedia.isEmpty() &&
+                (isCollectionMediaView || albumTitle == "Videos" || albumTitle == "Recently added"))
         ) {
             onLoadAllMedia?.invoke()
             return@LaunchedEffect

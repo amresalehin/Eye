@@ -1471,7 +1471,7 @@ private fun SubmittedResultsContent(
                         items(
                             count = rows.size,
                             key = { rowIndex ->
-                                "search_masonry_${group.dayKey}_${rows[rowIndex].first().id}"
+                                "search_masonry_${group.dayKey}_${rows[rowIndex].first().uri}"
                             },
                             contentType = { rowIndex -> "search_masonry_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
@@ -1503,7 +1503,7 @@ private fun SubmittedResultsContent(
                         items(
                             count = rows.size,
                             key = { rowIndex ->
-                                "search_square_${group.dayKey}_${rows[rowIndex].first().id}"
+                                "search_square_${group.dayKey}_${rows[rowIndex].first().uri}"
                             },
                             contentType = { rowIndex -> "search_square_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
@@ -1523,7 +1523,7 @@ private fun SubmittedResultsContent(
                         items(
                             count = group.items.size,
                             key = { itemIndex ->
-                                "search_list_${group.dayKey}_${group.items[itemIndex].id}"
+                                "search_list_${group.dayKey}_${group.items[itemIndex].uri}"
                             },
                             contentType = { "search_list_row" }
                         ) { itemIndex ->

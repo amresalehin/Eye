@@ -80,6 +80,21 @@ private data class FastScrollbarMetrics(
     val canScroll: Boolean = false
 )
 
+internal const val FAST_SCROLLBAR_REVEAL_DISTANCE_DP = 240f
+
+internal fun hasReachedFastScrollbarRevealDistance(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    estimatedItemHeightPx: Float,
+    revealDistancePx: Float
+): Boolean {
+    if (revealDistancePx <= 0f) return true
+    val estimatedDistancePx =
+        firstVisibleItemIndex.coerceAtLeast(0) * estimatedItemHeightPx.coerceAtLeast(1f) +
+            firstVisibleItemScrollOffset.coerceAtLeast(0)
+    return estimatedDistancePx >= revealDistancePx
+}
+
 internal fun shouldDrawFastScrollMarker(
     index: Int,
     markerCount: Int,
@@ -284,29 +299,33 @@ internal fun HomeFastScrollbar(
     var dragging by remember { mutableStateOf(false) }
     var scrollbarVisible by remember { mutableStateOf(false) }
     var normalScrollPillVisible by remember(listState) { mutableStateOf(false) }
+    var hasScrolledPastRevealDistance by remember(listState) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val scrollbarRevealDistancePx = with(density) {
+        FAST_SCROLLBAR_REVEAL_DISTANCE_DP.dp.toPx()
+    }
     val sectionSnapshot by rememberUpdatedState(sections)
 
-    // Hold visibility through short gaps between nested-scroll/fling callbacks. Only a
-    // sustained idle period may hide the handle, preventing rapid alpha reversals ("twinkle").
-    LaunchedEffect(dragging, listState) {
+    // Reveal the thumb only after a meaningful scroll distance. Keep it visible
+    // through short fling gaps, then hide it after the existing idle delay.
+    LaunchedEffect(dragging, listState, hasScrolledPastRevealDistance) {
         if (dragging) {
             scrollbarVisible = true
             return@LaunchedEffect
         }
-        snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collectLatest { scrolling ->
-                if (scrolling) {
-                    scrollbarVisible = true
-                } else {
-                    delay(650)
-                    if (!dragging && !listState.isScrollInProgress) {
-                        scrollbarVisible = false
-                    }
+        snapshotFlow {
+            listState.isScrollInProgress to hasScrolledPastRevealDistance
+        }.distinctUntilChanged().collectLatest { (scrolling, passedRevealDistance) ->
+            if (scrolling) {
+                scrollbarVisible = passedRevealDistance
+            } else {
+                delay(650)
+                if (!dragging && !listState.isScrollInProgress) {
+                    scrollbarVisible = false
                 }
             }
+        }
     }
 
     // The sort-value pill is a fast-scroll affordance, not a normal-scroll
@@ -353,6 +372,18 @@ internal fun HomeFastScrollbar(
                 mutableStateOf(FastScrollbarGeometry())
             }
             val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
+            LaunchedEffect(listState, scrollbarGeometry.firstVisibleItemSizePx, scrollbarRevealDistancePx) {
+                snapshotFlow {
+                    hasReachedFastScrollbarRevealDistance(
+                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                        firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                        estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
+                        revealDistancePx = scrollbarRevealDistancePx
+                    )
+                }.distinctUntilChanged().collect { passedRevealDistance ->
+                    hasScrolledPastRevealDistance = passedRevealDistance
+                }
+            }
             LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
                 // Visible-item count and first-row height can fluctuate as partially clipped
                 // variable-height rows cross the viewport. Do not feed those pixel-by-pixel
@@ -493,12 +524,15 @@ internal fun HomeFastScrollbar(
                         }
                         .fillMaxWidth()
                         .height(thumbHeightDp)
-                        .pointerInput(listState, sections, viewportHeightPx) {
+                        .pointerInput(listState, sections, viewportHeightPx, scrollbarVisible) {
                             var grabOffsetPx = 0f
                             var scrollJob: Job? = null
 
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!scrollbarVisible && !dragging) {
+                                    return@awaitEachGesture
+                                }
                                 val initialMetrics = scrollbarMetricsState.value
                                 if (!initialMetrics.canScroll || initialMetrics.thumbHeightPx <= 0f) {
                                     return@awaitEachGesture

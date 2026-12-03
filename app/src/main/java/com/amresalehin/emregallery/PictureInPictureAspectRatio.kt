@@ -157,15 +157,13 @@ internal fun shouldAutoEnterPictureInPicture(
     isFirstFrameRendered: Boolean,
     isPreparing: Boolean,
     isHighResolutionPlaybackBlocked: Boolean,
-    manualTranscodeInProgress: Boolean,
-    isAudioOnly: Boolean = false
+    manualTranscodeInProgress: Boolean
 ): Boolean =
     isPlaying &&
         isFirstFrameRendered &&
         !isPreparing &&
         !isHighResolutionPlaybackBlocked &&
-        !manualTranscodeInProgress &&
-        !isAudioOnly
+        !manualTranscodeInProgress
 
 
 /**

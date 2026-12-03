@@ -60,16 +60,20 @@ fun FloatingSearchPill(
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "index_restore_search_glow_intensity"
     )
-    // Fixed, high-chroma aurora colors remain visible regardless of the active theme.
-    val auroraBrush = remember {
+    // Theme-aware monochrome loading treatment; never introduce decorative color.
+    val colorScheme = MaterialTheme.colorScheme
+    val monochromeBrush = remember(
+        colorScheme.onSurface,
+        colorScheme.onSurfaceVariant,
+        colorScheme.outlineVariant
+    ) {
         Brush.sweepGradient(
             listOf(
-                Color(0xFF00E5FF),
-                Color(0xFF477BFF),
-                Color(0xFF9B5CFF),
-                Color(0xFFFF4FA3),
-                Color(0xFF4DFFD2),
-                Color(0xFF00E5FF)
+                colorScheme.outlineVariant,
+                colorScheme.onSurfaceVariant,
+                colorScheme.onSurface,
+                colorScheme.onSurfaceVariant,
+                colorScheme.outlineVariant
             )
         )
     }
@@ -87,7 +91,7 @@ fun FloatingSearchPill(
                     .align(Alignment.Center)
                     .fillMaxWidth()
                     .height(88.dp)
-                    .background(auroraBrush, CircleShape)
+                    .background(monochromeBrush, CircleShape)
                     .blur(24.dp)
                     .graphicsLayer { alpha = glowIntensity }
             )
@@ -99,7 +103,7 @@ fun FloatingSearchPill(
             tonalElevation = 4.dp,
             shadowElevation = if (isIndexLoading) 12.dp else 8.dp,
             border = if (isIndexLoading) {
-                BorderStroke(1.4.dp, auroraBrush)
+                BorderStroke(1.4.dp, monochromeBrush)
             } else {
                 BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             },

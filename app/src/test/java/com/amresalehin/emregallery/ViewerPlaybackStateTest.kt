@@ -223,14 +223,14 @@ class ViewerPlaybackStateTest {
                 manualTranscodeInProgress = true
             )
         )
-        assertFalse(
+        // Audio-only video uses the same readiness conditions as normal video.
+        assertTrue(
             shouldAutoEnterPictureInPicture(
                 isPlaying = true,
                 isFirstFrameRendered = true,
                 isPreparing = false,
                 isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = false,
-                isAudioOnly = true
+                manualTranscodeInProgress = false
             )
         )
     }

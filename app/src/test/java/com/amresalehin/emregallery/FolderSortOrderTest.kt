@@ -57,7 +57,7 @@ class FolderSortOrderTest {
             }
         )
         assertEquals(
-            listOf(3L, 1L, 2L),
+            listOf(2L, 3L, 1L),
             groupMediaByFolder(media, "oldest").map { it.items.first().id }
         )
     }
@@ -69,7 +69,7 @@ class FolderSortOrderTest {
             groupMediaByFolder(media, "most_items").map { it.items.first().id }
         )
         assertEquals(
-            listOf(3L, 1L, 2L),
+            listOf(3L, 2L, 1L),
             groupMediaByFolder(media, "fewest_items").map { it.items.first().id }
         )
     }

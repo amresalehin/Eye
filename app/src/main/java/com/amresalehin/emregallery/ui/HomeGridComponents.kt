@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -50,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -67,45 +69,115 @@ private data class FastScrollbarMetrics(
     val canScroll: Boolean = false
 )
 
-internal fun shouldDrawFastScrollMarker(
-    index: Int,
-    markerCount: Int,
-    sectionItemIndex: Int,
-    activeItemIndex: Int?,
-    maxMarkers: Int = 48
-): Boolean {
-    if (markerCount <= 0 || maxMarkers <= 0 || index !in 0 until markerCount) return false
-    val stride = ((markerCount + maxMarkers - 1) / maxMarkers).coerceAtLeast(1)
-    return index % stride == 0 || sectionItemIndex == activeItemIndex
-}
+/**
+ * Layout values used to calculate the scrollbar's static geometry. Deliberately excludes
+ * scrollOffset: that value changes for every pixel and must not invalidate marker geometry.
+ */
+private data class FastScrollbarLayoutSnapshot(
+    val totalItemsCount: Int,
+    val visibleItemsCount: Int,
+    val firstVisibleItemSizePx: Int,
+    val canScroll: Boolean
+)
 
-private fun fastScrollbarMetrics(
-    listState: LazyListState,
+private data class FastScrollbarGeometry(
+    val totalItemsCount: Int = 0,
+    val visibleItemsCount: Int = 0,
+    val thumbHeightPx: Float = 0f,
+    val maxThumbTravelPx: Float = 0f,
+    val maxIndex: Float = 1f,
+    val firstVisibleItemSizePx: Float = 1f,
+    val canScroll: Boolean = false
+)
+
+/** Rebuilt only when the list's item window or viewport dimensions change. */
+private fun calculateFastScrollbarGeometry(
+    snapshot: FastScrollbarLayoutSnapshot,
     viewportHeightPx: Float,
     minThumbPx: Float
-): FastScrollbarMetrics {
-    val layout = listState.layoutInfo
-    val totalItems = layout.totalItemsCount
-    val visibleItems = layout.visibleItemsInfo
-    if (totalItems <= 0 || visibleItems.isEmpty() || viewportHeightPx <= 0f) {
-        return FastScrollbarMetrics()
+): FastScrollbarGeometry {
+    if (
+        snapshot.totalItemsCount <= 0 ||
+        snapshot.visibleItemsCount <= 0 ||
+        viewportHeightPx <= 0f
+    ) {
+        return FastScrollbarGeometry(
+            totalItemsCount = snapshot.totalItemsCount,
+            visibleItemsCount = snapshot.visibleItemsCount,
+            canScroll = snapshot.canScroll
+        )
     }
-    val thumbHeight = (viewportHeightPx * visibleItems.size / totalItems.toFloat())
-        .coerceIn(minThumbPx, viewportHeightPx)
-    val maxThumbTravel = (viewportHeightPx - thumbHeight).coerceAtLeast(1f)
-    val firstItem = visibleItems.first()
-    val itemHeight = firstItem.size.coerceAtLeast(1).toFloat()
-    val subItemFraction = (
-        listState.firstVisibleItemScrollOffset.toFloat() / itemHeight
-    ).coerceIn(0f, 1f)
-    val continuousIndex = listState.firstVisibleItemIndex.toFloat() + subItemFraction
-    val maxIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
-    val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
-    return FastScrollbarMetrics(
-        thumbTopPx = maxThumbTravel * scrollFraction,
+
+    val thumbHeight = (
+        viewportHeightPx * snapshot.visibleItemsCount / snapshot.totalItemsCount.toFloat()
+    ).coerceIn(minThumbPx, viewportHeightPx)
+
+    return FastScrollbarGeometry(
+        totalItemsCount = snapshot.totalItemsCount,
+        visibleItemsCount = snapshot.visibleItemsCount,
         thumbHeightPx = thumbHeight,
-        canScroll = listState.canScrollBackward || listState.canScrollForward
+        maxThumbTravelPx = (viewportHeightPx - thumbHeight).coerceAtLeast(1f),
+        maxIndex = (snapshot.totalItemsCount - snapshot.visibleItemsCount)
+            .coerceAtLeast(1).toFloat(),
+        firstVisibleItemSizePx = snapshot.firstVisibleItemSizePx.coerceAtLeast(1).toFloat(),
+        canScroll = snapshot.canScroll
     )
+}
+
+/**
+ * The continuous scroll offset is the only per-frame input. All list-size and thumb geometry
+ * calculations are cached in FastScrollbarGeometry and refreshed at item/layout boundaries.
+ */
+private fun fastScrollbarMetrics(
+    geometry: FastScrollbarGeometry,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int
+): FastScrollbarMetrics {
+    if (!geometry.canScroll || geometry.totalItemsCount <= 0) return FastScrollbarMetrics()
+
+    val subItemFraction = (
+        firstVisibleItemScrollOffset.toFloat() / geometry.firstVisibleItemSizePx
+    ).coerceIn(0f, 1f)
+    val continuousIndex = firstVisibleItemIndex.toFloat() + subItemFraction
+    val scrollFraction = (continuousIndex / geometry.maxIndex).coerceIn(0f, 1f)
+
+    return FastScrollbarMetrics(
+        thumbTopPx = geometry.maxThumbTravelPx * scrollFraction,
+        thumbHeightPx = geometry.thumbHeightPx,
+        canScroll = true
+    )
+}
+
+/** Static marker positions are represented as a Path so draw passes do not loop all sections. */
+private fun buildFastScrollbarMarkerPath(
+    sections: List<FastScrollSection>,
+    geometry: FastScrollbarGeometry,
+    markerX: Float,
+    markerRadius: Float
+): Path = Path().apply {
+    if (!geometry.canScroll || geometry.totalItemsCount <= 0 || geometry.visibleItemsCount <= 0) {
+        return@apply
+    }
+
+    sections.forEachIndexed { index, section ->
+        if (
+            shouldDrawFastScrollMarker(
+                index = index,
+                markerCount = sections.size,
+                sectionItemIndex = section.itemIndex,
+                activeItemIndex = null
+            ) &&
+            section.itemIndex in 0 until geometry.totalItemsCount
+        ) {
+            val markerTop = (
+                section.itemIndex.toFloat() / geometry.maxIndex
+            ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+            val markerY = (
+                markerTop + geometry.thumbHeightPx / 2f
+            ).coerceIn(0f, geometry.maxThumbTravelPx + geometry.thumbHeightPx)
+            addCircle(Offset(markerX, markerY), markerRadius, Path.Direction.CW)
+        }
+    }
 }
 
 // Ignore tiny touch/scroll nudges. Two list-item boundaries are a useful
@@ -246,10 +318,46 @@ internal fun HomeFastScrollbar(
         // sibling in this full-width parent so it can measure to the width of its text.
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            // Only the boolean is read during composition. Thumb position is sampled
-            // in draw so a fling does not recompose this overlay on every frame.
-            val canScroll by remember(listState) {
-                derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+            // Only discrete layout values feed this geometry cache. Scroll-offset changes are
+            // kept out of composition and consumed as a scalar by the drawing callback.
+            var scrollbarGeometry by remember(listState) {
+                mutableStateOf(FastScrollbarGeometry())
+            }
+            val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
+            LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
+                snapshotFlow {
+                    val layout = listState.layoutInfo
+                    val visible = layout.visibleItemsInfo
+                    FastScrollbarLayoutSnapshot(
+                        totalItemsCount = layout.totalItemsCount,
+                        visibleItemsCount = visible.size,
+                        firstVisibleItemSizePx = visible.firstOrNull()?.size ?: 1,
+                        canScroll = listState.canScrollBackward || listState.canScrollForward
+                    )
+                }.distinctUntilChanged().collect { snapshot ->
+                    scrollbarGeometry = calculateFastScrollbarGeometry(
+                        snapshot = snapshot,
+                        viewportHeightPx = viewportHeightPx,
+                        minThumbPx = minThumbPx
+                    )
+                }
+            }
+
+            val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
+            val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
+            val markerX = remember(density) { with(density) { 32.dp.toPx() } }
+            val markerPath = remember(
+                sections,
+                scrollbarGeometry,
+                markerX,
+                markerRadiusPx
+            ) {
+                buildFastScrollbarMarkerPath(
+                    sections = sections,
+                    geometry = scrollbarGeometry,
+                    markerX = markerX,
+                    markerRadius = markerRadiusPx
+                )
             }
 
             Box(
@@ -263,7 +371,7 @@ internal fun HomeFastScrollbar(
                         detectDragGestures(
                             onDragStart = { offset ->
                                 dragging = true
-                                val current = fastScrollbarMetrics(listState, size.height.toFloat(), minThumbPx)
+                                val current = fastScrollbarMetrics(currentScrollbarGeometry, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                                 val thumbBottom = current.thumbTopPx + current.thumbHeightPx
                                 grabOffsetPx = if (
                                     current.canScroll &&
@@ -285,12 +393,12 @@ internal fun HomeFastScrollbar(
                             },
                             onDrag = { change, _ ->
                                 change.consume()
-                                val layout = listState.layoutInfo
-                                val totalItems = layout.totalItemsCount
-                                val visibleCount = layout.visibleItemsInfo.size
+                                val geometry = currentScrollbarGeometry
+                                val totalItems = geometry.totalItemsCount
+                                val visibleCount = geometry.visibleItemsCount
                                 val trackHeight = size.height.toFloat()
                                 if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
-                                    val current = fastScrollbarMetrics(listState, trackHeight, minThumbPx)
+                                    val current = fastScrollbarMetrics(geometry, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                                     val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
                                     val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
                                     val desiredThumbTop = (change.position.y - grabOffsetPx)
@@ -330,44 +438,35 @@ internal fun HomeFastScrollbar(
                         .fillMaxSize()
                         .graphicsLayer { alpha = scrollbarAlpha }
                 ) {
-                    val metrics = fastScrollbarMetrics(listState, size.height, minThumbPx)
-                    val totalItems = listState.layoutInfo.totalItemsCount
-                    val visibleItems = listState.layoutInfo.visibleItemsInfo
-                    if (!metrics.canScroll || totalItems <= 0 || visibleItems.isEmpty()) return@Canvas
+                    val geometry = scrollbarGeometry
+                    val metrics = fastScrollbarMetrics(
+                        geometry,
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset
+                    )
+                    if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
 
-                    // Show section dots only while the scrollbar is visible.
-                    // Their positions use the same normalized list geometry as the thumb.
-                    val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
-                    val maxThumbTravel = (size.height - thumbHeight).coerceAtLeast(1f)
-                    val maxItemIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
-                    val markerX = size.width - 4.dp.toPx()
-                    val activeItemIndex = findActiveFastScrollSection(
-                        sectionSnapshot,
-                        listState.firstVisibleItemIndex
-                    )?.itemIndex
-                    // A day-grouped library can have hundreds of sections. Drawing every
-                    // marker on each frame costs more than the thumb itself, so keep a cap.
-                    sectionSnapshot.forEachIndexed { index, section ->
-                        val drawMarker = shouldDrawFastScrollMarker(
-                            index = index,
-                            markerCount = sectionSnapshot.size,
-                            sectionItemIndex = section.itemIndex,
-                            activeItemIndex = activeItemIndex
+                    // Marker layout is cached as a Path. Pixel-by-pixel scroll redraws only
+                    // translate the thumb; section positions are rebuilt at layout boundaries.
+                    drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
+                    val activeSection = activePreviewSection
+                    if (activeSection != null &&
+                        activeSection.itemIndex in 0 until geometry.totalItemsCount
+                    ) {
+                        val activeMarkerTop = (
+                            activeSection.itemIndex.toFloat() / geometry.maxIndex
+                        ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                        val activeMarkerY = (
+                            activeMarkerTop + geometry.thumbHeightPx / 2f
+                        ).coerceIn(0f, size.height)
+                        drawCircle(
+                            color = thumbColor.copy(alpha = 0.98f),
+                            radius = activeMarkerRadiusPx,
+                            center = Offset(markerX, activeMarkerY)
                         )
-                        if (drawMarker && section.itemIndex in 0 until totalItems) {
-                            val markerTop = (
-                                section.itemIndex.toFloat() / maxItemIndex
-                            ).coerceIn(0f, 1f) * maxThumbTravel
-                            val markerY = (markerTop + thumbHeight / 2f).coerceIn(0f, size.height)
-                            val isActive = activeItemIndex == section.itemIndex
-                            drawCircle(
-                                color = thumbColor.copy(alpha = if (isActive) 0.98f else 0.58f),
-                                radius = if (isActive) 2.25.dp.toPx() else 1.6.dp.toPx(),
-                                center = Offset(markerX, markerY)
-                            )
-                        }
                     }
 
+                    val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
                     val thumbWidth = if (dragging || scrollInProgress) 7.dp.toPx() else 4.dp.toPx()
                     val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
@@ -387,7 +486,11 @@ internal fun HomeFastScrollbar(
                         .align(Alignment.TopEnd)
                         .offset(x = (-44).dp)
                         .offset {
-                            val metrics = fastScrollbarMetrics(listState, viewportHeightPx, minThumbPx)
+                            val metrics = fastScrollbarMetrics(
+                                scrollbarGeometry,
+                                listState.firstVisibleItemIndex,
+                                listState.firstVisibleItemScrollOffset
+                            )
                             val bubbleHeightPx = 42.dp.toPx()
                             val bubbleTopPx = (
                                 metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f

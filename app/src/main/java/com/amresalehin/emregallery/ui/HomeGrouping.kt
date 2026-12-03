@@ -331,10 +331,18 @@ fun groupMediaByYear(media: List<MediaItem>): List<DayGroup> {
 fun groupMediaByFolder(media: List<MediaItem>): List<DayGroup> {
     if (media.isEmpty()) return emptyList()
     var syntheticKey = 0L
+    // Keep the complete parent path as the grouping key so identically named folders
+    // under different parents remain separate sections. Only expose the leaf name in
+    // the Group by header; the full relative path is an internal identity, not UI text.
     return media.groupBy {
-        it.relativePath.substringBeforeLast('/', "Internal storage").ifBlank { "Internal storage" }
-    }.map { (folder, folderItems) ->
-        DayGroup(dayKey = syntheticKey++, dayLabel = folder, items = folderItems)
+        it.relativePath.substringBeforeLast('/', "Internal storage")
+            .trim()
+            .trim('/')
+            .ifBlank { "Internal storage" }
+    }.map { (folderPath, folderItems) ->
+        val folderLabel = folderPath.substringAfterLast('/')
+            .ifBlank { "Internal storage" }
+        DayGroup(dayKey = syntheticKey++, dayLabel = folderLabel, items = folderItems)
     }
 }
 

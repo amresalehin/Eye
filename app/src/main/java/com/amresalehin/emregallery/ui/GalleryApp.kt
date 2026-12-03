@@ -2255,11 +2255,6 @@ fun GalleryApp(
                             else -> "Search photos, people, places…"
                         },
                         showMoreOptions = returnDestination == Destination.HOME,
-                        isIndexLoading = if (media.isEmpty()) {
-                            loading || isIndexRestoring
-                        } else {
-                            !homeGridState.initialThumbnailsReady.value
-                        },
                         onMenuClick = { showSidePanel = true },
                         onOptionsClick = { showHomeViewOptionsSheet = true },
                         onClick = {

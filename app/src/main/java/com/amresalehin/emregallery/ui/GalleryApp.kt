@@ -129,8 +129,6 @@ fun GalleryApp(
     var showDetails by remember { mutableStateOf(false) }
     var searchStage by remember { mutableStateOf(SearchStage.DISCOVERY) }
     var searchQuery by remember { mutableStateOf("") }
-    var submittedQuery by remember { mutableStateOf("") }
-    var searchVideosOnly by remember { mutableStateOf(false) }
     var pendingSearchFilter by remember { mutableStateOf<SearchFilterState?>(null) }
     var albumFilter by remember { mutableStateOf<String?>(null) }
     val favourites by prefs.favourites.collectAsStateWithLifecycle(initialValue = emptySet())
@@ -199,7 +197,6 @@ fun GalleryApp(
     val folderGridState = key(albumFilter, folderOpenGeneration) {
         remember { HomeScreenGridState() }
     }
-    var lastHomeButtonTapAt by remember { mutableLongStateOf(0L) }
     var showHomeViewOptionsSheet by remember { mutableStateOf(false) }
     var showSidePanel by remember { mutableStateOf(false) }
     val lockedFolderPinHash by prefs.lockedFolderPinHash.collectAsStateWithLifecycle(initialValue = null)
@@ -564,11 +561,6 @@ fun GalleryApp(
         }
     }
 
-    // PhotoMapViewModel owns GPS metadata indexing. It starts scanning only after the
-    // user opens the Map destination; a second app-wide scan on every non-Home screen
-    // duplicated EXIF reads and SQLite writes while Albums and other screens were active.
-
-
     val permanentDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -843,7 +835,6 @@ fun GalleryApp(
     var mediaForAddToAlbum by remember { mutableStateOf<MediaItem?>(null) }
     var showAddPhotosPickerForAlbum by remember { mutableStateOf<CustomAlbum?>(null) }
 
-    var isNavigatingBack by remember { mutableStateOf(false) }
     var isPredictiveBackActive by remember { mutableStateOf(false) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -873,7 +864,6 @@ fun GalleryApp(
             isLockedFolderUnlocked = false
         }
         homeSelectedUris = emptySet()
-        isNavigatingBack = false
         if (rememberPrevious && destination != dest) {
             backStack.add(
                 NavBackStackEntry(
@@ -1057,37 +1047,11 @@ fun GalleryApp(
         )
     }
 
-    fun openMemoriesInViewer(stories: List<StoryGroup>, startIndex: Int) {
-        if (stories.isEmpty()) return
-        val initialStory = stories.getOrNull(startIndex) ?: stories.first()
-        if (initialStory.items.isEmpty()) return
-        val cover = initialStory.items.first()
-        selectedMedia = cover
-        viewerMediaList = initialStory.items
-        viewerStoryTitle = initialStory.title
-        viewerStories = stories
-        currentStoryIndex = startIndex
-        showViewerControls = true
-        showDetails = false
-        scope.launch { viewerTransitionProgress.snapTo(0f) }
-        navigateTo(
-            dest = Destination.VIEWER,
-            rememberPrevious = true,
-            newSelectedMedia = cover,
-            newViewerMediaList = initialStory.items,
-            newViewerStoryTitle = initialStory.title,
-            newViewerStories = stories,
-            newCurrentStoryIndex = startIndex
-        )
-    }
-
-
     fun performBackNavigation() {
         if (homeSelectedUris.isNotEmpty()) {
             homeSelectedUris = emptySet()
             return
         }
-        isNavigatingBack = true
         scope.launch { viewerTransitionProgress.snapTo(0f) }
         if (destination == Destination.LOCKED_FOLDER) {
             isLockedFolderUnlocked = false
@@ -1345,10 +1309,6 @@ fun GalleryApp(
     val topContentPadding = statusBarTop + 68.dp
     val bottomContentPadding = navBarBottom + 88.dp
 
-    LaunchedEffect(Unit) {
-        prefs.clearHomeScrollPosition()
-    }
-
     // Avoid briefly showing the welcome flow for returning users while the legacy
     // onboarding preference is loaded on IO. The activity remains responsive meanwhile.
     if (isWelcomeCompletedInit == null && !hasCompletedWelcomeFlow) {
@@ -1398,7 +1358,6 @@ fun GalleryApp(
             }
 
             val baseDestination = if (destination == Destination.VIEWER) previousDestination else destination
-            val returnDestination = if (destination == Destination.VIEWER) previousDestination else destination
 
             CompositionLocalProvider(LocalViewerCoordinatedProgress provides { if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f }) {
                 Box(
@@ -2071,7 +2030,6 @@ fun GalleryApp(
                             onSubmitSearch = { submitted ->
                                 val clean = submitted.trim()
                                 searchQuery = clean
-                                submittedQuery = clean
                                 searchStage = SearchStage.RESULTS
                                 if (clean.isNotBlank()) {
                                     scope.launch { prefs.addRecentSearch(clean) }
@@ -2112,14 +2070,10 @@ fun GalleryApp(
                             onConsumeInitialFilter = { pendingSearchFilter = null }
                         )
                     }
-                    Destination.VIEWER -> {
-                        Box(Modifier.fillMaxSize())
-                    }
                 }
             }
         }
 
-        // Top-layer Media Viewer with continuous thumbnail-to-fullscreen & return shared animation
         val activeViewerMedia = selectedMedia
         if (destination == Destination.VIEWER && activeViewerMedia != null) {
             val currentItem = activeViewerMedia
@@ -2254,7 +2208,6 @@ fun GalleryApp(
             )
         }
 
-        // Wider top and bottom edge blur across app screens, smoothly fading with return progress
         val showEdgeBlurs by remember(destination) {
             derivedStateOf { (destination != Destination.VIEWER) || viewerTransitionProgress.value < 0.99f }
         }
@@ -2300,8 +2253,7 @@ fun GalleryApp(
             )
         }
 
-        // Floating search bar across Home and Albums - coordinated entrance downward from above screen edge
-        val showSearchBar = returnDestination in listOf(Destination.HOME, Destination.ALBUMS) && destination != Destination.VIEWER && activeCollectionMediaType == null
+        val showSearchBar = baseDestination in listOf(Destination.HOME, Destination.ALBUMS) && destination != Destination.VIEWER && activeCollectionMediaType == null
         if (showSearchBar) {
             Box(
                 modifier = Modifier
@@ -2321,11 +2273,11 @@ fun GalleryApp(
                         }
                 ) {
                     FloatingSearchPill(
-                        label = when (returnDestination) {
+                        label = when (baseDestination) {
                             Destination.ALBUMS -> "Search folders, albums…"
                             else -> "Search photos, people, places…"
                         },
-                        showMoreOptions = returnDestination == Destination.HOME,
+                        showMoreOptions = baseDestination == Destination.HOME,
                         onMenuClick = { showSidePanel = true },
                         onOptionsClick = { showHomeViewOptionsSheet = true },
                         onClick = {
@@ -2338,12 +2290,11 @@ fun GalleryApp(
             }
         }
 
-        // Floating Bottom Navigation Bar across Home, Albums, Settings - coordinated entrance upward from below screen edge
-        val supportsMainNavigation = returnDestination in listOf(
+        val supportsMainNavigation = baseDestination in listOf(
             Destination.HOME, Destination.ALBUMS, Destination.SETTINGS, Destination.MEDIA_INBOX
         )
         val shouldShowMainNavigation = supportsMainNavigation &&
-            (returnDestination != Destination.MEDIA_INBOX || showInboxGlobalNavigation)
+            (baseDestination != Destination.MEDIA_INBOX || showInboxGlobalNavigation)
         val showBottomBarContainer = ((shouldShowMainNavigation && albumFilter == null) || homeSelectedUris.isNotEmpty()) && destination != Destination.VIEWER
         if (showBottomBarContainer) {
             Box(
@@ -2365,7 +2316,7 @@ fun GalleryApp(
                 ) {
                     if (albumFilter == null && shouldShowMainNavigation) {
                         FloatingNavigationBar(
-                            current = returnDestination,
+                            current = baseDestination,
                             onSelect = { dest ->
                                 if (dest == destination) {
                                     if (dest == Destination.HOME) {
@@ -2387,7 +2338,6 @@ fun GalleryApp(
                         )
                     }
 
-                    // Floating Selection Toolbar overlying the bottom navigation bar:
                     AnimatedVisibility(
                         visible = homeSelectedUris.isNotEmpty(),
                         enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },

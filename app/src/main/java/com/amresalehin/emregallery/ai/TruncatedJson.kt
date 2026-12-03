@@ -1,7 +1,7 @@
 package com.amresalehin.emregallery.ai
 
 /**
- * Small on-device VLMs are capped at a few hundred tokens, so a long description can be cut
+ * Some vision-language models are capped at a few hundred tokens, so a long description can be cut
  * off in the middle of a JSON object. This helper proposes "closed" candidates for such
  * text; the caller keeps the first candidate that actually parses.
  *

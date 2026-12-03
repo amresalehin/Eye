@@ -206,86 +206,11 @@ class CustomAiClient(
         }
 
     suspend fun testEndpointCapabilities(
-        config: AiConfig,
-        context: Context? = null
+        config: AiConfig
     ): Result<EndpointCapabilityReport> =
         withContext(Dispatchers.IO) {
             suspendRunCatching {
                 validateCredentials(config)
-                if (config.isLocalModel) {
-                    val appContext = requireNotNull(context) {
-                        "Context is required to test an on-device model."
-                    }
-                    val spec = LocalVlmRegistry.findByBaseUrl(appContext, config.baseUrl)
-                        ?: error("On-device model is not registered.")
-                    require(LocalAiModelManager.isModelInstalled(appContext, spec)) {
-                        "${spec.displayName} is not downloaded yet."
-                    }
-
-                    val textStart = System.currentTimeMillis()
-                    val textCheck = suspendRunCatching {
-                        val reply = LocalLlamaVlmEngine.generate(
-                            context = appContext,
-                            spec = spec,
-                            prompt = "Reply with OK.",
-                            bitmap = null,
-                            maxTokens = 32,
-                            temperature = 0.0f
-                        ).trim()
-                        val latency = (System.currentTimeMillis() - textStart).coerceAtLeast(1L)
-                        if (reply.isBlank()) error("Empty text response")
-                        CapabilityCheckResult(
-                            supported = true,
-                            latencyMs = latency,
-                            detail = "${latency}ms · ${reply.take(36)}"
-                        )
-                    }.getOrElse { err ->
-                        val latency = (System.currentTimeMillis() - textStart).coerceAtLeast(1L)
-                        CapabilityCheckResult(
-                            supported = false,
-                            latencyMs = latency,
-                            detail = err.message ?: "Text check failed"
-                        )
-                    }
-
-                    val probeBitmap = createVisionProbeBitmap()
-                    val visionStart = System.currentTimeMillis()
-                    val visionCheck = try {
-                        suspendRunCatching {
-                            val reply = LocalLlamaVlmEngine.generate(
-                                context = appContext,
-                                spec = spec,
-                                prompt = "What color is this solid image? Reply concisely.",
-                                bitmap = probeBitmap,
-                                maxTokens = 32,
-                                temperature = 0.0f
-                            ).trim()
-                            val latency = (System.currentTimeMillis() - visionStart).coerceAtLeast(1L)
-                            if (reply.isBlank()) error("Empty vision response")
-                            CapabilityCheckResult(
-                                supported = true,
-                                latencyMs = latency,
-                                detail = "${latency}ms · ${reply.take(36)}"
-                            )
-                        }.getOrElse { err ->
-                            val latency = (System.currentTimeMillis() - visionStart).coerceAtLeast(1L)
-                            CapabilityCheckResult(
-                                supported = false,
-                                latencyMs = latency,
-                                detail = err.message ?: "Vision check failed"
-                            )
-                        }
-                    } finally {
-                        probeBitmap.recycle()
-                    }
-
-                    return@suspendRunCatching EndpointCapabilityReport(
-                        protocolLabel = "On-Device (llama.cpp)",
-                        text = textCheck,
-                        vision = visionCheck
-                    )
-                }
-
                 val adapter = selectAdapter(config.normalizedBaseUrl)
 
                 val textStart = System.currentTimeMillis()
@@ -356,41 +281,17 @@ class CustomAiClient(
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
 
-            val rawResponse = if (config.isLocalModel) {
-                val prompt = buildLocalAnalysisPrompt()
-                val spec = LocalVlmRegistry.findByBaseUrl(context, config.baseUrl)
-                    ?: error("Selected on-device model is not registered.")
-                val bitmap = decodeOrientedScaledBitmap(
-                    context = context,
-                    uriString = mediaUri,
-                    maxDimension = spec.recommendedMaxImageDimension
-                ) ?: error("Could not decode image for on-device AI analysis.")
-                try {
-                    LocalLlamaVlmEngine.generate(
-                        context = context,
-                        spec = spec,
-                        prompt = prompt,
-                        bitmap = bitmap,
-                        maxTokens = spec.recommendedMaxTokens,
-                        temperature = 0.2f,
-                        expectJson = true
-                    )
-                } finally {
-                    bitmap.recycle()
-                }
-            } else {
-                val prompt = buildAnalysisPrompt(template = config.analysisPromptTemplate)
-                val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
-                    ?: error("Could not decode image for AI analysis.")
-                val adapter = selectAdapter(config.normalizedBaseUrl)
-                executePrompt(
-                    adapter = adapter,
-                    prompt = prompt,
-                    jpegBase64 = jpegBase64,
-                    config = config,
-                    expectJson = true
-                )
-            }
+            val prompt = buildAnalysisPrompt(template = config.analysisPromptTemplate)
+            val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
+                ?: error("Could not decode image for AI analysis.")
+            val adapter = selectAdapter(config.normalizedBaseUrl)
+            val rawResponse = executePrompt(
+                adapter = adapter,
+                prompt = prompt,
+                jpegBase64 = jpegBase64,
+                config = config,
+                expectJson = true
+            )
 
             parseAnalysisJson(
                 mediaUri = mediaUri,
@@ -423,38 +324,16 @@ class CustomAiClient(
                 append(trimmedQuestion)
             }
 
-            if (config.isLocalModel) {
-                val spec = LocalVlmRegistry.findByBaseUrl(context, config.baseUrl)
-                    ?: error("Selected on-device model is not registered.")
-                val bitmap = decodeOrientedScaledBitmap(
-                    context = context,
-                    uriString = mediaUri,
-                    maxDimension = spec.recommendedMaxImageDimension
-                ) ?: error("Could not decode image.")
-                try {
-                    LocalLlamaVlmEngine.generate(
-                        context = context,
-                        spec = spec,
-                        prompt = prompt,
-                        bitmap = bitmap,
-                        maxTokens = spec.recommendedMaxTokens,
-                        temperature = 0.2f
-                    ).trim()
-                } finally {
-                    bitmap.recycle()
-                }
-            } else {
-                val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
-                    ?: error("Could not decode image.")
-                val adapter = selectAdapter(config.normalizedBaseUrl)
-                executePrompt(
-                    adapter = adapter,
-                    prompt = prompt,
-                    jpegBase64 = jpegBase64,
-                    config = config,
-                    expectJson = false
-                ).trim()
-            }
+            val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
+                ?: error("Could not decode image.")
+            val adapter = selectAdapter(config.normalizedBaseUrl)
+            executePrompt(
+                adapter = adapter,
+                prompt = prompt,
+                jpegBase64 = jpegBase64,
+                config = config,
+                expectJson = false
+            ).trim()
         }
     }
 
@@ -478,15 +357,6 @@ class CustomAiClient(
 
             val indexedItems = analyses.take(120)
 
-            if (config.isLocalModel) {
-                val appContext = requireNotNull(context) {
-                    "Context is required for on-device semantic search."
-                }
-                val spec = LocalVlmRegistry.findByBaseUrl(appContext, config.baseUrl)
-                    ?: error("Selected on-device model is not registered.")
-                return@suspendRunCatching localSemanticSearch(appContext, spec, trimmedQuery, indexedItems)
-            }
-
             val prompt = buildSemanticSearchPrompt(trimmedQuery, buildSemanticCatalog(indexedItems, 180, 8))
             val raw = executePrompt(
                 adapter = selectAdapter(config.normalizedBaseUrl),
@@ -499,66 +369,6 @@ class CustomAiClient(
             val uris = matchedUris(obj, indexedItems)
             AiSearchMatchResult(matchingUris = uris, summary = semanticSummary(obj, uris))
         }
-    }
-
-    /**
-     * On-device models have a 2-3K token context, so the full 120-item catalog (~10K tokens)
-     * can never fit in one prompt. Split the catalog into context-sized batches and merge the
-     * ranked matches (bounded number of passes to keep latency reasonable).
-     */
-    private suspend fun localSemanticSearch(
-        context: Context,
-        spec: LocalVlmSpec,
-        query: String,
-        items: List<AiMediaAnalysis>
-    ): AiSearchMatchResult {
-        val charBudget = ((spec.recommendedContextSize - LOCAL_SEARCH_OUTPUT_TOKENS - LOCAL_SEARCH_OVERHEAD_TOKENS) * 3)
-            .coerceAtLeast(900)
-        val batches = partitionByCharBudget(items, charBudget).take(LOCAL_SEARCH_MAX_BATCHES)
-
-        val uris = LinkedHashSet<String>()
-        var summary = ""
-        for (batch in batches) {
-            val prompt = buildSemanticSearchPrompt(query, buildSemanticCatalog(batch, 80, 5))
-            val raw = LocalLlamaVlmEngine.generate(
-                context = context,
-                spec = spec,
-                prompt = prompt,
-                bitmap = null,
-                maxTokens = LOCAL_SEARCH_OUTPUT_TOKENS,
-                temperature = 0.1f,
-                expectJson = true
-            )
-            val obj = extractJsonObject(raw)
-            uris.addAll(matchedUris(obj, batch))
-            if (summary.isBlank()) summary = obj.optString("summary", "").trim()
-        }
-        val list = uris.toList()
-        return AiSearchMatchResult(
-            matchingUris = list,
-            summary = summary.ifBlank {
-                if (list.isEmpty()) "No AI matches found." else "Found ${list.size} matching items."
-            }
-        )
-    }
-
-    internal fun partitionByCharBudget(items: List<AiMediaAnalysis>, charBudget: Int): List<List<AiMediaAnalysis>> {
-        val batches = mutableListOf<MutableList<AiMediaAnalysis>>()
-        var current = mutableListOf<AiMediaAnalysis>()
-        var used = 0
-        for (item in items) {
-            val cost = 40 + item.title.length.coerceAtMost(80) + item.description.length.coerceAtMost(80) +
-                item.tags.take(5).sumOf { it.length + 3 }
-            if (current.isNotEmpty() && used + cost > charBudget) {
-                batches += current
-                current = mutableListOf()
-                used = 0
-            }
-            current += item
-            used += cost
-        }
-        if (current.isNotEmpty()) batches += current
-        return batches
     }
 
     private fun buildSemanticCatalog(items: List<AiMediaAnalysis>, descChars: Int, tagCount: Int): JSONArray {
@@ -611,10 +421,6 @@ class CustomAiClient(
             .ifBlank { if (uris.isEmpty()) "No AI matches found." else "Found ${uris.size} matching items." }
 
     private fun validateCredentials(config: AiConfig) {
-        if (config.isLocalModel) {
-            require(config.modelId.isNotBlank()) { "On-device model is not selected." }
-            return
-        }
         require(config.normalizedBaseUrl.isNotBlank()) { "Base URL is required." }
         require(config.apiKey.isNotBlank() || isOllamaEndpoint(config.baseUrl)) {
             "API key is required unless this is an Ollama endpoint."
@@ -967,10 +773,21 @@ class CustomAiClient(
         }.getOrNull()
     }
 
-    private fun buildLocalAnalysisPrompt(): String =
-        """Describe this image as JSON only:
-{"title":"short title","description":"2-3 clear sentences describing the image","tags":["Tag One","Tag Two"],"collections":["Collection"]}
-Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."""
+    private fun stripThinkingBlocks(raw: String): String {
+        val withoutClosedThink = raw.replace(
+            Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        val withoutLeadingClose = withoutClosedThink.replace(
+            Regex("""^\s*</think>\s*""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        val withoutOpenThink = withoutLeadingClose.replace(
+            Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        return withoutOpenThink.trim()
+    }
 
     private fun buildAnalysisPrompt(template: String): String {
         val editablePrompt = template.ifBlank { AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE }
@@ -1033,8 +850,8 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
             )
         }
 
-        // Fallback for small on-device models that reply in plain text or truncated JSON.
-        val cleaned = LocalLlamaVlmEngine.stripThinkingTags(rawText)
+        // Fallback for providers that reply in plain text or truncated JSON.
+        val cleaned = stripThinkingBlocks(rawText)
             .trim()
             .removePrefix("```json")
             .removePrefix("```JSON")
@@ -1077,7 +894,7 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
     }
 
     internal fun extractJsonObject(rawText: String): JSONObject {
-        val withoutThinking = LocalLlamaVlmEngine.stripThinkingTags(rawText)
+        val withoutThinking = stripThinkingBlocks(rawText)
         val cleaned = withoutThinking.trim()
             .removePrefix("```json")
             .removePrefix("```JSON")
@@ -1090,8 +907,8 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
         try {
             return JSONObject(slice)
         } catch (original: JSONException) {
-            // On-device models are token-capped, so the object is often cut off mid-way.
-            // Salvage the complete leading fields instead of discarding the whole analysis.
+            // Some models return token-limited JSON. Salvage complete leading fields
+            // instead of discarding an otherwise useful analysis.
             for (candidate in TruncatedJson.repairCandidates(cleaned)) {
                 try {
                     return JSONObject(candidate)
@@ -1203,9 +1020,6 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
     }
 
     companion object {
-        private const val LOCAL_SEARCH_OUTPUT_TOKENS = 384
-        private const val LOCAL_SEARCH_OVERHEAD_TOKENS = 320
-        private const val LOCAL_SEARCH_MAX_BATCHES = 3
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()

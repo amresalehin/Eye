@@ -5,9 +5,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.amresalehin.emregallery.ai.LocalAiModelManager
-import com.amresalehin.emregallery.ai.LocalVlmRegistry
-import com.amresalehin.emregallery.ai.LocalVlmSpec
 import com.amresalehin.emregallery.data.galleryDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -25,9 +22,6 @@ internal fun isOllamaEndpoint(rawBaseUrl: String): Boolean =
         uri.port == 11434 || host == "ollama" || host.endsWith(".ollama")
     }.getOrDefault(false)
 
-internal fun isLocalModelEndpoint(rawBaseUrl: String): Boolean =
-    LocalVlmRegistry.isLocalBaseUrl(rawBaseUrl)
-
 data class AiProviderProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -35,12 +29,9 @@ data class AiProviderProfile(
     val apiKey: String = "",
     val modelId: String = ""
 ) {
-    val isLocalModel: Boolean
-        get() = isLocalModelEndpoint(baseUrl)
-
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() &&
-            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isLocalModel) &&
+            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl)) &&
             modelId.isNotBlank()
 }
 
@@ -146,12 +137,9 @@ Existing collections:
             }
         }
 
-    val isLocalModel: Boolean
-        get() = isLocalModelEndpoint(baseUrl)
-
     val hasCredentials: Boolean
         get() = normalizedBaseUrl.isNotBlank() &&
-            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isLocalModel) &&
+            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl)) &&
             modelId.isNotBlank()
 
     val isConfigured: Boolean
@@ -161,13 +149,9 @@ Existing collections:
         get() = apiKey.isNotBlank()
 
     val endpointHost: String
-        get() = if (isLocalModel) {
-            LocalVlmRegistry.LOCAL_PROVIDER_DISPLAY_NAME
-        } else {
-            runCatching {
-                URI(normalizedBaseUrl).host?.removePrefix("www.")
-            }.getOrNull().orEmpty().ifBlank { normalizedBaseUrl }
-        }
+        get() = runCatching {
+            URI(normalizedBaseUrl).host?.removePrefix("www.")
+        }.getOrNull().orEmpty().ifBlank { normalizedBaseUrl }
 }
 
 /**
@@ -196,8 +180,13 @@ class AiPreferencesManager(private val context: Context) {
      */
     private fun profilesOf(prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
         val raw = prefs[aiProfilesKey]
-        if (raw.isNullOrBlank()) return listOfNotNull(legacyProfile(prefs))
-        return decodeProfilesOrNull(raw) ?: listOfNotNull(legacyProfile(prefs))
+        val profiles = if (raw.isNullOrBlank()) {
+            listOfNotNull(legacyProfile(prefs))
+        } else {
+            decodeProfilesOrNull(raw) ?: listOfNotNull(legacyProfile(prefs))
+        }
+        // Ignore legacy records created by the retired built-in VLM pathway.
+        return profiles.filterNot { it.baseUrl.trim().startsWith("local://", ignoreCase = true) }
     }
 
     private fun decodeProfilesOrNull(raw: String): List<AiProviderProfile>? {
@@ -385,21 +374,15 @@ class AiPreferencesManager(private val context: Context) {
     ): String {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
-        require(baseUrl.isNotBlank() && (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isLocalModelEndpoint(baseUrl)) && modelId.isNotBlank()) {
+        require(baseUrl.isNotBlank() && (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl)) && modelId.isNotBlank()) {
             "Complete the endpoint and model; enter an API key unless this is an Ollama endpoint."
         }
-        // Local model IDs are stable registry keys encoded in the local:// endpoint.
-        // Preserve that canonical ID when creating a profile; replacing it with a UUID
-        // makes the saved provider impossible to match to its installed model.
-        val localModelId = LocalVlmRegistry.extractModelIdFromBaseUrl(baseUrl)
-        var savedId = localModelId ?: providerId
+        var savedId = providerId
         context.galleryDataStore.edit { prefs ->
             val profiles = profilesOf(prefs).toMutableList()
             var index = profiles.indexOfFirst { it.id == savedId }
             if (index < 0) {
-                if (localModelId == null) {
-                    savedId = UUID.randomUUID().toString()
-                }
+                savedId = UUID.randomUUID().toString()
                 index = -1
             }
             val updated = AiProviderProfile(
@@ -446,82 +429,4 @@ class AiPreferencesManager(private val context: Context) {
         context.galleryDataStore.edit { it[aiBatchDelayMsKey] = delayMs.coerceAtLeast(0L) }
     }
 
-    suspend fun upsertLocalModelProvider(
-        spec: LocalVlmSpec,
-        selectIfNoConfiguredProvider: Boolean = true
-    ) {
-        context.galleryDataStore.edit { prefs ->
-            val profiles = profilesOf(prefs).toMutableList()
-
-            val localProfile = AiProviderProfile(
-                id = spec.id,
-                name = spec.displayName,
-                baseUrl = spec.providerBaseUrl,
-                apiKey = "",
-                modelId = spec.providerModelLabel
-            )
-            val existingIdx = profiles.indexOfFirst { it.id == spec.id }
-            if (existingIdx >= 0) {
-                profiles[existingIdx] = localProfile
-            } else {
-                profiles.add(0, localProfile)
-            }
-            prefs[aiProfilesKey] = encodeProfiles(profiles)
-
-            val currentActiveId = prefs[aiActiveProfileIdKey]
-            val currentActiveConfigured = profiles.firstOrNull { it.id == currentActiveId }?.isConfigured == true
-            if (selectIfNoConfiguredProvider && !currentActiveConfigured) {
-                prefs[aiActiveProfileIdKey] = spec.id
-            }
-        }
-    }
-
-    suspend fun removeLocalModelProvider(modelId: String) {
-        context.galleryDataStore.edit { prefs ->
-            val profiles = profilesOf(prefs).filterNot { it.id == modelId }
-            prefs[aiProfilesKey] = encodeProfiles(profiles)
-            if (prefs[aiActiveProfileIdKey] == modelId) {
-                val fallback = profiles.firstOrNull { it.isConfigured } ?: profiles.firstOrNull()
-                prefs[aiActiveProfileIdKey] = fallback?.id.orEmpty()
-            }
-        }
-    }
-
-    suspend fun syncInstalledLocalModels() {
-        val installedSpecs = LocalVlmRegistry.allModels(context)
-            .filter { LocalAiModelManager.isModelInstalled(context, it) }
-        val installedById = installedSpecs.associateBy { it.id }
-
-        context.galleryDataStore.edit { prefs ->
-            val currentProfiles = profilesOf(prefs)
-            val updated = currentProfiles.filterNot { profile ->
-                profile.isLocalModel && !installedById.containsKey(profile.id)
-            }.toMutableList()
-
-            installedSpecs.forEach { spec ->
-                val localProfile = AiProviderProfile(
-                    id = spec.id,
-                    name = spec.displayName,
-                    baseUrl = spec.providerBaseUrl,
-                    apiKey = "",
-                    modelId = spec.providerModelLabel
-                )
-                val idx = updated.indexOfFirst { it.id == spec.id }
-                if (idx >= 0) {
-                    updated[idx] = localProfile
-                } else {
-                    updated.add(0, localProfile)
-                }
-            }
-
-            if (updated != currentProfiles) {
-                prefs[aiProfilesKey] = encodeProfiles(updated)
-            }
-            val activeId = prefs[aiActiveProfileIdKey]
-            if (activeId.isNullOrBlank() || updated.none { it.id == activeId }) {
-                val fallback = updated.firstOrNull { it.isConfigured } ?: updated.firstOrNull()
-                prefs[aiActiveProfileIdKey] = fallback?.id.orEmpty()
-            }
-        }
-    }
 }

@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.amresalehin.emregallery.data.preferences.AiConfig
-import com.amresalehin.emregallery.ai.LocalVlmSpec
 import com.amresalehin.emregallery.data.preferences.AiProviderProfile
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
@@ -177,10 +176,6 @@ class PreferencesRepository(context: Context) {
     suspend fun setAiCustomPromptInstructions(instructions: String) = aiPrefs.setCustomPromptInstructions(instructions)
     suspend fun setAiAnalysisPromptTemplate(template: String) = aiPrefs.setAnalysisPromptTemplate(template)
     suspend fun setAiBatchDelayMs(delayMs: Long) = aiPrefs.setBatchDelayMs(delayMs)
-    suspend fun upsertLocalAiProvider(spec: LocalVlmSpec, selectIfNoConfiguredProvider: Boolean = true) =
-        aiPrefs.upsertLocalModelProvider(spec, selectIfNoConfiguredProvider)
-    suspend fun removeLocalAiProvider(modelId: String) = aiPrefs.removeLocalModelProvider(modelId)
-    suspend fun syncInstalledLocalAiModels() = aiPrefs.syncInstalledLocalModels()
 
     // --- Media Downloader Customizability ---
     val videoQualityCap: Flow<DownloaderVideoQuality> get() = downloaderPrefs.videoQualityCap

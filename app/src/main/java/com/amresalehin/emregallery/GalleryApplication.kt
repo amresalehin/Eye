@@ -106,6 +106,12 @@ class GalleryApplication : Application() {
             com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
         }
 
+        // Remove model weights left by the retired built-in VLM feature.
+        val retiredVlmDirectory = java.io.File(filesDir, "models/local_vlm")
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { retiredVlmDirectory.deleteRecursively() }
+        }
+
     }
 
 
@@ -123,7 +129,6 @@ class GalleryApplication : Application() {
                     coilCache?.clear()
                     com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
-                        com.amresalehin.emregallery.ai.LocalLlamaVlmEngine.unloadAsync()
                     }
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW -> {
@@ -139,7 +144,6 @@ class GalleryApplication : Application() {
         runCatching {
             Coil.imageLoader(this).memoryCache?.clear()
             com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
-            com.amresalehin.emregallery.ai.LocalLlamaVlmEngine.unloadAsync()
         }
     }
 }

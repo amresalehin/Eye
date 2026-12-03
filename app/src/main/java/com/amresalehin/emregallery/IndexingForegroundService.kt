@@ -26,14 +26,12 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.ai.AiIndexingSettings
 import com.amresalehin.emregallery.ai.CustomAiClient
-import com.amresalehin.emregallery.ai.LocalLlamaVlmEngine
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -539,7 +537,7 @@ class IndexingForegroundService : Service() {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         val config = AiPreferencesManager(applicationContext).currentConfig()
         if (!config.isConfigured) {
-            throw IllegalStateException("No AI model configured. Download an on-device model or add an API key in AI Settings.")
+            throw IllegalStateException("No AI provider configured. Add an API endpoint and model in AI Settings.")
         }
         val aiStore = AiMetadataStore(applicationContext)
         val aiClient = CustomAiClient()
@@ -647,20 +645,12 @@ class IndexingForegroundService : Service() {
                     completed,
                     photos.size
                 )
-                if (!config.isLocalModel && config.batchDelayMs > 0L) {
+                if (config.batchDelayMs > 0L) {
                     delay(config.batchDelayMs)
                 }
                 kotlinx.coroutines.yield()
             }
         } finally {
-            if (config.isLocalModel) {
-                // This block also runs when indexing was cancelled; a suspend call in a cancelled
-                // coroutine throws immediately, which previously skipped the unload and left the
-                // multi-GB model resident. NonCancellable guarantees the native memory is freed.
-                withContext(NonCancellable) {
-                    runCatching { LocalLlamaVlmEngine.unload() }
-                }
-            }
             runCatching { aiStore.close() }
         }
     }

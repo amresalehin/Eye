@@ -4,9 +4,6 @@ plugins {
     id("com.chaquo.python")
 }
 
-val buildLlamaNative = (project.findProperty("buildLlamaNative")?.toString()?.toBoolean() == true)
-val llamaCppDir = project.findProperty("llamaCppDir")?.toString()?.trim().orEmpty()
-val prebuiltLlamaDir = project.findProperty("prebuiltLlamaDir")?.toString()?.trim().orEmpty()
 val requestedAbis = project.findProperty("abiFilters")
     ?.toString()
     ?.split(",")
@@ -19,9 +16,6 @@ android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
     compileSdk = 36
-    // Keep native stripping available on both CMake and cached-JNI build paths.
-    ndkVersion = "27.2.12479018"
-
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"
         minSdk = 26
@@ -32,32 +26,6 @@ android {
         ndk {
             abiFilters += requestedAbis
         }
-        if (buildLlamaNative) {
-            externalNativeBuild {
-                cmake {
-                    cppFlags += listOf("-std=c++17", "-O3")
-                    arguments += buildList {
-                        add("-DANDROID_STL=c++_shared")
-                        add("-DGGML_OPENMP=OFF")
-                        add("-DGGML_NATIVE=OFF")
-                        if (llamaCppDir.isNotEmpty()) {
-                            add("-DLLAMA_CPP_DIR=$llamaCppDir")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (buildLlamaNative) {
-        externalNativeBuild {
-            cmake {
-                path = file("src/main/cpp/CMakeLists.txt")
-                version = "3.22.1"
-            }
-        }
-    } else if (prebuiltLlamaDir.isNotEmpty()) {
-        sourceSets.getByName("main").jniLibs.srcDir(prebuiltLlamaDir)
     }
 
     buildTypes {

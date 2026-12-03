@@ -76,7 +76,3 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
-# On-device llama.cpp + libmtmd VLM JNI bridge
--keep class com.amresalehin.emregallery.ai.LocalLlamaVlmEngine {
-    native <methods>;
-}

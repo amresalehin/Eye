@@ -17,10 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  LLAMA_CPP_TAG: b12800
-  NDK_VERSION: 27.2.12479018
   TARGET_ABIS: arm64-v8a
-  PREBUILT_LLAMA_DIR: prebuilt-llama-jniLibs
 
 jobs:
   assemble-debug:
@@ -66,60 +63,12 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
           fi
 
-      # Always install the pinned NDK: AGP needs LLVM strip tools even when llama.cpp is cached.
-      - name: Ensure Android NDK and LLVM tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_ROOT="$ANDROID_HOME"
-          if [ -z "$SDK_ROOT" ]; then
-            SDK_ROOT="$ANDROID_SDK_ROOT"
-          fi
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
-          if [ -z "$SDKMANAGER" ]; then
-            echo "Android sdkmanager was not found"
-            exit 1
-          fi
-
-          NDK_ROOT="$SDK_ROOT/ndk/$NDK_VERSION"
-          if [ ! -f "$NDK_ROOT/source.properties" ]; then
-            # sdkmanager closes stdin after accepting licenses; avoid pipefail treating
-            # the resulting SIGPIPE from yes as an installation failure.
-            set +o pipefail
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VERSION"
-            set -o pipefail
-          fi
-
-          TOOLCHAIN_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          LLVM_STRIP="$TOOLCHAIN_BIN/llvm-strip"
-          LLVM_READELF="$TOOLCHAIN_BIN/llvm-readelf"
-          for tool in "$LLVM_STRIP" "$LLVM_READELF"; do
-            if [ ! -x "$tool" ]; then
-              echo "Required NDK LLVM tool is missing: $tool"
-              exit 1
-            fi
-          done
-          echo "ANDROID_NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
-          echo "LLVM_STRIP=$LLVM_STRIP" >> "$GITHUB_ENV"
-          echo "LLVM_READELF=$LLVM_READELF" >> "$GITHUB_ENV"
-          "$LLVM_STRIP" --version
-          "$LLVM_READELF" --version
-
       # Java
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-
-      # Cache stripped llama.cpp JNI binaries so Kotlin/UI commits skip C++ compilation safely.
-      - name: Cache prebuilt llama.cpp native libs
-        id: llama-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.PREBUILT_LLAMA_DIR }}
-          key: llama-native-stripped-v2-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.LLAMA_CPP_TAG }}-${{ env.NDK_VERSION }}-${{ hashFiles('app/src/main/cpp/**') }}
 
       # Cache Chaquopy pip wheels and Robolectric framework jars
       - name: Cache pip and Robolectric artifacts
@@ -132,100 +81,25 @@ jobs:
           restore-keys: |
             pip-m2-${{ runner.os }}-${{ env.TARGET_ABIS }}-
 
-      # Only clone llama.cpp when native libs are not cached
-      - name: Clone llama.cpp
-        if: steps.llama-cache.outputs.cache-hit != 'true'
-        run: |
-          rm -rf third_party/llama.cpp
-          git clone --depth 1 --branch "${{ env.LLAMA_CPP_TAG }}" https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
-
-      # Only install Android SDK CMake 3.22.1 when native libs are not cached
-      - name: Ensure Android CMake 3.22.1
-        if: steps.llama-cache.outputs.cache-hit != 'true'
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ ! -d "$SDK_ROOT/cmake/3.22.1" ]; then
-            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
-            if [ -n "$SDKMANAGER" ]; then
-              yes | "$SDKMANAGER" "cmake;3.22.1" || true
-            fi
-          fi
-
       # Gradle (manages ~/.gradle caching and daemon lifecycle automatically)
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Single Gradle invocation shares JVM, configuration cache, and Kotlin compilation
+      # Run unit tests and package both APK variants using Gradle.
       - name: Run unit tests and assemble debug APK
         shell: bash
-        env:
-          LLAMA_CACHE_HIT: ${{ steps.llama-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
+          bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" testDebugUnitTest assembleDebug assembleOptimized
 
-          strip_and_verify() {
-            local lib_path="$1"
-            if [ ! -s "$lib_path" ]; then
-              echo "Native library is missing or empty: $lib_path"
-              exit 1
-            fi
-            chmod u+w "$lib_path"
-            "$LLVM_STRIP" --strip-debug "$lib_path"
-            if "$LLVM_READELF" --sections --wide "$lib_path" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
-              echo "Debug sections remain after stripping: $lib_path"
-              exit 1
-            fi
-          }
-
-          if [ "$LLAMA_CACHE_HIT" = "true" ]; then
-            echo "Using cached prebuilt llama.cpp native libraries from $PREBUILT_LLAMA_DIR"
-            IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
-            for ABI in "${ABIS[@]}"; do
-              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
-              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
-            done
-            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false -PprebuiltLlamaDir="$GITHUB_WORKSPACE/$PREBUILT_LLAMA_DIR" testDebugUnitTest assembleDebug assembleOptimized
-          else
-            echo "Building llama.cpp native libraries from source ($TARGET_ABIS)"
-            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true -PllamaCppDir="$GITHUB_WORKSPACE/third_party/llama.cpp" testDebugUnitTest assembleDebug assembleOptimized
-
-            # Extract and strip compiled native libraries before storing the cache.
-            rm -rf "$PREBUILT_LLAMA_DIR"
-            IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
-            for ABI in "${ABIS[@]}"; do
-              mkdir -p "$PREBUILT_LLAMA_DIR/$ABI"
-              LLAMA_SO=$(find app/build/intermediates/cxx -path "*/obj/$ABI/libemre_llama_vlm.so" -print -quit 2>/dev/null)
-              if [ -z "$LLAMA_SO" ]; then
-                LLAMA_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/$ABI/libemre_llama_vlm.so" -print -quit 2>/dev/null)
-              fi
-              CPP_SO=$(find app/build/intermediates/cxx -path "*/obj/$ABI/libc++_shared.so" -print -quit 2>/dev/null)
-              if [ -z "$CPP_SO" ]; then
-                CPP_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/$ABI/libc++_shared.so" -print -quit 2>/dev/null)
-              fi
-              if [ -z "$LLAMA_SO" ] || [ -z "$CPP_SO" ]; then
-                echo "Failed to locate compiled native libraries for $ABI (llama=$LLAMA_SO, c++=$CPP_SO)"
-                exit 1
-              fi
-              cp "$LLAMA_SO" "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
-              cp "$CPP_SO" "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
-              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
-              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
-            done
-          fi
-
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
             echo "Debug APK was not produced"
             exit 1
           fi
-          echo "Gradle produced $APK_PATH ($(stat -c '%s' "$APK_PATH") bytes)"
-          for ABI in ${ABIS[@]}; do
-            unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/libemre_llama_vlm.so"
-            unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/libc++_shared.so"
-          done
+          echo "Gradle produced $DEBUG_APK ($(stat -c '%s' "$DEBUG_APK") bytes)"
 
-      # Print full assertion messages because Gradle's default test summary only
-      # reports the test method's source line, which hides expected/actual values.
+      # Print full assertion messages because Gradle's default test summary only      # reports the test method's source line, which hides expected/actual values.
       - name: Print unit test failure details
         if: failure()
         shell: bash
@@ -248,7 +122,7 @@ jobs:
                           print(failure.text)
           PY
 
-      # Verify both installable APKs, native symbols, signatures, and R8 size reduction.
+      # Verify both installable APKs, packaged native libraries, signatures, and R8 size reduction.
       - name: Verify debug and optimized APKs
         shell: bash
         run: |
@@ -280,19 +154,14 @@ jobs:
           fi
           echo "R8/resource shrinking reduced APK size by $((DEBUG_BYTES - OPTIMIZED_BYTES)) bytes"
 
+          if ! command -v readelf >/dev/null 2>&1; then
+            echo "GNU readelf is required to inspect packaged native libraries"
+            exit 1
+          fi
+
           verify_apk() {
             local APK_PATH="$1"
             local APK_LABEL="$2"
-            IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
-            for ABI in "${ABIS[@]}"; do
-              for LIB in libemre_llama_vlm.so libc++_shared.so; do
-                unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/$LIB" || {
-                  echo "$APK_LABEL is missing required native library: lib/$ABI/$LIB"
-                  exit 1
-                }
-              done
-            done
-
             local TMP_NATIVE_DIR
             TMP_NATIVE_DIR=$(mktemp -d)
             local NATIVE_COUNT=0
@@ -302,7 +171,7 @@ jobs:
               mkdir -p "$(dirname "$DEST")"
               unzip -p "$APK_PATH" "$APK_ENTRY" > "$DEST"
               NATIVE_COUNT=$((NATIVE_COUNT + 1))
-              if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
+              if "readelf" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
                 echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
                 rm -rf "$TMP_NATIVE_DIR"
                 exit 1

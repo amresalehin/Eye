@@ -112,11 +112,7 @@ fun AiSettingsScreen(
     var providerToDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isAddingProvider by remember { mutableStateOf(false) }
     var editingProviderId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        prefs.syncInstalledLocalAiModels()
-    }
     val configuredProviders = providers.filter { it.isConfigured }
-    val remoteConfiguredProviders = configuredProviders.filterNot { it.isLocalModel }
     val isCreatingProvider = shouldShowNewAiProviderForm(
         providersLoaded = providersLoaded,
         configuredProviderCount = configuredProviders.size,
@@ -276,18 +272,6 @@ fun AiSettingsScreen(
                 }
             }
 
-                LocalAiModelsCard(
-                    activeProviderId = config.providerId,
-                    cardBackground = cardBackground,
-                    cardBorder = cardBorder,
-                    onSelectLocalModel = { spec ->
-                        scope.launch {
-                            prefs.upsertLocalAiProvider(spec, selectIfNoConfiguredProvider = false)
-                            prefs.selectAiProvider(spec.id)
-                        }
-                    }
-                )
-
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = cardBackground),
@@ -334,7 +318,7 @@ fun AiSettingsScreen(
                             }
                         }
 
-                        if (remoteConfiguredProviders.isEmpty()) {
+                        if (configuredProviders.isEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -348,7 +332,7 @@ fun AiSettingsScreen(
                                     .testTag("ai_configured_models_empty_state")
                             ) {}
                         } else {
-                            remoteConfiguredProviders.forEach { provider ->
+                            configuredProviders.forEach { provider ->
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1109,23 +1093,6 @@ fun AiSettingsScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (config.isLocalModel) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                                )
-                            ) {
-                                Text(
-                                    text = "Skipped on-device",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

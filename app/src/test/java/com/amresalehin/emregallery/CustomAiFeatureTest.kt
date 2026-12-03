@@ -84,7 +84,7 @@ class CustomAiFeatureTest {
     }
 
     @Test
-    fun fetchAvailableModels_allowsKeylessLocalOpenAiCompatibleEndpoint() = runBlocking {
+    fun fetchAvailableModels_allowsKeylessOpenAiCompatibleEndpoint() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """{"data":[{"id":"local-vision-model"}]}"""

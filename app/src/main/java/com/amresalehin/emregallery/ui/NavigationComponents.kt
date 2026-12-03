@@ -236,6 +236,8 @@ fun SideNavigationDrawer(
     visible: Boolean,
     destination: Destination,
     albumFilter: String?,
+    folderSortOrder: String,
+    onFolderSortOrderChange: (String) -> Unit,
     onNavigate: (Destination) -> Unit,
     onOpenBrowser: () -> Unit,
     onClose: () -> Unit
@@ -377,6 +379,89 @@ fun SideNavigationDrawer(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                        }
+                    }
+
+                    if (destination == Destination.HOME && albumFilter == null) {
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    "Sort Folder",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Used when Group By is Device folder",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        val folderSortOptions = listOf(
+                            "name_asc" to "Name (A–Z)",
+                            "name_desc" to "Name (Z–A)",
+                            "newest" to "Newest item",
+                            "oldest" to "Oldest item",
+                            "most_items" to "Most items",
+                            "fewest_items" to "Fewest items"
+                        )
+                        folderSortOptions.chunked(2).forEachIndexed { rowIndex, optionRow ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = if (rowIndex == 0) 10.dp else 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                optionRow.forEach { (key, label) ->
+                                    val selected = folderSortOrder == key
+                                    Surface(
+                                        modifier = Modifier.weight(1f).testTag("drawer_folder_sort_$key"),
+                                        onClick = { onFolderSortOrderChange(key) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            if (selected) 1.5.dp else 1.dp,
+                                            if (selected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (selected) {
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = "Selected",
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

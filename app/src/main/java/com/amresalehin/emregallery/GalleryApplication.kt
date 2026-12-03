@@ -51,9 +51,11 @@ class GalleryApplication : Application() {
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isLowRam = activityManager?.isLowRamDevice ?: false
 
-        // Keep enough decoded thumbnails resident for smooth back-and-forth gallery scrolling.
-        // Low-RAM devices retain a smaller safety budget; Android memory callbacks trim this cache.
-        val cachePercent = if (isLowRam) 0.30 else 0.45
+        // Keep a deliberately small decoded-image working set. Grid thumbnails are only
+        // 420px bounded and can be re-decoded quickly from PreparedThumbnailCache on disk;
+        // full-resolution viewer images are READ_ONLY in the memory cache (see ThumbnailUtils).
+        // Avoid reserving a large fraction of the app heap for images on large libraries.
+        val cachePercent = if (isLowRam) 0.08 else 0.12
 
         // Let Coil use the shared dispatchers so visible thumbnail requests are not held behind
         // an unnecessarily small decoder pool. Speculative prefetch is bounded separately.

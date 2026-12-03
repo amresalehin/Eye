@@ -51,9 +51,10 @@ import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -70,9 +71,6 @@ private data class FastScrollbarMetrics(
     val thumbHeightPx: Float = 0f,
     val canScroll: Boolean = false
 )
-
-/** Limit scroll-indicator position work to at most 125 updates per second. */
-internal const val FAST_SCROLLBAR_METRICS_SAMPLE_INTERVAL_MS = 8L
 
 internal fun shouldDrawFastScrollMarker(
     index: Int,
@@ -400,8 +398,8 @@ internal fun HomeFastScrollbar(
             }
 
             // Do not recalculate/redraw thumb geometry for every one-pixel scroll delta.
-            // Sample the raw LazyList position at a bounded rate, then derive the tiny thumb
-            // position once per sample. The LazyColumn itself remains fully frame-synchronous.
+            // Conflate raw LazyList positions and calculate only once per display frame. This
+            // adapts to 60/90/120 Hz displays while leaving the LazyColumn frame-synchronous.
             val scrollbarMetricsState = remember(listState) {
                 mutableStateOf(FastScrollbarMetrics())
             }
@@ -414,7 +412,8 @@ internal fun HomeFastScrollbar(
                 )
                 snapshotFlow {
                     listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-                }.sample(FAST_SCROLLBAR_METRICS_SAMPLE_INTERVAL_MS).collect { (index, offset) ->
+                }.conflate().collect { (index, offset) ->
+                    withFrameNanos { }
                     scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
                 }
             }

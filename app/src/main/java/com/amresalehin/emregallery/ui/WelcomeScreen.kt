@@ -201,15 +201,9 @@ fun WelcomeScreen(
             .background(mistGradient)
             .testTag("welcome_screen")
     ) {
-        AnimatedContent(
-            targetState = currentStep,
-            transitionSpec = {
-                EnterTransition.None togetherWith ExitTransition.None
-            },
-            sizeTransform = null,
-            label = "welcome_flow"
-        ) { step ->
-            when (step) {
+        // Render the active onboarding step directly. This keeps navigation
+        // instantaneous and avoids AnimatedContent API/version differences.
+        when (currentStep) {
                 0 -> {
                     // Screen 1: Minimalist Emre Splash for First Setup Run
                     // Centered large logo, no corner arrow, and subtle "Tap to continue" at the bottom
@@ -417,7 +411,6 @@ fun WelcomeScreen(
                         Spacer(Modifier.height(28.dp))
                     }
                 }
-            }
         }
     }
 }

@@ -293,6 +293,48 @@ fun GalleryApp(
         }
     }
 
+    fun loadAllMedia() {
+        if (!hasMoreMedia || isLoadingMoreMedia) return
+        mediaPaginationGeneration++
+        val requestGeneration = mediaPaginationGeneration
+        isLoadingMoreMedia = true
+        scope.launch {
+            val loadedItems = ArrayList(media)
+            var cursor = mediaPageCursor
+            var hasMore = hasMoreMedia
+            try {
+                while (hasMore) {
+                    val page = mediaRepository.loadIndexedMediaPage(
+                        pageSize = MEDIA_INDEX_PAGE_SIZE,
+                        after = cursor
+                    )
+                    if (requestGeneration != mediaPaginationGeneration) return@launch
+                    if (page.items.isEmpty()) {
+                        hasMore = false
+                        break
+                    }
+                    loadedItems.addAll(page.items)
+                    cursor = page.nextCursor
+                    hasMore = page.hasMore
+                }
+                if (requestGeneration == mediaPaginationGeneration) {
+                    media = loadedItems
+                    mediaPageCursor = cursor
+                    hasMoreMedia = false
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the already loaded window usable if a later page fails.
+                hasMoreMedia = false
+            } finally {
+                if (requestGeneration == mediaPaginationGeneration) {
+                    isLoadingMoreMedia = false
+                }
+            }
+        }
+    }
+
     fun refreshMedia(
         userInitiated: Boolean = false,
         forceMembershipAudit: Boolean = false
@@ -1397,6 +1439,7 @@ fun GalleryApp(
                         hasMoreMedia = hasMoreMedia,
                         isLoadingMoreMedia = isLoadingMoreMedia,
                         onLoadMoreMedia = { loadMoreMedia() },
+                            onLoadAllMedia = { loadAllMedia() },
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },
                         onPermissionGranted = { refreshMedia() },
@@ -1542,6 +1585,7 @@ fun GalleryApp(
                             hasMoreMedia = hasMoreMedia,
                             isLoadingMoreMedia = isLoadingMoreMedia,
                             onLoadMoreMedia = { loadMoreMedia() },
+                            onLoadAllMedia = { loadAllMedia() },
                             isRefreshing = isRefreshing,
                             onRefresh = { refreshMedia(userInitiated = true) },
                             onPermissionGranted = { refreshMedia() },
@@ -1575,6 +1619,7 @@ fun GalleryApp(
                             hasMoreMedia = hasMoreMedia,
                             isLoadingMoreMedia = isLoadingMoreMedia,
                             onLoadMoreMedia = { loadMoreMedia() },
+                            onLoadAllMedia = { loadAllMedia() },
                             isRefreshing = isRefreshing,
                             onRefresh = { refreshMedia(userInitiated = true) },
                             onPermissionGranted = { refreshMedia() },

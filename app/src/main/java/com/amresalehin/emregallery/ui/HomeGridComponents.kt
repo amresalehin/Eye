@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -654,6 +657,16 @@ fun HomeGroupHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                role = Role.Button,
+                onClick = onToggleExpand
+            )
+            .semantics {
+                stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+            }
+            // Keep the whole header as the hit target, but inset the visual chevron
+            // from the fast-scroll rail, which overlays the rightmost 36 dp.
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
         Text(
@@ -669,13 +682,15 @@ fun HomeGroupHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.weight(1f))
-        IconButton(
-            onClick = onToggleExpand,
-            modifier = Modifier.size(36.dp)
+        Box(
+            modifier = Modifier
+                .padding(end = 20.dp)
+                .size(36.dp),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = if (isExpanded) "Collapse group" else "Expand group",
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )

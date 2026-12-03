@@ -30,10 +30,12 @@ import kotlin.math.roundToInt
 fun HomeViewOptionsBottomSheet(
     sortOrder: String,
     groupBy: String,
+    folderSortOrder: String = "name_asc",
     gridColumns: Int,
     gridStyle: String,
     onSortOrderChange: (String) -> Unit,
     onGroupByChange: (String) -> Unit,
+    onFolderSortOrderChange: (String) -> Unit = {},
     onGridColumnsChange: (Int) -> Unit,
     onGridStyleChange: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -56,6 +58,7 @@ fun HomeViewOptionsBottomSheet(
     var tempSortField by remember(sortOrder) { mutableStateOf(initialField) }
     var tempSortDirection by remember(sortOrder) { mutableStateOf(initialDirection) }
     var tempGroupBy by remember(groupBy) { mutableStateOf(groupBy.ifBlank { "none" }) }
+    var tempFolderSortOrder by remember(folderSortOrder) { mutableStateOf(folderSortOrder) }
 
     val applySelections = {
         onGridStyleChange(tempGridStyle)
@@ -70,6 +73,7 @@ fun HomeViewOptionsBottomSheet(
         }
         onSortOrderChange(mappedSortOrder)
         onGroupByChange(tempGroupBy)
+        onFolderSortOrderChange(tempFolderSortOrder)
         onDismiss()
     }
 
@@ -263,7 +267,7 @@ fun HomeViewOptionsBottomSheet(
 
             // 3. Sort by section
             Text(
-                text = "Sort by",
+                text = "Sort Media",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -377,7 +381,7 @@ fun HomeViewOptionsBottomSheet(
 
             // 4. Group by section
             Text(
-                text = "Group by",
+                text = "Group By",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -442,6 +446,49 @@ fun HomeViewOptionsBottomSheet(
                 }
             }
 
+            if (tempGroupBy == "folder") {
+                Text(
+                    text = "Sort Folder",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val folderSortOptions = listOf(
+                    "name_asc" to "Name (A–Z)",
+                    "name_desc" to "Name (Z–A)",
+                    "newest" to "Newest Item",
+                    "oldest" to "Oldest Item",
+                    "most_items" to "Most Items",
+                    "fewest_items" to "Fewest Items"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    folderSortOptions.forEach { (key, label) ->
+                        val selected = tempFolderSortOrder == key
+                        Surface(
+                            onClick = { tempFolderSortOrder = key },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.testTag("folder_sort_$key")
+                        ) {
+                            Text(
+                                text = label,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
             // 5. Reset to default
             Row(
                 modifier = Modifier
@@ -458,6 +505,7 @@ fun HomeViewOptionsBottomSheet(
                         tempSortField = "date_taken"
                         tempSortDirection = "desc"
                         tempGroupBy = "none"
+                        tempFolderSortOrder = "name_asc"
                         tempListView = false
                     },
                     shape = CircleShape,

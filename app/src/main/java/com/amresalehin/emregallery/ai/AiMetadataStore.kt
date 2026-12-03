@@ -284,9 +284,17 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             put("error_message", analysis.errorMessage)
         }
         val db = writableDatabase
-        deleteAiSearchDocument(db, analysis.mediaUri)
-        db.insertWithOnConflict(TABLE_ANALYSIS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        refreshAiSearchDocument(db, analysis.mediaUri)
+        // One transaction: the FTS row and the analysis row must never get out of sync
+        // (REPLACE assigns a new rowid, which the index is keyed on).
+        db.beginTransaction()
+        try {
+            deleteAiSearchDocument(db, analysis.mediaUri)
+            db.insertWithOnConflict(TABLE_ANALYSIS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            refreshAiSearchDocument(db, analysis.mediaUri)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         AiStoreEvents.notifyMediaUpdated(analysis.mediaUri)
     }
 
@@ -309,9 +317,15 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             put("error_message", errorMessage.take(500))
         }
         val db = writableDatabase
-        deleteAiSearchDocument(db, uri)
-        db.insertWithOnConflict(TABLE_ANALYSIS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        refreshAiSearchDocument(db, uri)
+        db.beginTransaction()
+        try {
+            deleteAiSearchDocument(db, uri)
+            db.insertWithOnConflict(TABLE_ANALYSIS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            refreshAiSearchDocument(db, uri)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         AiStoreEvents.notifyMediaUpdated(uri)
     }
 
@@ -441,7 +455,8 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun getCompletedCount(uris: Collection<String>): Int {
         if (uris.isEmpty()) return 0
-        val completed = getAllCompleted().keys
+        // URIs only: avoids materialising every analysis (title, description, tags) just to count.
+        val completed = getCompletedUris()
         return uris.count { it in completed }
     }
 
@@ -516,8 +531,14 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun deleteAnalysis(uri: String) {
         val db = writableDatabase
-        deleteAiSearchDocument(db, uri)
-        db.delete(TABLE_ANALYSIS, "media_uri=?", arrayOf(uri))
+        db.beginTransaction()
+        try {
+            deleteAiSearchDocument(db, uri)
+            db.delete(TABLE_ANALYSIS, "media_uri=?", arrayOf(uri))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         AiStoreEvents.notifyMediaUpdated(uri)
     }
 

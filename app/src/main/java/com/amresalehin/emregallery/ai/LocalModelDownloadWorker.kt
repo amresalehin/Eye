@@ -83,6 +83,10 @@ class LocalModelDownloadWorker(
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: java.io.IOException) {
+            // Network drop / timeout / interrupted stream: the .part file is preserved, so a
+            // retry resumes with an HTTP Range request instead of leaving the user to tap Retry.
+            if (runAttemptCount < MAX_AUTO_RETRIES) Result.retry() else Result.failure()
         } catch (_: Exception) {
             Result.failure()
         }
@@ -132,6 +136,7 @@ class LocalModelDownloadWorker(
     companion object {
         const val KEY_MODEL_ID = "local_vlm_model_id"
         private const val CHANNEL_ID = "emre_local_vlm_downloads"
+        private const val MAX_AUTO_RETRIES = 3
 
         fun uniqueWorkName(modelId: String): String = "local_vlm_download_$modelId"
     }

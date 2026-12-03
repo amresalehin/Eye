@@ -188,8 +188,19 @@ class AiPreferencesManager(private val context: Context) {
     private val aiAnalysisPromptTemplateKey = stringPreferencesKey("ai_analysis_prompt_template")
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
 
-    private fun decodeProfiles(raw: String?): List<AiProviderProfile> {
-        if (raw.isNullOrBlank()) return emptyList()
+    /**
+     * Profiles for a preferences snapshot. The legacy single-provider keys are only a migration
+     * source: they are used when no profile list has ever been stored (or it is unreadable).
+     * A stored, valid but *empty* list means the user deleted every provider, and must not be
+     * "resurrected" from the legacy keys (which would also bring back an old API key).
+     */
+    private fun profilesOf(prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
+        val raw = prefs[aiProfilesKey]
+        if (raw.isNullOrBlank()) return listOfNotNull(legacyProfile(prefs))
+        return decodeProfilesOrNull(raw) ?: listOfNotNull(legacyProfile(prefs))
+    }
+
+    private fun decodeProfilesOrNull(raw: String): List<AiProviderProfile>? {
         return runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -208,7 +219,7 @@ class AiPreferencesManager(private val context: Context) {
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
     }
 
     private fun encodeProfiles(profiles: List<AiProviderProfile>): String =
@@ -241,13 +252,11 @@ class AiPreferencesManager(private val context: Context) {
     }
 
     val providers: Flow<List<AiProviderProfile>> = context.galleryDataStore.data.map { prefs ->
-        decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-            listOfNotNull(legacyProfile(prefs))
-        }
+        profilesOf(prefs)
     }.distinctUntilChanged()
 
     val activeProviderId: Flow<String> = context.galleryDataStore.data.map { prefs ->
-        val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty { listOfNotNull(legacyProfile(prefs)) }
+        val profiles = profilesOf(prefs)
         prefs[aiActiveProfileIdKey]?.takeIf { id -> profiles.any { it.id == id } }
             ?: profiles.firstOrNull()?.id.orEmpty()
     }.distinctUntilChanged()
@@ -281,9 +290,7 @@ class AiPreferencesManager(private val context: Context) {
     }
 
     val aiConfig: Flow<AiConfig> = context.galleryDataStore.data.map { prefs ->
-        val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-            listOfNotNull(legacyProfile(prefs))
-        }
+        val profiles = profilesOf(prefs)
         val selectedId = prefs[aiActiveProfileIdKey]
         val selected = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
         AiConfig(
@@ -311,9 +318,7 @@ class AiPreferencesManager(private val context: Context) {
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
         val id = UUID.randomUUID().toString()
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }.toMutableList()
+            val profiles = profilesOf(prefs).toMutableList()
             profiles.add(AiProviderProfile(id = id, name = cleanName))
             prefs[aiProfilesKey] = encodeProfiles(profiles)
             prefs[aiActiveProfileIdKey] = id
@@ -323,9 +328,7 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun selectProvider(id: String) {
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }
+            val profiles = profilesOf(prefs)
             require(profiles.any { it.id == id }) { "Provider not found." }
             prefs[aiActiveProfileIdKey] = id
         }
@@ -335,9 +338,7 @@ class AiPreferencesManager(private val context: Context) {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }
+            val profiles = profilesOf(prefs)
             val index = profiles.indexOfFirst { it.id == id }
             require(index >= 0) { "Provider not found." }
             prefs[aiProfilesKey] = encodeProfiles(profiles.toMutableList().also {
@@ -348,9 +349,7 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun deleteProvider(id: String) {
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }.filterNot { it.id == id }
+            val profiles = profilesOf(prefs).filterNot { it.id == id }
             prefs[aiProfilesKey] = encodeProfiles(profiles)
             if (prefs[aiActiveProfileIdKey] == id) {
                 prefs[aiActiveProfileIdKey] = profiles.firstOrNull()?.id.orEmpty()
@@ -386,14 +385,12 @@ class AiPreferencesManager(private val context: Context) {
     ): String {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
-        require(baseUrl.isNotBlank() && (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl)) && modelId.isNotBlank()) {
+        require(baseUrl.isNotBlank() && (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isLocalModelEndpoint(baseUrl)) && modelId.isNotBlank()) {
             "Complete the endpoint and model; enter an API key unless this is an Ollama endpoint."
         }
         var savedId = providerId
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }.toMutableList()
+            val profiles = profilesOf(prefs).toMutableList()
             var index = profiles.indexOfFirst { it.id == providerId }
             if (index < 0) {
                 savedId = UUID.randomUUID().toString()
@@ -448,9 +445,7 @@ class AiPreferencesManager(private val context: Context) {
         selectIfNoConfiguredProvider: Boolean = true
     ) {
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }.toMutableList()
+            val profiles = profilesOf(prefs).toMutableList()
 
             val localProfile = AiProviderProfile(
                 id = spec.id,
@@ -477,9 +472,7 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun removeLocalModelProvider(modelId: String) {
         context.galleryDataStore.edit { prefs ->
-            val profiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }.filterNot { it.id == modelId }
+            val profiles = profilesOf(prefs).filterNot { it.id == modelId }
             prefs[aiProfilesKey] = encodeProfiles(profiles)
             if (prefs[aiActiveProfileIdKey] == modelId) {
                 val fallback = profiles.firstOrNull { it.isConfigured } ?: profiles.firstOrNull()
@@ -494,9 +487,7 @@ class AiPreferencesManager(private val context: Context) {
         val installedById = installedSpecs.associateBy { it.id }
 
         context.galleryDataStore.edit { prefs ->
-            val currentProfiles = decodeProfiles(prefs[aiProfilesKey]).ifEmpty {
-                listOfNotNull(legacyProfile(prefs))
-            }
+            val currentProfiles = profilesOf(prefs)
             val updated = currentProfiles.filterNot { profile ->
                 profile.isLocalModel && !installedById.containsKey(profile.id)
             }.toMutableList()

@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
-import kotlin.math.abs
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
@@ -202,19 +201,6 @@ fun HomeScreen(
     var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
-
-    // Each grouped section can be collapsed independently. The grouping inputs are
-    // saveable keys so the state resets when the active collection or grouping changes.
-    var collapsedGroupLabels by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
-        mutableStateOf<Set<String>>(emptySet())
-    }
-    val toggleGroupCollapse: (String) -> Unit = { groupLabel ->
-        collapsedGroupLabels = if (groupLabel in collapsedGroupLabels) {
-            collapsedGroupLabels - groupLabel
-        } else {
-            collapsedGroupLabels + groupLabel
-        }
-    }
     val showCollectionBackToTop by remember(listState, isCollectionMediaView) {
         derivedStateOf {
             isCollectionMediaView && (listState.firstVisibleItemIndex > 4 || listState.firstVisibleItemScrollOffset > 1200)
@@ -608,28 +594,13 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var zooming = false
-                        while (true) {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
                             val event = awaitPointerEvent()
-                            val pressedCount = event.changes.count { it.pressed }
-                            if (pressedCount == 0) break
-                            if (!zooming) {
-                                if (pressedCount >= 2) {
-                                    zooming = true
-                                } else {
-                                    // A one-finger drag past touch slop belongs to the list.
-                                    // Leave the gesture so the fling is not resumed on every move.
-                                    val moved = event.changes.any { change ->
-                                        val delta = change.position - down.position
-                                        abs(delta.x) > touchSlop || abs(delta.y) > touchSlop
-                                    }
-                                    if (moved) break
-                                    continue
-                                }
-                            }
+                            // Pinch-to-zoom requires 2 or more touches. Single-finger vertical scrolls
+                            // are NEVER consumed or intercepted, preserving native Android system scroll physics,
+                            // fling decay, touch slop, and overscroll on LazyColumn.
                             if (event.changes.size >= 2) {
                                 val zoomChange = event.calculateZoom()
                                 if (zoomChange != 1f) {
@@ -644,7 +615,7 @@ fun HomeScreen(
                                     event.changes.forEach { it.consume() }
                                 }
                             }
-                        }
+                        } while (event.changes.any { it.pressed })
                     }
                 },
             contentPadding = PaddingValues(
@@ -781,55 +752,50 @@ fun HomeScreen(
                 }
             } else if (sortedMedia.isNotEmpty()) {
                 groupedRows.forEach { (group, rowChunks) ->
-                    val isGroupExpanded = group.dayLabel !in collapsedGroupLabels
                     if (group.dayLabel.isNotBlank()) {
                         item(key = "header_${group.dayKey}", contentType = "header") {
-                            HomeGroupHeader(
-                                group = group,
-                                isExpanded = isGroupExpanded,
-                                onToggleExpand = { toggleGroupCollapse(group.dayLabel) }
-                            )
+                            HomeGroupHeader(group)
                         }
                     }
 
                     if (isCollectionMediaView && collectionListView) {
-                        if (isGroupExpanded) {
-                            items(
-                                count = group.items.size,
-                                key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
-                                contentType = { "collection_list_row" }
-                            ) { itemIndex ->
-                                val item = group.items[itemIndex]
-                                CollectionMediaListRow(
-                                    item = item,
-                                    selected = item.uri in selectedUris,
-                                    onClick = {
-                                        if (selectionMode) {
-                                            onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
-                                        } else {
-                                            onOpen(item, viewerOrderedMedia)
-                                        }
-                                    },
-                                    onLongClick = { onSelectionChange(selectedUris + item.uri) }
-                                )
-                            }
+                        items(
+                            count = group.items.size,
+                            key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
+                            contentType = { "collection_list_row" }
+                        ) { itemIndex ->
+                            val item = group.items[itemIndex]
+                            CollectionMediaListRow(
+                                item = item,
+                                selected = item.uri in selectedUris,
+                                onClick = {
+                                    if (selectionMode) {
+                                        onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
+                                    } else {
+                                        onOpen(item, viewerOrderedMedia)
+                                    }
+                                },
+                                onLongClick = { onSelectionChange(selectedUris + item.uri) }
+                            )
                         }
-                    } else if (isGroupExpanded) {
+                    } else {
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
                             contentType = { "photo_row" }
                         ) { rowIndex ->
-                            JustifiedMosaicRow(
-                                items = rowChunks[rowIndex],
-                                containerWidth = containerWidth,
-                                rowIndex = rowIndex,
-                                isSquare = (gridStyle == "square"),
-                                selectedUris = selectedUris,
-                                onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
-                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                JustifiedMosaicRow(
+                                    items = rowChunks[rowIndex],
+                                    containerWidth = containerWidth,
+                                    rowIndex = rowIndex,
+                                    isSquare = (gridStyle == "square"),
+                                    selectedUris = selectedUris,
+                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                )
+                            }
                         }
                     }
                 }

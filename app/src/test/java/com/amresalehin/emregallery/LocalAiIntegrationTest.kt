@@ -168,4 +168,35 @@ class LocalAiIntegrationTest {
             smallFile.delete()
         }
     }
+
+    @Test
+    fun deletingEveryProviderDoesNotResurrectTheLegacyOne() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = AiPreferencesManager(context)
+        val id = prefs.saveProviderConfig("new", "Cloud", "https://api.example.com/v1", "sk-test", "model-x")
+        assertTrue(prefs.providers.first().any { it.id == id })
+
+        prefs.deleteProvider(id)
+
+        // The legacy single-provider keys still hold "sk-test"; they must not bring it back.
+        assertTrue(prefs.providers.first().isEmpty())
+    }
+
+    @Test
+    fun localProviderCanBeSavedWithoutApiKey() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = AiPreferencesManager(context)
+        val qwen = LocalVlmRegistry.builtInModels.first { it.id == "local_qwen35_2b" }
+        prefs.saveProviderConfig(qwen.id, qwen.displayName, qwen.providerBaseUrl, "", qwen.providerModelLabel)
+        assertTrue(prefs.providers.first().any { it.id == qwen.id && it.isLocalModel })
+    }
+
+    @Test
+    fun extractJsonObjectSalvagesTokenTruncatedOutput() {
+        val obj = CustomAiClient().extractJsonObject(
+            """{"title":"Beach","description":"Golden light","tags":["Sunset","Sea","Tot"""
+        )
+        assertEquals("Beach", obj.getString("title"))
+        assertEquals(2, obj.getJSONArray("tags").length())
+    }
 }

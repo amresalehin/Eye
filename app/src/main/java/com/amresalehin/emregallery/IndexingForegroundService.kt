@@ -33,6 +33,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -653,7 +654,12 @@ class IndexingForegroundService : Service() {
             }
         } finally {
             if (config.isLocalModel) {
-                runCatching { LocalLlamaVlmEngine.unload() }
+                // This block also runs when indexing was cancelled; a suspend call in a cancelled
+                // coroutine throws immediately, which previously skipped the unload and left the
+                // multi-GB model resident. NonCancellable guarantees the native memory is freed.
+                withContext(NonCancellable) {
+                    runCatching { LocalLlamaVlmEngine.unload() }
+                }
             }
             runCatching { aiStore.close() }
         }

@@ -62,6 +62,7 @@ object LocalAiModelManager {
     private const val MODELS_ROOT_SUBDIR = "models/local_vlm"
     private const val STORAGE_HEADROOM_BYTES = 256L * 1024L * 1024L
     private const val MIN_VALID_GGUF_BYTES = 1_024L * 1024L
+    private const val STAGE_QUEUED = "Queued"
 
     private val activeDownloads = ConcurrentHashMap.newKeySet<String>()
 
@@ -71,7 +72,8 @@ object LocalAiModelManager {
     private val downloadClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
-            .followSslRedirects(true)
+            // Never follow an https -> http redirect: that would let a network attacker swap model weights.
+            .followSslRedirects(false)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -119,7 +121,9 @@ object LocalAiModelManager {
             buildMap {
                 all.forEach { spec ->
                     val existing = current[spec.id]
-                    if (existing?.status == LocalModelInstallStatus.DOWNLOADING && activeDownloads.contains(spec.id)) {
+                    if (existing?.status == LocalModelInstallStatus.DOWNLOADING &&
+                        (activeDownloads.contains(spec.id) || existing.stageLabel == STAGE_QUEUED)
+                    ) {
                         put(spec.id, existing)
                     } else if (isModelInstalled(appContext, spec)) {
                         val size = getInstalledBytes(appContext, spec)
@@ -162,7 +166,7 @@ object LocalAiModelManager {
                 status = LocalModelInstallStatus.DOWNLOADING,
                 bytesDownloaded = currentPartialBytes(appContext, spec),
                 totalBytes = spec.totalExpectedBytes,
-                stageLabel = "Queued"
+                stageLabel = STAGE_QUEUED
             )
         )
 
@@ -284,7 +288,7 @@ object LocalAiModelManager {
         modelUri: Uri,
         mmprojUri: Uri
     ): Result<LocalVlmSpec> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val appContext = context.applicationContext
             val cleanName = displayName.trim().ifBlank { "Custom GGUF" }
             val id = "local_custom_${UUID.randomUUID().toString().take(8)}"
@@ -331,11 +335,16 @@ object LocalAiModelManager {
                     selectIfNoConfiguredProvider = true
                 )
                 refreshStates(appContext)
-                spec
-            } catch (e: Exception) {
+                Result.success(spec)
+            } catch (e: Throwable) {
+                // Covers cancellation too: never leave a half-copied multi-GB import behind.
                 dir.deleteRecursively()
                 throw e
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 
@@ -443,6 +452,19 @@ object LocalAiModelManager {
         var fileTotal: Long
 
         downloadClient.newCall(requestBuilder.build()).execute().use { response ->
+            if (response.code == 416 && existingBytes > 0L) {
+                // "bytes */<total>": if the partial file already holds every byte, finish it
+                // instead of throwing away (and re-downloading) gigabytes.
+                val serverTotal = response.header("Content-Range").orEmpty()
+                    .substringAfter("*/", "")
+                    .trim()
+                    .toLongOrNull()
+                if (serverTotal != null && serverTotal == existingBytes) {
+                    downloaded = existingBytes
+                    fileTotal = existingBytes
+                    return@use
+                }
+            }
             if (response.code == 416 && allowRangeRetry) {
                 partFile.delete()
                 downloadFileResumable(
@@ -574,13 +596,14 @@ object LocalAiModelManager {
         return maxOf(MIN_VALID_GGUF_BYTES, (expectedBytes * 0.85).toLong())
     }
 
-    private fun copyUriToFile(context: Context, uri: Uri, dest: File) {
+    private suspend fun copyUriToFile(context: Context, uri: Uri, dest: File) {
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Unable to open selected file.")
         input.use { src ->
             FileOutputStream(dest).use { dst ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
+                    coroutineContext.ensureActive()
                     val read = src.read(buffer)
                     if (read == -1) break
                     dst.write(buffer, 0, read)

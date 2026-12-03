@@ -139,6 +139,8 @@ object LocalVlmRegistry {
                     val modelFile = obj.optString("modelFilename").trim()
                     val mmprojFile = obj.optString("mmprojFilename").trim()
                     if (id.isBlank() || name.isBlank() || modelFile.isBlank() || mmprojFile.isBlank()) continue
+                    // These values become File(dir, name): reject anything that could escape the model folder.
+                    if (!isSafePathSegment(id) || !isSafePathSegment(modelFile) || !isSafePathSegment(mmprojFile)) continue
                     val style = runCatching {
                         LocalVlmPromptStyle.valueOf(obj.optString("promptStyle"))
                     }.getOrDefault(LocalVlmPromptStyle.CHATML_GENERIC)
@@ -198,6 +200,20 @@ object LocalVlmRegistry {
                 }
             )
         }
-        File(root, CUSTOM_REGISTRY_FILE).writeText(array.toString())
+        // Write-then-rename so a crash / kill mid-write can never leave a truncated registry
+        // (which would silently drop every imported model).
+        val target = File(root, CUSTOM_REGISTRY_FILE)
+        val tmp = File(root, "$CUSTOM_REGISTRY_FILE.tmp")
+        tmp.writeText(array.toString())
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) {
+                target.writeText(array.toString())
+                tmp.delete()
+            }
+        }
     }
+
+    private fun isSafePathSegment(value: String): Boolean =
+        value != "." && value != ".." && value.none { it == '/' || it == '\\' || it == '\u0000' }
 }

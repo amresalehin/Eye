@@ -37,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -66,35 +65,6 @@ private data class FastScrollbarMetrics(
     val thumbHeightPx: Float = 0f,
     val canScroll: Boolean = false
 )
-
-private fun fastScrollbarMetrics(
-    listState: LazyListState,
-    viewportHeightPx: Float,
-    minThumbPx: Float
-): FastScrollbarMetrics {
-    val layout = listState.layoutInfo
-    val totalItems = layout.totalItemsCount
-    val visibleItems = layout.visibleItemsInfo
-    if (totalItems <= 0 || visibleItems.isEmpty() || viewportHeightPx <= 0f) {
-        return FastScrollbarMetrics()
-    }
-    val thumbHeight = (viewportHeightPx * visibleItems.size / totalItems.toFloat())
-        .coerceIn(minThumbPx, viewportHeightPx)
-    val maxThumbTravel = (viewportHeightPx - thumbHeight).coerceAtLeast(1f)
-    val firstItem = visibleItems.first()
-    val itemHeight = firstItem.size.coerceAtLeast(1).toFloat()
-    val subItemFraction = (
-        listState.firstVisibleItemScrollOffset.toFloat() / itemHeight
-    ).coerceIn(0f, 1f)
-    val continuousIndex = listState.firstVisibleItemIndex.toFloat() + subItemFraction
-    val maxIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
-    val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
-    return FastScrollbarMetrics(
-        thumbTopPx = maxThumbTravel * scrollFraction,
-        thumbHeightPx = thumbHeight,
-        canScroll = listState.canScrollBackward || listState.canScrollForward
-    )
-}
 
 // Ignore tiny touch/scroll nudges. Two list-item boundaries are a useful
 // threshold for meaningful movement without delaying the pill through a long fling.
@@ -219,6 +189,11 @@ internal fun HomeFastScrollbar(
         animationSpec = tween(durationMillis = 180),
         label = "fast scrollbar visibility"
     )
+    val activeSection by remember(listState, sections) {
+        derivedStateOf {
+            findActiveFastScrollSection(sections, listState.firstVisibleItemIndex)
+        }
+    }
     val activePreviewSection by remember(listState, previewSections) {
         derivedStateOf {
             findActiveFastScrollSection(previewSections, listState.firstVisibleItemIndex)
@@ -234,10 +209,32 @@ internal fun HomeFastScrollbar(
         // sibling in this full-width parent so it can measure to the width of its text.
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            // Only the boolean is read during composition. Thumb position is sampled
-            // in draw so a fling does not recompose this overlay on every frame.
-            val canScroll by remember(listState) {
-                derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+            val metrics by remember(listState, viewportHeightPx, minThumbPx) {
+                derivedStateOf {
+                    val layout = listState.layoutInfo
+                    val totalItems = layout.totalItemsCount
+                    val visibleItems = layout.visibleItemsInfo
+                    if (totalItems <= 0 || visibleItems.isEmpty() || viewportHeightPx <= 0f) {
+                        FastScrollbarMetrics()
+                    } else {
+                        val thumbHeight = (viewportHeightPx * visibleItems.size / totalItems.toFloat())
+                            .coerceIn(minThumbPx, viewportHeightPx)
+                        val maxThumbTravel = (viewportHeightPx - thumbHeight).coerceAtLeast(1f)
+                        val firstItem = visibleItems.first()
+                        val itemHeight = firstItem.size.coerceAtLeast(1).toFloat()
+                        val subItemFraction = (
+                            listState.firstVisibleItemScrollOffset.toFloat() / itemHeight
+                        ).coerceIn(0f, 1f)
+                        val continuousIndex = listState.firstVisibleItemIndex.toFloat() + subItemFraction
+                        val maxIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
+                        val scrollFraction = (continuousIndex / maxIndex).coerceIn(0f, 1f)
+                        FastScrollbarMetrics(
+                            thumbTopPx = maxThumbTravel * scrollFraction,
+                            thumbHeightPx = thumbHeight,
+                            canScroll = listState.canScrollBackward || listState.canScrollForward
+                        )
+                    }
+                }
             }
 
             Box(
@@ -251,7 +248,7 @@ internal fun HomeFastScrollbar(
                         detectDragGestures(
                             onDragStart = { offset ->
                                 dragging = true
-                                val current = fastScrollbarMetrics(listState, size.height.toFloat(), minThumbPx)
+                                val current = metrics
                                 val thumbBottom = current.thumbTopPx + current.thumbHeightPx
                                 grabOffsetPx = if (
                                     current.canScroll &&
@@ -278,8 +275,7 @@ internal fun HomeFastScrollbar(
                                 val visibleCount = layout.visibleItemsInfo.size
                                 val trackHeight = size.height.toFloat()
                                 if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
-                                    val current = fastScrollbarMetrics(listState, trackHeight, minThumbPx)
-                                    val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
+                                    val thumbHeight = metrics.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
                                     val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
                                     val desiredThumbTop = (change.position.y - grabOffsetPx)
                                         .coerceIn(0f, maxThumbTravel)
@@ -318,7 +314,6 @@ internal fun HomeFastScrollbar(
                         .fillMaxSize()
                         .graphicsLayer { alpha = scrollbarAlpha }
                 ) {
-                    val metrics = fastScrollbarMetrics(listState, size.height, minThumbPx)
                     val totalItems = listState.layoutInfo.totalItemsCount
                     val visibleItems = listState.layoutInfo.visibleItemsInfo
                     if (!metrics.canScroll || totalItems <= 0 || visibleItems.isEmpty()) return@Canvas
@@ -329,23 +324,13 @@ internal fun HomeFastScrollbar(
                     val maxThumbTravel = (size.height - thumbHeight).coerceAtLeast(1f)
                     val maxItemIndex = (totalItems - visibleItems.size).coerceAtLeast(1).toFloat()
                     val markerX = size.width - 4.dp.toPx()
-                    val activeItemIndex = findActiveFastScrollSection(
-                        sectionSnapshot,
-                        listState.firstVisibleItemIndex
-                    )?.itemIndex
-                    // A day-grouped library can have hundreds of sections. Drawing every
-                    // marker on each frame costs more than the thumb itself, so keep a cap.
-                    val markerStride = (sectionSnapshot.size / 48).coerceAtLeast(1)
-                    sectionSnapshot.forEachIndexed { index, section ->
-                        val drawMarker = markerStride == 1 ||
-                            index % markerStride == 0 ||
-                            section.itemIndex == activeItemIndex
-                        if (drawMarker && section.itemIndex in 0 until totalItems) {
+                    sectionSnapshot.forEach { section ->
+                        if (section.itemIndex in 0 until totalItems) {
                             val markerTop = (
                                 section.itemIndex.toFloat() / maxItemIndex
                             ).coerceIn(0f, 1f) * maxThumbTravel
                             val markerY = (markerTop + thumbHeight / 2f).coerceIn(0f, size.height)
-                            val isActive = activeItemIndex == section.itemIndex
+                            val isActive = activeSection?.itemIndex == section.itemIndex
                             drawCircle(
                                 color = thumbColor.copy(alpha = if (isActive) 0.98f else 0.58f),
                                 radius = if (isActive) 2.25.dp.toPx() else 1.6.dp.toPx(),
@@ -366,23 +351,21 @@ internal fun HomeFastScrollbar(
             }
 
             val previewSection = activePreviewSection
-            val pillAlpha = scrollbarAlpha
-            if ((dragging || normalScrollPillVisible) && canScroll && previewSection != null) {
+            if ((dragging || normalScrollPillVisible) && metrics.canScroll && previewSection != null) {
+                val bubbleHeightPx = with(density) { 42.dp.toPx() }
+                val bubbleTopPx = (
+                    metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-44).dp)
-                        .offset {
-                            val metrics = fastScrollbarMetrics(listState, viewportHeightPx, minThumbPx)
-                            val bubbleHeightPx = 42.dp.toPx()
-                            val bubbleTopPx = (
-                                metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                            ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                            IntOffset(0, bubbleTopPx.roundToInt())
-                        }
+                        .offset(
+                            x = (-44).dp,
+                            y = with(density) { bubbleTopPx.toDp() }
+                        )
                         .widthIn(min = 112.dp, max = 184.dp)
                         .heightIn(min = 42.dp)
-                        .graphicsLayer { alpha = pillAlpha },
+                        .graphicsLayer { alpha = scrollbarAlpha },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -441,11 +424,7 @@ internal fun mosaicRowHeight(
 }
 
 @Composable
-fun HomeGroupHeader(
-    group: DayGroup,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit
-) {
+fun HomeGroupHeader(group: DayGroup) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -464,18 +443,6 @@ fun HomeGroupHeader(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.weight(1f))
-        IconButton(
-            onClick = onToggleExpand,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = if (isExpanded) "Collapse group" else "Expand group",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-        }
     }
 }
 
@@ -565,20 +532,14 @@ fun MosaicMediaItem(
             .trackThumbnailBounds(item.uri)
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .then(
-                if (selected) {
-                    Modifier.border(
-                        width = 1.5.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                } else {
-                    Modifier
-                }
+            .border(
+                width = 1.5.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(10.dp)
             )
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 onClick = { if (selected) onToggleSelection() else onOpen(item) },
                 onLongClick = { onLongPress() }
             )

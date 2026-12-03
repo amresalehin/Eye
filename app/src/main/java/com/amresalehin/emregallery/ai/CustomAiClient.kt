@@ -11,6 +11,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -18,12 +19,27 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Like [runCatching] but never swallows coroutine cancellation. A plain runCatching around a
+ * suspend call turns "the user stopped indexing / left the screen" into an ordinary failure,
+ * which then gets recorded as a failed analysis instead of simply stopping.
+ */
+internal inline fun <T> suspendRunCatching(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
 
 data class AiSearchMatchResult(
     val matchingUris: List<String>,
@@ -194,7 +210,7 @@ class CustomAiClient(
         context: Context? = null
     ): Result<EndpointCapabilityReport> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 validateCredentials(config)
                 if (config.isLocalModel) {
                     val appContext = requireNotNull(context) {
@@ -207,7 +223,7 @@ class CustomAiClient(
                     }
 
                     val textStart = System.currentTimeMillis()
-                    val textCheck = runCatching {
+                    val textCheck = suspendRunCatching {
                         val reply = LocalLlamaVlmEngine.generate(
                             context = appContext,
                             spec = spec,
@@ -235,7 +251,7 @@ class CustomAiClient(
                     val probeBitmap = createVisionProbeBitmap()
                     val visionStart = System.currentTimeMillis()
                     val visionCheck = try {
-                        runCatching {
+                        suspendRunCatching {
                             val reply = LocalLlamaVlmEngine.generate(
                                 context = appContext,
                                 spec = spec,
@@ -263,7 +279,7 @@ class CustomAiClient(
                         probeBitmap.recycle()
                     }
 
-                    return@runCatching EndpointCapabilityReport(
+                    return@suspendRunCatching EndpointCapabilityReport(
                         protocolLabel = "On-Device (llama.cpp)",
                         text = textCheck,
                         vision = visionCheck
@@ -336,7 +352,7 @@ class CustomAiClient(
         mediaUri: String,
         config: AiConfig
     ): Result<AiMediaAnalysis> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
 
@@ -390,7 +406,7 @@ class CustomAiClient(
         question: String,
         config: AiConfig
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
             val trimmedQuestion = question.trim()
@@ -448,13 +464,13 @@ class CustomAiClient(
         config: AiConfig,
         context: Context? = null
     ): Result<AiSearchMatchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
             val trimmedQuery = query.trim()
             require(trimmedQuery.isNotEmpty()) { "Enter a search query." }
             if (analyses.isEmpty()) {
-                return@runCatching AiSearchMatchResult(
+                return@suspendRunCatching AiSearchMatchResult(
                     matchingUris = emptyList(),
                     summary = "No AI-analyzed photos yet."
                 )
@@ -462,75 +478,137 @@ class CustomAiClient(
 
             val indexedItems = analyses.take(120)
 
-            val catalogJson = JSONArray()
-            indexedItems.forEachIndexed { idx, item ->
-                catalogJson.put(
-                    JSONObject().apply {
-                        put("i", idx)
-                        put("title", item.title)
-                        put("desc", item.description.take(180))
-                        put("tags", JSONArray(item.tags.take(8)))
-                        if (item.suggestedCollections.isNotEmpty()) {
-                            put("collections", JSONArray(item.suggestedCollections))
-                        }
-                    }
-                )
-            }
-
-            val prompt = """
-                You are a smart gallery search engine. Given the user's natural language search query and a catalog of analyzed photos/screenshots (indexed by "i"), return the matching item indices ranked from best match to weakest match.
-                Return ONLY valid JSON with this exact schema:
-                {
-                  "matched_indices": [0, 3],
-                  "summary": "Brief 1-sentence summary of what was matched"
-                }
-                If nothing matches, return {"matched_indices": [], "summary": "No matching analyzed photos found."}.
-
-                Query: "$trimmedQuery"
-                Catalog:
-                $catalogJson
-            """.trimIndent()
-
-            val raw = if (config.isLocalModel) {
+            if (config.isLocalModel) {
                 val appContext = requireNotNull(context) {
                     "Context is required for on-device semantic search."
                 }
                 val spec = LocalVlmRegistry.findByBaseUrl(appContext, config.baseUrl)
                     ?: error("Selected on-device model is not registered.")
-                LocalLlamaVlmEngine.generate(
-                    context = appContext,
-                    spec = spec,
-                    prompt = prompt,
-                    bitmap = null,
-                    maxTokens = 384,
-                    temperature = 0.1f,
-                    expectJson = true
-                )
-            } else {
-                val adapter = selectAdapter(config.normalizedBaseUrl)
-                executePrompt(
-                    adapter = adapter,
-                    prompt = prompt,
-                    jpegBase64 = null,
-                    config = config,
-                    expectJson = true
-                )
+                return@suspendRunCatching localSemanticSearch(appContext, spec, trimmedQuery, indexedItems)
             }
+
+            val prompt = buildSemanticSearchPrompt(trimmedQuery, buildSemanticCatalog(indexedItems, 180, 8))
+            val raw = executePrompt(
+                adapter = selectAdapter(config.normalizedBaseUrl),
+                prompt = prompt,
+                jpegBase64 = null,
+                config = config,
+                expectJson = true
+            )
             val obj = extractJsonObject(raw)
-            val indicesArr = obj.optJSONArray("matched_indices") ?: JSONArray()
-            val uris = mutableListOf<String>()
-            for (k in 0 until indicesArr.length()) {
-                val idx = indicesArr.optInt(k, -1)
-                if (idx in indexedItems.indices) {
-                    val uri = indexedItems[idx].mediaUri
-                    if (uri !in uris) uris.add(uri)
-                }
-            }
-            val summary = obj.optString("summary", "").trim()
-                .ifBlank { if (uris.isEmpty()) "No AI matches found." else "Found ${uris.size} matching items." }
-            AiSearchMatchResult(matchingUris = uris, summary = summary)
+            val uris = matchedUris(obj, indexedItems)
+            AiSearchMatchResult(matchingUris = uris, summary = semanticSummary(obj, uris))
         }
     }
+
+    /**
+     * On-device models have a 2-3K token context, so the full 120-item catalog (~10K tokens)
+     * can never fit in one prompt. Split the catalog into context-sized batches and merge the
+     * ranked matches (bounded number of passes to keep latency reasonable).
+     */
+    private suspend fun localSemanticSearch(
+        context: Context,
+        spec: LocalVlmSpec,
+        query: String,
+        items: List<AiMediaAnalysis>
+    ): AiSearchMatchResult {
+        val charBudget = ((spec.recommendedContextSize - LOCAL_SEARCH_OUTPUT_TOKENS - LOCAL_SEARCH_OVERHEAD_TOKENS) * 3)
+            .coerceAtLeast(900)
+        val batches = partitionByCharBudget(items, charBudget).take(LOCAL_SEARCH_MAX_BATCHES)
+
+        val uris = LinkedHashSet<String>()
+        var summary = ""
+        for (batch in batches) {
+            val prompt = buildSemanticSearchPrompt(query, buildSemanticCatalog(batch, 80, 5))
+            val raw = LocalLlamaVlmEngine.generate(
+                context = context,
+                spec = spec,
+                prompt = prompt,
+                bitmap = null,
+                maxTokens = LOCAL_SEARCH_OUTPUT_TOKENS,
+                temperature = 0.1f,
+                expectJson = true
+            )
+            val obj = extractJsonObject(raw)
+            uris.addAll(matchedUris(obj, batch))
+            if (summary.isBlank()) summary = obj.optString("summary", "").trim()
+        }
+        val list = uris.toList()
+        return AiSearchMatchResult(
+            matchingUris = list,
+            summary = summary.ifBlank {
+                if (list.isEmpty()) "No AI matches found." else "Found ${list.size} matching items."
+            }
+        )
+    }
+
+    internal fun partitionByCharBudget(items: List<AiMediaAnalysis>, charBudget: Int): List<List<AiMediaAnalysis>> {
+        val batches = mutableListOf<MutableList<AiMediaAnalysis>>()
+        var current = mutableListOf<AiMediaAnalysis>()
+        var used = 0
+        for (item in items) {
+            val cost = 40 + item.title.length.coerceAtMost(80) + item.description.length.coerceAtMost(80) +
+                item.tags.take(5).sumOf { it.length + 3 }
+            if (current.isNotEmpty() && used + cost > charBudget) {
+                batches += current
+                current = mutableListOf()
+                used = 0
+            }
+            current += item
+            used += cost
+        }
+        if (current.isNotEmpty()) batches += current
+        return batches
+    }
+
+    private fun buildSemanticCatalog(items: List<AiMediaAnalysis>, descChars: Int, tagCount: Int): JSONArray {
+        val catalogJson = JSONArray()
+        items.forEachIndexed { idx, item ->
+            catalogJson.put(
+                JSONObject().apply {
+                    put("i", idx)
+                    put("title", item.title)
+                    put("desc", item.description.take(descChars))
+                    put("tags", JSONArray(item.tags.take(tagCount)))
+                    if (item.suggestedCollections.isNotEmpty()) {
+                        put("collections", JSONArray(item.suggestedCollections))
+                    }
+                }
+            )
+        }
+        return catalogJson
+    }
+
+    private fun buildSemanticSearchPrompt(query: String, catalogJson: JSONArray): String = """
+        You are a smart gallery search engine. Given the user's natural language search query and a catalog of analyzed photos/screenshots (indexed by "i"), return the matching item indices ranked from best match to weakest match.
+        Return ONLY valid JSON with this exact schema:
+        {
+          "matched_indices": [0, 3],
+          "summary": "Brief 1-sentence summary of what was matched"
+        }
+        If nothing matches, return {"matched_indices": [], "summary": "No matching analyzed photos found."}.
+
+        Query: "$query"
+        Catalog:
+        $catalogJson
+    """.trimIndent()
+
+    private fun matchedUris(obj: JSONObject, items: List<AiMediaAnalysis>): List<String> {
+        val indicesArr = obj.optJSONArray("matched_indices") ?: JSONArray()
+        val uris = mutableListOf<String>()
+        for (k in 0 until indicesArr.length()) {
+            val idx = indicesArr.optInt(k, -1)
+            if (idx in items.indices) {
+                val uri = items[idx].mediaUri
+                if (uri !in uris) uris.add(uri)
+            }
+        }
+        return uris
+    }
+
+    private fun semanticSummary(obj: JSONObject, uris: List<String>): String =
+        obj.optString("summary", "").trim()
+            .ifBlank { if (uris.isEmpty()) "No AI matches found." else "Found ${uris.size} matching items." }
 
     private fun validateCredentials(config: AiConfig) {
         if (config.isLocalModel) {
@@ -1009,7 +1087,20 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
         val slice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
-        return JSONObject(slice)
+        try {
+            return JSONObject(slice)
+        } catch (original: JSONException) {
+            // On-device models are token-capped, so the object is often cut off mid-way.
+            // Salvage the complete leading fields instead of discarding the whole analysis.
+            for (candidate in TruncatedJson.repairCandidates(cleaned)) {
+                try {
+                    return JSONObject(candidate)
+                } catch (_: JSONException) {
+                    // try the next, less complete candidate
+                }
+            }
+            throw original
+        }
     }
 
     private fun createVisionProbeBitmap(): Bitmap {
@@ -1112,6 +1203,9 @@ Use 4-6 Title Case tags and 1-2 Title Case collections. Return ONLY valid JSON."
     }
 
     companion object {
+        private const val LOCAL_SEARCH_OUTPUT_TOKENS = 384
+        private const val LOCAL_SEARCH_OVERHEAD_TOKENS = 320
+        private const val LOCAL_SEARCH_MAX_BATCHES = 3
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()

@@ -106,6 +106,19 @@ fun DeviceFoldersScreen(
                 ) {
                     items(folders, key = { it.first }) { (folderPath, itemsInFolder) ->
                         val cover = itemsInFolder.firstOrNull()
+                        val isInternalStorage = folderPath == "Internal storage"
+                        val folderName = if (isInternalStorage) {
+                            "Internal storage"
+                        } else {
+                            folderPath.substringAfterLast('/')
+                        }
+                        val parentName = if (isInternalStorage) {
+                            "Device"
+                        } else {
+                            folderPath.substringBeforeLast('/', "")
+                                .substringAfterLast('/')
+                                .ifBlank { "Device root" }
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable { onOpenFolder(folderPath) },
                             shape = RoundedCornerShape(16.dp),
@@ -137,10 +150,18 @@ fun DeviceFoldersScreen(
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        folderPath,
+                                        folderName,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        "In $parentName",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(Modifier.height(4.dp))

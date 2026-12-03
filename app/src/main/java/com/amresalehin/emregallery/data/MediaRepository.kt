@@ -106,7 +106,7 @@ class MediaRepository(
      * Reads one page from the durable metadata index. Only the requested page is
      * materialised; callers fetch later pages with the returned keyset cursor.
      */
-    suspend fun loadIndexedMediaPage(
+    internal suspend fun loadIndexedMediaPage(
         pageSize: Int = 600,
         after: MediaPageCursor? = null
     ): MediaIndexPage = withContext(Dispatchers.IO) {

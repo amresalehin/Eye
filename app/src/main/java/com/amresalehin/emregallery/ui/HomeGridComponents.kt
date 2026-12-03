@@ -798,7 +798,6 @@ fun MosaicMediaItem(
                     } else if (videoRetryAttempt >= 2) {
                         videoPreviewUnavailable = true
                     }
-                } else {
                 }
             }
         )

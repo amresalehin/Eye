@@ -369,7 +369,14 @@ internal fun HomeFastScrollbar(
         animationSpec = tween(durationMillis = 180),
         label = "fast scrollbar visibility"
     )
-    val activePreviewSection by remember(listState, previewSections) {
+    // The large highlighted dot belongs to the active Group by section.
+    // The pill independently follows the active media row's selected sort value.
+    val activeGroupSection by remember(listState, sections) {
+        derivedStateOf {
+            findActiveFastScrollSection(sections, listState.firstVisibleItemIndex)
+        }
+    }
+    val activeSortPreviewSection by remember(listState, previewSections) {
         derivedStateOf {
             findActiveFastScrollSection(previewSections, listState.firstVisibleItemIndex)
         }
@@ -543,12 +550,12 @@ internal fun HomeFastScrollbar(
                     // Marker layout is cached as a Path. Pixel-by-pixel scroll redraws only
                     // translate the thumb; section positions are rebuilt at layout boundaries.
                     drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
-                    val activeSection = activePreviewSection
-                    if (activeSection != null &&
-                        activeSection.itemIndex in 0 until geometry.totalItemsCount
+                    val activeGroup = activeGroupSection
+                    if (activeGroup != null &&
+                        activeGroup.itemIndex in 0 until geometry.totalItemsCount
                     ) {
                         val activeMarkerTop = (
-                            activeSection.itemIndex.toFloat() / geometry.maxIndex
+                            activeGroup.itemIndex.toFloat() / geometry.maxIndex
                         ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
                         val activeMarkerY = (
                             activeMarkerTop + geometry.thumbHeightPx / 2f
@@ -572,7 +579,7 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val previewSection = activePreviewSection
+            val previewSection = activeSortPreviewSection
             val pillAlpha = scrollbarAlpha
             if ((dragging || normalScrollPillVisible) && scrollbarGeometry.canScroll && previewSection != null) {
                 Surface(

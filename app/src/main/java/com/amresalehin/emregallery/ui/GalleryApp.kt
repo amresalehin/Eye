@@ -1496,6 +1496,7 @@ fun GalleryApp(
                             "folder" -> folderContentSortOrderPref
                             else -> sortOrderPref
                         },
+                        folderSortOrder = folderSortOrderPref,
                         groupBy = when (activeCollectionMediaType) {
                             "album" -> albumContentGroupByPref
                             "folder" -> folderContentGroupByPref
@@ -1533,6 +1534,7 @@ fun GalleryApp(
                                 }
                             }
                         },
+                        onCollectionFolderSortOrderChange = { value -> scope.launch { prefs.setFolderSortOrder(value) } },
                         onCollectionGroupByChange = { value ->
                             scope.launch {
                                 when (activeCollectionMediaType) {
@@ -1977,11 +1979,13 @@ fun GalleryApp(
                             query = searchQuery,
                             sortOrder = searchSortOrderPref,
                             groupBy = searchGroupByPref,
+                            folderSortOrder = folderSortOrderPref,
                             gridColumns = searchGridColumnsPref,
                             gridStyle = searchGridStylePref,
                             listView = searchListViewPref,
                             onSortOrderChange = { scope.launch { prefs.setSearchSortOrder(it) } },
                             onGroupByChange = { scope.launch { prefs.setSearchGroupBy(it) } },
+                            onFolderSortOrderChange = { scope.launch { prefs.setFolderSortOrder(it) } },
                             onGridColumnsChange = { scope.launch { prefs.setSearchGridColumns(it) } },
                             onGridStyleChange = { scope.launch { prefs.setSearchGridStyle(it) } },
                             onListViewChange = { scope.launch { prefs.setSearchListView(it) } },
@@ -2522,10 +2526,12 @@ fun GalleryApp(
         HomeViewOptionsBottomSheet(
             sortOrder = sortOrderPref,
             groupBy = groupByPref,
+            folderSortOrder = folderSortOrderPref,
             gridColumns = gridColumnsPref,
             gridStyle = gridStylePref,
             onSortOrderChange = { scope.launch { prefs.setSortOrder(it) } },
             onGroupByChange = { scope.launch { prefs.setGroupBy(it) } },
+            onFolderSortOrderChange = { scope.launch { prefs.setFolderSortOrder(it) } },
             onGridColumnsChange = { scope.launch { prefs.setGridColumns(it) } },
             onGridStyleChange = { scope.launch { prefs.setGridStyle(it) } },
             onDismiss = { showHomeViewOptionsSheet = false }

@@ -558,7 +558,21 @@ internal fun HomeFastScrollbar(
                                 }
                             }
                         }
-                )
+                ) {
+                    // A compact vertical-scroll affordance sits beside the narrow thumb,
+                    // making the draggable control easier to discover without widening
+                    // the scrollbar's touch target into the empty rail.
+                    Icon(
+                        imageVector = Icons.Default.UnfoldMore,
+                        contentDescription = "Drag to scroll",
+                        tint = thumbColor.copy(alpha = if (dragging) 1f else 0.88f),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 7.dp)
+                            .size(18.dp)
+                            .graphicsLayer { alpha = scrollbarAlpha }
+                    )
+                }
             }
             val previewSection = activeSortPreviewSection
             val pillAlpha = scrollbarAlpha

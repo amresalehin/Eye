@@ -280,7 +280,6 @@ internal fun HomeFastScrollbar(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
     val sectionSnapshot by rememberUpdatedState(sections)
-    val scrollInProgress = listState.isScrollInProgress
 
     // Hold visibility through short gaps between nested-scroll/fling callbacks. Only a
     // sustained idle period may hide the handle, preventing rapid alpha reversals ("twinkle").
@@ -391,11 +390,10 @@ internal fun HomeFastScrollbar(
             LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
                 // Visible-item count and first-row height can fluctuate as partially clipped
                 // variable-height rows cross the viewport. Do not feed those pixel-by-pixel
-                // layout changes back into thumb height: capture them only when the dataset
-                // size or scrollability changes, keeping the handle's dimensions stable.
+                // layout changes, or top/bottom edge transitions, back into thumb dimensions.
+                // Re-measure only when the backing LazyColumn item count changes.
                 snapshotFlow {
-                    val layout = listState.layoutInfo
-                    layout.totalItemsCount to (listState.canScrollBackward || listState.canScrollForward)
+                    listState.layoutInfo.totalItemsCount
                 }.distinctUntilChanged().collect {
                     val layout = listState.layoutInfo
                     val visible = layout.visibleItemsInfo

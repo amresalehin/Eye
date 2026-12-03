@@ -139,12 +139,13 @@ class FastScrollSectionsTest {
     }
     @Test
     fun scrollbarMarkerSamplingIsBoundedButAlwaysKeepsTheActiveSection() {
-        assertTrue(shouldDrawFastScrollMarker(index = 0, markerCount = 120, activeItemIndex = 7))
-        assertTrue(shouldDrawFastScrollMarker(index = 3, markerCount = 120, activeItemIndex = 7))
-        assertTrue(shouldDrawFastScrollMarker(index = 7, markerCount = 120, activeItemIndex = 7))
-        assertFalse(shouldDrawFastScrollMarker(index = 1, markerCount = 120, activeItemIndex = 7))
-        assertFalse(shouldDrawFastScrollMarker(index = -1, markerCount = 120, activeItemIndex = null))
-        assertFalse(shouldDrawFastScrollMarker(index = 0, markerCount = 0, activeItemIndex = null))
+        assertTrue(shouldDrawFastScrollMarker(index = 0, markerCount = 120, sectionItemIndex = 10, activeItemIndex = 999))
+        assertTrue(shouldDrawFastScrollMarker(index = 3, markerCount = 120, sectionItemIndex = 11, activeItemIndex = 999))
+        // This marker is not on the sampling stride, but it is the active LazyColumn section.
+        assertTrue(shouldDrawFastScrollMarker(index = 8, markerCount = 120, sectionItemIndex = 42, activeItemIndex = 42))
+        assertFalse(shouldDrawFastScrollMarker(index = 1, markerCount = 120, sectionItemIndex = 11, activeItemIndex = 42))
+        assertFalse(shouldDrawFastScrollMarker(index = -1, markerCount = 120, sectionItemIndex = 11, activeItemIndex = null))
+        assertFalse(shouldDrawFastScrollMarker(index = 0, markerCount = 0, sectionItemIndex = 0, activeItemIndex = null))
     }
 
 }

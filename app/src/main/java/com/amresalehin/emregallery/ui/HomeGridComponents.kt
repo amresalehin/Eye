@@ -70,12 +70,13 @@ private data class FastScrollbarMetrics(
 internal fun shouldDrawFastScrollMarker(
     index: Int,
     markerCount: Int,
+    sectionItemIndex: Int,
     activeItemIndex: Int?,
     maxMarkers: Int = 48
 ): Boolean {
     if (markerCount <= 0 || maxMarkers <= 0 || index !in 0 until markerCount) return false
     val stride = ((markerCount + maxMarkers - 1) / maxMarkers).coerceAtLeast(1)
-    return index % stride == 0 || index == activeItemIndex
+    return index % stride == 0 || sectionItemIndex == activeItemIndex
 }
 
 private fun fastScrollbarMetrics(
@@ -350,6 +351,7 @@ internal fun HomeFastScrollbar(
                         val drawMarker = shouldDrawFastScrollMarker(
                             index = index,
                             markerCount = sectionSnapshot.size,
+                            sectionItemIndex = section.itemIndex,
                             activeItemIndex = activeItemIndex
                         )
                         if (drawMarker && section.itemIndex in 0 until totalItems) {

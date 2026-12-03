@@ -33,10 +33,10 @@ internal fun shouldAllowBackgroundThumbnailPreparation(
 ): Boolean = isGalleryActive && activeVisibleRequests == 0
 
 /**
- * Defer speculative look-ahead work during high-velocity flings so 100% of Coil's fetcher and
- * decoder slots stay free for the rows where the user actually lands.
+ * Detect a large viewport jump so look-ahead can shrink to a small landing window,
+ * rather than stopping preparation completely during a fast fling.
  */
-internal fun shouldDeferLookAheadForFling(
+internal fun isFastScrollJump(
     previousAnchor: Int,
     currentAnchor: Int,
     isScrolling: Boolean,
@@ -62,7 +62,7 @@ internal fun boundedThumbnailLookAhead(
 /**
  * Build a granular two-tier look-ahead plan around [visibleRowIndices]:
  * 1. Nearest rows ahead (and 1 row behind) chunked into small RAM-warmup micro-batches.
- * 2. Next few rows beyond the RAM window for idle disk preparation.
+ * 2. Next few rows beyond the RAM window for low-priority disk preparation.
  *
  * Items already visible on screen are excluded so look-ahead never duplicates visible requests.
  */

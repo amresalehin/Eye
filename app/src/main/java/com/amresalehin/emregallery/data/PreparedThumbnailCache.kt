@@ -430,7 +430,6 @@ object ThumbnailPrewarmManager {
     suspend fun <T> withVisibleRequest(block: suspend () -> T): T {
         synchronized(lock) {
             activeVisibleRequests++
-            worker?.cancel()
         }
         try {
             return block()

@@ -31,3 +31,9 @@ internal object SharedLibVlcEngine {
     }
 
 }
+    
+    /** Initialize the shared native player on an IO dispatcher. */
+    fun warmUp(context: Context) {
+        runCatching { get(context.applicationContext) }
+    }
+}

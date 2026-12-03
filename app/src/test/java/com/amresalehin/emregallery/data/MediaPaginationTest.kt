@@ -40,6 +40,26 @@ class MediaPaginationTest {
     }
 
     @Test
+    fun failedPageKeepsItsCursorAndIsNotReportedAsEndOfLibrary() {
+        val cursor = MediaPageCursor(
+            displayTimestampMillis = 1_000L,
+            mediaId = 50L,
+            volumeName = "external_primary"
+        )
+
+        val failedPage = MediaPage(
+            items = emptyList(),
+            nextCursor = cursor,
+            hasMore = true,
+            successful = false
+        )
+
+        assertEquals(cursor, failedPage.nextCursor)
+        assertTrue(failedPage.hasMore)
+        assertFalse(failedPage.successful)
+    }
+
+    @Test
     fun pageMergeDeduplicatesUrisAcrossPageBoundaries() {
         val existing = listOf(mediaItem(1L, "content://media/external_primary/images/media/1"))
         val duplicate = mediaItem(

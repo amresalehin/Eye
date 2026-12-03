@@ -1540,9 +1540,7 @@ private fun ZoomableMediaItem(
                         // The disc below keeps its own sharp copy of the same thumbnail.
                         if (isVideo && videoState?.isAudioOnly == true) {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(

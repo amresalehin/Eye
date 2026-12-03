@@ -31,10 +31,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -50,63 +48,21 @@ fun FloatingSearchPill(
     label: String,
     onClick: () -> Unit,
     showMoreOptions: Boolean = false,
-    isIndexLoading: Boolean = false,
     onMenuClick: () -> Unit = {},
     onOptionsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val glowIntensity by animateFloatAsState(
-        targetValue = if (isIndexLoading) 0.68f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "index_restore_search_glow_intensity"
-    )
-    // Theme-aware monochrome loading treatment; never introduce decorative color.
-    val colorScheme = MaterialTheme.colorScheme
-    val monochromeBrush = remember(
-        colorScheme.onSurface,
-        colorScheme.onSurfaceVariant,
-        colorScheme.outlineVariant
-    ) {
-        Brush.sweepGradient(
-            listOf(
-                colorScheme.outlineVariant,
-                colorScheme.onSurfaceVariant,
-                colorScheme.onSurface,
-                colorScheme.onSurfaceVariant,
-                colorScheme.outlineVariant
-            )
-        )
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
     ) {
-        if (isIndexLoading) {
-            // Draw the halo beyond the pill's bounds, then blur it. The pill itself
-            // is drawn above this layer so the aurora stays outside the search surface.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .height(88.dp)
-                    .background(monochromeBrush, CircleShape)
-                    .blur(24.dp)
-                    .graphicsLayer { alpha = glowIntensity }
-            )
-        }
-
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 4.dp,
-            shadowElevation = if (isIndexLoading) 12.dp else 8.dp,
-            border = if (isIndexLoading) {
-                BorderStroke(1.4.dp, monochromeBrush)
-            } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            },
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("floating_search_pill")

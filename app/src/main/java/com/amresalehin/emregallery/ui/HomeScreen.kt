@@ -84,6 +84,7 @@ internal class HomeGridBuildInputs(
     private val mediaItems: List<MediaItem>,
     private val sortOrder: String,
     private val groupBy: String,
+    private val folderSortOrder: String,
     private val gridColumns: Int,
     private val isCollectionMediaView: Boolean,
     private val collectionListView: Boolean
@@ -92,6 +93,7 @@ internal class HomeGridBuildInputs(
         mediaItems: List<MediaItem>,
         sortOrder: String,
         groupBy: String,
+        folderSortOrder: String,
         gridColumns: Int,
         isCollectionMediaView: Boolean,
         collectionListView: Boolean
@@ -99,6 +101,7 @@ internal class HomeGridBuildInputs(
         this.mediaItems === mediaItems &&
             this.sortOrder == sortOrder &&
             this.groupBy == groupBy &&
+            this.folderSortOrder == folderSortOrder &&
             this.gridColumns == gridColumns &&
             this.isCollectionMediaView == isCollectionMediaView &&
             this.collectionListView == collectionListView
@@ -125,7 +128,8 @@ class HomeScreenGridState internal constructor() {
 private fun buildHomeGroupedData(
     media: List<MediaItem>,
     sortOrder: String,
-    groupBy: String
+    groupBy: String,
+    folderSortOrder: String
 ): HomeGroupedData {
     val sortedMedia = when (sortOrder) {
         "date_asc", "date_taken_asc" -> media.sortedWith(compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id }))
@@ -137,7 +141,7 @@ private fun buildHomeGroupedData(
         "size_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
         else -> media.sortedWith(compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id })
     }
-    val groups = groupMediaBy(sortedMedia, groupBy)
+    val groups = groupMediaBy(sortedMedia, groupBy, folderSortOrder)
     return HomeGroupedData(sortedMedia = sortedMedia, groups = groups)
 }
 
@@ -177,6 +181,7 @@ fun HomeScreen(
     albumTitle: String? = null,
     sortOrder: String = "date_desc",
     groupBy: String = "day",
+    folderSortOrder: String = "name_asc",
     gridColumns: Int = 3,
     gridStyle: String = "masonry",
     topContentPadding: Dp,
@@ -189,6 +194,7 @@ fun HomeScreen(
     onCollectionListViewChange: (Boolean) -> Unit = {},
     onCollectionSortOrderChange: (String) -> Unit = {},
     onCollectionGroupByChange: (String) -> Unit = {},
+    onCollectionFolderSortOrderChange: (String) -> Unit = {},
     onCollectionGridColumnsChange: (Int) -> Unit = {},
     onCollectionGridStyleChange: (String) -> Unit = {},
     onPermissionGranted: () -> Unit = {},
@@ -299,6 +305,7 @@ fun HomeScreen(
         collectionDisplayMedia,
         sortOrder,
         groupBy,
+        folderSortOrder,
         pinchGridColumns,
         isCollectionMediaView,
         collectionListView,
@@ -314,6 +321,7 @@ fun HomeScreen(
                 mediaItems = collectionDisplayMedia,
                 sortOrder = sortOrder,
                 groupBy = groupBy,
+                folderSortOrder = folderSortOrder,
                 gridColumns = pinchGridColumns,
                 isCollectionMediaView = isCollectionMediaView,
                 collectionListView = collectionListView
@@ -327,7 +335,7 @@ fun HomeScreen(
         // complete replacement is ready so LazyListState cannot clamp its saved index.
         val preservePublishedGrid = hasPreviouslyPublishedMedia
         val grouped = withContext(Dispatchers.Default) {
-            buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy)
+            buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy, folderSortOrder)
         }
         val useListView = isCollectionMediaView && collectionListView
         // Viewer navigation already needs this exact grouped order. Compute it once and reuse
@@ -419,6 +427,7 @@ fun HomeScreen(
             mediaItems = collectionDisplayMedia,
             sortOrder = sortOrder,
             groupBy = groupBy,
+            folderSortOrder = folderSortOrder,
             gridColumns = pinchGridColumns,
             isCollectionMediaView = isCollectionMediaView,
             collectionListView = collectionListView
@@ -915,10 +924,12 @@ fun HomeScreen(
         HomeViewOptionsBottomSheet(
             sortOrder = sortOrder,
             groupBy = groupBy,
+            folderSortOrder = folderSortOrder,
             gridColumns = gridColumns,
             gridStyle = gridStyle,
             onSortOrderChange = onCollectionSortOrderChange,
             onGroupByChange = onCollectionGroupByChange,
+            onFolderSortOrderChange = onCollectionFolderSortOrderChange,
             onGridColumnsChange = onCollectionGridColumnsChange,
             onGridStyleChange = onCollectionGridStyleChange,
             onDismiss = { showCollectionViewOptions = false },

@@ -111,6 +111,45 @@ class PlaybackSourceResolverTest {
     }
 
     @Test
+    fun unsupportedVideoCanFallBackToAudioOnlyExactlyOnce() {
+        assertTrue(
+            PlaybackSourceResolver.shouldStartAudioOnlyFallback(
+                isVideo = true,
+                uri = "content://media/external/video/12",
+                fallbackAlreadyAttempted = false
+            )
+        )
+        assertTrue(
+            PlaybackSourceResolver.shouldStartAudioOnlyFallback(
+                isVideo = true,
+                uri = "https://cdn.example/unsupported-container.bin",
+                fallbackAlreadyAttempted = false
+            )
+        )
+        assertFalse(
+            PlaybackSourceResolver.shouldStartAudioOnlyFallback(
+                isVideo = false,
+                uri = "content://media/external/audio/12",
+                fallbackAlreadyAttempted = false
+            )
+        )
+        assertFalse(
+            PlaybackSourceResolver.shouldStartAudioOnlyFallback(
+                isVideo = true,
+                uri = "content://media/external/video/12",
+                fallbackAlreadyAttempted = true
+            )
+        )
+        assertFalse(
+            PlaybackSourceResolver.shouldStartAudioOnlyFallback(
+                isVideo = true,
+                uri = "skd://license.example/key",
+                fallbackAlreadyAttempted = false
+            )
+        )
+    }
+
+    @Test
     fun drmUrisAndDrmFailuresNeverTriggerLibVlcFallback() {
         assertTrue(PlaybackSourceResolver.isDrmUri("skd://license.example/key"))
         assertFalse(

@@ -72,6 +72,18 @@ object PlaybackSourceResolver {
     }
 
     /**
+     * Audio-only fallback is for failed video decoding only. It runs at most once
+     * and must never be used to bypass a DRM-protected source.
+     */
+    fun shouldStartAudioOnlyFallback(
+        isVideo: Boolean,
+        uri: String,
+        fallbackAlreadyAttempted: Boolean
+    ): Boolean {
+        return isVideo && !fallbackAlreadyAttempted && !isDrmUri(uri)
+    }
+
+    /**
      * Only decode/container/manifest incompatibility should trigger a player fallback.
      * Network failures, missing resources and DRM errors must remain visible as such.
      */

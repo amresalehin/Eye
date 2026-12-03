@@ -247,6 +247,8 @@ class ViewerVideoState(
     private var softwareFallbackAttempted = false
     private var alternateDemuxAttempted = false
     private var forceAvFormatDemux = false
+    private var audioOnlyFallbackAttempted = false
+    @Volatile private var forceAudioOnlyOutput = false
     private var localCompatibilityChecked = false
     private var localHardwareVideoDecoderSupported: Boolean? = null
     @Volatile private var forceMediaRecreation = false
@@ -857,19 +859,17 @@ class ViewerVideoState(
                 forcePlay = forceHighResolutionPlayback
             )
         ) {
-            // A return to video after audio-only playback may still have an audio player.
-            // Release it on the VLC worker before showing the unsupported-video choices.
-            if (libVlcPlayer != null) releaseLibVlcBlocking()
-            forceMediaRecreation = false
             initializationInFlight = false
-            mainHandler.post {
+            postToMain {
                 if (!playbackReleased && requestGeneration == playerGeneration) {
-                    isPlaying = false
-                    isFirstFrameRendered = false
-                    isPreparing = false
-                    isOutputModeTransitioning = false
-                    isHighResolutionPlaybackBlocked = true
-                    playbackError = "This device cannot hardware-decode this high-resolution video."
+                    if (!startAudioOnlyFallback()) {
+                        isPlaying = false
+                        isFirstFrameRendered = false
+                        isPreparing = false
+                        isOutputModeTransitioning = false
+                        isHighResolutionPlaybackBlocked = true
+                        playbackError = "This device cannot hardware-decode this high-resolution video."
+                    }
                 }
             }
             return false
@@ -999,19 +999,20 @@ class ViewerVideoState(
                             isPlaying = false
                             abandonAudioFocus()
                             if (localHighResolutionVideo && !isAudioOnly) {
+                                if (!startAudioOnlyFallback()) {
+                                    isPreparing = false
+                                    isFirstFrameRendered = false
+                                    isHighResolutionPlaybackBlocked = true
+                                    playbackError = if (forceHighResolutionPlayback) {
+                                        "Force play failed. This device may not have enough processing power or a compatible software decoder for this video."
+                                    } else {
+                                        "This device could not decode this high-resolution video."
+                                    }
+                                }
+                            } else if (!recoverLibVlcPlayback() && !startAudioOnlyFallback()) {
                                 isPreparing = false
                                 isFirstFrameRendered = false
-                                isHighResolutionPlaybackBlocked = true
-                                playbackError = if (forceHighResolutionPlayback) {
-                                    "Force play failed. This device may not have enough processing power or a compatible software decoder for this video."
-                                } else {
-                                    "This device could not decode this high-resolution video. Create a compatible copy manually."
-                                }
-                            } else if (!recoverLibVlcPlayback()) {
-                                isPreparing = false
-                                if (playbackError == null) {
-                                    playbackError = "LibVLC could not decode this file, even after compatibility retries."
-                                }
+                                playbackError = "LibVLC could not decode this file, even after compatibility retries."
                             }
                         }
                     }
@@ -1064,6 +1065,11 @@ class ViewerVideoState(
                 if (forceAvFormatDemux) {
                     media.addOption(":demux=avformat")
                 }
+                if (forceAudioOnlyOutput) {
+                    // Only the final unsupported-video fallback suppresses video at source.
+                    // Manual Play as Audio keeps the original media session and video track.
+                    media.addOption(":no-video")
+                }
                 vlcPlayer.media = media
             } finally {
                 media.release()
@@ -1115,8 +1121,10 @@ class ViewerVideoState(
                 }.onFailure {
                     mainHandler.post {
                         if (!playbackReleased && requestGeneration == playerGeneration) {
-                            isPreparing = false
-                            playbackError = "LibVLC could not start this file."
+                            if (!startAudioOnlyFallback()) {
+                                isPreparing = false
+                                playbackError = "LibVLC could not start this file."
+                            }
                         }
                     }
                 }
@@ -1127,12 +1135,42 @@ class ViewerVideoState(
             if (requestGeneration == playerGeneration) initializationInFlight = false
             postToMain {
                 if (!playbackReleased && requestGeneration == playerGeneration) {
-                    isPreparing = false
-                    playbackError = "LibVLC could not initialise a decoder for this file."
+                    if (!startAudioOnlyFallback()) {
+                        isPreparing = false
+                        playbackError = "LibVLC could not initialise a decoder for this file."
+                    }
                 }
             }
             false
         }
+    }
+
+    /**
+     * Last-resort recovery after both video engines fail: reopen the same item with
+     * LibVLC video output disabled so its audio stream can still play.
+     */
+    private fun startAudioOnlyFallback(): Boolean {
+        if (!PlaybackSourceResolver.shouldStartAudioOnlyFallback(
+                isVideo = isVideo,
+                uri = mediaUri,
+                fallbackAlreadyAttempted = audioOnlyFallbackAttempted
+            )
+        ) return false
+
+        audioOnlyFallbackAttempted = true
+        positionMs = currentPositionMs()
+        runCatching { player?.pause() }
+        forceAudioOnlyOutput = true
+        forceMediaRecreation = true
+        activeEngine = PlaybackEngine.LIBVLC
+        isAudioOnly = true
+        isHighResolutionPlaybackBlocked = false
+        isFirstFrameRendered = false
+        isPlaying = false
+        isPreparing = true
+        isOutputModeTransitioning = true
+        playbackError = "Video decoding is unsupported. Starting audio-only playback…"
+        return startLibVlcPlayback()
     }
 
     /**
@@ -1515,6 +1553,20 @@ class ViewerVideoState(
         isAudioOnly = enabled
         isHighResolutionPlaybackBlocked = false
         playbackError = null
+
+        if (!enabled && forceAudioOnlyOutput) {
+            // The automatic compatibility fallback used :no-video at media creation.
+            // Recreate without that option when the user explicitly restores video.
+            forceAudioOnlyOutput = false
+            initializationInFlight = false
+            playerGeneration++
+            forceMediaRecreation = libVlcPlayer != null
+            isOutputModeTransitioning = true
+            isPreparing = true
+            isFirstFrameRendered = false
+            startLibVlcPlayback()
+            return
+        }
 
         val exo = player
         if (!isUsingLibVlc && exo != null) {

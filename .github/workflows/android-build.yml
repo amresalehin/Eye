@@ -116,16 +116,37 @@ jobs:
           restore-keys: |
             pip-m2-${{ runner.os }}-${{ env.TARGET_ABIS }}-
 
-      # Gradle (manages ~/.gradle caching and daemon lifecycle automatically)
+      # Gradle configuration cache lives in the project directory rather than
+      # GRADLE_USER_HOME, so persist it explicitly between hosted runners.
+      - name: Restore Gradle configuration cache
+        uses: actions/cache@v4
+        with:
+          path: .gradle/configuration-cache
+          key: gradle-config-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-config-${{ runner.os }}-
+
+      # Gradle manages dependency/build caches and daemon lifecycle automatically.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Run unit tests and package both APK variants using Gradle.
+      # Run tests and package both APK variants. Release lint is retained for PR
+      # and manual validation, but omitted from every-push APK builds because its
+      # optimized-variant analysis dominated the previous CI runtime.
       - name: Run unit tests and assemble debug APK
         shell: bash
         run: |
           set -euo pipefail
-          bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" testDebugUnitTest assembleDebug assembleOptimized
+          GRADLE_ARGS=()
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            echo "Skipping optimized release-lint tasks on push; they remain enabled for pull requests and manual runs."
+            GRADLE_ARGS+=(
+              -x lintVitalAnalyzeOptimized
+              -x lintVitalReportOptimized
+              -x lintVitalOptimized
+            )
+          fi
+          bash ./gradlew -PabiFilters="$TARGET_ABIS" "${GRADLE_ARGS[@]}" testDebugUnitTest assembleDebug assembleOptimized
 
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
           if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then

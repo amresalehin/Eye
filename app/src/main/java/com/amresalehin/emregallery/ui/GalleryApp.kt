@@ -175,7 +175,11 @@ fun GalleryApp(
     // Keep Home's position independent from folder and album browsing. The collection
     // state is keyed by the selected collection so each newly opened collection starts
     // at the top, while returning from the viewer preserves that collection's position.
-    val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Do not restore a previous process' scroll offset on a fresh launch. Keep this
+    // state in composition so navigating away and back within the same process still
+    // preserves Home's position, while process/activity saved-state restoration cannot
+    // reopen Home partway down the gallery.
+    val homeListState = remember { androidx.compose.foundation.lazy.LazyListState() }
     // HomeScreen's prepared rows are separate from LazyListState. Keep each dataset's
     // prepared rows alive outside the changing keyed HomeScreen composition as well.
     val homeGridState = remember { HomeScreenGridState() }

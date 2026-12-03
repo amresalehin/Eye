@@ -605,7 +605,6 @@ fun ViewerScreen(
 
         val targetBounds = ThumbnailBoundsTracker.getBounds(item.uri)
         val bgThemeColor = MaterialTheme.colorScheme.background
-        val audioOnlySurfaceColor = MaterialTheme.colorScheme.surface
 
         Box(
             modifier = Modifier
@@ -623,7 +622,6 @@ fun ViewerScreen(
                 .drawBehind {
                     when {
                         isInPipMode -> drawRect(Color.Black)
-                        videoState.isAudioOnly -> drawRect(audioOnlySurfaceColor)
                         videoState.isFullscreen -> drawRect(Color.Black)
                         else -> {
                             val p = transitionProgress.value

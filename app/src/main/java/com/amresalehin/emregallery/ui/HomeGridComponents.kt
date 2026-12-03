@@ -569,6 +569,9 @@ internal fun HomeFastScrollbar(
                             // the preview pill and the narrow scrollbar thumb.
                             .padding(start = 2.dp)
                             .size(22.dp)
+                            // Apply the layer before the draw modifiers so the surface fill,
+                            // outline and icon all fade together when the scrollbar is idle.
+                            .graphicsLayer { alpha = scrollbarAlpha }
                             .background(
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 shape = RoundedCornerShape(6.dp)
@@ -577,8 +580,7 @@ internal fun HomeFastScrollbar(
                                 width = 1.dp,
                                 color = thumbColor,
                                 shape = RoundedCornerShape(6.dp)
-                            )
-                            .graphicsLayer { alpha = scrollbarAlpha },
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

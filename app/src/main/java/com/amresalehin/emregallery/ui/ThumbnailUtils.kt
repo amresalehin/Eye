@@ -53,9 +53,9 @@ object ThumbnailUtils {
             .data(Uri.parse(uri))
             .size(widthPx, heightPx)
             .precision(Precision.INEXACT)
-            // Grid thumbnails should appear on the first available frame; the outline is already
-            // visible, so a crossfade only adds perceived latency while rapidly scrolling.
-            .crossfade(false)
+            // Coil skips crossfade automatically for MEMORY_CACHE hits; a brief 120ms ramp
+            // for disk/decode loads prevents abrupt pop-in during 90/120 Hz smooth pursuit.
+            .crossfade(120)
             .diskCacheKey(mediaThumbnailKey(uri))
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCacheKey(mediaThumbnailKey(uri))

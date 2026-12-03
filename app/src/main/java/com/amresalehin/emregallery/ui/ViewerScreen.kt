@@ -1094,8 +1094,9 @@ private fun ZoomableMediaItem(
         }
     }
 
-    LaunchedEffect(scale) {
-        onZoomChanged(scale > 1.05f)
+    val isZoomed by remember { derivedStateOf { scale > 1.05f } }
+    LaunchedEffect(isZoomed) {
+        onZoomChanged(isZoomed)
     }
 
     BoxWithConstraints(
@@ -1424,6 +1425,15 @@ private fun ZoomableMediaItem(
                     modifier = fittedModifier
                         .graphicsLayer {
                             val p = transitionProgress.coerceIn(0f, 1f)
+                            if (p >= 0.999f && dismissOffsetY == 0f) {
+                                translationX = 0f
+                                translationY = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                                alpha = 1f
+                                clip = false
+                                return@graphicsLayer
+                            }
                             val bounds = if (isCurrentPage) targetBounds else null
 
                             if (bounds != null && fittedW > 0f && fittedH > 0f && containerWidth > 0f && containerHeight > 0f) {

@@ -30,7 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -1372,23 +1375,39 @@ private fun SubmittedResultsContent(
         group.dayLabel.takeIf { it.isNotBlank() && collapsedGroups[group.dayKey] == true }
     }.toSet()
     // Search uses the same split sources as Home: group headers for dots, sort values for the pill.
-    val scrollbarSections = remember(groupedRows, groupBy, listView, collapsedGroupLabels) {
-        buildFastScrollSections(
-            groupedRows = groupedRows,
-            groupBy = groupBy,
-            listMode = listView,
-            leadingItemCount = 1, // SearchResultsHeader is the first LazyColumn item.
-            collapsedGroupLabels = collapsedGroupLabels
-        )
+    val scrollbarSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        groupedRows,
+        groupBy,
+        listView,
+        collapsedGroupLabels
+    ) {
+        value = withContext(Dispatchers.Default) {
+            buildFastScrollSections(
+                groupedRows = groupedRows,
+                groupBy = groupBy,
+                listMode = listView,
+                leadingItemCount = 1, // SearchResultsHeader is the first LazyColumn item.
+                collapsedGroupLabels = collapsedGroupLabels
+            )
+        }
     }
-    val scrollPreviewSections = remember(groupedRows, sortOrder, listView, collapsedGroupLabels) {
-        buildFastScrollSortPreviewSections(
-            groupedRows = groupedRows,
-            sortOrder = sortOrder,
-            listMode = listView,
-            leadingItemCount = 1,
-            collapsedGroupLabels = collapsedGroupLabels
-        )
+    val scrollPreviewSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        groupedRows,
+        sortOrder,
+        listView,
+        collapsedGroupLabels
+    ) {
+        value = withContext(Dispatchers.Default) {
+            buildFastScrollSortPreviewSections(
+                groupedRows = groupedRows,
+                sortOrder = sortOrder,
+                listMode = listView,
+                leadingItemCount = 1,
+                collapsedGroupLabels = collapsedGroupLabels
+            )
+        }
     }
     val viewMode = when {
         listView -> SearchViewMode.LIST
@@ -1396,8 +1415,18 @@ private fun SubmittedResultsContent(
         else -> SearchViewMode.MASONRY
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val containerWidth = maxWidth
+    val density = LocalDensity.current
+    val initialWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
+    var containerWidth by remember(initialWidth) { mutableStateOf(initialWidth) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                if (size.width > 0) {
+                    containerWidth = with(density) { size.width.toDp() }
+                }
+            }
+    ) {
 
         LazyColumn(
             state = resultsListState,
@@ -1444,7 +1473,7 @@ private fun SubmittedResultsContent(
                             key = { rowIndex ->
                                 "search_masonry_${group.dayKey}_${rows[rowIndex].first().id}"
                             },
-                            contentType = { "search_masonry_row" }
+                            contentType = { rowIndex -> "search_masonry_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
                             Column(
                                 modifier = Modifier
@@ -1476,7 +1505,7 @@ private fun SubmittedResultsContent(
                             key = { rowIndex ->
                                 "search_square_${group.dayKey}_${rows[rowIndex].first().id}"
                             },
-                            contentType = { "search_square_row" }
+                            contentType = { rowIndex -> "search_square_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
                             JustifiedMosaicRow(
                                 items = rows[rowIndex],

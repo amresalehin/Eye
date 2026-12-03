@@ -93,28 +93,32 @@ internal fun buildFastScrollSections(
 }
 
 /** Returns the value represented by the user's active sort key for one visible media row. */
-internal fun fastScrollSortLabel(item: MediaItem, sortOrder: String): String {
-    val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-    return when {
-        sortOrder.startsWith("name_") ->
-            item.name.ifBlank { "Unnamed file" }
+internal fun fastScrollSortLabel(item: MediaItem, sortOrder: String): String =
+    fastScrollSortLabel(item, sortOrder, SimpleDateFormat("d MMM yyyy", Locale.getDefault()))
 
-        sortOrder.startsWith("size_") ->
-            formatFastScrollFileSize(item.sizeBytes)
+private fun fastScrollSortLabel(
+    item: MediaItem,
+    sortOrder: String,
+    dateFormat: SimpleDateFormat
+): String = when {
+    sortOrder.startsWith("name_") ->
+        item.name.ifBlank { "Unnamed file" }
 
-        sortOrder.startsWith("date_added_") -> {
-            val addedAt = item.dateAddedSeconds * 1_000L
-            if (addedAt > 0L) dateFormat.format(Date(addedAt)) else "Unknown date added"
+    sortOrder.startsWith("size_") ->
+        formatFastScrollFileSize(item.sizeBytes)
+
+    sortOrder.startsWith("date_added_") -> {
+        val addedAt = item.dateAddedSeconds * 1_000L
+        if (addedAt > 0L) dateFormat.format(Date(addedAt)) else "Unknown date added"
+    }
+
+    else -> {
+        val takenAt = if (item.dateTakenMillis > 0L) {
+            item.dateTakenMillis
+        } else {
+            item.dateAddedSeconds * 1_000L
         }
-
-        else -> {
-            val takenAt = if (item.dateTakenMillis > 0L) {
-                item.dateTakenMillis
-            } else {
-                item.dateAddedSeconds * 1_000L
-            }
-            if (takenAt > 0L) dateFormat.format(Date(takenAt)) else "Unknown date"
-        }
+        if (takenAt > 0L) dateFormat.format(Date(takenAt)) else "Unknown date"
     }
 }
 
@@ -130,6 +134,7 @@ internal fun buildFastScrollSortPreviewSections(
     leadingItemCount: Int = 0,
     collapsedGroupLabels: Set<String> = emptySet()
 ): List<FastScrollSection> {
+    val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
     val sections = ArrayList<FastScrollSection>()
     var itemIndex = leadingItemCount.coerceAtLeast(0)
 
@@ -142,7 +147,7 @@ internal fun buildFastScrollSortPreviewSections(
             group.items.forEach { item ->
                 sections += FastScrollSection(
                     itemIndex = itemIndex++,
-                    label = fastScrollSortLabel(item, sortOrder),
+                    label = fastScrollSortLabel(item, sortOrder, dateFormat),
                     groupKey = group.dayKey
                 )
             }
@@ -152,7 +157,7 @@ internal fun buildFastScrollSortPreviewSections(
                 if (firstItem != null) {
                     sections += FastScrollSection(
                         itemIndex = itemIndex,
-                        label = fastScrollSortLabel(firstItem, sortOrder),
+                        label = fastScrollSortLabel(firstItem, sortOrder, dateFormat),
                         groupKey = group.dayKey
                     )
                 }

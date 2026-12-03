@@ -44,6 +44,7 @@ class GalleryApplication : Application() {
         super.attachBaseContext(base.createConfigurationContext(configuration))
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.
@@ -55,12 +56,12 @@ class GalleryApplication : Application() {
         // 420px bounded and can be re-decoded quickly from PreparedThumbnailCache on disk;
         // full-resolution viewer images are READ_ONLY in the memory cache (see ThumbnailUtils).
         // Avoid reserving a large fraction of the app heap for images on large libraries.
-        val cachePercent = if (isLowRam) 0.08 else 0.12
+        val cachePercent = if (isLowRam) 0.15 else 0.22
 
-        // Let Coil use the shared dispatchers so visible thumbnail requests are not held behind
-        // an unnecessarily small decoder pool. Speculative prefetch is bounded separately.
-        val imageIoDispatcher = Dispatchers.IO
-        val imageComputeDispatcher = Dispatchers.Default
+        // Bound Coil's IO and decode pools so rapid flings cannot saturate all CPU cores
+        // and starve the Main thread or RenderThread on low-end hardware.
+        val imageIoDispatcher = Dispatchers.IO.limitedParallelism(4)
+        val imageComputeDispatcher = Dispatchers.Default.limitedParallelism(if (isLowRam) 2 else 3)
 
         val imageLoader = ImageLoader.Builder(this)
             .okHttpClient { OkHttpDownloader.client }

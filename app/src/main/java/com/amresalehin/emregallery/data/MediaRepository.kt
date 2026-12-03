@@ -100,14 +100,17 @@ class MediaRepository(
             }
         }.toTypedArray()
         val sortOrder = "$timestampExpression DESC, ${MediaStore.MediaColumns._ID} DESC"
+        val sqlLimit = pageSize + 64
+        val sqlLimitApplied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         val cursor = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val queryArgs = Bundle().apply {
                     putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
                     putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
                     putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (sqlLimitApplied) {
                         putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                        putInt(ContentResolver.QUERY_ARG_LIMIT, sqlLimit)
                     }
                 }
                 resolver.query(filesUri, projection, queryArgs, null)
@@ -136,22 +139,29 @@ class MediaRepository(
                 val durationCol = c.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
                 val trashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED) else -1
                 val rows = ArrayList<MediaItem>(pageSize + 1)
+                var rawRowsRead = 0
+                var lastRawCursor: MediaPageCursor? = null
                 while (c.moveToNext() && rows.size <= pageSize) {
+                    rawRowsRead++
+                    val id = c.getLong(idCol)
+                    val dateAddedSeconds = if (addedCol >= 0 && !c.isNull(addedCol)) c.getLong(addedCol) else 0L
+                    val dateTakenMillis = if (takenCol >= 0 && !c.isNull(takenCol)) c.getLong(takenCol) else 0L
+                    lastRawCursor = MediaPageCursor(mediaDisplayTimestamp(dateTakenMillis, dateAddedSeconds), id)
+
                     val type = c.getInt(typeCol)
                     val isVideo = type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
                     if (!isVideo && type != MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE) continue
                     val name = c.getString(nameCol) ?: "Untitled"
                     val mime = if (mimeCol >= 0 && !c.isNull(mimeCol)) c.getString(mimeCol) else null
                     if (!isSupportedMedia(name, mime, isVideo)) continue
-                    val id = c.getLong(idCol)
                     rows.add(
                         MediaItem(
                             id = id,
                             uri = ContentUris.withAppendedId(if (isVideo) videoUri else imageUri, id).toString(),
                             name = name,
                             mimeType = mime,
-                            dateAddedSeconds = if (addedCol >= 0 && !c.isNull(addedCol)) c.getLong(addedCol) else 0L,
-                            dateTakenMillis = if (takenCol >= 0 && !c.isNull(takenCol)) c.getLong(takenCol) else 0L,
+                            dateAddedSeconds = dateAddedSeconds,
+                            dateTakenMillis = dateTakenMillis,
                             sizeBytes = if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else 0L,
                             width = if (widthCol >= 0 && !c.isNull(widthCol)) c.getInt(widthCol) else 0,
                             height = if (heightCol >= 0 && !c.isNull(heightCol)) c.getInt(heightCol) else 0,
@@ -163,9 +173,13 @@ class MediaRepository(
                         )
                     )
                 }
-                val hasMore = rows.size > pageSize
-                val items = if (hasMore) rows.subList(0, pageSize).toList() else rows.toList()
-                val nextCursor = items.lastOrNull()?.let { MediaPageCursor(mediaDisplayTimestamp(it), it.id) }
+                val hasMore = rows.size > pageSize || (sqlLimitApplied && rawRowsRead >= sqlLimit)
+                val items = if (rows.size > pageSize) rows.subList(0, pageSize).toList() else rows.toList()
+                val nextCursor = if (rows.size > pageSize) {
+                    items.lastOrNull()?.let { MediaPageCursor(mediaDisplayTimestamp(it), it.id) }
+                } else {
+                    lastRawCursor ?: items.lastOrNull()?.let { MediaPageCursor(mediaDisplayTimestamp(it), it.id) }
+                }
                 MediaPage(items, nextCursor, hasMore, true)
             }
         } catch (_: SecurityException) {

@@ -37,7 +37,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -486,8 +489,10 @@ fun HomeScreen(
         }
     }
 
-    // Track dots and magnetic anchors mirror the user's Group by selection.
-    val scrollbarSections = remember(
+    // Track dots, magnetic anchors, and sort-value preview labels are computed off-thread
+    // so large libraries never allocate/format thousands of date labels on the UI thread.
+    val scrollbarSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
         groupedRows,
         groupBy,
         collapsedGroupLabels,
@@ -495,16 +500,18 @@ fun HomeScreen(
         collectionListView,
         albumTitle
     ) {
-        buildFastScrollSections(
-            groupedRows = groupedRows,
-            groupBy = groupBy,
-            listMode = isCollectionMediaView && collectionListView,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
-            collapsedGroupLabels = collapsedGroupLabels
-        )
+        value = withContext(Dispatchers.Default) {
+            buildFastScrollSections(
+                groupedRows = groupedRows,
+                groupBy = groupBy,
+                listMode = isCollectionMediaView && collectionListView,
+                leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
+                collapsedGroupLabels = collapsedGroupLabels
+            )
+        }
     }
-    // The pill describes the first visible media row using the selected Sort by field.
-    val scrollPreviewSections = remember(
+    val scrollPreviewSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
         groupedRows,
         sortOrder,
         collapsedGroupLabels,
@@ -512,13 +519,15 @@ fun HomeScreen(
         collectionListView,
         albumTitle
     ) {
-        buildFastScrollSortPreviewSections(
-            groupedRows = groupedRows,
-            sortOrder = sortOrder,
-            listMode = isCollectionMediaView && collectionListView,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
-            collapsedGroupLabels = collapsedGroupLabels
-        )
+        value = withContext(Dispatchers.Default) {
+            buildFastScrollSortPreviewSections(
+                groupedRows = groupedRows,
+                sortOrder = sortOrder,
+                listMode = isCollectionMediaView && collectionListView,
+                leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
+                collapsedGroupLabels = collapsedGroupLabels
+            )
+        }
     }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
     val predictivePrefetchIndex = gridData.predictivePrefetchIndex
@@ -666,10 +675,20 @@ fun HomeScreen(
             )
         }
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().nestedScroll(predictivePrefetchConnection)
+        val density = LocalDensity.current
+        val initialScreenWidth = LocalConfiguration.current.screenWidthDp.dp
+        var measuredWidthDp by remember(initialScreenWidth) { mutableStateOf(initialScreenWidth) }
+        val containerWidth = (measuredWidthDp - 24.dp).coerceAtLeast(120.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size ->
+                    if (size.width > 0) {
+                        measuredWidthDp = with(density) { size.width.toDp() }
+                    }
+                }
+                .nestedScroll(predictivePrefetchConnection)
         ) {
-        val containerWidth = maxWidth - 24.dp
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -870,20 +889,18 @@ fun HomeScreen(
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
-                            contentType = { "photo_row" }
+                            contentType = { rIdx -> "photo_row_${rowChunks[rIdx].size}" }
                         ) { rowIndex ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                JustifiedMosaicRow(
-                                    items = rowChunks[rowIndex],
-                                    containerWidth = containerWidth,
-                                    rowIndex = rowIndex,
-                                    isSquare = (gridStyle == "square"),
-                                    selectedUris = selectedUris,
-                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
-                                )
-                            }
+                            JustifiedMosaicRow(
+                                items = rowChunks[rowIndex],
+                                containerWidth = containerWidth,
+                                rowIndex = rowIndex,
+                                isSquare = (gridStyle == "square"),
+                                selectedUris = selectedUris,
+                                onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                            )
                         }
                     }
                 }

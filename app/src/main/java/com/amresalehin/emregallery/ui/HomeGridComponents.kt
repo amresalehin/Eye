@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -340,8 +341,12 @@ internal fun HomeFastScrollbar(
     ) {
         // The interaction rail remains narrow, but the floating section label is a
         // sibling in this full-width parent so it can measure to the width of its text.
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val viewportHeightPx = with(density) { maxHeight.toPx() }
+        var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size -> viewportHeightPx = size.height.toFloat() }
+        ) {
             // Only discrete layout values feed this geometry cache. Scroll-offset changes are
             // kept out of composition and consumed as a scalar by the drawing callback.
             var scrollbarGeometry by remember(listState) {
@@ -463,20 +468,19 @@ internal fun HomeFastScrollbar(
 
                 // This is the only pointer-input node: its hitbox follows the thumb,
                 // not the full-height rail. Empty rail space remains transparent to touches.
+                // Read thumbHeightPx from scrollbarGeometry (layout-boundary state) instead of
+                // per-frame scrollbarMetricsState so scrolling never recomposes this Box.
+                val thumbHeightDp = remember(scrollbarGeometry.thumbHeightPx, density) {
+                    with(density) { scrollbarGeometry.thumbHeightPx.coerceAtLeast(0f).toDp() }
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset {
-                            IntOffset(0, scrollbarMetricsState.value.thumbTopPx.roundToInt())
+                        .graphicsLayer {
+                            translationY = scrollbarMetricsState.value.thumbTopPx
                         }
                         .fillMaxWidth()
-                        .height(
-                            with(density) {
-                                scrollbarMetricsState.value.thumbHeightPx
-                                    .coerceAtLeast(0f)
-                                    .toDp()
-                            }
-                        )
+                        .height(thumbHeightDp)
                         .pointerInput(listState, sections, viewportHeightPx) {
                             var grabOffsetPx = 0f
                             var scrollJob: Job? = null
@@ -598,18 +602,18 @@ internal fun HomeFastScrollbar(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-44).dp)
-                        .offset {
+                        .widthIn(min = 112.dp, max = 184.dp)
+                        .heightIn(min = 42.dp)
+                        .graphicsLayer {
                             val metrics = scrollbarMetricsState.value
                             val bubbleHeightPx = 42.dp.toPx()
                             val bubbleTopPx = (
                                 metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
                             ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                            IntOffset(0, bubbleTopPx.roundToInt())
-                        }
-                        .widthIn(min = 112.dp, max = 184.dp)
-                        .heightIn(min = 42.dp)
-                        .graphicsLayer { alpha = pillAlpha },
+                            translationX = -44.dp.toPx()
+                            translationY = bubbleTopPx
+                            alpha = pillAlpha
+                        },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -760,6 +764,8 @@ fun JustifiedMosaicRow(
     }
 }
 
+private val MosaicTileShape = RoundedCornerShape(10.dp)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MosaicMediaItem(
@@ -775,11 +781,13 @@ fun MosaicMediaItem(
     var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
     var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
 
-    LaunchedEffect(item.uri, videoRetryScheduled, videoRetryAttempt) {
-        if (videoRetryScheduled && item.isVideo) {
-            delay(500L * (videoRetryAttempt + 1))
-            videoRetryScheduled = false
-            videoRetryAttempt = (videoRetryAttempt + 1).coerceAtMost(2)
+    if (item.isVideo) {
+        LaunchedEffect(item.uri, videoRetryScheduled, videoRetryAttempt) {
+            if (videoRetryScheduled) {
+                delay(500L * (videoRetryAttempt + 1))
+                videoRetryScheduled = false
+                videoRetryAttempt = (videoRetryAttempt + 1).coerceAtMost(2)
+            }
         }
     }
 
@@ -802,12 +810,12 @@ fun MosaicMediaItem(
     Box(
         modifier = modifier
             .trackThumbnailBounds(item.uri)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MosaicTileShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(
                 width = 1.5.dp,
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(10.dp)
+                shape = MosaicTileShape
             )
             .combinedClickable(
                 interactionSource = interactionSource,

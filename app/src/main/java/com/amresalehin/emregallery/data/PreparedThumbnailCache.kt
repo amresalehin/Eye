@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -51,6 +52,11 @@ object PreparedThumbnailCache {
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
     private val uriLocks = Array(256) { Mutex() }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val diskWriteScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(2)
+    )
+
     data class ThumbnailResult(val bitmap: Bitmap)
 
     fun hasPrepared(context: Context, uri: String, widthPx: Int = CACHED_THUMBNAIL_WIDTH, heightPx: Int = CACHED_THUMBNAIL_HEIGHT): Boolean {
@@ -80,10 +86,13 @@ object PreparedThumbnailCache {
         context: Context,
         uri: Uri,
         widthPx: Int,
-        heightPx: Int
+        heightPx: Int,
+        allowHardware: Boolean = false,
+        preferRgb565: Boolean = false,
+        writeAsync: Boolean = false
     ): ThumbnailResult? {
         val appContext = context.applicationContext
-        maybeTrimCache(appContext)
+        scheduleInitialTrim(appContext)
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
         val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
         // Bump only the video cache namespace so thumbnails made by the old multi-fallback
@@ -92,13 +101,17 @@ object PreparedThumbnailCache {
         val key = cacheKey(cacheIdentity, targetWidth, targetHeight)
         val file = File(cacheDirectory(appContext), "$key.webp")
 
-        readPrepared(file)?.let { return ThumbnailResult(it) }
+        readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
+            return ThumbnailResult(it)
+        }
 
         val stripeIndex = (key.hashCode() and Int.MAX_VALUE) % uriLocks.size
         val mutex = uriLocks[stripeIndex]
         return mutex.withLock {
             currentCoroutineContext().ensureActive()
-            readPrepared(file)?.let { return@withLock ThumbnailResult(it) }
+            readPrepared(file, allowHardware = allowHardware, preferRgb565 = preferRgb565)?.let {
+                return@withLock ThumbnailResult(it)
+            }
 
             val bitmap = if (isVideo) {
                 VideoThumbnailExtractor.extract(appContext, uri, targetWidth, targetHeight)
@@ -110,7 +123,25 @@ object PreparedThumbnailCache {
                 bitmap.recycle()
                 return@withLock null
             }
-            writePreparedIfSafe(appContext, file, bitmap)
+            if (writeAsync) {
+                // Hand the decoded bitmap to the UI immediately; compress and write the WebP
+                // cache entry asynchronously on a bounded background writer.
+                val snapshot = runCatching {
+                    val copyConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                    bitmap.copy(copyConfig, false)
+                }.getOrNull()
+                if (snapshot != null) {
+                    diskWriteScope.launch {
+                        try {
+                            writePreparedIfSafe(appContext, file, snapshot)
+                        } finally {
+                            if (!snapshot.isRecycled) snapshot.recycle()
+                        }
+                    }
+                }
+            } else {
+                writePreparedIfSafe(appContext, file, bitmap)
+            }
             ThumbnailResult(bitmap)
         }
     }
@@ -127,10 +158,13 @@ object PreparedThumbnailCache {
         // The same embedded-art/first-frame policy is used for visible and background
         // thumbnails; one low-priority worker keeps prewarming away from active scrolling.
         val result = loadOrCreate(
-            context,
-            Uri.parse(uri),
-            CACHED_THUMBNAIL_WIDTH,
-            CACHED_THUMBNAIL_HEIGHT
+            context = context,
+            uri = Uri.parse(uri),
+            widthPx = CACHED_THUMBNAIL_WIDTH,
+            heightPx = CACHED_THUMBNAIL_HEIGHT,
+            allowHardware = false,
+            preferRgb565 = false,
+            writeAsync = false
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -203,9 +237,26 @@ object PreparedThumbnailCache {
         return String(chars)
     }
 
-    private fun readPrepared(file: File): Bitmap? {
+    private fun readPrepared(
+        file: File,
+        allowHardware: Boolean = false,
+        preferRgb565: Boolean = false
+    ): Bitmap? {
         if (!file.isFile || file.length() <= 0L) return null
-        val bitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        val bitmap = runCatching {
+            if (allowHardware && !preferRgb565 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_HARDWARE
+                    decoder.isMutableRequired = false
+                }
+            } else {
+                val options = BitmapFactory.Options().apply {
+                    inPreferredConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(file.absolutePath, options)
+            }
+        }.getOrNull()
         if (bitmap == null) {
             runCatching { file.delete() }
         } else {
@@ -215,6 +266,14 @@ object PreparedThumbnailCache {
             if (now - file.lastModified() >= 60_000L) runCatching { file.setLastModified(now) }
         }
         return bitmap
+    }
+
+    private fun scheduleInitialTrim(context: Context) {
+        if (initialTrimComplete.compareAndSet(false, true)) {
+            diskWriteScope.launch {
+                trimCacheLocked(context.applicationContext)
+            }
+        }
     }
 
     private fun writePreparedIfSafe(context: Context, file: File, bitmap: Bitmap) {
@@ -262,7 +321,10 @@ object PreparedThumbnailCache {
         val firstCheck = initialTrimComplete.compareAndSet(false, true)
         val periodicCheck = afterWrite && writesSinceTrim.incrementAndGet() >= CACHE_TRIM_WRITE_INTERVAL
         if (!firstCheck && !periodicCheck) return
+        trimCacheLocked(context)
+    }
 
+    private fun trimCacheLocked(context: Context) {
         synchronized(trimLock) {
             writesSinceTrim.set(0)
             val directory = cacheDirectory(context)

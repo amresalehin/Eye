@@ -182,6 +182,7 @@ fun HomeScreen(
     hasMoreMedia: Boolean = false,
     isLoadingMoreMedia: Boolean = false,
     onLoadMoreMedia: (() -> Unit)? = null,
+    onLoadAllMedia: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     albumTitle: String? = null,
     sortOrder: String = "date_desc",
@@ -455,11 +456,21 @@ fun HomeScreen(
         listState,
         sortedMedia.size,
         hasMoreMedia,
-        isLoadingMoreMedia
+        isLoadingMoreMedia,
+        sortOrder,
+        isCollectionMediaView
     ) {
-        if (!isVisible || !hasMoreMedia || isLoadingMoreMedia ||
-            sortedMedia.isEmpty() || onLoadMoreMedia == null
-        ) return@LaunchedEffect
+        if (!isVisible || !hasMoreMedia || isLoadingMoreMedia) return@LaunchedEffect
+
+        // Non-default sorts cannot be keyset-paged by the default date index order.
+        // Preserve their exact global ordering by completing the index load on demand.
+        if (sortOrder != "date_desc" ||
+            (sortedMedia.isEmpty() && (isCollectionMediaView || albumTitle == "Videos"))
+        ) {
+            onLoadAllMedia?.invoke()
+            return@LaunchedEffect
+        }
+        if (sortedMedia.isEmpty() || onLoadMoreMedia == null) return@LaunchedEffect
 
         snapshotFlow {
             val layoutInfo = listState.layoutInfo

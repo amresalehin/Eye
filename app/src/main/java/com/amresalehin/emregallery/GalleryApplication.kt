@@ -18,6 +18,32 @@ import java.io.File
 
 class GalleryApplication : Application() {
 
+    /**
+     * Resolve the saved in-app appearance before Android creates MainActivity's
+     * starting window. This makes values/values-night (including the splash
+     * background) follow the app's persisted theme instead of the device theme.
+     * The System option deliberately leaves the configuration untouched.
+     */
+    override fun attachBaseContext(base: Context) {
+        val savedTheme = runCatching {
+            base.getSharedPreferences(LaunchState.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("theme", "system")
+        }.getOrNull()
+        val nightMode = when (savedTheme) {
+            "dark" -> android.content.res.Configuration.UI_MODE_NIGHT_YES
+            "light" -> android.content.res.Configuration.UI_MODE_NIGHT_NO
+            else -> null
+        }
+        if (nightMode == null) {
+            super.attachBaseContext(base)
+            return
+        }
+
+        val configuration = android.content.res.Configuration(base.resources.configuration)
+        configuration.uiMode = (configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+        super.attachBaseContext(base.createConfigurationContext(configuration))
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.

@@ -299,7 +299,6 @@ fun ViewerScreen(
 
     val shouldAutoEnterPictureInPicture by rememberUpdatedState(
         item.isVideo &&
-            !videoState.isAudioOnly &&
             mainActivity?.supportsPictureInPicture() == true &&
             videoState.isPlaying &&
             videoState.isFirstFrameRendered &&

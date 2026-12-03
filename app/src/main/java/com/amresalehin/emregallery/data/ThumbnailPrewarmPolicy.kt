@@ -6,8 +6,9 @@ package com.amresalehin.emregallery.data
  */
 internal fun shouldAllowBackgroundThumbnailPreparation(
     isScrolling: Boolean,
-    activeVisibleRequests: Int
-): Boolean = !isScrolling && activeVisibleRequests == 0
+    activeVisibleRequests: Int,
+    isGalleryActive: Boolean = true
+): Boolean = isGalleryActive && !isScrolling && activeVisibleRequests == 0
 
 /**
  * Produce a bounded, URI-deduplicated look-ahead list. Never pass the complete library to the

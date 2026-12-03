@@ -16,6 +16,8 @@ android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
     compileSdk = 36
+    // AGP uses the NDK LLVM tools to package/strip native libraries from dependencies.
+    ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"
         minSdk = 26

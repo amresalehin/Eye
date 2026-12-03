@@ -458,6 +458,8 @@ fun HomeScreen(
         hasMoreMedia,
         isLoadingMoreMedia,
         sortOrder,
+        groupBy,
+        albumTitle,
         isCollectionMediaView
     ) {
         if (!isVisible || !hasMoreMedia || isLoadingMoreMedia) return@LaunchedEffect

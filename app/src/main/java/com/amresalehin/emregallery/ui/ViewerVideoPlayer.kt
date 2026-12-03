@@ -955,6 +955,15 @@ class ViewerVideoState(
                                 }
                             }
                             if (!isVideo || isAudioOnly) isFirstFrameRendered = true
+                            if (isVideo && isAudioOnly) {
+                                // Audio-only is an output choice, not a new media item.
+                                // Disable the active video track on this same LibVLC session.
+                                postPlayback {
+                                    if (vlcPlayer === libVlcPlayer) {
+                                        runCatching { vlcPlayer.setVideoTrack(-1) }
+                                    }
+                                }
+                            }
                             refreshTrackOptions()
                         }
                         VlcMediaPlayer.Event.Paused,
@@ -1051,10 +1060,6 @@ class ViewerVideoState(
                         OkHttpDownloader.sharedCookieJar.getCookieString(mediaUri)
                     }.getOrDefault("")
                     if (cookies.isNotBlank()) media.addOption(":http-cookie=$cookies")
-                }
-                if (isAudioOnly && isVideo) {
-                    // Disable the video decoder entirely; detaching the surface alone is not enough.
-                    media.addOption(":no-video")
                 }
                 if (forceAvFormatDemux) {
                     media.addOption(":demux=avformat")

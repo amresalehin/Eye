@@ -988,7 +988,7 @@ class ViewerVideoState(
                                 if (!startAudioOnlyFallback()) {
                                     isPreparing = false
                                     isFirstFrameRendered = false
-                                                playbackError = "This video could not be decoded. Audio-only playback is unavailable."
+                                    playbackError = "This video could not be decoded. Audio-only playback is unavailable."
                                 }
                             } else if (!recoverLibVlcPlayback() && !startAudioOnlyFallback()) {
                                 isPreparing = false

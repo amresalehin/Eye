@@ -1602,6 +1602,7 @@ fun GalleryApp(
                     when (baseDestination) {
                     Destination.HOME -> Unit
                     Destination.ALBUMS -> Unit
+                    Destination.VIEWER -> Unit
                     Destination.FAVOURITES -> {
                         val favouriteItems = remember(media, favourites, hidden, inBin, archive) {
                             media.filter { it.uri in favourites && it.uri !in hidden && !it.isTrashed && it.uri !in inBin && it.uri !in archive }

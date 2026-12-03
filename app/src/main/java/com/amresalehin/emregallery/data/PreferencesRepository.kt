@@ -53,6 +53,9 @@ class PreferencesRepository(context: Context) {
     val groupBy: Flow<String> get() = uiPrefs.groupBy
     suspend fun setGroupBy(value: String) = uiPrefs.setGroupBy(value)
 
+    val folderSortOrder: Flow<String> get() = uiPrefs.folderSortOrder
+    suspend fun setFolderSortOrder(value: String) = uiPrefs.setFolderSortOrder(value)
+
     val gridColumns: Flow<Int> get() = uiPrefs.gridColumns
     suspend fun setGridColumns(value: Int) = uiPrefs.setGridColumns(value)
 

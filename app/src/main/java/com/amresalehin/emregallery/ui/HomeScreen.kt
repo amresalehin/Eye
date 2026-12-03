@@ -198,6 +198,7 @@ fun HomeScreen(
     isLoadingMoreMedia: Boolean = false,
     isHydratingMediaOutline: Boolean = false,
     onLoadMoreMedia: (() -> Unit)? = null,
+    onMediaPageRetryReset: (() -> Unit)? = null,
     onLoadAllMedia: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     albumTitle: String? = null,
@@ -499,7 +500,11 @@ fun HomeScreen(
             val totalItems = layoutInfo.totalItemsCount
             totalItems >= 5 && lastVisibleIndex >= totalItems - 5
         }.distinctUntilChanged().collect { nearEnd ->
-            if (nearEnd) onLoadMoreMedia()
+            if (nearEnd) {
+                onLoadMoreMedia()
+            } else {
+                onMediaPageRetryReset?.invoke()
+            }
         }
     }
 

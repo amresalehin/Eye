@@ -175,7 +175,7 @@ private fun buildFastScrollbarMarkerPath(
             val markerY = (
                 markerTop + geometry.thumbHeightPx / 2f
             ).coerceIn(0f, geometry.maxThumbTravelPx + geometry.thumbHeightPx)
-            addCircle(Offset(markerX, markerY), markerRadius, Path.Direction.CW)
+            addCircle(Offset(markerX, markerY), markerRadius, Path.Direction.Clockwise)
         }
     }
 }
@@ -207,6 +207,38 @@ private fun findActiveFastScrollSection(
         }
     }
     return if (candidate >= 0) sections[candidate] else sections.firstOrNull()
+}
+
+/**
+ * Finds the nearest magnetic fast-scroll anchor in O(log n), checking only the adjacent
+ * candidates. The section list is pre-sorted by itemIndex when the grouped rows are prepared.
+ */
+internal fun findNearestFastScrollSection(
+    sections: List<FastScrollSection>,
+    targetItemIndex: Float
+): FastScrollSection? {
+    if (sections.isEmpty()) return null
+
+    var low = 0
+    var high = sections.lastIndex
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        if (sections[middle].itemIndex.toFloat() < targetItemIndex) {
+            low = middle + 1
+        } else {
+            high = middle - 1
+        }
+    }
+
+    val before = sections.getOrNull(low - 1)
+    val after = sections.getOrNull(low)
+    return when {
+        before == null -> after
+        after == null -> before
+        abs(before.itemIndex.toFloat() - targetItemIndex) <=
+            abs(after.itemIndex.toFloat() - targetItemIndex) -> before
+        else -> after
+    }
 }
 
 @Composable
@@ -349,6 +381,7 @@ internal fun HomeFastScrollbar(
             val markerPath = remember(
                 sections,
                 scrollbarGeometry.totalItemsCount,
+                scrollbarGeometry.maxIndex,
                 scrollbarGeometry.thumbHeightPx,
                 scrollbarGeometry.maxThumbTravelPx,
                 scrollbarGeometry.canScroll,
@@ -413,12 +446,13 @@ internal fun HomeFastScrollbar(
 
                                     // Magnetic landing: gently pull the thumb onto nearby section starts.
                                     val magnetRadiusPx = with(density) { 22.dp.toPx() }
-                                    val nearestSection = sectionSnapshot.minByOrNull { section ->
-                                        val sectionTop = (
-                                            section.itemIndex.toFloat() / maxItemIndex.toFloat()
-                                        ).coerceIn(0f, 1f) * maxThumbTravel
-                                        abs(sectionTop - desiredThumbTop)
-                                    }
+                                    val targetItemPosition = (
+                                        desiredThumbTop / maxThumbTravel * maxItemIndex
+                                    )
+                                    val nearestSection = findNearestFastScrollSection(
+                                        sectionSnapshot,
+                                        targetItemPosition
+                                    )
                                     if (nearestSection != null) {
                                         val sectionTop = (
                                             nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()

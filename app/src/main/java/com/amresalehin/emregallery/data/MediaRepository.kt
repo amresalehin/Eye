@@ -22,8 +22,7 @@ import java.util.UUID
 
 data class MediaLoadResult(
     val items: List<MediaItem>,
-    val successfulCollections: Int,
-    val isCompleteSnapshot: Boolean = false
+    val successfulCollections: Int
 )
 
 sealed class MediaLoadEvent {
@@ -98,10 +97,6 @@ class MediaRepository(
     fun hasIndexedSnapshot(): Boolean =
         appContext != null && indexStore.hasIndexedSnapshot()
 
-    suspend fun loadIndexedMedia(): List<MediaItem> = withContext(Dispatchers.IO) {
-        if (appContext == null) emptyList() else indexStore.loadAllMedia()
-    }
-
     /**
      * Reads one page from the durable metadata index. Only the requested page is
      * materialised; callers fetch later pages with the returned keyset cursor.
@@ -152,7 +147,6 @@ class MediaRepository(
         val partialVisualAccess = hasPartialVisualAccess(context)
         val volumeNames = resolveExternalVolumes(context)
         var successfulVolumes = 0
-        var fullSyncOccurred = false
         val now = System.currentTimeMillis()
 
         for (volumeName in volumeNames) {
@@ -177,7 +171,6 @@ class MediaRepository(
             )
 
             if (needsFullSync) {
-                fullSyncOccurred = true
                 val syncToken = UUID.randomUUID().toString()
                 val scan = scanVolume(
                     volumeName = volumeName,
@@ -257,8 +250,7 @@ class MediaRepository(
             MediaLoadEvent.Completed(
                 MediaLoadResult(
                     items = emptyList(),
-                    successfulCollections = successfulVolumes,
-                    isCompleteSnapshot = false
+                    successfulCollections = successfulVolumes
                 )
             )
         )

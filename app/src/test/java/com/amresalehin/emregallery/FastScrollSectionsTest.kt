@@ -5,7 +5,9 @@ import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.FastScrollSection
 import com.amresalehin.emregallery.ui.findNearestFastScrollSection
 import com.amresalehin.emregallery.ui.buildFastScrollSections
-import com.amresalehin.emregallery.ui.buildFastScrollPreviewSections
+import com.amresalehin.emregallery.ui.buildFastScrollSortPreviewSections
+import com.amresalehin.emregallery.ui.fastScrollSortLabel
+import com.amresalehin.emregallery.ui.formatFastScrollFileSize
 import com.amresalehin.emregallery.ui.hasReachedNormalScrollDatePillThreshold
 import com.amresalehin.emregallery.ui.shouldDrawFastScrollMarker
 import org.junit.Assert.assertEquals
@@ -39,15 +41,15 @@ class FastScrollSectionsTest {
         }.timeInMillis
 
     @Test
-    fun normalScrollDatePillWaitsForTwoItemBoundaries() {
-        assertEquals(false, hasReachedNormalScrollDatePillThreshold(10, 10))
-        assertEquals(false, hasReachedNormalScrollDatePillThreshold(10, 11))
-        assertEquals(true, hasReachedNormalScrollDatePillThreshold(10, 12))
-        assertEquals(true, hasReachedNormalScrollDatePillThreshold(10, 8))
+    fun normalScrollPillWaitsForTwoItemBoundaries() {
+        assertFalse(hasReachedNormalScrollDatePillThreshold(10, 10))
+        assertFalse(hasReachedNormalScrollDatePillThreshold(10, 11))
+        assertTrue(hasReachedNormalScrollDatePillThreshold(10, 12))
+        assertTrue(hasReachedNormalScrollDatePillThreshold(10, 8))
     }
 
     @Test
-    fun dayGroupingCreatesOneMagneticAnchorPerMonth() {
+    fun dayGroupingCreatesOneTrackMarkerPerDay() {
         val firstDay = DayGroup(date(2025, Calendar.MARCH, 20), "Thu, 20 Mar 2025", listOf(media(1)))
         val secondDay = DayGroup(date(2025, Calendar.MARCH, 12), "Wed, 12 Mar 2025", listOf(media(2)))
         val nextMonth = DayGroup(date(2025, Calendar.FEBRUARY, 28), "Fri, 28 Feb 2025", listOf(media(3)))
@@ -59,136 +61,163 @@ class FastScrollSectionsTest {
 
         val sections = buildFastScrollSections(rows, groupBy = "day", leadingItemCount = 1)
 
-        assertEquals(listOf(1, 5), sections.map { it.itemIndex })
-        val formatter = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+        assertEquals(listOf(1, 3, 5), sections.map { it.itemIndex })
         assertEquals(
-            listOf(formatter.format(Date(firstDay.dayKey)), formatter.format(Date(nextMonth.dayKey))),
+            listOf(firstDay.dayLabel, secondDay.dayLabel, nextMonth.dayLabel),
             sections.map { it.label }
         )
         assertEquals(
-            listOf(firstDay.dayKey, nextMonth.dayKey),
+            listOf(firstDay.dayKey, secondDay.dayKey, nextMonth.dayKey),
             sections.map { it.groupKey }
         )
     }
 
     @Test
-    fun dayGroupingProvidesFullDatePillLabelsForEveryDayWithoutChangingMonthlyDots() {
-        val firstDay = DayGroup(date(2026, Calendar.NOVEMBER, 30), "Today", listOf(media(1)))
-        val secondDay = DayGroup(date(2026, Calendar.NOVEMBER, 29), "Sun, 29 Nov", listOf(media(2)))
-        val nextMonth = DayGroup(date(2026, Calendar.OCTOBER, 31), "Sat, 31 Oct", listOf(media(3)))
-        val rows = listOf(
-            firstDay to listOf(listOf(media(1))),
-            secondDay to listOf(listOf(media(2))),
-            nextMonth to listOf(listOf(media(3)))
-        )
-
-        val dotSections = buildFastScrollSections(rows, groupBy = "day", leadingItemCount = 1)
-        val previewSections = buildFastScrollPreviewSections(rows, groupBy = "day", leadingItemCount = 1)
-        val formatter = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-
-        assertEquals(2, dotSections.size)
-        assertEquals(listOf(1, 3, 5), previewSections.map { it.itemIndex })
-        assertEquals(
-            listOf(firstDay, secondDay, nextMonth).map { formatter.format(Date(it.dayKey)) },
-            previewSections.map { it.label }
-        )
-    }
-
-    @Test
-    fun monthGroupingKeepsTheYearInItsTimelineLabel() {
+    fun monthAndYearGroupingMarkersUseTheirOwnSectionLabels() {
         val february = DayGroup(
             dayKey = date(2026, Calendar.FEBRUARY, 1),
             dayLabel = "February",
             items = listOf(media(10))
         )
-        val sections = buildFastScrollSections(
+        val year = DayGroup(
+            dayKey = date(2024, Calendar.JANUARY, 1),
+            dayLabel = "2024",
+            items = listOf(media(20))
+        )
+
+        val monthSections = buildFastScrollSections(
             groupedRows = listOf(february to listOf(listOf(media(10)))),
             groupBy = "month"
+        )
+        val yearSections = buildFastScrollSections(
+            groupedRows = listOf(year to listOf(listOf(media(20)))),
+            groupBy = "year"
         )
 
         assertEquals(
             SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(february.dayKey)),
-            sections.single().label
+            monthSections.single().label
         )
-        assertEquals(february.dayKey, sections.single().groupKey)
+        assertEquals("2024", yearSections.single().label)
     }
 
     @Test
-    fun listModeCountsMediaItemsInsteadOfGridRows() {
+    fun folderAndInitialGroupingProduceOneMarkerPerVisibleGroup() {
         val camera = DayGroup(1L, "Camera", listOf(media(1), media(2)))
         val downloads = DayGroup(2L, "Downloads", listOf(media(3)))
-        val rows = listOf(camera to emptyList<List<MediaItem>>(), downloads to emptyList())
+        val initialA = DayGroup(3L, "A", listOf(media(4)))
+        val byFolder = buildFastScrollSections(
+            listOf(
+                camera to listOf(listOf(media(1), media(2))),
+                downloads to listOf(listOf(media(3)))
+            ),
+            groupBy = "folder"
+        )
+        val byInitial = buildFastScrollSections(
+            listOf(initialA to listOf(listOf(media(4)))),
+            groupBy = "initial"
+        )
 
-        val sections = buildFastScrollSections(
+        assertEquals(listOf("Camera", "Downloads"), byFolder.map { it.label })
+        assertEquals(listOf("A"), byInitial.map { it.label })
+        assertEquals(listOf(0, 2), byFolder.map { it.itemIndex })
+    }
+
+    @Test
+    fun listModeUsesMediaRowsAndKeepsCollapsedGroupsOutOfFollowingOffsets() {
+        val cameraItems = listOf(media(1), media(2))
+        val downloadsItems = listOf(media(3))
+        val camera = DayGroup(1L, "Camera", cameraItems)
+        val downloads = DayGroup(2L, "Downloads", downloadsItems)
+        val rows = listOf(
+            camera to emptyList<List<MediaItem>>(),
+            downloads to emptyList<List<MediaItem>>()
+        )
+
+        val dots = buildFastScrollSections(
             groupedRows = rows,
             groupBy = "folder",
             listMode = true,
-            leadingItemCount = 1
+            leadingItemCount = 1,
+            collapsedGroupLabels = setOf("Camera")
+        )
+        val pill = buildFastScrollSortPreviewSections(
+            groupedRows = rows,
+            sortOrder = "name_asc",
+            listMode = true,
+            leadingItemCount = 1,
+            collapsedGroupLabels = setOf("Camera")
         )
 
-        assertEquals(listOf(1, 4), sections.map { it.itemIndex })
-        assertEquals(listOf("Camera", "Downloads"), sections.map { it.label })
+        assertEquals(listOf(1, 2), dots.map { it.itemIndex })
+        assertEquals(listOf(3), pill.map { it.itemIndex })
+        assertEquals(listOf("photo_3.jpg"), pill.map { it.label })
     }
 
     @Test
-    fun ungroupedMediaDoesNotCreateFakeSectionMarkers() {
-        val allMedia = DayGroup(0L, "", listOf(media(1), media(2)))
-        val sections = buildFastScrollSections(
-            groupedRows = listOf(allMedia to listOf(listOf(media(1), media(2)))),
-            groupBy = "none"
-        )
-        assertTrue(sections.isEmpty())
-    }
-    @Test
-    fun previewLabelsFollowActiveGroupingMode() {
-        val camera = DayGroup(1L, "Camera", listOf(media(1)))
-        val downloads = DayGroup(2L, "Downloads", listOf(media(2)))
-        val initialA = DayGroup(3L, "A", listOf(media(3)))
-        val byFolder = buildFastScrollPreviewSections(
-            listOf(camera to emptyList<List<MediaItem>>(), downloads to emptyList<List<MediaItem>>()),
-            groupBy = "folder"
-        )
-        val byInitial = buildFastScrollPreviewSections(
-            listOf(initialA to emptyList<List<MediaItem>>()),
-            groupBy = "initial"
-        )
-        assertEquals(listOf("Camera", "Downloads"), byFolder.map { it.label })
-        assertEquals(listOf("A"), byInitial.map { it.label })
+    fun ungroupedMediaDoesNotCreateTrackMarkersButStillHasSortPillValues() {
+        val first = media(1).copy(name = "A.jpg")
+        val second = media(2).copy(name = "B.jpg")
+        val ungrouped = DayGroup(0L, "", listOf(first, second))
+        val rows = listOf(ungrouped to listOf(listOf(first), listOf(second)))
+
+        val dots = buildFastScrollSections(rows, groupBy = "none")
+        val pill = buildFastScrollSortPreviewSections(rows, sortOrder = "name_asc")
+
+        assertTrue(dots.isEmpty())
+        assertEquals(listOf("A.jpg", "B.jpg"), pill.map { it.label })
+        assertEquals(listOf(0, 1), pill.map { it.itemIndex })
     }
 
     @Test
-    fun ungroupedPreviewUsesSelectedSortKeyInsteadOfAlwaysShowingDate() {
+    fun selectedSortFieldControlsPillEvenWhenMediaIsGrouped() {
         val named = media(10).copy(name = "Vacation.jpg")
         val sized = media(11).copy(sizeBytes = 2L * 1024L * 1024L)
-        val added = media(12).copy(dateAddedSeconds = date(2026, Calendar.JANUARY, 15) / 1000L)
-        val ungrouped = listOf(
-            DayGroup(0L, "", listOf(named)) to emptyList<List<MediaItem>>(),
-            DayGroup(1L, "", listOf(sized)) to emptyList<List<MediaItem>>(),
-            DayGroup(2L, "", listOf(added)) to emptyList<List<MediaItem>>()
+        val addedAt = date(2026, Calendar.JANUARY, 15)
+        val added = media(12).copy(
+            dateAddedSeconds = addedAt / 1_000L,
+            dateTakenMillis = date(2024, Calendar.JUNE, 5)
+        )
+        val camera = DayGroup(1L, "Camera", listOf(named, sized, added))
+        val rows = listOf(
+            camera to listOf(
+                listOf(named),
+                listOf(sized),
+                listOf(added)
+            )
         )
 
+        val byName = buildFastScrollSortPreviewSections(rows, sortOrder = "name_asc")
+        val bySize = buildFastScrollSortPreviewSections(rows, sortOrder = "size_desc")
+        val byDateAdded = buildFastScrollSortPreviewSections(rows, sortOrder = "date_added_desc")
+        val byDateTaken = buildFastScrollSortPreviewSections(rows, sortOrder = "date_taken_desc")
+
+        assertEquals(listOf("Vacation.jpg", "photo_11.jpg", "photo_12.jpg"), byName.map { it.label })
+        assertEquals(listOf("1.0 KB", "2.0 MB", "1.0 KB"), bySize.map { it.label })
         assertEquals(
-            listOf("Vacation.jpg"),
-            buildFastScrollPreviewSections(ungrouped.take(1), "none", "name_asc").map { it.label }
+            SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(addedAt)),
+            byDateAdded.last().label
         )
         assertEquals(
-            listOf("2.0 MB"),
-            buildFastScrollPreviewSections(ungrouped.subList(1, 2), "none", "size_desc").map { it.label }
+            SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(added.dateTakenMillis)),
+            byDateTaken.last().label
         )
-        assertEquals(
-            listOf(SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(added.dateAddedSeconds * 1000L))),
-            buildFastScrollPreviewSections(ungrouped.takeLast(1), "none", "date_added_desc").map { it.label }
-        )
+        assertEquals(listOf(1, 2, 3), bySize.map { it.itemIndex })
     }
 
     @Test
-    fun yearGroupingPreviewUsesOnlyTheYear() {
-        val year = date(2024, Calendar.APRIL, 12)
-        val group = DayGroup(year, "2024", listOf(media(20)))
-        assertEquals(
-            listOf("2024"),
-            buildFastScrollPreviewSections(listOf(group to emptyList<List<MediaItem>>()), "year").map { it.label }
+    fun gridPillUsesFirstMediaItemInEachRenderedRow() {
+        val firstRow = listOf(media(1).copy(name = "first.jpg"), media(2).copy(name = "second.jpg"))
+        val secondRow = listOf(media(3).copy(name = "third.jpg"))
+        val folder = DayGroup(1L, "Camera", firstRow + secondRow)
+        val pill = buildFastScrollSortPreviewSections(
+            groupedRows = listOf(folder to listOf(firstRow, secondRow)),
+            sortOrder = "name_desc",
+            leadingItemCount = 2
         )
+
+        assertEquals(listOf(3, 4), pill.map { it.itemIndex })
+        assertEquals(listOf("first.jpg", "third.jpg"), pill.map { it.label })
     }
 
     @Test
@@ -207,14 +236,20 @@ class FastScrollSectionsTest {
     }
 
     @Test
-    fun scrollbarMarkerSamplingIsBoundedButAlwaysKeepsTheActiveSection() {
+    fun scrollbarMarkerSamplingIsBoundedButAlwaysKeepsTheActiveGroup() {
         assertTrue(shouldDrawFastScrollMarker(index = 0, markerCount = 120, sectionItemIndex = 10, activeItemIndex = 999))
         assertTrue(shouldDrawFastScrollMarker(index = 3, markerCount = 120, sectionItemIndex = 11, activeItemIndex = 999))
-        // This marker is not on the sampling stride, but it is the active LazyColumn section.
         assertTrue(shouldDrawFastScrollMarker(index = 8, markerCount = 120, sectionItemIndex = 42, activeItemIndex = 42))
         assertFalse(shouldDrawFastScrollMarker(index = 1, markerCount = 120, sectionItemIndex = 11, activeItemIndex = 42))
         assertFalse(shouldDrawFastScrollMarker(index = -1, markerCount = 120, sectionItemIndex = 11, activeItemIndex = null))
         assertFalse(shouldDrawFastScrollMarker(index = 0, markerCount = 0, sectionItemIndex = 0, activeItemIndex = null))
     }
 
+    @Test
+    fun sortLabelsUseCompactReadableFileSizesAndUnknownFallbacks() {
+        assertEquals("0 B", formatFastScrollFileSize(0L))
+        assertEquals("1.5 MB", formatFastScrollFileSize(1_572_864L))
+        assertEquals("Unknown size", formatFastScrollFileSize(-1L))
+        assertEquals("Unnamed file", fastScrollSortLabel(media(1).copy(name = ""), "name_asc"))
+    }
 }

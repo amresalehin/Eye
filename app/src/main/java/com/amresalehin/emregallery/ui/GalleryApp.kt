@@ -2344,6 +2344,8 @@ fun GalleryApp(
             visible = showSidePanel,
             destination = destination,
             albumFilter = albumFilter,
+            folderSortOrder = folderSortOrderPref,
+            onFolderSortOrderChange = { value -> scope.launch { prefs.setFolderSortOrder(value) } },
             onNavigate = { dest ->
                 // When the drawer is opened above the browser, selecting an app destination
                 // should reveal that destination rather than leave the browser covering it.

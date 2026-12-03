@@ -145,11 +145,11 @@ class FastScrollSectionsTest {
         val downloads = DayGroup(2L, "Downloads", listOf(media(2)))
         val initialA = DayGroup(3L, "A", listOf(media(3)))
         val byFolder = buildFastScrollPreviewSections(
-            listOf(camera to emptyList(), downloads to emptyList()),
+            listOf(camera to emptyList<List<MediaItem>>(), downloads to emptyList<List<MediaItem>>()),
             groupBy = "folder"
         )
         val byInitial = buildFastScrollPreviewSections(
-            listOf(initialA to emptyList()),
+            listOf(initialA to emptyList<List<MediaItem>>()),
             groupBy = "initial"
         )
         assertEquals(listOf("Camera", "Downloads"), byFolder.map { it.label })
@@ -162,9 +162,9 @@ class FastScrollSectionsTest {
         val sized = media(11).copy(sizeBytes = 2L * 1024L * 1024L)
         val added = media(12).copy(dateAddedSeconds = date(2026, Calendar.JANUARY, 15) / 1000L)
         val ungrouped = listOf(
-            DayGroup(0L, "", listOf(named)) to emptyList(),
-            DayGroup(1L, "", listOf(sized)) to emptyList(),
-            DayGroup(2L, "", listOf(added)) to emptyList()
+            DayGroup(0L, "", listOf(named)) to emptyList<List<MediaItem>>(),
+            DayGroup(1L, "", listOf(sized)) to emptyList<List<MediaItem>>(),
+            DayGroup(2L, "", listOf(added)) to emptyList<List<MediaItem>>()
         )
 
         assertEquals(
@@ -187,7 +187,7 @@ class FastScrollSectionsTest {
         val group = DayGroup(year, "2024", listOf(media(20)))
         assertEquals(
             listOf("2024"),
-            buildFastScrollPreviewSections(listOf(group to emptyList()), "year").map { it.label }
+            buildFastScrollPreviewSections(listOf(group to emptyList<List<MediaItem>>()), "year").map { it.label }
         )
     }
 

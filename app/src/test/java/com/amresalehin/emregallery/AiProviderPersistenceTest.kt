@@ -22,30 +22,34 @@ import org.robolectric.annotation.Config
 class AiProviderPersistenceTest {
 
     @Test
-    fun deletingEveryProviderDoesNotResurrectLegacyCredentials() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        context.galleryDataStore.edit { it.clear() }
-        val manager = AiPreferencesManager(context)
-        val id = manager.saveProviderConfig("new", "Cloud", "https://api.example.com/v1", "sk-test", "model-x")
-        assertTrue(manager.providers.first().any { it.id == id })
-        manager.deleteProvider(id)
-        assertTrue(manager.providers.first().isEmpty())
-        context.galleryDataStore.edit { it.clear() }
+    fun deletingEveryProviderDoesNotResurrectLegacyCredentials() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            context.galleryDataStore.edit { it.clear() }
+            val manager = AiPreferencesManager(context)
+            val id = manager.saveProviderConfig("new", "Cloud", "https://api.example.com/v1", "sk-test", "model-x")
+            assertTrue(manager.providers.first().any { it.id == id })
+            manager.deleteProvider(id)
+            assertTrue(manager.providers.first().isEmpty())
+            context.galleryDataStore.edit { it.clear() }
+        }
     }
 
     @Test
-    fun retiredLocalVlmProfilesAreIgnored() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        context.galleryDataStore.edit { prefs ->
-            prefs.clear()
-            prefs[stringPreferencesKey("ai_provider_profiles_json")] =
-                """[{"id":"local_qwen35_2b","name":"Qwen 3.5 2B","baseUrl":"local://local_qwen35_2b","apiKey":"","modelId":"Qwen 3.5 2B"}]"""
-            prefs[stringPreferencesKey("ai_active_provider_profile_id")] = "local_qwen35_2b"
+    fun retiredLocalVlmProfilesAreIgnored() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            context.galleryDataStore.edit { prefs ->
+                prefs.clear()
+                prefs[stringPreferencesKey("ai_provider_profiles_json")] =
+                    """[{"id":"local_qwen35_2b","name":"Qwen 3.5 2B","baseUrl":"local://local_qwen35_2b","apiKey":"","modelId":"Qwen 3.5 2B"}]"""
+                prefs[stringPreferencesKey("ai_active_provider_profile_id")] = "local_qwen35_2b"
+            }
+            val manager = AiPreferencesManager(context)
+            assertTrue(manager.providers.first().isEmpty())
+            assertFalse(manager.aiConfig.first().hasCredentials)
+            context.galleryDataStore.edit { it.clear() }
         }
-        val manager = AiPreferencesManager(context)
-        assertTrue(manager.providers.first().isEmpty())
-        assertFalse(manager.aiConfig.first().hasCredentials)
-        context.galleryDataStore.edit { it.clear() }
     }
 
     @Test

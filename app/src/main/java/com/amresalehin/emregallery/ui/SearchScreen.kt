@@ -65,11 +65,13 @@ fun SearchScreen(
     themePref: String = "system",
     sortOrder: String = "date_desc",
     groupBy: String = "day",
+    folderSortOrder: String = "name_asc",
     gridColumns: Int = 3,
     gridStyle: String = "masonry",
     listView: Boolean = false,
     onSortOrderChange: (String) -> Unit = {},
     onGroupByChange: (String) -> Unit = {},
+    onFolderSortOrderChange: (String) -> Unit = {},
     onGridColumnsChange: (Int) -> Unit = {},
     onGridStyleChange: (String) -> Unit = {},
     onListViewChange: (Boolean) -> Unit = {},
@@ -1284,6 +1286,7 @@ private data class PreparedSearchGridData(
     val sourceItems: List<MediaItem>,
     val columnCount: Int,
     val groupBy: String,
+    val folderSortOrder: String,
     val listMode: Boolean,
     val groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>
 )
@@ -1300,6 +1303,7 @@ private fun SubmittedResultsContent(
     gridColumns: Int,
     sortOrder: String,
     groupBy: String,
+    folderSortOrder: String,
     gridStyle: String,
     listView: Boolean,
     hasActiveFilters: Boolean,
@@ -1339,9 +1343,9 @@ private fun SubmittedResultsContent(
     // Search used to regroup and chunk its results synchronously during composition.
     // Prepare the exact same grouped-row structure as Home off the UI thread instead.
     var preparedGrid by remember { mutableStateOf<PreparedSearchGridData?>(null) }
-    LaunchedEffect(results, homeGridColumns, groupBy, listView) {
+    LaunchedEffect(results, homeGridColumns, groupBy, folderSortOrder, listView) {
         val nextGrid = withContext(Dispatchers.Default) {
-            val groups = groupMediaBy(results, groupBy)
+            val groups = groupMediaBy(results, groupBy, folderSortOrder)
             val rows = if (listView) {
                 groups.map { group -> group to emptyList<List<MediaItem>>() }
             } else {
@@ -1351,6 +1355,7 @@ private fun SubmittedResultsContent(
                 sourceItems = results,
                 columnCount = homeGridColumns,
                 groupBy = groupBy,
+                folderSortOrder = folderSortOrder,
                 listMode = listView,
                 groupedRows = rows
             )
@@ -1363,6 +1368,7 @@ private fun SubmittedResultsContent(
         currentGrid.sourceItems !== results ||
         currentGrid.columnCount != homeGridColumns ||
         currentGrid.groupBy != groupBy ||
+        currentGrid.folderSortOrder != folderSortOrder ||
         currentGrid.listMode != listView
     ) return
     val groupedRows = currentGrid.groupedRows

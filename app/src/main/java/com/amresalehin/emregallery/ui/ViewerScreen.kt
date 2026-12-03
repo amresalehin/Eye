@@ -274,8 +274,6 @@ fun ViewerScreen(
         videoState.isPlaying,
         videoState.isFirstFrameRendered,
         videoState.isPreparing,
-        videoState.isHighResolutionPlaybackBlocked,
-        videoState.manualTranscodeInProgress,
         videoState.isAudioOnly,
         videoState.videoWidth,
         videoState.videoHeight,
@@ -303,8 +301,6 @@ fun ViewerScreen(
             videoState.isPlaying &&
             videoState.isFirstFrameRendered &&
             !videoState.isPreparing &&
-            !videoState.isHighResolutionPlaybackBlocked &&
-            !videoState.manualTranscodeInProgress &&
             !isClosing
     )
     LaunchedEffect(item.uri) {
@@ -546,8 +542,6 @@ fun ViewerScreen(
                     item.isVideo &&
                     videoState.isFirstFrameRendered &&
                     !videoState.isPreparing &&
-                    !videoState.isHighResolutionPlaybackBlocked &&
-                    !videoState.manualTranscodeInProgress &&
                     !isClosing
                 ) {
                     mainActivity?.enterPictureInPicturePlayback(
@@ -866,8 +860,6 @@ fun ViewerScreen(
                                 mainActivity?.supportsPictureInPicture() == true &&
                                 videoState.isFirstFrameRendered &&
                                 !videoState.isPreparing &&
-                                !videoState.isHighResolutionPlaybackBlocked &&
-                                !videoState.manualTranscodeInProgress
                             ) {
                                 enterPictureInPicture
                             } else null,

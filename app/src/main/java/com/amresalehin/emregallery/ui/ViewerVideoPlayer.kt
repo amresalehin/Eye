@@ -14,8 +14,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import android.os.Handler
@@ -219,12 +217,6 @@ class ViewerVideoState(
         private set
     var playbackError by mutableStateOf<String?>(null)
         private set
-    var isHighResolutionPlaybackBlocked by mutableStateOf(false)
-        private set
-    var manualTranscodeInProgress by mutableStateOf(false)
-        private set
-    var manualTranscodeMessage by mutableStateOf<String?>(null)
-        private set
     var libVlcPlayer: VlcMediaPlayer? by mutableStateOf(null)
         private set
     var audioTrackOptions by mutableStateOf<List<PlaybackTrackOption>>(emptyList())
@@ -253,9 +245,6 @@ class ViewerVideoState(
     private var localHardwareVideoDecoderSupported: Boolean? = null
     @Volatile private var forceMediaRecreation = false
     @Volatile private var localHighResolutionVideo = false
-    @Volatile private var forceHighResolutionPlayback = false
-    private var localVideoFormat: LocalVideoFormat? = null
-    private var localVideoTranscoder: LocalVideoTranscoder? = null
     @Volatile private var playIntent = initialPlayIntent
     @Volatile private var onPlayIntentChangeCallback: ((Boolean) -> Unit)? = onPlayIntentChange
     private var fallbackStartPositionMs = 0L
@@ -840,23 +829,21 @@ class ViewerVideoState(
         }
 
         // Inspect local 4K/8K files off the UI thread before creating a VLC player.
-        // If the device has no hardware decoder for the actual codec, resolution and frame rate,
-        // show an explicit error instead of starting an expensive full-resolution software decode.
+        // Unsupported high-resolution video is routed to audio-only playback rather than
+        // attempting an expensive full-resolution software decode.
         if (isVideo && isLocalMediaUri(mediaUri) && !localCompatibilityChecked) {
             localCompatibilityChecked = true
             val compatibility = LocalVideoCompatibilityProbe.inspect(context, mediaUri)
-            localVideoFormat = compatibility.videoFormat
             localHighResolutionVideo = compatibility.isHighResolution
             localHardwareVideoDecoderSupported = compatibility.hasCompatibleHardwareDecoder
         }
 
-        if (shouldBlockHighResolutionVideo(
+        if (shouldUseAudioOnlyFallbackForHighResolutionVideo(
                 isVideo = isVideo,
                 isLocalMedia = isLocalMediaUri(mediaUri),
                 isHighResolution = localHighResolutionVideo,
                 hasCompatibleHardwareDecoder = localHardwareVideoDecoderSupported,
-                isAudioOnly = isAudioOnly,
-                forcePlay = forceHighResolutionPlayback
+                isAudioOnly = isAudioOnly
             )
         ) {
             initializationInFlight = false
@@ -867,7 +854,6 @@ class ViewerVideoState(
                         isFirstFrameRendered = false
                         isPreparing = false
                         isOutputModeTransitioning = false
-                        isHighResolutionPlaybackBlocked = true
                         playbackError = "This device cannot hardware-decode this high-resolution video."
                     }
                 }
@@ -1002,12 +988,7 @@ class ViewerVideoState(
                                 if (!startAudioOnlyFallback()) {
                                     isPreparing = false
                                     isFirstFrameRendered = false
-                                    isHighResolutionPlaybackBlocked = true
-                                    playbackError = if (forceHighResolutionPlayback) {
-                                        "Force play failed. This device may not have enough processing power or a compatible software decoder for this video."
-                                    } else {
-                                        "This device could not decode this high-resolution video."
-                                    }
+                                                playbackError = "This video could not be decoded. Audio-only playback is unavailable."
                                 }
                             } else if (!recoverLibVlcPlayback() && !startAudioOnlyFallback()) {
                                 isPreparing = false
@@ -1164,7 +1145,6 @@ class ViewerVideoState(
         forceMediaRecreation = true
         activeEngine = PlaybackEngine.LIBVLC
         isAudioOnly = true
-        isHighResolutionPlaybackBlocked = false
         isFirstFrameRendered = false
         isPlaying = false
         isPreparing = true
@@ -1201,7 +1181,6 @@ class ViewerVideoState(
     }
 
     fun selectDecoderPreference(preference: PlaybackDecoderPreference) {
-        if (isHighResolutionPlaybackBlocked) return
         if (isUsingLibVlc && decoderPreference == preference && playbackError == null) return
         if (!isUsingLibVlc) {
             positionMs = currentPositionMs()
@@ -1229,88 +1208,6 @@ class ViewerVideoState(
         } else {
             startLibVlcPlayback()
         }
-    }
-
-    val canManuallyTranscode: Boolean
-        get() = isVideo && isLocalMediaUri(mediaUri) && isHighResolutionPlaybackBlocked
-
-    /**
-     * Explicitly bypasses the high-resolution hardware-decoder guard and asks LibVLC
-     * to try software decoding. This may be very slow, overheat the device, or fail.
-     */
-    fun forcePlayAnyway() {
-        if (!isVideo || !isLocalMediaUri(mediaUri) || !localHighResolutionVideo ||
-            isPreparing || manualTranscodeInProgress
-        ) return
-        forceHighResolutionPlayback = true
-        positionMs = currentPositionMs()
-        runCatching { player?.pause() }
-        activeEngine = PlaybackEngine.LIBVLC
-        decoderPreference = PlaybackDecoderPreference.SOFTWARE
-        softwareFallbackAttempted = true
-        alternateDemuxAttempted = false
-        forceAvFormatDemux = false
-        isHighResolutionPlaybackBlocked = false
-        playbackError = null
-        isPreparing = true
-        isPlaying = true
-        playIntent = true
-        onPlayIntentChangeCallback?.invoke(true)
-        startLibVlcPlayback()
-    }
-
-    fun suggestedTranscodeFileName(targetHeight: Int): String {
-        val rawName = Uri.parse(mediaUri).lastPathSegment
-            ?.substringAfterLast('/')
-            ?.substringBeforeLast('.')
-            ?.takeIf { it.isNotBlank() }
-            ?: "video"
-        val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
-        return "${safeName}_${targetHeight}p.mp4"
-    }
-
-    fun startManualTranscode(targetHeight: Int, destinationUri: Uri) {
-        if (!canManuallyTranscode || manualTranscodeInProgress) return
-        val context = appContext?.applicationContext
-        if (context == null) {
-            manualTranscodeMessage = "Eye could not access the original video."
-            return
-        }
-        val safeTargetHeight = if (targetHeight <= 720) 720 else 1080
-        manualTranscodeInProgress = true
-        manualTranscodeMessage = "Preparing the compatible copy…"
-        if (Looper.myLooper() == Looper.getMainLooper()) detachLibVlcViews()
-
-        postPlayback {
-            releaseLibVlcBlocking()
-            val sourceFormat = localVideoFormat
-                ?: LocalVideoCompatibilityProbe.inspect(context, mediaUri).videoFormat
-            if (sourceFormat == null) {
-                mainHandler.post {
-                    manualTranscodeInProgress = false
-                    manualTranscodeMessage = "Eye could not read this video's format."
-                }
-                return@postPlayback
-            }
-            val transcoder = LocalVideoTranscoder(context)
-            localVideoTranscoder = transcoder
-            transcoder.start(
-                sourceUri = mediaUri,
-                sourceFormat = sourceFormat,
-                targetHeight = safeTargetHeight,
-                destination = destinationUri
-            ) { _, message ->
-                if (!playbackReleased) {
-                    manualTranscodeInProgress = false
-                    manualTranscodeMessage = message
-                    localVideoTranscoder = null
-                }
-            }
-        }
-    }
-
-    fun cancelManualTranscode() {
-        localVideoTranscoder?.cancel()
     }
 
     fun refreshTrackOptions() {
@@ -1507,8 +1404,6 @@ class ViewerVideoState(
         if (playbackReleased) return
         abandonAudioFocus()
         detachLibVlcViews()
-        localVideoTranscoder?.cancel()
-        localVideoTranscoder = null
 
         var player: VlcMediaPlayer? = null
         var descriptor: AssetFileDescriptor? = null
@@ -1551,7 +1446,6 @@ class ViewerVideoState(
     fun setAudioOnlyMode(enabled: Boolean) {
         if (!isVideo || isAudioOnly == enabled) return
         isAudioOnly = enabled
-        isHighResolutionPlaybackBlocked = false
         playbackError = null
 
         if (!enabled && forceAudioOnlyOutput) {
@@ -1937,114 +1831,20 @@ fun VideoPlayerSurface(
 ) {
     if (!videoState.isVideo) return
 
-    var showTranscodeOptions by remember(videoState) { mutableStateOf(false) }
-    var requestedTranscodeHeight by remember(videoState) { mutableIntStateOf(1080) }
-    val createTranscodeDocument = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("video/mp4")
-    ) { destination ->
-        if (destination != null) {
-            videoState.startManualTranscode(requestedTranscodeHeight, destination)
-        }
-    }
-
     if (!videoState.isPlayable) {
-        // Keep the poster during ordinary initialization. A rejected high-resolution
-        // local file gets a pure black surface, a clear reason, and an explicit conversion action.
         val visibleError = videoState.playbackError?.takeIf { !videoState.isPreparing }
         if (visibleError != null) {
             Box(
-                modifier = modifier
-                    .fillMaxSize()
-                    .then(
-                        if (videoState.isHighResolutionPlaybackBlocked) Modifier.background(Color.Black)
-                        else Modifier
-                    ),
+                modifier = modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
+                Text(
+                    text = visibleError,
                     modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = visibleError,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    if (videoState.canManuallyTranscode) {
-                        Button(
-                            onClick = { videoState.setAudioOnlyMode(true) },
-                            enabled = !videoState.isPreparing && !videoState.manualTranscodeInProgress
-                        ) {
-                            Text("Play as audio")
-                        }
-                        Button(
-                            onClick = { videoState.forcePlayAnyway() },
-                            enabled = !videoState.isPreparing && !videoState.manualTranscodeInProgress
-                        ) {
-                            Text("Force play anyway")
-                        }
-                        if (videoState.manualTranscodeInProgress) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                                Text("Transcoding…", color = Color.White)
-                                TextButton(onClick = { videoState.cancelManualTranscode() }) {
-                                    Text("Cancel", color = Color.White)
-                                }
-                            }
-                        } else {
-                            Button(onClick = { showTranscodeOptions = true }) {
-                                Text("Create compatible copy")
-                            }
-                        }
-                        videoState.manualTranscodeMessage?.let { message ->
-                            Text(
-                                text = message,
-                                color = Color.White.copy(alpha = 0.82f),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
-        }
-        if (showTranscodeOptions) {
-            AlertDialog(
-                onDismissRequest = { showTranscodeOptions = false },
-                title = { Text("Create a compatible copy") },
-                text = {
-                    Text(
-                        "The original will remain unchanged. Choose a resolution and save location. " +
-                            "Manual conversion can take time and use significant battery and storage."
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        requestedTranscodeHeight = 1080
-                        showTranscodeOptions = false
-                        createTranscodeDocument.launch(videoState.suggestedTranscodeFileName(1080))
-                    }) { Text("1080p") }
-                },
-                dismissButton = {
-                    Row {
-                        TextButton(onClick = {
-                            requestedTranscodeHeight = 720
-                            showTranscodeOptions = false
-                            createTranscodeDocument.launch(videoState.suggestedTranscodeFileName(720))
-                        }) { Text("720p") }
-                        TextButton(onClick = { showTranscodeOptions = false }) {
-                            Text("Cancel")
-                        }
-                    }
-                }
-            )
         }
         return
     }

@@ -180,18 +180,14 @@ class MainActivity : FragmentActivity() {
     private fun canManuallyEnterPictureInPicture(state: ViewerVideoState): Boolean =
         state.isVideo &&
             state.isFirstFrameRendered &&
-            !state.isPreparing &&
-            !state.isHighResolutionPlaybackBlocked &&
-            !state.manualTranscodeInProgress
+            !state.isPreparing
 
     private fun shouldAutomaticallyEnterPictureInPicture(state: ViewerVideoState): Boolean =
         supportsPictureInPicture() &&
             shouldAutoEnterPictureInPicture(
                 isPlaying = state.isPlaying,
                 isFirstFrameRendered = state.isFirstFrameRendered,
-                isPreparing = state.isPreparing,
-                isHighResolutionPlaybackBlocked = state.isHighResolutionPlaybackBlocked,
-                manualTranscodeInProgress = state.manualTranscodeInProgress
+                isPreparing = state.isPreparing
             )
 
     private fun buildRemoteAction(controlType: Int, iconRes: Int, title: String): RemoteAction {

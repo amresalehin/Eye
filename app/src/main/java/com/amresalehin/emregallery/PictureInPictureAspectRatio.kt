@@ -155,15 +155,11 @@ internal fun computeFittedSourceRect(
 internal fun shouldAutoEnterPictureInPicture(
     isPlaying: Boolean,
     isFirstFrameRendered: Boolean,
-    isPreparing: Boolean,
-    isHighResolutionPlaybackBlocked: Boolean,
-    manualTranscodeInProgress: Boolean
+    isPreparing: Boolean
 ): Boolean =
     isPlaying &&
         isFirstFrameRendered &&
-        !isPreparing &&
-        !isHighResolutionPlaybackBlocked &&
-        !manualTranscodeInProgress
+        !isPreparing
 
 
 /**

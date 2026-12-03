@@ -9,31 +9,19 @@ import android.net.Uri
 import android.os.Build
 import java.util.Locale
 
-internal data class LocalVideoFormat(
-    val mimeType: String,
-    val width: Int,
-    val height: Int,
-    val frameRate: Double
-)
-
 internal data class LocalVideoCompatibilityResult(
-    val videoFormat: LocalVideoFormat?,
     val isHighResolution: Boolean,
     val hasCompatibleHardwareDecoder: Boolean?
-) {
-    val shouldBlockPlayback: Boolean
-        get() = videoFormat != null && isHighResolution && hasCompatibleHardwareDecoder == false
-}
+)
 
-internal fun shouldBlockHighResolutionVideo(
+internal fun shouldUseAudioOnlyFallbackForHighResolutionVideo(
     isVideo: Boolean,
     isLocalMedia: Boolean,
     isHighResolution: Boolean,
     hasCompatibleHardwareDecoder: Boolean?,
-    isAudioOnly: Boolean,
-    forcePlay: Boolean
+    isAudioOnly: Boolean
 ): Boolean = isVideo && isLocalMedia && isHighResolution &&
-    hasCompatibleHardwareDecoder == false && !isAudioOnly && !forcePlay
+    hasCompatibleHardwareDecoder == false && !isAudioOnly
 
 internal fun isHighResolutionVideo(width: Int, height: Int): Boolean {
     if (width <= 0 || height <= 0) return false
@@ -57,30 +45,29 @@ internal class LocalVideoCompatibilityProbe {
                     .firstOrNull {
                         runCatching { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                             .getOrDefault(false)
-                    } ?: return LocalVideoCompatibilityResult(null, false, null)
+                    } ?: return LocalVideoCompatibilityResult(false, null)
                 val mime = trackFormat.getString(MediaFormat.KEY_MIME)
-                    ?: return LocalVideoCompatibilityResult(null, false, null)
+                    ?: return LocalVideoCompatibilityResult(false, null)
                 val width = runCatching { trackFormat.getInteger(MediaFormat.KEY_WIDTH) }.getOrDefault(0)
                 val height = runCatching { trackFormat.getInteger(MediaFormat.KEY_HEIGHT) }.getOrDefault(0)
-                val frameRate = runCatching {
-                    trackFormat.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble()
-                }.recoverCatching {
-                    trackFormat.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble()
-                }.getOrDefault(30.0).coerceIn(1.0, 240.0)
-                if (width <= 0 || height <= 0) return LocalVideoCompatibilityResult(null, false, null)
+                if (width <= 0 || height <= 0) return LocalVideoCompatibilityResult(false, null)
 
-                val highResolution = isHighResolutionVideo(width, height)
-                val format = LocalVideoFormat(mime, width, height, frameRate)
-                if (!highResolution) {
-                    LocalVideoCompatibilityResult(format, false, null)
+                if (!isHighResolutionVideo(width, height)) {
+                    LocalVideoCompatibilityResult(false, null)
                 } else {
+                    val frameRate = runCatching {
+                        trackFormat.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble()
+                    }.recoverCatching {
+                        trackFormat.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble()
+                    }.getOrDefault(30.0).coerceIn(1.0, 240.0)
                     LocalVideoCompatibilityResult(
-                        format, true, hasHardwareDecoder(mime, width, height, frameRate)
+                        true,
+                        hasHardwareDecoder(mime, width, height, frameRate)
                     )
                 }
             } catch (_: Throwable) {
                 // A metadata probe must never prevent VLC from attempting ordinary playback.
-                LocalVideoCompatibilityResult(null, false, null)
+                LocalVideoCompatibilityResult(false, null)
             } finally {
                 runCatching { extractor.release() }
             }

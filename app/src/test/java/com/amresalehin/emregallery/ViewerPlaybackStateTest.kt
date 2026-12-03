@@ -9,7 +9,7 @@ import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.nextSeekFeedbackAmountMs
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
-import com.amresalehin.emregallery.ui.shouldBlockHighResolutionVideo
+import com.amresalehin.emregallery.ui.shouldUseAudioOnlyFallbackForHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
 import com.amresalehin.emregallery.displayOrientedVideoDimensions
 import org.junit.Assert.*
@@ -169,70 +169,10 @@ class ViewerPlaybackStateTest {
 
     @Test
     fun automaticPictureInPictureRequiresActiveReadyPlayback() {
-        assertTrue(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = true,
-                isFirstFrameRendered = true,
-                isPreparing = false,
-                isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = false
-            )
-        )
-        assertFalse(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = false,
-                isFirstFrameRendered = true,
-                isPreparing = false,
-                isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = false
-            )
-        )
-        assertFalse(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = true,
-                isFirstFrameRendered = false,
-                isPreparing = false,
-                isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = false
-            )
-        )
-        assertFalse(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = true,
-                isFirstFrameRendered = true,
-                isPreparing = true,
-                isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = false
-            )
-        )
-        assertFalse(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = true,
-                isFirstFrameRendered = true,
-                isPreparing = false,
-                isHighResolutionPlaybackBlocked = true,
-                manualTranscodeInProgress = false
-            )
-        )
-        assertFalse(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = true,
-                isFirstFrameRendered = true,
-                isPreparing = false,
-                isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = true
-            )
-        )
-        // Audio-only video uses the same readiness conditions as normal video.
-        assertTrue(
-            shouldAutoEnterPictureInPicture(
-                isPlaying = true,
-                isFirstFrameRendered = true,
-                isPreparing = false,
-                isHighResolutionPlaybackBlocked = false,
-                manualTranscodeInProgress = false
-            )
-        )
+        assertTrue(shouldAutoEnterPictureInPicture(true, true, false))
+        assertFalse(shouldAutoEnterPictureInPicture(false, true, false))
+        assertFalse(shouldAutoEnterPictureInPicture(true, false, false))
+        assertFalse(shouldAutoEnterPictureInPicture(true, true, true))
     }
 
     @Test
@@ -244,37 +184,12 @@ class ViewerPlaybackStateTest {
     }
 
     @Test
-    fun unsupportedHighResolutionVideoCanBeOpenedAsAudioWithoutVideoDecode() {
-        assertTrue(
-            shouldBlockHighResolutionVideo(
-                isVideo = true,
-                isLocalMedia = true,
-                isHighResolution = true,
-                hasCompatibleHardwareDecoder = false,
-                isAudioOnly = false,
-                forcePlay = false
-            )
-        )
-        assertFalse(
-            shouldBlockHighResolutionVideo(
-                isVideo = true,
-                isLocalMedia = true,
-                isHighResolution = true,
-                hasCompatibleHardwareDecoder = false,
-                isAudioOnly = true,
-                forcePlay = false
-            )
-        )
-        assertFalse(
-            shouldBlockHighResolutionVideo(
-                isVideo = true,
-                isLocalMedia = true,
-                isHighResolution = true,
-                hasCompatibleHardwareDecoder = false,
-                isAudioOnly = false,
-                forcePlay = true
-            )
-        )
+    fun unsupportedHighResolutionVideoUsesAudioOnlyFallback() {
+        assertTrue(shouldUseAudioOnlyFallbackForHighResolutionVideo(true, true, true, false, false))
+        assertFalse(shouldUseAudioOnlyFallbackForHighResolutionVideo(true, true, true, false, true))
+        assertFalse(shouldUseAudioOnlyFallbackForHighResolutionVideo(true, false, true, false, false))
+        assertFalse(shouldUseAudioOnlyFallbackForHighResolutionVideo(true, true, true, true, false))
+        assertFalse(shouldUseAudioOnlyFallbackForHighResolutionVideo(false, true, true, false, false))
     }
 
     @Test

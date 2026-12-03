@@ -1366,11 +1366,11 @@ private fun SubmittedResultsContent(
         currentGrid.listMode != listView
     ) return
     val groupedRows = currentGrid.groupedRows
-    val collapsedGroupLabels = remember(groupedRows, collapsedGroups) {
-        groupedRows.mapNotNull { (group, _) ->
-            group.dayLabel.takeIf { it.isNotBlank() && collapsedGroups[group.dayKey] == true }
-        }.toSet()
-    }
+    // Read snapshot-map entries during composition so collapsing/expanding a group
+    // immediately rebuilds the following scrollbar anchors at their current item indices.
+    val collapsedGroupLabels = groupedRows.mapNotNull { (group, _) ->
+        group.dayLabel.takeIf { it.isNotBlank() && collapsedGroups[group.dayKey] == true }
+    }.toSet()
     // Search uses the same split sources as Home: group headers for dots, sort values for the pill.
     val scrollbarSections = remember(groupedRows, groupBy, listView, collapsedGroupLabels) {
         buildFastScrollSections(

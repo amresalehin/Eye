@@ -404,7 +404,6 @@ object ThumbnailPrewarmManager {
     private val lock = Any()
     private var worker: Job? = null
     private var appContext: Context? = null
-    private var isScrolling = false
     private var isGalleryActive = true
     private var activeVisibleRequests = 0
 
@@ -412,7 +411,7 @@ object ThumbnailPrewarmManager {
     private val queuedPriorityUris = HashSet<String>()
 
     private fun canRunLocked(): Boolean =
-        shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests, isGalleryActive)
+        shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests, isGalleryActive)
 
     fun setActive(context: Context, active: Boolean) {
         synchronized(lock) {
@@ -425,14 +424,6 @@ object ThumbnailPrewarmManager {
             } else {
                 ensureWorkerLocked()
             }
-        }
-    }
-
-    fun setScrolling(context: Context, scrolling: Boolean) {
-        synchronized(lock) {
-            appContext = context.applicationContext
-            isScrolling = scrolling
-            if (scrolling) worker?.cancel() else ensureWorkerLocked()
         }
     }
 

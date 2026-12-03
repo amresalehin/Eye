@@ -28,30 +28,24 @@ class ThumbnailPrewarmPolicyTest {
         }
 
     @Test
-    fun allowsPrewarmWhenGalleryIsIdleAndNoVisibleFetchIsRunning() {
-        assertTrue(shouldAllowBackgroundThumbnailPreparation(isScrolling = false, activeVisibleRequests = 0))
-    }
-
-    @Test
-    fun pausesPrewarmDuringScrolling() {
-        assertFalse(shouldAllowBackgroundThumbnailPreparation(isScrolling = true, activeVisibleRequests = 0))
+    fun allowsPrewarmDuringScrollGapsWhenNoVisibleFetchIsRunning() {
+        assertTrue(shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests = 0))
     }
 
     @Test
     fun pausesPrewarmWhileAnyVisibleFetchIsRunning() {
-        assertFalse(shouldAllowBackgroundThumbnailPreparation(isScrolling = false, activeVisibleRequests = 1))
+        assertFalse(shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests = 1))
     }
 
     @Test
-    fun pausesPrewarmWhenScrollingAndVisibleFetchesOverlap() {
-        assertFalse(shouldAllowBackgroundThumbnailPreparation(isScrolling = true, activeVisibleRequests = 3))
+    fun pausesPrewarmWhileMultipleVisibleFetchesAreRunning() {
+        assertFalse(shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests = 3))
     }
 
     @Test
     fun pausesPrewarmWhenHomeIsNotVisible() {
         assertFalse(
             shouldAllowBackgroundThumbnailPreparation(
-                isScrolling = false,
                 activeVisibleRequests = 0,
                 isGalleryActive = false
             )

@@ -24,14 +24,13 @@ internal data class GranularLookAheadPlan(
 )
 
 /**
- * Background thumbnail preparation is allowed only when the gallery is idle and no visible
- * MediaStore thumbnail fetch is active.
+ * Run the bounded disk-prewarm worker whenever no visible thumbnail request is active.
+ * It remains eligible during scrolling; visible requests always pre-empt speculative work.
  */
 internal fun shouldAllowBackgroundThumbnailPreparation(
-    isScrolling: Boolean,
     activeVisibleRequests: Int,
     isGalleryActive: Boolean = true
-): Boolean = isGalleryActive && !isScrolling && activeVisibleRequests == 0
+): Boolean = isGalleryActive && activeVisibleRequests == 0
 
 /**
  * Defer speculative look-ahead work during high-velocity flings so 100% of Coil's fetcher and

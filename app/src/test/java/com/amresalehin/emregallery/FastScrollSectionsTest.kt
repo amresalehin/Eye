@@ -5,6 +5,7 @@ import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollPreviewSections
 import com.amresalehin.emregallery.ui.hasReachedNormalScrollDatePillThreshold
+import com.amresalehin.emregallery.ui.shouldDrawFastScrollMarker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,4 +136,14 @@ class FastScrollSectionsTest {
         )
         assertTrue(sections.isEmpty())
     }
+    @Test
+    fun scrollbarMarkerSamplingIsBoundedButAlwaysKeepsTheActiveSection() {
+        assertTrue(shouldDrawFastScrollMarker(index = 0, markerCount = 120, activeItemIndex = 7))
+        assertTrue(shouldDrawFastScrollMarker(index = 3, markerCount = 120, activeItemIndex = 7))
+        assertTrue(shouldDrawFastScrollMarker(index = 7, markerCount = 120, activeItemIndex = 7))
+        assertFalse(shouldDrawFastScrollMarker(index = 1, markerCount = 120, activeItemIndex = 7))
+        assertFalse(shouldDrawFastScrollMarker(index = -1, markerCount = 120, activeItemIndex = null))
+        assertFalse(shouldDrawFastScrollMarker(index = 0, markerCount = 0, activeItemIndex = null))
+    }
+
 }

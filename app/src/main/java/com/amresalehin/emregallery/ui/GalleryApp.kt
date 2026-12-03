@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.BrowserTabOpenRequest
+import com.amresalehin.emregallery.LaunchState
 import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.LockedVaultManager
@@ -209,8 +210,8 @@ fun GalleryApp(
             prefs.isWelcomeCompletedSync()
         }
     }
-    val hasCompletedWelcomeFlow by prefs.hasCompletedWelcome.collectAsStateWithLifecycle(initialValue = false)
-    val hasCompletedWelcome = hasCompletedWelcomeFlow || isWelcomeCompletedInit == true
+    val hasCompletedWelcomeFlow by prefs.hasCompletedWelcome.collectAsStateWithLifecycle(initialValue = LaunchState.welcomeCompleted)
+    val hasCompletedWelcome = hasCompletedWelcomeFlow || isWelcomeCompletedInit == true || LaunchState.welcomeCompleted
     var homeSelectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val snackbarHostState = remember { SnackbarHostState() }
     var showLockedFolderSetupPrompt by remember { mutableStateOf(false) }

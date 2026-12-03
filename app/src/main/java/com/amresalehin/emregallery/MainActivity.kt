@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,8 +34,6 @@ import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
 import com.amresalehin.emregallery.ui.theme.applyEmreGalleryWindowTheme
 import com.amresalehin.emregallery.ui.theme.resolveEmreGalleryDarkTheme
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
@@ -82,28 +81,31 @@ class MainActivity : FragmentActivity() {
             Log.e("MainActivity", "Unable to read saved theme; using system theme", error)
             emit("system")
         }
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        // Paint the saved theme before the first Compose frame. DataStore is still
+        // collected below and will correct the bars if the snapshot is stale.
+        applyEmreGalleryWindowTheme(
+            window = window,
+            darkTheme = resolveEmreGalleryDarkTheme(LaunchState.theme, systemDark)
+        )
 
-        lifecycleScope.launch {
-            val initialTheme = themeFlow.first()
-            if (isFinishing || isDestroyed) return@launch
-            val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-            applyEmreGalleryWindowTheme(
-                window = window,
-                darkTheme = resolveEmreGalleryDarkTheme(initialTheme, systemDark)
-            )
-            setContent {
-                val theme by themeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
-                EmreGalleryTheme(theme = theme, window = window) {
-                    GalleryApp(
-                        externalBrowserOpenRequest = incomingBrowserRequest.value,
-                        onExternalBrowserOpenRequestConsumed = { requestId ->
-                            if (incomingBrowserRequest.value?.requestId == requestId) {
-                                incomingBrowserRequest.value = null
-                            }
-                        }
-                    )
+        setContent {
+            val theme by themeFlow.collectAsStateWithLifecycle(initialValue = LaunchState.theme)
+            LaunchedEffect(theme) {
+                if (LaunchState.theme != theme) {
+                    LaunchState.persistTheme(applicationContext, theme)
                 }
+            }
+            EmreGalleryTheme(theme = theme, window = window) {
+                GalleryApp(
+                    externalBrowserOpenRequest = incomingBrowserRequest.value,
+                    onExternalBrowserOpenRequestConsumed = { requestId ->
+                        if (incomingBrowserRequest.value?.requestId == requestId) {
+                            incomingBrowserRequest.value = null
+                        }
+                    }
+                )
             }
         }
     }

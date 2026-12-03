@@ -20,6 +20,8 @@ class GalleryApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Warm the tiny SharedPreferences snapshot before DataStore and image work.
+        LaunchState.warm(this)
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isLowRam = activityManager?.isLowRamDevice ?: false
 
@@ -56,7 +58,7 @@ class GalleryApplication : Application() {
             .bitmapConfig(if (isLowRam) android.graphics.Bitmap.Config.RGB_565 else android.graphics.Bitmap.Config.ARGB_8888)
             .allowRgb565(true)
             .allowHardware(true)
-            .crossfade(150)
+            .crossfade(false)
             .respectCacheHeaders(false)
             .build()
         Coil.setImageLoader(imageLoader)

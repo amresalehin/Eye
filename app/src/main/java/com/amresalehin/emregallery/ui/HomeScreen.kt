@@ -64,6 +64,11 @@ private const val PREFETCH_MAX_MEDIA_ITEMS = 120
 private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
 private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 
+internal fun toggleCollapsedGroupLabel(current: Set<String>, groupLabel: String): Set<String> {
+    if (groupLabel.isBlank()) return current
+    return if (groupLabel in current) current - groupLabel else current + groupLabel
+}
+
 @Immutable
 private data class HomeGroupedData(
     val sortedMedia: List<MediaItem> = emptyList(),
@@ -201,6 +206,15 @@ fun HomeScreen(
     var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
+
+    // Each grouped section can be collapsed independently. Stable labels survive list
+    // reordering; changing the grouping or collection intentionally resets this state.
+    var collapsedGroupLabels by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    val toggleGroupCollapse: (String) -> Unit = { groupLabel ->
+        collapsedGroupLabels = toggleCollapsedGroupLabel(collapsedGroupLabels, groupLabel)
+    }
     val showCollectionBackToTop by remember(listState, isCollectionMediaView) {
         derivedStateOf {
             isCollectionMediaView && (listState.firstVisibleItemIndex > 4 || listState.firstVisibleItemScrollOffset > 1200)
@@ -752,14 +766,20 @@ fun HomeScreen(
                 }
             } else if (sortedMedia.isNotEmpty()) {
                 groupedRows.forEach { (group, rowChunks) ->
+                    val isGroupExpanded = group.dayLabel !in collapsedGroupLabels
                     if (group.dayLabel.isNotBlank()) {
                         item(key = "header_${group.dayKey}", contentType = "header") {
-                            HomeGroupHeader(group)
+                            HomeGroupHeader(
+                                group = group,
+                                isExpanded = isGroupExpanded,
+                                onToggleExpand = { toggleGroupCollapse(group.dayLabel) }
+                            )
                         }
                     }
 
                     if (isCollectionMediaView && collectionListView) {
-                        items(
+                        if (isGroupExpanded) {
+                            items(
                             count = group.items.size,
                             key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
                             contentType = { "collection_list_row" }
@@ -778,7 +798,8 @@ fun HomeScreen(
                                 onLongClick = { onSelectionChange(selectedUris + item.uri) }
                             )
                         }
-                    } else {
+                        }
+                    } else if (isGroupExpanded) {
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },

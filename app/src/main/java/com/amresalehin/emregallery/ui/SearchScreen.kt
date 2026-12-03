@@ -1428,6 +1428,7 @@ private fun SubmittedResultsContent(
 
                 when (viewMode) {
                     SearchViewMode.MASONRY -> {
+                        if (!isCollapsed) {
                         items(
                             count = rows.size,
                             key = { rowIndex ->
@@ -1435,37 +1436,31 @@ private fun SubmittedResultsContent(
                             },
                             contentType = { "search_masonry_row" }
                         ) { rowIndex ->
-                            AnimatedVisibility(
-                                visible = !isCollapsed,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (rowIndex == rows.lastIndex) {
+                                            Modifier.padding(bottom = 12.dp)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(
-                                            if (rowIndex == rows.lastIndex) {
-                                                Modifier.padding(bottom = 12.dp)
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                ) {
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        JustifiedMosaicRow(
-                                            items = rows[rowIndex],
-                                            containerWidth = containerWidth,
-                                            rowIndex = rowIndex,
-                                            isSquare = false,
-                                            onOpen = onOpenMedia
-                                        )
-                                    }
-                                }
+                                JustifiedMosaicRow(
+                                    items = rows[rowIndex],
+                                    containerWidth = containerWidth,
+                                    rowIndex = rowIndex,
+                                    isSquare = false,
+                                    onOpen = onOpenMedia
+                                )
                             }
+                        }
                         }
                     }
 
                     SearchViewMode.GRID -> {
+                        if (!isCollapsed) {
                         items(
                             count = rows.size,
                             key = { rowIndex ->
@@ -1473,25 +1468,19 @@ private fun SubmittedResultsContent(
                             },
                             contentType = { "search_square_row" }
                         ) { rowIndex ->
-                            AnimatedVisibility(
-                                visible = !isCollapsed,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
-                            ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    JustifiedMosaicRow(
-                                        items = rows[rowIndex],
-                                        containerWidth = containerWidth,
-                                        rowIndex = rowIndex,
-                                        isSquare = true,
-                                        onOpen = onOpenMedia
-                                    )
-                                }
-                            }
+                            JustifiedMosaicRow(
+                                items = rows[rowIndex],
+                                containerWidth = containerWidth,
+                                rowIndex = rowIndex,
+                                isSquare = true,
+                                onOpen = onOpenMedia
+                            )
+                        }
                         }
                     }
 
                     SearchViewMode.LIST -> {
+                        if (!isCollapsed) {
                         items(
                             count = group.items.size,
                             key = { itemIndex ->
@@ -1499,17 +1488,12 @@ private fun SubmittedResultsContent(
                             },
                             contentType = { "search_list_row" }
                         ) { itemIndex ->
-                            AnimatedVisibility(
-                                visible = !isCollapsed,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                                exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
-                            ) {
-                                CompactMediaListRow(
-                                    item = group.items[itemIndex],
-                                    onOpen = { onOpenMedia(group.items[itemIndex]) },
-                                    isDark = isDark
-                                )
-                            }
+                            CompactMediaListRow(
+                                item = group.items[itemIndex],
+                                onOpen = { onOpenMedia(group.items[itemIndex]) },
+                                isDark = isDark
+                            )
+                        }
                         }
                     }
                 }

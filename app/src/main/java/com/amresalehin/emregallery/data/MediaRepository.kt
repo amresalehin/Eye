@@ -103,17 +103,18 @@ class MediaRepository(
     }
 
     /**
-     * Reads the persistent index as ordered batches. A rendezvous buffer prevents the
-     * database cursor from racing far ahead and retaining a queue of not-yet-consumed pages.
+     * Reads one page from the durable metadata index. Only the requested page is
+     * materialised; callers fetch later pages with the returned keyset cursor.
      */
-    fun loadIndexedMediaBatches(
-        firstBatchSize: Int = 180,
-        batchSize: Int = 2_048
-    ): Flow<List<MediaItem>> {
-        if (appContext == null) return emptyFlow()
-        return indexStore.loadAllMediaBatches(firstBatchSize, batchSize)
-            .flowOn(Dispatchers.IO)
-            .buffer(Channel.RENDEZVOUS)
+    suspend fun loadIndexedMediaPage(
+        pageSize: Int = 600,
+        after: MediaPageCursor? = null
+    ): MediaIndexPage = withContext(Dispatchers.IO) {
+        if (appContext == null) {
+            MediaIndexPage(emptyList(), null, false)
+        } else {
+            indexStore.loadMediaPage(pageSize, after)
+        }
     }
 
     /**
@@ -250,15 +251,14 @@ class MediaRepository(
         if (removedFromDetachedVolumes.isNotEmpty()) {
             send(MediaLoadEvent.Removed(removedFromDetachedVolumes))
         }
-        val completeSnapshot = if (fullSyncOccurred) {
-            withContext(Dispatchers.IO) { store.loadAllMedia() }
-        } else emptyList()
+        // The index is now the durable source for paged gallery reads. Never
+        // materialise the entire committed table just to signal sync completion.
         send(
             MediaLoadEvent.Completed(
                 MediaLoadResult(
-                    items = completeSnapshot,
+                    items = emptyList(),
                     successfulCollections = successfulVolumes,
-                    isCompleteSnapshot = fullSyncOccurred
+                    isCompleteSnapshot = false
                 )
             )
         )

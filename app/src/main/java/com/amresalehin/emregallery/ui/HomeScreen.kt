@@ -169,7 +169,7 @@ private fun buildHomeGridData(
 ): HomeGridData {
     val predictivePrefetchRows = groupedRows.flatMap { (group, rowChunks) ->
         rowChunks.map { row ->
-            "day_${group.dayKey}_row_${row.first().id}" to row
+            "day_${group.dayKey}_row_${row.first().uri}" to row
         }
     }
     val predictivePrefetchIndex = HashMap<String, Int>(predictivePrefetchRows.size)
@@ -920,7 +920,7 @@ fun HomeScreen(
                         if (isGroupExpanded) {
                             items(
                             count = group.items.size,
-                            key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].id}" },
+                            key = { itemIndex -> "collection_list_${group.dayKey}_${group.items[itemIndex].uri}" },
                             contentType = { "collection_list_row" }
                         ) { itemIndex ->
                             val item = group.items[itemIndex]
@@ -941,7 +941,7 @@ fun HomeScreen(
                     } else if (isGroupExpanded) {
                         items(
                             count = rowChunks.size,
-                            key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().id}" },
+                            key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
                             contentType = { rIdx -> "photo_row_${rowChunks[rIdx].size}" }
                         ) { rowIndex ->
                             JustifiedMosaicRow(

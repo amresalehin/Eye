@@ -502,7 +502,7 @@ fun GalleryApp(
                         ThumbnailPrewarmManager.start(context.applicationContext, indexedMedia)
                     }
                 }
-                // Stop the glow only after the complete committed index has been read.
+                // Finish startup index restoration only after the committed index has been read.
                 isIndexRestoring = false
             }
             // Use generation checkpoints on relaunch; the repository falls back to a

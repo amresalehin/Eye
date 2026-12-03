@@ -7,6 +7,8 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">@color/emre_window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/emre_window_background</item>
     </style>
 
     <style name="Theme.EmreGallery.Transparent" parent="Theme.EmreGallery">

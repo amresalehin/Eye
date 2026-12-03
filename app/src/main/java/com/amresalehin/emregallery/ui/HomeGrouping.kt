@@ -92,41 +92,78 @@ internal fun buildFastScrollSections(
 }
 
 /**
- * Builds fine-grained labels for the floating date pill without changing the coarser
- * monthly/section anchors used for scrollbar dots and magnetic drag snapping.
+ * Builds the floating scrollbar preview from the exact group sequence being rendered.
+ *
+ * Date labels are used only for date-based grouping. Folder and initial grouping retain
+ * their real section label, while an ungrouped collection derives its label from the
+ * selected sort key and the first media item in the group. All labels are precomputed
+ * with the grid data, never formatted from a draw or per-pixel scroll callback.
  */
 internal fun buildFastScrollPreviewSections(
     groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
     groupBy: String,
+    sortOrder: String = "date_desc",
     listMode: Boolean = false,
     leadingItemCount: Int = 0
 ): List<FastScrollSection> {
     val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
     val monthFormat = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+    val yearFormat = SimpleDateFormat("yyyy", Locale.getDefault())
+    val addedDateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
     val sections = ArrayList<FastScrollSection>()
     var itemIndex = leadingItemCount.coerceAtLeast(0)
 
     groupedRows.forEach { (group, rows) ->
-        if (group.dayLabel.isNotBlank()) {
-            val label = when (groupBy) {
-                "day" -> dateFormat.format(Date(group.dayKey))
-                "month" -> monthFormat.format(Date(group.dayKey))
-                "none" -> ""
-                else -> group.dayLabel
-            }
-            if (label.isNotBlank()) {
-                sections += FastScrollSection(
-                    itemIndex = itemIndex,
-                    label = label,
-                    groupKey = group.dayKey
-                )
-            }
-            itemIndex += 1 // The visible group header.
+        val firstItem = group.items.firstOrNull()
+        val label = when (groupBy) {
+            "day" -> dateFormat.format(Date(group.dayKey))
+            "month" -> monthFormat.format(Date(group.dayKey))
+            "year" -> yearFormat.format(Date(group.dayKey))
+            "folder", "initial" -> group.dayLabel
+            "none" -> firstItem?.let { item ->
+                when (sortOrder) {
+                    "name_asc", "name_desc" -> item.name.ifBlank { group.dayLabel }
+                    "size_asc", "size_desc" -> formatFastScrollFileSize(item.sizeBytes)
+                    "date_added_asc", "date_added_desc" -> {
+                        val addedAt = item.dateAddedSeconds * 1000L
+                        if (addedAt > 0L) addedDateFormat.format(Date(addedAt)) else "Unknown date added"
+                    }
+                    "date_asc", "date_desc", "date_taken_asc", "date_taken_desc" -> {
+                        val takenAt = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+                        if (takenAt > 0L) dateFormat.format(Date(takenAt)) else "Unknown date"
+                    }
+                    else -> item.name.ifBlank { group.dayLabel }
+                }
+            }.orEmpty()
+            else -> group.dayLabel
         }
+
+        if (label.isNotBlank()) {
+            sections += FastScrollSection(
+                itemIndex = itemIndex,
+                label = label,
+                groupKey = group.dayKey
+            )
+        }
+        if (group.dayLabel.isNotBlank()) itemIndex += 1 // The visible group header.
         itemIndex += if (listMode) group.items.size else rows.size
     }
 
     return sections
+}
+
+/** Compact, locale-aware file size label for the selected size sort mode. */
+internal fun formatFastScrollFileSize(sizeBytes: Long): String {
+    if (sizeBytes < 0L) return "Unknown size"
+    if (sizeBytes < 1024L) return "$sizeBytes B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = sizeBytes.toDouble()
+    var unitIndex = -1
+    do {
+        value /= 1024.0
+        unitIndex++
+    } while (value >= 1024.0 && unitIndex < units.lastIndex)
+    return String.format(Locale.getDefault(), "%.1f %s", value, units[unitIndex])
 }
 
 fun groupMediaByDay(media: List<MediaItem>): List<DayGroup> {

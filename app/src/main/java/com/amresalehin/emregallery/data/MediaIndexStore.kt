@@ -545,9 +545,9 @@ internal class MediaIndexStore(context: Context) :
         val selection = if (after == null) {
             null
         } else {
-            "$displayTimestamp < ? OR " +
-                "($displayTimestamp = ? AND media_id > ?) OR " +
-                "($displayTimestamp = ? AND media_id = ? AND uri > ?)"
+            "$displayTimestamp < CAST(? AS INTEGER) OR " +
+                "($displayTimestamp = CAST(? AS INTEGER) AND media_id > CAST(? AS INTEGER)) OR " +
+                "($displayTimestamp = CAST(? AS INTEGER) AND media_id = CAST(? AS INTEGER) AND uri > ?)"
         }
         val selectionArgs = after?.let {
             arrayOf(

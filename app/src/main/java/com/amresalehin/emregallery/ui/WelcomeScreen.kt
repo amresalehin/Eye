@@ -73,6 +73,7 @@ fun WelcomeScreen(
     var mediaGranted by remember { mutableStateOf(hasMediaPermission(context)) }
     var notificationGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
+    var permissionSequenceActive by remember { mutableStateOf(false) }
 
     BackHandler(enabled = currentStep > 0) {
         currentStep--
@@ -95,18 +96,21 @@ fun WelcomeScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         mediaGranted = hasMediaPermission(context)
+        if (!mediaGranted) permissionSequenceActive = false
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         notificationGranted = isGranted
+        if (!isGranted) permissionSequenceActive = false
     }
 
     val allFilesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         allFilesGranted = hasAllFilesAccess()
+        if (!allFilesGranted) permissionSequenceActive = false
     }
 
     fun requestMedia() {
@@ -148,6 +152,26 @@ fun WelcomeScreen(
             allFilesLauncher.launch(intent)
         } else {
             allFilesGranted = true
+        }
+    }
+
+    // Continue the permission sequence as soon as each preceding permission
+    // result returns. Keeping the sequence in Compose state avoids launching
+    // another system dialog before the current activity-result callback settles.
+    LaunchedEffect(
+        permissionSequenceActive,
+        mediaGranted,
+        notificationGranted,
+        allFilesGranted
+    ) {
+        if (!permissionSequenceActive) return@LaunchedEffect
+
+        when {
+            !mediaGranted -> requestMedia()
+            !notificationGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                requestNotifications()
+            !allFilesGranted -> requestAllFiles()
+            else -> permissionSequenceActive = false
         }
     }
 
@@ -313,7 +337,7 @@ fun WelcomeScreen(
                             icon = Icons.Outlined.Photo,
                             title = "Photos and videos",
                             isGranted = mediaGranted,
-                            onClick = { requestMedia() },
+                            onClick = { permissionSequenceActive = true },
                             testTag = "welcome_permission_media"
                         )
 
@@ -324,7 +348,7 @@ fun WelcomeScreen(
                             icon = Icons.Outlined.Notifications,
                             title = "Notifications",
                             isGranted = notificationGranted,
-                            onClick = { requestNotifications() },
+                            onClick = { permissionSequenceActive = true },
                             testTag = "welcome_permission_notifications"
                         )
 
@@ -335,7 +359,7 @@ fun WelcomeScreen(
                             icon = Icons.Outlined.FolderCopy,
                             title = "All files access",
                             isGranted = allFilesGranted,
-                            onClick = { requestAllFiles() },
+                            onClick = { permissionSequenceActive = true },
                             testTag = "welcome_permission_all_files"
                         )
 
@@ -348,12 +372,8 @@ fun WelcomeScreen(
                             onClick = {
                                 if (allPermissionsGranted) {
                                     onComplete()
-                                } else if (!mediaGranted) {
-                                    requestMedia()
-                                } else if (!notificationGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    requestNotifications()
-                                } else if (!allFilesGranted) {
-                                    requestAllFiles()
+                                } else {
+                                    permissionSequenceActive = true
                                 }
                             },
                             shape = RoundedCornerShape(32.dp),

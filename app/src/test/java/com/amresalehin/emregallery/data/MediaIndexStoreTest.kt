@@ -12,8 +12,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.toList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -95,33 +93,38 @@ class MediaIndexStoreTest {
     }
 
     @Test
-    fun indexedMediaIsEmittedInOrderedBatchesWithFinalRemainder() = runBlocking {
+    fun indexedMediaCanBeReadInStableKeysetPagesWithoutDuplicatesOrGaps() {
         val records = (1L..5L).map { id ->
-            record(id, "content://media/external/images/media/$id", "external_primary")
+            val base = record(id, "content://media/external/images/media/$id", "external_primary")
+            if (id == 4L || id == 5L) {
+                base.copy(item = base.item.copy(dateTakenMillis = 5_000L))
+            } else {
+                base
+            }
         }
-        store.stageFullSyncBatch("streaming-index", records)
+        store.stageFullSyncBatch("paged-index", records)
         store.commitFullSync(
             volumeName = "external_primary",
-            syncToken = "streaming-index",
+            syncToken = "paged-index",
             version = "version-1",
             generation = 5L,
             permissionScope = "all",
             auditMillis = 100L
         )
 
-        val batches = store.loadAllMediaBatches(
-            firstBatchSize = 2,
-            batchSize = 2
-        ).toList()
+        val first = store.loadMediaPage(pageSize = 2)
+        val second = store.loadMediaPage(pageSize = 2, after = first.nextCursor)
+        val third = store.loadMediaPage(pageSize = 2, after = second.nextCursor)
 
-        assertEquals(listOf(2, 2, 1), batches.map { it.size })
+        assertEquals(listOf(4L, 5L), first.items.map { it.id })
+        assertEquals(listOf(3L, 2L), second.items.map { it.id })
+        assertEquals(listOf(1L), third.items.map { it.id })
+        assertTrue(first.hasMore)
+        assertTrue(second.hasMore)
+        assertFalse(third.hasMore)
         assertEquals(
-            store.loadAllMedia().map { it.uri },
-            batches.flatten().map { it.uri }
-        )
-        assertEquals(
-            listOf(5L, 4L, 3L, 2L, 1L),
-            batches.flatten().map { it.id }
+            listOf(4L, 5L, 3L, 2L, 1L),
+            (first.items + second.items + third.items).map { it.id }
         )
     }
 

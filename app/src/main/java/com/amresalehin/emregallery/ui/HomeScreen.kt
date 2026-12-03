@@ -432,10 +432,11 @@ fun HomeScreen(
     val viewerOrderedMedia = gridData.viewerOrderedMedia
     val groupedRows = gridData.groupedRows
 
-    // Fast-scroll anchors mirror the actual date/folder/initial grouping and rendered row mode.
+    // Track dots and magnetic anchors mirror the user's Group by selection.
     val scrollbarSections = remember(
         groupedRows,
         groupBy,
+        collapsedGroupLabels,
         isCollectionMediaView,
         collectionListView,
         albumTitle
@@ -444,21 +445,25 @@ fun HomeScreen(
             groupedRows = groupedRows,
             groupBy = groupBy,
             listMode = isCollectionMediaView && collectionListView,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
+            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
+            collapsedGroupLabels = collapsedGroupLabels
         )
     }
+    // The pill describes the first visible media row using the selected Sort by field.
     val scrollPreviewSections = remember(
         groupedRows,
-        groupBy,
+        sortOrder,
+        collapsedGroupLabels,
         isCollectionMediaView,
         collectionListView,
         albumTitle
     ) {
-        buildFastScrollPreviewSections(
+        buildFastScrollSortPreviewSections(
             groupedRows = groupedRows,
-            groupBy = groupBy,
+            sortOrder = sortOrder,
             listMode = isCollectionMediaView && collectionListView,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
+            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
+            collapsedGroupLabels = collapsedGroupLabels
         )
     }
     val predictivePrefetchRows = gridData.predictivePrefetchRows

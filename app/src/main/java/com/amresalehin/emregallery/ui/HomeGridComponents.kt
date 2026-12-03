@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -366,7 +369,14 @@ internal fun HomeFastScrollbar(
         animationSpec = tween(durationMillis = 180),
         label = "fast scrollbar visibility"
     )
-    val activePreviewSection by remember(listState, previewSections) {
+    // The large highlighted dot belongs to the active Group by section.
+    // The pill independently follows the active media row's selected sort value.
+    val activeGroupSection by remember(listState, sections) {
+        derivedStateOf {
+            findActiveFastScrollSection(sections, listState.firstVisibleItemIndex)
+        }
+    }
+    val activeSortPreviewSection by remember(listState, previewSections) {
         derivedStateOf {
             findActiveFastScrollSection(previewSections, listState.firstVisibleItemIndex)
         }
@@ -540,12 +550,12 @@ internal fun HomeFastScrollbar(
                     // Marker layout is cached as a Path. Pixel-by-pixel scroll redraws only
                     // translate the thumb; section positions are rebuilt at layout boundaries.
                     drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
-                    val activeSection = activePreviewSection
-                    if (activeSection != null &&
-                        activeSection.itemIndex in 0 until geometry.totalItemsCount
+                    val activeGroup = activeGroupSection
+                    if (activeGroup != null &&
+                        activeGroup.itemIndex in 0 until geometry.totalItemsCount
                     ) {
                         val activeMarkerTop = (
-                            activeSection.itemIndex.toFloat() / geometry.maxIndex
+                            activeGroup.itemIndex.toFloat() / geometry.maxIndex
                         ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
                         val activeMarkerY = (
                             activeMarkerTop + geometry.thumbHeightPx / 2f
@@ -569,7 +579,7 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val previewSection = activePreviewSection
+            val previewSection = activeSortPreviewSection
             val pillAlpha = scrollbarAlpha
             if ((dragging || normalScrollPillVisible) && scrollbarGeometry.canScroll && previewSection != null) {
                 Surface(
@@ -654,6 +664,16 @@ fun HomeGroupHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                role = Role.Button,
+                onClick = onToggleExpand
+            )
+            .semantics {
+                stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+            }
+            // Keep the whole header as the hit target, but inset the visual chevron
+            // from the fast-scroll rail, which overlays the rightmost 36 dp.
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
         Text(
@@ -669,13 +689,15 @@ fun HomeGroupHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.weight(1f))
-        IconButton(
-            onClick = onToggleExpand,
-            modifier = Modifier.size(36.dp)
+        Box(
+            modifier = Modifier
+                .padding(end = 20.dp)
+                .size(36.dp),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = if (isExpanded) "Collapse group" else "Expand group",
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )

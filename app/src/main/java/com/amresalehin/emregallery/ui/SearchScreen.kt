@@ -451,6 +451,7 @@ fun SearchScreen(
                             resultsData = searchResultsData,
                             isSearching = isSearchRunning,
                             gridColumns = gridColumns,
+                            sortOrder = sortOrder,
                             groupBy = groupBy,
                             gridStyle = gridStyle,
                             listView = listView,
@@ -1297,6 +1298,7 @@ private fun SubmittedResultsContent(
     resultsData: SearchResultData,
     isSearching: Boolean,
     gridColumns: Int,
+    sortOrder: String,
     groupBy: String,
     gridStyle: String,
     listView: Boolean,
@@ -1364,20 +1366,28 @@ private fun SubmittedResultsContent(
         currentGrid.listMode != listView
     ) return
     val groupedRows = currentGrid.groupedRows
-    val scrollbarSections = remember(groupedRows, groupBy, listView) {
+    // Read snapshot-map entries during composition so collapsing/expanding a group
+    // immediately rebuilds the following scrollbar anchors at their current item indices.
+    val collapsedGroupLabels = groupedRows.mapNotNull { (group, _) ->
+        group.dayLabel.takeIf { it.isNotBlank() && collapsedGroups[group.dayKey] == true }
+    }.toSet()
+    // Search uses the same split sources as Home: group headers for dots, sort values for the pill.
+    val scrollbarSections = remember(groupedRows, groupBy, listView, collapsedGroupLabels) {
         buildFastScrollSections(
             groupedRows = groupedRows,
             groupBy = groupBy,
             listMode = listView,
-            leadingItemCount = 1 // SearchResultsHeader is the first LazyColumn item.
+            leadingItemCount = 1, // SearchResultsHeader is the first LazyColumn item.
+            collapsedGroupLabels = collapsedGroupLabels
         )
     }
-    val scrollPreviewSections = remember(groupedRows, groupBy, listView) {
-        buildFastScrollPreviewSections(
+    val scrollPreviewSections = remember(groupedRows, sortOrder, listView, collapsedGroupLabels) {
+        buildFastScrollSortPreviewSections(
             groupedRows = groupedRows,
-            groupBy = groupBy,
+            sortOrder = sortOrder,
             listMode = listView,
-            leadingItemCount = 1
+            leadingItemCount = 1,
+            collapsedGroupLabels = collapsedGroupLabels
         )
     }
     val viewMode = when {

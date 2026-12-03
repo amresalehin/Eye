@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,6 +53,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -68,6 +70,21 @@ private data class FastScrollbarMetrics(
     val thumbHeightPx: Float = 0f,
     val canScroll: Boolean = false
 )
+
+/** Limit scroll-indicator position work to at most 125 updates per second. */
+internal const val FAST_SCROLLBAR_METRICS_SAMPLE_INTERVAL_MS = 8L
+
+internal fun shouldDrawFastScrollMarker(
+    index: Int,
+    markerCount: Int,
+    sectionItemIndex: Int,
+    activeItemIndex: Int?,
+    maxMarkers: Int = 48
+): Boolean {
+    if (markerCount <= 0 || maxMarkers <= 0 || index !in 0 until markerCount) return false
+    val stride = ((markerCount + maxMarkers - 1) / maxMarkers).coerceAtLeast(1)
+    return index % stride == 0 || sectionItemIndex == activeItemIndex
+}
 
 /**
  * Layout values used to calculate the scrollbar's static geometry. Deliberately excludes
@@ -175,7 +192,14 @@ private fun buildFastScrollbarMarkerPath(
             val markerY = (
                 markerTop + geometry.thumbHeightPx / 2f
             ).coerceIn(0f, geometry.maxThumbTravelPx + geometry.thumbHeightPx)
-            addCircle(Offset(markerX, markerY), markerRadius, Path.Direction.Clockwise)
+            addOval(
+                Rect(
+                    left = markerX - markerRadius,
+                    top = markerY - markerRadius,
+                    right = markerX + markerRadius,
+                    bottom = markerY + markerRadius
+                )
+            )
         }
     }
 }
@@ -375,6 +399,27 @@ internal fun HomeFastScrollbar(
                 }
             }
 
+            // Do not recalculate/redraw thumb geometry for every one-pixel scroll delta.
+            // Sample the raw LazyList position at a bounded rate, then derive the tiny thumb
+            // position once per sample. The LazyColumn itself remains fully frame-synchronous.
+            val scrollbarMetricsState = remember(listState) {
+                mutableStateOf(FastScrollbarMetrics())
+            }
+            val currentScrollbarMetrics by rememberUpdatedState(scrollbarMetricsState.value)
+            LaunchedEffect(listState, scrollbarGeometry) {
+                val geometry = scrollbarGeometry
+                scrollbarMetricsState.value = fastScrollbarMetrics(
+                    geometry,
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset
+                )
+                snapshotFlow {
+                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                }.sample(FAST_SCROLLBAR_METRICS_SAMPLE_INTERVAL_MS).collect { (index, offset) ->
+                    scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
+                }
+            }
+
             val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
             val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
             val markerX = remember(density) { with(density) { 32.dp.toPx() } }
@@ -407,7 +452,7 @@ internal fun HomeFastScrollbar(
                         detectDragGestures(
                             onDragStart = { offset ->
                                 dragging = true
-                                val current = fastScrollbarMetrics(currentScrollbarGeometry, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                                val current = currentScrollbarMetrics
                                 val thumbBottom = current.thumbTopPx + current.thumbHeightPx
                                 grabOffsetPx = if (
                                     current.canScroll &&
@@ -434,7 +479,7 @@ internal fun HomeFastScrollbar(
                                 val visibleCount = geometry.visibleItemsCount
                                 val trackHeight = size.height.toFloat()
                                 if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
-                                    val current = fastScrollbarMetrics(geometry, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                                    val current = currentScrollbarMetrics
                                     val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
                                     val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
                                     val desiredThumbTop = (change.position.y - grabOffsetPx)
@@ -476,11 +521,7 @@ internal fun HomeFastScrollbar(
                         .graphicsLayer { alpha = scrollbarAlpha }
                 ) {
                     val geometry = scrollbarGeometry
-                    val metrics = fastScrollbarMetrics(
-                        geometry,
-                        listState.firstVisibleItemIndex,
-                        listState.firstVisibleItemScrollOffset
-                    )
+                    val metrics = scrollbarMetricsState.value
                     if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
 
                     // Marker layout is cached as a Path. Pixel-by-pixel scroll redraws only
@@ -523,11 +564,7 @@ internal fun HomeFastScrollbar(
                         .align(Alignment.TopEnd)
                         .offset(x = (-44).dp)
                         .offset {
-                            val metrics = fastScrollbarMetrics(
-                                scrollbarGeometry,
-                                listState.firstVisibleItemIndex,
-                                listState.firstVisibleItemScrollOffset
-                            )
+                            val metrics = scrollbarMetricsState.value
                             val bubbleHeightPx = 42.dp.toPx()
                             val bubbleTopPx = (
                                 metrics.thumbTopPx + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f

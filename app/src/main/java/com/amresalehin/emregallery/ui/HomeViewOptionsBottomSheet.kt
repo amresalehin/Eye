@@ -453,37 +453,129 @@ fun HomeViewOptionsBottomSheet(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                val folderSortOptions = listOf(
-                    "name_asc" to "Name (A–Z)",
-                    "name_desc" to "Name (Z–A)",
-                    "newest" to "Newest Item",
-                    "oldest" to "Oldest Item",
-                    "most_items" to "Most Items",
-                    "fewest_items" to "Fewest Items"
+                val folderSortField = when (tempFolderSortOrder) {
+                    "name_asc", "name_desc" -> "name"
+                    "newest", "oldest" -> "date"
+                    else -> "count"
+                }
+                val folderSortDirection = when (tempFolderSortOrder) {
+                    "name_asc", "oldest", "fewest_items" -> "asc"
+                    else -> "desc"
+                }
+                val folderSortFields = listOf(
+                    Triple("name", "Folder name", Icons.Default.Folder),
+                    Triple("date", "Item date", Icons.Default.CalendarMonth),
+                    Triple("count", "Item count", Icons.Default.Collections)
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    folderSortOptions.forEach { (key, label) ->
-                        val selected = tempFolderSortOrder == key
+                    folderSortFields.forEach { (field, label, icon) ->
+                        val isSelected = folderSortField == field
                         Surface(
-                            onClick = { tempFolderSortOrder = key },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(
-                                if (selected) 1.5.dp else 1.dp,
-                                if (selected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.testTag("folder_sort_$key")
+                            onClick = {
+                                if (!isSelected) {
+                                    tempFolderSortOrder = when (field) {
+                                        "name" -> "name_asc"
+                                        "date" -> "newest"
+                                        else -> "most_items"
+                                    }
+                                } else {
+                                    tempFolderSortOrder = when (field) {
+                                        "name" -> if (folderSortDirection == "asc") "name_desc" else "name_asc"
+                                        "date" -> if (folderSortDirection == "asc") "newest" else "oldest"
+                                        else -> if (folderSortDirection == "asc") "most_items" else "fewest_items"
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = if (isSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(82.dp)
+                                .testTag("folder_sort_$field")
                         ) {
-                            Text(
-                                text = label,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 7.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.10f) else Color.Transparent)
+                                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable {
+                                                    tempFolderSortOrder = when (field) {
+                                                        "name" -> "name_asc"
+                                                        "date" -> "oldest"
+                                                        else -> "fewest_items"
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.ArrowUpward,
+                                                contentDescription = "Ascending",
+                                                modifier = Modifier.size(13.dp),
+                                                tint = if (isSelected && folderSortDirection == "asc") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable {
+                                                    tempFolderSortOrder = when (field) {
+                                                        "name" -> "name_desc"
+                                                        "date" -> "newest"
+                                                        else -> "most_items"
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.ArrowDownward,
+                                                contentDescription = "Descending",
+                                                modifier = Modifier.size(13.dp),
+                                                tint = if (isSelected && folderSortDirection == "desc") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }

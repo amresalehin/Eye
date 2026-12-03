@@ -414,18 +414,23 @@ fun GalleryApp(
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
         }
         if (hasMediaPermission(context)) {
-            // Read the first page directly from MediaStore; no local catalogue restore
-            // or database warm-up is required before thumbnails can begin loading.
+            // Remove the obsolete catalogue database left by earlier app versions.
+            // This is a one-time no-op on subsequent launches and runs off the UI thread.
+            withContext(Dispatchers.IO) {
+                context.deleteDatabase("media_index.db")
+            }
+
+            // MediaStore is authoritative, so the initial query is also the refresh.
+            // Avoid querying the same first pages twice during startup.
             val loaded = loadMediaWindow(MEDIA_INDEX_PAGE_SIZE)
+            loading = false
+            mediaLoadError = !loaded
             if (loaded && media.isNotEmpty()) {
-                loading = false
-                mediaLoadError = false
                 val startupUris = media.map { it.uri }
                 scope.launch(Dispatchers.Default) {
                     ThumbnailUtils.prefetchStartupThumbnails(context.applicationContext, startupUris)
                 }
             }
-            refreshMedia()
         }
     }
     LaunchedEffect(destination, hasMoreMedia, isLoadingMoreMedia) {

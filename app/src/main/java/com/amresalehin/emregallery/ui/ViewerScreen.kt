@@ -623,7 +623,7 @@ fun ViewerScreen(
                 .drawBehind {
                     if (isInPipMode || videoState.isFullscreen) {
                         drawRect(Color.Black)
-                    } else {
+                    } else if (!videoState.isAudioOnly) {
                         val p = transitionProgress.value
                         val currentDismissY = dismissOffsetY.value
                         val dismissFraction = (abs(currentDismissY) / 540f).coerceIn(0f, 1f)

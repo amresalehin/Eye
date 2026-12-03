@@ -24,7 +24,7 @@ internal data class MediaStoreMediaRecord(
 )
 
 internal data class MediaPageCursor(
-    val dateAddedSeconds: Long,
+    val displayTimestampMillis: Long,
     val mediaId: Long,
     val uri: String
 )
@@ -71,7 +71,7 @@ internal class MediaIndexStore(context: Context) :
         )
         db.execSQL("CREATE INDEX media_index_volume_idx ON media_index(volume_name)")
         db.execSQL("CREATE INDEX media_index_date_idx ON media_index(date_added_seconds DESC)")
-        db.execSQL("CREATE INDEX media_index_page_idx ON media_index(date_added_seconds DESC, media_id DESC, uri DESC)")
+        db.execSQL("CREATE INDEX media_index_page_idx ON media_index((CASE WHEN date_taken_millis > 0 THEN date_taken_millis ELSE date_added_seconds * 1000 END) DESC, media_id ASC, uri ASC)")
         db.execSQL(
             """
             CREATE TABLE media_index_sync_state (
@@ -131,6 +131,10 @@ internal class MediaIndexStore(context: Context) :
         }
         if (oldVersion < 8) {
             db.execSQL("CREATE INDEX IF NOT EXISTS media_index_page_idx ON media_index(date_added_seconds DESC, media_id DESC, uri DESC)")
+        }
+        if (oldVersion < 9) {
+            db.execSQL("DROP INDEX IF EXISTS media_index_page_idx")
+            db.execSQL("CREATE INDEX IF NOT EXISTS media_index_page_idx ON media_index((CASE WHEN date_taken_millis > 0 THEN date_taken_millis ELSE date_added_seconds * 1000 END) DESC, media_id ASC, uri ASC)")
         }
         if (oldVersion < 5) {
             val columns = mutableSetOf<String>()
@@ -529,34 +533,35 @@ internal class MediaIndexStore(context: Context) :
     }
 
     /**
-     * Loads one stable keyset page from the persistent index. The cursor uses the
-     * same three columns as ORDER BY so equal timestamps and IDs cannot duplicate
-     * or skip rows between pages.
+     * Loads one stable keyset page in the same date-descending order used by the
+     * default gallery sort. The cursor includes deterministic tie-breakers so equal
+     * timestamps cannot duplicate or skip media between requests.
      */
     fun loadMediaPage(
         pageSize: Int,
         after: MediaPageCursor? = null
     ): MediaIndexPage {
         val safePageSize = pageSize.coerceIn(1, 2_000)
+        val displayTimestamp = "(CASE WHEN date_taken_millis > 0 THEN date_taken_millis ELSE date_added_seconds * 1000 END)"
         val selection = if (after == null) {
             null
         } else {
-            "(date_added_seconds < ?) OR " +
-                "(date_added_seconds = ? AND media_id < ?) OR " +
-                "(date_added_seconds = ? AND media_id = ? AND uri < ?)"
+            "$displayTimestamp < ? OR " +
+                "($displayTimestamp = ? AND media_id > ?) OR " +
+                "($displayTimestamp = ? AND media_id = ? AND uri > ?)"
         }
         val selectionArgs = after?.let {
             arrayOf(
-                it.dateAddedSeconds.toString(),
-                it.dateAddedSeconds.toString(),
+                it.displayTimestampMillis.toString(),
+                it.displayTimestampMillis.toString(),
                 it.mediaId.toString(),
-                it.dateAddedSeconds.toString(),
+                it.displayTimestampMillis.toString(),
                 it.mediaId.toString(),
                 it.uri
             )
         }
         val rows = ArrayList<MediaItem>(safePageSize + 1)
-        val whereClause = if (selection == null) "" else "WHERE $selection"
+        val whereClause = if (selection == null) "" else "WHERE ($selection)"
         readableDatabase.rawQuery(
             """
             SELECT media_id, uri, name, mime_type, date_added_seconds, date_taken_millis,
@@ -564,7 +569,7 @@ internal class MediaIndexStore(context: Context) :
                    orientation_degrees
             FROM media_index
             $whereClause
-            ORDER BY date_added_seconds DESC, media_id DESC, uri DESC
+            ORDER BY $displayTimestamp DESC, media_id ASC, uri ASC
             LIMIT ?
             """.trimIndent(),
             if (selectionArgs == null) {
@@ -580,7 +585,11 @@ internal class MediaIndexStore(context: Context) :
         if (hasMore) rows.removeAt(rows.lastIndex)
         val nextCursor = rows.lastOrNull()?.let { item ->
             MediaPageCursor(
-                dateAddedSeconds = item.dateAddedSeconds,
+                displayTimestampMillis = if (item.dateTakenMillis > 0L) {
+                    item.dateTakenMillis
+                } else {
+                    item.dateAddedSeconds * 1_000L
+                },
                 mediaId = item.id,
                 uri = item.uri
             )
@@ -1016,7 +1025,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 8
+        private const val DATABASE_VERSION = 9
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

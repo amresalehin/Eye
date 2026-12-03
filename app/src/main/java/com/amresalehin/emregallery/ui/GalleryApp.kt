@@ -283,7 +283,8 @@ fun GalleryApp(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Keep hasMoreMedia true so a later approach to the end can retry.
+                // Stop automatic retries on a persistent page error; a refresh restarts paging.
+                hasMoreMedia = false
             } finally {
                 if (requestGeneration == mediaPaginationGeneration) {
                     isLoadingMoreMedia = false

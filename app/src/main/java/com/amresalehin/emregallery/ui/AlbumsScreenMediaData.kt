@@ -38,6 +38,10 @@ internal fun matchesDeviceFolderPath(
     val folderPath = normalizeDeviceFolderPath(selectedFolderPath)
     return if (folderPath == "Internal storage") {
         itemPath.isBlank()
+    } else if ('/' !in folderPath) {
+        // Device folder cards are grouped by leaf name across different parent paths.
+        // Compare complete path segments to avoid matching similarly named folders.
+        itemPath.split('/').any { it.equals(folderPath, ignoreCase = true) }
     } else {
         itemPath.equals(folderPath, ignoreCase = true) ||
             itemPath.startsWith("$folderPath/", ignoreCase = true)

@@ -405,7 +405,6 @@ internal fun HomeFastScrollbar(
             val scrollbarMetricsState = remember(listState) {
                 mutableStateOf(FastScrollbarMetrics())
             }
-            val currentScrollbarMetrics by rememberUpdatedState(scrollbarMetricsState.value)
             LaunchedEffect(listState, scrollbarGeometry) {
                 val geometry = scrollbarGeometry
                 scrollbarMetricsState.value = fastScrollbarMetrics(
@@ -452,7 +451,7 @@ internal fun HomeFastScrollbar(
                         detectDragGestures(
                             onDragStart = { offset ->
                                 dragging = true
-                                val current = currentScrollbarMetrics
+                                val current = scrollbarMetricsState.value
                                 val thumbBottom = current.thumbTopPx + current.thumbHeightPx
                                 grabOffsetPx = if (
                                     current.canScroll &&
@@ -479,7 +478,7 @@ internal fun HomeFastScrollbar(
                                 val visibleCount = geometry.visibleItemsCount
                                 val trackHeight = size.height.toFloat()
                                 if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
-                                    val current = currentScrollbarMetrics
+                                    val current = scrollbarMetricsState.value
                                     val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
                                     val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
                                     val desiredThumbTop = (change.position.y - grabOffsetPx)

@@ -419,10 +419,19 @@ internal fun HomeFastScrollbar(
                     .width(36.dp)
                     .pointerInput(listState, sections) {
                         var grabOffsetPx = 0f
+                        var downY = 0f
+                        var pendingDrag = 0f
+                        var dragActivated = false
                         var scrollJob: Job? = null
+                        // Require deliberate movement beyond Compose's touch slop before
+                        // turning a rail touch into a fast-scroll operation. This prevents
+                        // ordinary taps and small finger jitter from jumping the gallery.
+                        val activationDistancePx = with(density) { 8.dp.toPx() }
                         detectDragGestures(
                             onDragStart = { offset ->
-                                dragging = true
+                                downY = offset.y
+                                pendingDrag = 0f
+                                dragActivated = false
                                 val current = scrollbarMetricsState.value
                                 val thumbBottom = current.thumbTopPx + current.thumbHeightPx
                                 grabOffsetPx = if (
@@ -437,13 +446,23 @@ internal fun HomeFastScrollbar(
                             },
                             onDragEnd = {
                                 dragging = false
+                                dragActivated = false
                                 scrollJob?.cancel()
                             },
                             onDragCancel = {
                                 dragging = false
+                                dragActivated = false
                                 scrollJob?.cancel()
                             },
-                            onDrag = { change, _ ->
+                            onDrag = { change, dragAmount ->
+                                pendingDrag += dragAmount
+                                if (!dragActivated) {
+                                    if (abs(change.position.y - downY) < activationDistancePx) {
+                                        return@detectDragGestures
+                                    }
+                                    dragActivated = true
+                                    dragging = true
+                                }
                                 change.consume()
                                 val geometry = currentScrollbarGeometry
                                 val totalItems = geometry.totalItemsCount

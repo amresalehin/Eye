@@ -187,8 +187,21 @@ class LocalAiIntegrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = AiPreferencesManager(context)
         val qwen = LocalVlmRegistry.builtInModels.first { it.id == "local_qwen35_2b" }
-        prefs.saveProviderConfig(qwen.id, qwen.displayName, qwen.providerBaseUrl, "", qwen.providerModelLabel)
-        assertTrue(prefs.providers.first().any { it.id == qwen.id && it.isLocalModel })
+        val savedId = prefs.saveProviderConfig(
+            qwen.id,
+            qwen.displayName,
+            qwen.providerBaseUrl,
+            "",
+            qwen.providerModelLabel
+        )
+
+        // Local provider IDs must remain aligned with the model registry's stable ID.
+        assertEquals(qwen.id, savedId)
+        assertTrue(prefs.providers.first().any {
+            it.id == savedId &&
+                it.baseUrl == qwen.providerBaseUrl &&
+                it.isLocalModel
+        })
     }
 
     @Test

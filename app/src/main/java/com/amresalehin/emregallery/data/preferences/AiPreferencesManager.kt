@@ -388,12 +388,18 @@ class AiPreferencesManager(private val context: Context) {
         require(baseUrl.isNotBlank() && (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isLocalModelEndpoint(baseUrl)) && modelId.isNotBlank()) {
             "Complete the endpoint and model; enter an API key unless this is an Ollama endpoint."
         }
-        var savedId = providerId
+        // Local model IDs are stable registry keys encoded in the local:// endpoint.
+        // Preserve that canonical ID when creating a profile; replacing it with a UUID
+        // makes the saved provider impossible to match to its installed model.
+        val localModelId = LocalVlmRegistry.extractModelIdFromBaseUrl(baseUrl)
+        var savedId = localModelId ?: providerId
         context.galleryDataStore.edit { prefs ->
             val profiles = profilesOf(prefs).toMutableList()
-            var index = profiles.indexOfFirst { it.id == providerId }
+            var index = profiles.indexOfFirst { it.id == savedId }
             if (index < 0) {
-                savedId = UUID.randomUUID().toString()
+                if (localModelId == null) {
+                    savedId = UUID.randomUUID().toString()
+                }
                 index = -1
             }
             val updated = AiProviderProfile(

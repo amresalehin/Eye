@@ -263,7 +263,6 @@ fun GalleryApp(
                 val previousMedia = media
                 var progressiveItems: MutableList<MediaItem>? = null
                 var uriPositions: HashMap<String, Int>? = null
-                var dataChanged = false
                 var hasPublishedProgress = false
                 var lastPublishedCount = previousMedia.size
                 var loadedResult: MediaLoadResult? = null
@@ -343,7 +342,6 @@ fun GalleryApp(
                                         } else null
                                         changed to snapshot
                                     }
-                                    if (batchChanged) dataChanged = true
                                     loading = false
                                     mediaLoadError = false
                                     if (publishedMedia != null) media = publishedMedia
@@ -362,7 +360,6 @@ fun GalleryApp(
                                             true
                                         } else false
                                     }
-                                    if (removedAny) dataChanged = true
                                 }
                             }
                             is MediaLoadEvent.Completed -> loadedResult = event.result
@@ -480,7 +477,6 @@ fun GalleryApp(
                 }
 
                 if (indexedItems.isNotEmpty()) {
-                    val indexedMedia = indexedItems.toList()
                     loading = false
                     mediaLoadError = false
                 }

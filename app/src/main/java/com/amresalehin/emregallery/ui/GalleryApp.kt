@@ -505,12 +505,6 @@ fun GalleryApp(
             lockedVaultItems = runCatching { lockedVaultManager.getVaultItems() }.getOrDefault(emptyList())
         }
         if (hasMediaPermission(context)) {
-            // Remove the obsolete catalogue database left by earlier app versions.
-            // This is a one-time no-op on subsequent launches and runs off the UI thread.
-            withContext(Dispatchers.IO) {
-                context.deleteDatabase("media_index.db")
-            }
-
             // Paint the cached recent outline immediately on cold start while MediaStore
             // loads the authoritative first page and hydrates the rest in the background.
             val cachedSnapshot = withContext(Dispatchers.IO) {

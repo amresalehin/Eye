@@ -153,7 +153,7 @@ fun SearchBarCapsule(
                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                         color = secondaryText,
                         maxLines = 1,
-                        overflow = TextOverflow.MiddleEllipsis
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 BasicTextField(
@@ -1252,7 +1252,7 @@ fun SearchDateGroupHeader(
             ),
             color = textColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))

@@ -687,7 +687,7 @@ internal fun HomeFastScrollbar(
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.MiddleEllipsis
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -757,7 +757,7 @@ fun HomeGroupHeader(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))

@@ -303,6 +303,7 @@ fun GalleryApp(
                 throw cancelled
             } catch (_: Exception) {
                 if (requestGeneration == mediaPaginationGeneration) {
+                    media = loadedItems.toList()
                     mediaPageCursor = cursor
                     hasMoreMedia = hasMore
                 }

@@ -191,8 +191,7 @@ class MainActivity : FragmentActivity() {
                 isFirstFrameRendered = state.isFirstFrameRendered,
                 isPreparing = state.isPreparing,
                 isHighResolutionPlaybackBlocked = state.isHighResolutionPlaybackBlocked,
-                manualTranscodeInProgress = state.manualTranscodeInProgress,
-                isAudioOnly = state.isAudioOnly
+                manualTranscodeInProgress = state.manualTranscodeInProgress
             )
 
     private fun buildRemoteAction(controlType: Int, iconRes: Int, title: String): RemoteAction {

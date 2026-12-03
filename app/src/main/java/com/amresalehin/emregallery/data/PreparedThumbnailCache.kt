@@ -35,8 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger
 object PreparedThumbnailCache {
     private const val DIRECTORY_NAME = "prepared_thumbnails"
     // Keep the reusable on-disk cache bounded instead of retaining one thumbnail per library item.
-    private const val MAX_CACHE_BYTES = 384L * 1024L * 1024L
-    private const val CACHE_TRIM_TARGET_BYTES = 320L * 1024L * 1024L
+    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
+    private const val CACHE_TRIM_TARGET_BYTES = 224L * 1024L * 1024L
     private const val CACHE_TRIM_WRITE_INTERVAL = 12
     private const val FREE_SPACE_RESERVE_BYTES = 768L * 1024L * 1024L
     private const val WEBP_QUALITY = 80
@@ -342,13 +342,28 @@ object ThumbnailPrewarmManager {
     private var worker: Job? = null
     private var appContext: Context? = null
     private var isScrolling = false
+    private var isGalleryActive = true
     private var activeVisibleRequests = 0
 
     private val priorityQueue = java.util.ArrayDeque<MediaItem>()
     private val queuedPriorityUris = HashSet<String>()
 
     private fun canRunLocked(): Boolean =
-        shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests)
+        shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests, isGalleryActive)
+
+    fun setActive(context: Context, active: Boolean) {
+        synchronized(lock) {
+            appContext = context.applicationContext
+            isGalleryActive = active
+            if (!active) {
+                priorityQueue.clear()
+                queuedPriorityUris.clear()
+                worker?.cancel()
+            } else {
+                ensureWorkerLocked()
+            }
+        }
+    }
 
     fun setScrolling(context: Context, scrolling: Boolean) {
         synchronized(lock) {

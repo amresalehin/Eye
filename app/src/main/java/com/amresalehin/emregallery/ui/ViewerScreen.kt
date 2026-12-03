@@ -606,6 +606,7 @@ fun ViewerScreen(
 
         val targetBounds = ThumbnailBoundsTracker.getBounds(item.uri)
         val bgThemeColor = MaterialTheme.colorScheme.background
+        val audioOnlySurfaceColor = MaterialTheme.colorScheme.surface
 
         Box(
             modifier = Modifier
@@ -621,15 +622,18 @@ fun ViewerScreen(
                     if (pipContainerBounds != nextBounds) pipContainerBounds = nextBounds
                 }
                 .drawBehind {
-                    if (isInPipMode || videoState.isFullscreen) {
-                        drawRect(Color.Black)
-                    } else if (!videoState.isAudioOnly) {
-                        val p = transitionProgress.value
-                        val currentDismissY = dismissOffsetY.value
-                        val dismissFraction = (abs(currentDismissY) / 540f).coerceIn(0f, 1f)
-                        val backdropAlpha = (1f - dismissFraction * 0.70f).coerceIn(0.30f, 1f)
-                        val scrimAlpha = (p * backdropAlpha).coerceIn(0f, 1f)
-                        drawRect(bgThemeColor.copy(alpha = scrimAlpha))
+                    when {
+                        isInPipMode -> drawRect(Color.Black)
+                        videoState.isAudioOnly -> drawRect(audioOnlySurfaceColor)
+                        videoState.isFullscreen -> drawRect(Color.Black)
+                        else -> {
+                            val p = transitionProgress.value
+                            val currentDismissY = dismissOffsetY.value
+                            val dismissFraction = (abs(currentDismissY) / 540f).coerceIn(0f, 1f)
+                            val backdropAlpha = (1f - dismissFraction * 0.70f).coerceIn(0.30f, 1f)
+                            val scrimAlpha = (p * backdropAlpha).coerceIn(0f, 1f)
+                            drawRect(bgThemeColor.copy(alpha = scrimAlpha))
+                        }
                     }
                 }
         ) {

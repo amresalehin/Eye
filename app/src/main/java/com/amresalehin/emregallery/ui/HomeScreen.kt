@@ -58,9 +58,11 @@ import androidx.compose.runtime.withFrameNanos
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
-private const val PREFETCH_LOOK_AHEAD_ROWS = 36
-private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 12
-private const val PREFETCH_MAX_MEDIA_ITEMS = 120
+// Keep speculative work small: visible thumbnails always load on demand, while this
+// bounded window only warms a few nearby rows after scrolling settles.
+private const val PREFETCH_LOOK_AHEAD_ROWS = 16
+private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 4
+private const val PREFETCH_MAX_MEDIA_ITEMS = 16
 private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
 private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
 

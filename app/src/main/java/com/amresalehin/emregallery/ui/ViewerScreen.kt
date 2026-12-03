@@ -1543,30 +1543,12 @@ private fun ZoomableMediaItem(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.padding(horizontal = 32.dp)
-                                ) {
-                                    SpinningAudioDisc(
-                                        imageRequest = imageRequest,
-                                        isPlaying = videoState.isPlaying,
-                                        contentDescription = item.name,
-                                        modifier = Modifier.size(208.dp)
-                                    )
-                                    Text(
-                                        text = "Playing as audio",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Color.White,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = item.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        maxLines = 2
-                                    )
-                                }
+                                SpinningAudioDisc(
+                                    imageRequest = imageRequest,
+                                    isPlaying = videoState.isPlaying,
+                                    contentDescription = item.name,
+                                    modifier = Modifier.size(208.dp)
+                                )
                             }
                         } else {
                             AsyncImage(

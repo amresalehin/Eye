@@ -140,6 +140,58 @@ class FastScrollSectionsTest {
         assertTrue(sections.isEmpty())
     }
     @Test
+    fun previewLabelsFollowActiveGroupingMode() {
+        val camera = DayGroup(1L, "Camera", listOf(media(1)))
+        val downloads = DayGroup(2L, "Downloads", listOf(media(2)))
+        val initialA = DayGroup(3L, "A", listOf(media(3)))
+        val byFolder = buildFastScrollPreviewSections(
+            listOf(camera to emptyList(), downloads to emptyList()),
+            groupBy = "folder"
+        )
+        val byInitial = buildFastScrollPreviewSections(
+            listOf(initialA to emptyList()),
+            groupBy = "initial"
+        )
+        assertEquals(listOf("Camera", "Downloads"), byFolder.map { it.label })
+        assertEquals(listOf("A"), byInitial.map { it.label })
+    }
+
+    @Test
+    fun ungroupedPreviewUsesSelectedSortKeyInsteadOfAlwaysShowingDate() {
+        val named = media(10).copy(name = "Vacation.jpg")
+        val sized = media(11).copy(sizeBytes = 2L * 1024L * 1024L)
+        val added = media(12).copy(dateAddedSeconds = date(2026, Calendar.JANUARY, 15) / 1000L)
+        val ungrouped = listOf(
+            DayGroup(0L, "", listOf(named)) to emptyList(),
+            DayGroup(1L, "", listOf(sized)) to emptyList(),
+            DayGroup(2L, "", listOf(added)) to emptyList()
+        )
+
+        assertEquals(
+            listOf("Vacation.jpg"),
+            buildFastScrollPreviewSections(ungrouped.take(1), "none", "name_asc").map { it.label }
+        )
+        assertEquals(
+            listOf("2.0 MB"),
+            buildFastScrollPreviewSections(ungrouped.subList(1, 2), "none", "size_desc").map { it.label }
+        )
+        assertEquals(
+            listOf(SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(added.dateAddedSeconds * 1000L))),
+            buildFastScrollPreviewSections(ungrouped.takeLast(1), "none", "date_added_desc").map { it.label }
+        )
+    }
+
+    @Test
+    fun yearGroupingPreviewUsesOnlyTheYear() {
+        val year = date(2024, Calendar.APRIL, 12)
+        val group = DayGroup(year, "2024", listOf(media(20)))
+        assertEquals(
+            listOf("2024"),
+            buildFastScrollPreviewSections(listOf(group to emptyList()), "year").map { it.label }
+        )
+    }
+
+    @Test
     fun nearestMagneticSectionSearchChecksAdjacentSortedAnchors() {
         val sections = listOf(
             FastScrollSection(itemIndex = 10, label = "January"),

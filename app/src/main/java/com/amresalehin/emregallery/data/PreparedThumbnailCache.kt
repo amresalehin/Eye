@@ -9,47 +9,49 @@ import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import android.os.StatFs
 import android.provider.MediaStore
-import android.util.AtomicFile
 import android.util.Size
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Disk-backed thumbnail preparation for the gallery.
  *
  * The UI continues to draw each cell immediately. This store keeps decoded thumbnails out of
- * long-lived RAM: requests first reuse a prepared WebP file, while a background job gradually
- * prepares every MediaStore item after permission is granted.
+ * long-lived RAM and prepares files only for visible requests and a small scroll look-ahead window.
  */
 object PreparedThumbnailCache {
     private const val DIRECTORY_NAME = "prepared_thumbnails"
-    // Keep at least 768 MiB free; the prepared cache may grow beyond an arbitrary fixed cap.
+    // Keep the reusable on-disk cache bounded instead of retaining one thumbnail per library item.
+    private const val MAX_CACHE_BYTES = 384L * 1024L * 1024L
+    private const val CACHE_TRIM_TARGET_BYTES = 320L * 1024L * 1024L
+    private const val CACHE_TRIM_WRITE_INTERVAL = 12
     private const val FREE_SPACE_RESERVE_BYTES = 768L * 1024L * 1024L
     private const val WEBP_QUALITY = 80
-    private const val PREWARM_WIDTH = 420
-    private const val PREWARM_HEIGHT = 420
+    private const val CACHED_THUMBNAIL_WIDTH = 420
+    private const val CACHED_THUMBNAIL_HEIGHT = 420
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+    private val initialTrimComplete = AtomicBoolean(false)
+    private val writesSinceTrim = AtomicInteger(0)
+    private val trimLock = Any()
 
     // Fixed stripes avoid retaining one Mutex and URI-sized key per photo for large libraries.
     private val uriLocks = Array(256) { Mutex() }
 
     data class ThumbnailResult(val bitmap: Bitmap)
 
-    fun hasPrepared(context: Context, uri: String, widthPx: Int = PREWARM_WIDTH, heightPx: Int = PREWARM_HEIGHT): Boolean {
+    fun hasPrepared(context: Context, uri: String, widthPx: Int = CACHED_THUMBNAIL_WIDTH, heightPx: Int = CACHED_THUMBNAIL_HEIGHT): Boolean {
         val file = cacheFile(context.applicationContext, uri, widthPx, heightPx)
         if (!file.isFile || file.length() <= 0L) return false
 
@@ -70,7 +72,7 @@ object PreparedThumbnailCache {
     /**
      * Returns a prepared thumbnail when present. On a miss, videos use embedded artwork or
      * their first frame; images continue to use Android's MediaStore thumbnail service.
-     * Per-URI/size locks prevent the UI request and background prewarmer from duplicating work.
+     * Per-URI/size locks prevent simultaneous visible/look-ahead requests from duplicating work.
      */
     suspend fun loadOrCreate(
         context: Context,
@@ -79,6 +81,7 @@ object PreparedThumbnailCache {
         heightPx: Int
     ): ThumbnailResult? {
         val appContext = context.applicationContext
+        maybeTrimCache(appContext)
         val (targetWidth, targetHeight) = normalizedDimensions(widthPx, heightPx)
         val isVideo = VideoThumbnailExtractor.isVideoUri(appContext, uri)
         // Bump only the video cache namespace so thumbnails made by the old multi-fallback
@@ -111,12 +114,12 @@ object PreparedThumbnailCache {
     }
 
     /**
-     * Prepares one item and immediately releases its bitmap. This intentionally does not warm
-     * every decoded image into Coil's memory cache, which would make large libraries consume
-     * unbounded RAM and cause memory pressure/GC during scrolling.
+     * Prepares one queued look-ahead item and immediately releases its bitmap. The queue is
+     * bounded and never walks the complete library.
      */
     suspend fun prepareIfMissing(context: Context, uri: String): Boolean {
         if (hasPrepared(context, uri)) return true
+        maybeTrimCache(context.applicationContext)
         if (!hasStorageHeadroom(context)) return false
 
         // The same embedded-art/first-frame policy is used for visible and background
@@ -124,8 +127,8 @@ object PreparedThumbnailCache {
         val result = loadOrCreate(
             context,
             Uri.parse(uri),
-            PREWARM_WIDTH,
-            PREWARM_HEIGHT
+            CACHED_THUMBNAIL_WIDTH,
+            CACHED_THUMBNAIL_HEIGHT
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -169,16 +172,15 @@ object PreparedThumbnailCache {
     }
 
     /**
-     * Use one shared 420px-bounded thumbnail for ordinary grid/card requests. This lets the
-     * startup prewarm feed Home, Albums, Search, and other small-thumbnail layouts without
-     * creating separate 240/360/420px disk copies of the same media.
+     * Use one shared 420px-bounded thumbnail for ordinary grid/card requests so browsing
+     * screens reuse the same on-demand disk entry.
      */
     private fun normalizedDimensions(widthPx: Int, heightPx: Int): Pair<Int, Int> {
         val width = widthPx.coerceAtLeast(1)
         val height = heightPx.coerceAtLeast(1)
         val largest = maxOf(width, height)
-        return if (largest in 160..PREWARM_WIDTH) {
-            PREWARM_WIDTH to PREWARM_HEIGHT
+        return if (largest in 160..CACHED_THUMBNAIL_WIDTH) {
+            CACHED_THUMBNAIL_WIDTH to CACHED_THUMBNAIL_HEIGHT
         } else {
             width.coerceIn(96, 512) to height.coerceIn(96, 512)
         }
@@ -204,11 +206,17 @@ object PreparedThumbnailCache {
         val bitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
         if (bitmap == null) {
             runCatching { file.delete() }
+        } else {
+            val now = System.currentTimeMillis()
+            // Coarse access-time updates provide LRU eviction without writing metadata on
+            // every rapid thumbnail reuse.
+            if (now - file.lastModified() >= 60_000L) runCatching { file.setLastModified(now) }
         }
         return bitmap
     }
 
     private fun writePreparedIfSafe(context: Context, file: File, bitmap: Bitmap) {
+        maybeTrimCache(context.applicationContext, afterWrite = false)
         if (!hasStorageHeadroom(context)) return
         val parent = file.parentFile ?: return
         if (!parent.exists() && !parent.mkdirs()) return
@@ -236,9 +244,42 @@ object PreparedThumbnailCache {
                     return@runCatching
                 }
             }
-            // A newly written file already carries its creation timestamp; no extra metadata write is needed.
+            // A newly written file already carries its creation timestamp.
         }
         if (temporary.exists()) runCatching { temporary.delete() }
+        if (file.isFile && file.length() > 0L) {
+            maybeTrimCache(context.applicationContext, afterWrite = true)
+        }
+    }
+
+    /**
+     * Bound persistent thumbnail storage. The first request checks any cache left by older
+     * versions; subsequent trims run periodically after successful writes, not on every frame.
+     */
+    private fun maybeTrimCache(context: Context, afterWrite: Boolean = false) {
+        val firstCheck = initialTrimComplete.compareAndSet(false, true)
+        val periodicCheck = afterWrite && writesSinceTrim.incrementAndGet() >= CACHE_TRIM_WRITE_INTERVAL
+        if (!firstCheck && !periodicCheck) return
+
+        synchronized(trimLock) {
+            writesSinceTrim.set(0)
+            val directory = cacheDirectory(context)
+            val files = directory.listFiles()
+                ?.filter { it.isFile && it.extension.equals("webp", ignoreCase = true) }
+                ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (totalBytes <= MAX_CACHE_BYTES) return
+
+            // Oldest access timestamp first. Keep the newest working set and free enough room
+            // to avoid repeatedly pruning after every newly cached thumbnail.
+            for (file in files.sortedBy { it.lastModified() }) {
+                if (totalBytes <= CACHE_TRIM_TARGET_BYTES) break
+                val size = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    totalBytes -= size
+                }
+            }
+        }
     }
 
     private suspend fun loadMediaStoreThumbnail(
@@ -282,143 +323,39 @@ object PreparedThumbnailCache {
     }
 }
 
+
 /**
- * Process-lifetime, single-worker prewarmer. It starts after gallery permission is granted,
- * skips files already prepared, and can safely resume from the first missing thumbnail next launch.
- */
-/**
- * A single, low-priority thumbnail worker.
+ * Single low-priority worker for a bounded scroll look-ahead queue.
  *
- * It is always subordinate to interactive image loading: scrolling or any visible Coil
- * request cancels the current background operation. The worker resumes only after scrolling
- * stops and all visible fetches finish. The priority queue is bounded to 120 upcoming items.
+ * It never receives or retains the complete media library. New look-ahead windows replace
+ * old work, and visible thumbnail requests always pre-empt background preparation.
  */
 object ThumbnailPrewarmManager {
-    private const val CHECKPOINT_FILE_NAME = "prepared_thumbnail_checkpoint.properties"
-    private const val CHECKPOINT_VERSION = 1
-    private const val CHECKPOINT_INTERVAL = 32
+    private const val MAX_QUEUED_ITEMS = 120
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
     private val lock = Any()
-    private val checkpointIoLock = Any()
     private var worker: Job? = null
     private var appContext: Context? = null
-
-    private data class MediaIdentity(val size: Int, val fingerprint: Long)
-    private data class SavedProgress(val nextIndex: Int, val completed: Boolean)
-    private data class WorkItem(
-        val item: MediaItem,
-        val isPriority: Boolean,
-        val naturalIndex: Int,
-        val identity: MediaIdentity?
-    )
-
-    private var activeMediaIdentity: MediaIdentity? = null
-    private var completedMediaIdentity: MediaIdentity? = null
-    private var activeMedia: List<MediaItem> = emptyList()
-    private var activeMediaIsCompleteSnapshot = false
-    private var nextNaturalIndex = 0
     private var isScrolling = false
     private var activeVisibleRequests = 0
-    private var storageBlocked = false
 
     private val priorityQueue = java.util.ArrayDeque<MediaItem>()
     private val queuedPriorityUris = HashSet<String>()
 
-    // Include file metadata so a changed library produces a different checkpoint identity.
-    private fun mediaIdentity(media: List<MediaItem>): MediaIdentity {
-        var fingerprint = -3750763034362895579L
-        for (item in media) {
-            fingerprint = (fingerprint xor item.id) * 1099511628211L
-            fingerprint = (fingerprint xor item.uri.hashCode().toLong()) * 1099511628211L
-            fingerprint = (fingerprint xor item.sizeBytes) * 1099511628211L
-            fingerprint = (fingerprint xor item.dateAddedSeconds) * 1099511628211L
-            fingerprint = (fingerprint xor item.dateTakenMillis) * 1099511628211L
-            fingerprint = (fingerprint xor item.width.toLong()) * 1099511628211L
-            fingerprint = (fingerprint xor item.height.toLong()) * 1099511628211L
-        }
-        return MediaIdentity(media.size, fingerprint)
-    }
-
-    private fun checkpointFile(context: Context): File =
-        File(context.filesDir, CHECKPOINT_FILE_NAME)
-
-    private fun readCheckpoint(context: Context, identity: MediaIdentity): SavedProgress? =
-        runCatching {
-            val file = checkpointFile(context)
-            if (!file.isFile || file.length() <= 0L) return@runCatching null
-            val properties = java.util.Properties()
-            AtomicFile(file).openRead().use { properties.load(it) }
-            if (properties.getProperty("version")?.toIntOrNull() != CHECKPOINT_VERSION) {
-                return@runCatching null
-            }
-            if (properties.getProperty("media_count")?.toIntOrNull() != identity.size ||
-                properties.getProperty("media_fingerprint")?.toLongOrNull() != identity.fingerprint
-            ) {
-                return@runCatching null
-            }
-            val nextIndex = properties.getProperty("next_index")?.toIntOrNull()
-                ?: return@runCatching null
-            if (nextIndex !in 0..identity.size) return@runCatching null
-            SavedProgress(
-                nextIndex = nextIndex,
-                completed = properties.getProperty("completed").toBoolean()
-            )
-        }.getOrNull()
-
-    private fun writeCheckpoint(
-        context: Context,
-        identity: MediaIdentity,
-        progress: SavedProgress
-    ) {
-        synchronized(checkpointIoLock) {
-            runCatching {
-                val atomicFile = AtomicFile(checkpointFile(context))
-                val stream = atomicFile.startWrite()
-                try {
-                    val properties = java.util.Properties().apply {
-                        setProperty("version", CHECKPOINT_VERSION.toString())
-                        setProperty("media_count", identity.size.toString())
-                        setProperty("media_fingerprint", identity.fingerprint.toString())
-                        setProperty("next_index", progress.nextIndex.coerceIn(0, identity.size).toString())
-                        setProperty("completed", progress.completed.toString())
-                    }
-                    properties.store(stream, "Thumbnail preparation progress")
-                    atomicFile.finishWrite(stream)
-                } catch (error: Throwable) {
-                    atomicFile.failWrite(stream)
-                    throw error
-                }
-            }
-        }
-    }
-
     private fun canRunLocked(): Boolean =
         shouldAllowBackgroundThumbnailPreparation(isScrolling, activeVisibleRequests)
 
-    private fun hasWorkLocked(): Boolean =
-        priorityQueue.isNotEmpty() || nextNaturalIndex < activeMedia.size
-
-    /**
-     * A scroll transition pauses and cancels any in-flight prewarm request. The gallery's
-     * visible Coil fetches then get exclusive access to MediaStore/decode/encoding resources.
-     */
     fun setScrolling(context: Context, scrolling: Boolean) {
         synchronized(lock) {
             appContext = context.applicationContext
             isScrolling = scrolling
-            if (scrolling) {
-                worker?.cancel()
-            } else {
-                ensureWorkerLocked()
-            }
+            if (scrolling) worker?.cancel() else ensureWorkerLocked()
         }
     }
 
-    /**
-     * Wrap a visible MediaStore/Coil fetch. Starting a visible request cancels background
-     * preparation immediately; the worker resumes only when the final visible fetch completes.
-     */
     suspend fun <T> withVisibleRequest(block: suspend () -> T): T {
         synchronized(lock) {
             activeVisibleRequests++
@@ -434,82 +371,27 @@ object ThumbnailPrewarmManager {
         }
     }
 
-    /**
-     * Keep only the latest bounded look-ahead window. This also works during the initial
-     * MediaStore scan, before the full-library natural prewarm pass has started.
-     */
+    /** Replace stale work with at most [MAX_QUEUED_ITEMS] items near the current viewport. */
     fun prioritize(context: Context, items: List<MediaItem>) {
-        if (items.isEmpty()) return
         synchronized(lock) {
             appContext = context.applicationContext
             priorityQueue.clear()
             queuedPriorityUris.clear()
-            items.asSequence().distinctBy { it.uri }.take(120).forEach { item ->
-                if (queuedPriorityUris.add(item.uri)) priorityQueue.addLast(item)
-            }
-            storageBlocked = false
+            items.asSequence()
+                .filter { it.uri.isNotBlank() }
+                .distinctBy { it.uri }
+                .take(MAX_QUEUED_ITEMS)
+                .forEach { item ->
+                    priorityQueue.addLast(item)
+                    queuedPriorityUris.add(item.uri)
+                }
             ensureWorkerLocked()
         }
     }
 
-    /**
-     * A partial snapshot (the small launch-time snapshot) may be used for immediate warming,
-     * but it must never replace the full-library durable progress marker.
-     */
-    fun start(
-        context: Context,
-        media: List<MediaItem>,
-        isCompleteSnapshot: Boolean = true
-    ) {
-        val identity = mediaIdentity(media)
-        val savedProgress = if (isCompleteSnapshot) readCheckpoint(context.applicationContext, identity) else null
-        synchronized(lock) {
-            appContext = context.applicationContext
-            if (media.isEmpty()) {
-                worker?.cancel()
-                priorityQueue.clear()
-                queuedPriorityUris.clear()
-                activeMedia = emptyList()
-                activeMediaIsCompleteSnapshot = isCompleteSnapshot
-                nextNaturalIndex = 0
-                activeMediaIdentity = identity
-                completedMediaIdentity = if (isCompleteSnapshot) identity else null
-                storageBlocked = false
-                if (isCompleteSnapshot) {
-                    writeCheckpoint(context.applicationContext, identity, SavedProgress(0, true))
-                }
-                return
-            }
-
-            if (activeMediaIdentity != identity) {
-                worker?.cancel()
-                activeMediaIdentity = identity
-                activeMedia = media
-                activeMediaIsCompleteSnapshot = isCompleteSnapshot
-                nextNaturalIndex = savedProgress?.nextIndex ?: 0
-                completedMediaIdentity = if (savedProgress?.completed == true) identity else null
-            } else {
-                activeMedia = media
-                if (isCompleteSnapshot) {
-                    if (!activeMediaIsCompleteSnapshot) {
-                        nextNaturalIndex = savedProgress?.nextIndex ?: nextNaturalIndex
-                        completedMediaIdentity = if (savedProgress?.completed == true) identity else null
-                    }
-                    activeMediaIsCompleteSnapshot = true
-                }
-            }
-            storageBlocked = false
-            if (completedMediaIdentity != identity) ensureWorkerLocked()
-        }
-    }
-
-    /**
-     * Launch exactly one worker. A cancelled worker remains registered until its finally block
-     * runs, preventing a replacement from overlapping the cancellation teardown.
-     */
     private fun ensureWorkerLocked() {
         val context = appContext ?: return
-        if (!canRunLocked() || storageBlocked || worker != null || !hasWorkLocked()) return
+        if (!canRunLocked() || worker != null || priorityQueue.isEmpty()) return
 
         val launched = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             runWorker(context)
@@ -520,99 +402,40 @@ object ThumbnailPrewarmManager {
 
     private suspend fun runWorker(context: Context) {
         val thisJob = currentCoroutineContext()[Job]
-        var completedAll = true
-        var processedCount = 0
-
         try {
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val work = synchronized(lock) {
+                val item = synchronized(lock) {
                     if (!canRunLocked()) {
                         null
-                    } else if (priorityQueue.isNotEmpty()) {
-                        WorkItem(priorityQueue.peekFirst(), true, -1, activeMediaIdentity)
-                    } else if (nextNaturalIndex < activeMedia.size) {
-                        WorkItem(activeMedia[nextNaturalIndex], false, nextNaturalIndex, activeMediaIdentity)
                     } else {
-                        null
+                        priorityQueue.pollFirst()?.also { queuedPriorityUris.remove(it.uri) }
                     }
                 } ?: break
 
-                if (!PreparedThumbnailCache.hasPrepared(context, work.item.uri)) {
-                    if (!PreparedThumbnailCache.hasStorageHeadroom(context)) {
-                        completedAll = false
-                        synchronized(lock) {
-                            storageBlocked = true
-                            priorityQueue.clear()
-                            queuedPriorityUris.clear()
-                        }
-                        break
+                if (PreparedThumbnailCache.hasPrepared(context, item.uri)) continue
+                if (!PreparedThumbnailCache.hasStorageHeadroom(context)) {
+                    synchronized(lock) {
+                        priorityQueue.clear()
+                        queuedPriorityUris.clear()
                     }
-
-                    val prepared = try {
-                        PreparedThumbnailCache.prepareIfMissing(context, work.item.uri)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (!prepared) completedAll = false
+                    break
                 }
 
-                var checkpointToWrite: Pair<MediaIdentity, SavedProgress>? = null
-                synchronized(lock) {
-                    if (work.isPriority) {
-                        if (priorityQueue.peekFirst()?.uri == work.item.uri) {
-                            priorityQueue.removeFirst()
-                            queuedPriorityUris.remove(work.item.uri)
-                        }
-                    } else if (
-                        activeMediaIdentity == work.identity &&
-                        nextNaturalIndex == work.naturalIndex &&
-                        activeMedia.getOrNull(nextNaturalIndex)?.uri == work.item.uri
-                    ) {
-                        nextNaturalIndex++
-                        if (
-                            activeMediaIsCompleteSnapshot &&
-                            (nextNaturalIndex % CHECKPOINT_INTERVAL == 0 || nextNaturalIndex == activeMedia.size)
-                        ) {
-                            checkpointToWrite = work.identity?.let {
-                                it to SavedProgress(nextNaturalIndex, completed = false)
-                            }
-                        }
-                    }
+                try {
+                    PreparedThumbnailCache.prepareIfMissing(context, item.uri)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A failed speculative thumbnail is retried naturally on a visible request.
                 }
-                checkpointToWrite?.let { (checkpointIdentity, progress) ->
-                    writeCheckpoint(context, checkpointIdentity, progress)
-                }
-
-                processedCount++
-                // Keep the single worker cooperative even when it is operating during idle time.
-                if (processedCount % 2 == 0) yield()
+                yield()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } finally {
-            var checkpointToWrite: Pair<MediaIdentity, SavedProgress>? = null
             synchronized(lock) {
                 if (worker === thisJob) worker = null
-                val identity = activeMediaIdentity
-                val isComplete = completedAll &&
-                    identity != null &&
-                    activeMediaIsCompleteSnapshot &&
-                    priorityQueue.isEmpty() &&
-                    nextNaturalIndex >= activeMedia.size
-                if (isComplete && identity != null) {
-                    completedMediaIdentity = identity
-                }
-                if (identity != null && activeMediaIsCompleteSnapshot) {
-                    checkpointToWrite = identity to SavedProgress(nextNaturalIndex, isComplete)
-                }
-            }
-            checkpointToWrite?.let { (checkpointIdentity, progress) ->
-                writeCheckpoint(context, checkpointIdentity, progress)
-            }
-            synchronized(lock) {
                 ensureWorkerLocked()
             }
         }

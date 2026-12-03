@@ -1,10 +1,8 @@
 package com.amresalehin.emregallery.ui
 
-import android.Manifest
 import android.content.Intent
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
@@ -21,7 +19,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -42,11 +39,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.BrowserTabOpenRequest
 import com.amresalehin.emregallery.LaunchState
@@ -59,13 +54,9 @@ import com.amresalehin.emregallery.data.MediaRepository
 import com.amresalehin.emregallery.data.MediaSnapshotCache
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.SearchFilterState
-import com.amresalehin.emregallery.data.SearchSuggestion
 import com.amresalehin.emregallery.data.SuggestionType
-import com.amresalehin.emregallery.ocr.TesseractOcr
-import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceEngineRegistry
-import com.amresalehin.emregallery.face.FaceIndexingRepository
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.data.StoryGroup
 

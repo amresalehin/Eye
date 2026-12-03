@@ -53,100 +53,112 @@ internal data class FastScrollSection(
 )
 
 /**
- * Builds fast-scroll anchors from the exact LazyColumn structure used by Home and Search.
- * Day grouping intentionally exposes one anchor per month (not one per day); other
- * grouping modes use their real section labels. Item counts differ between grid and list
- * presentations, and callers can account for fixed content before the grouped media.
+ * Builds one marker/magnetic anchor for each visible section created by the selected
+ * Group by mode. Day grouping stays daily; it is not collapsed into monthly markers.
  */
 internal fun buildFastScrollSections(
     groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
     groupBy: String,
     listMode: Boolean = false,
-    leadingItemCount: Int = 0
+    leadingItemCount: Int = 0,
+    collapsedGroupLabels: Set<String> = emptySet()
 ): List<FastScrollSection> {
     val monthFormat = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+    val yearFormat = SimpleDateFormat("yyyy", Locale.getDefault())
     val sections = ArrayList<FastScrollSection>()
     var itemIndex = leadingItemCount.coerceAtLeast(0)
-    var previousLabel: String? = null
 
     groupedRows.forEach { (group, rows) ->
         if (group.dayLabel.isNotBlank()) {
             val label = when (groupBy) {
-                "day", "month" -> monthFormat.format(Date(group.dayKey))
-                "none" -> ""
+                "month" -> monthFormat.format(Date(group.dayKey))
+                "year" -> yearFormat.format(Date(group.dayKey))
                 else -> group.dayLabel
             }
-            if (label.isNotBlank() && label != previousLabel) {
-                sections += FastScrollSection(
-                    itemIndex = itemIndex,
-                    label = label,
-                    groupKey = group.dayKey
-                )
-            }
-            if (label.isNotBlank()) previousLabel = label
-            itemIndex += 1 // This group contributes its visible header.
-        }
-        itemIndex += if (listMode) group.items.size else rows.size
-    }
-    return sections
-}
-
-/**
- * Builds the floating scrollbar preview from the exact group sequence being rendered.
- *
- * Date labels are used only for date-based grouping. Folder and initial grouping retain
- * their real section label, while an ungrouped collection derives its label from the
- * selected sort key and the first media item in the group. All labels are precomputed
- * with the grid data, never formatted from a draw or per-pixel scroll callback.
- */
-internal fun buildFastScrollPreviewSections(
-    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
-    groupBy: String,
-    sortOrder: String = "date_desc",
-    listMode: Boolean = false,
-    leadingItemCount: Int = 0
-): List<FastScrollSection> {
-    val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-    val monthFormat = SimpleDateFormat("MMM yyyy", Locale.getDefault())
-    val yearFormat = SimpleDateFormat("yyyy", Locale.getDefault())
-    val addedDateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-    val sections = ArrayList<FastScrollSection>()
-    var itemIndex = leadingItemCount.coerceAtLeast(0)
-
-    groupedRows.forEach { (group, rows) ->
-        val firstItem = group.items.firstOrNull()
-        val label = when (groupBy) {
-            "day" -> dateFormat.format(Date(group.dayKey))
-            "month" -> monthFormat.format(Date(group.dayKey))
-            "year" -> yearFormat.format(Date(group.dayKey))
-            "folder", "initial" -> group.dayLabel
-            "none" -> firstItem?.let { item ->
-                when (sortOrder) {
-                    "name_asc", "name_desc" -> item.name.ifBlank { group.dayLabel }
-                    "size_asc", "size_desc" -> formatFastScrollFileSize(item.sizeBytes)
-                    "date_added_asc", "date_added_desc" -> {
-                        val addedAt = item.dateAddedSeconds * 1000L
-                        if (addedAt > 0L) addedDateFormat.format(Date(addedAt)) else "Unknown date added"
-                    }
-                    "date_asc", "date_desc", "date_taken_asc", "date_taken_desc" -> {
-                        val takenAt = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
-                        if (takenAt > 0L) dateFormat.format(Date(takenAt)) else "Unknown date"
-                    }
-                    else -> item.name.ifBlank { group.dayLabel }
-                }
-            }.orEmpty()
-            else -> group.dayLabel
-        }
-
-        if (label.isNotBlank()) {
             sections += FastScrollSection(
                 itemIndex = itemIndex,
                 label = label,
                 groupKey = group.dayKey
             )
+            itemIndex += 1 // The visible group header is a LazyColumn item.
         }
-        if (group.dayLabel.isNotBlank()) itemIndex += 1 // The visible group header.
-        itemIndex += if (listMode) group.items.size else rows.size
+
+        // A collapsed group retains its own header/marker but contributes no media rows.
+        if (group.dayLabel !in collapsedGroupLabels) {
+            itemIndex += if (listMode) group.items.size else rows.size
+        }
+    }
+
+    return sections
+}
+
+/** Returns the value represented by the user's active sort key for one visible media row. */
+internal fun fastScrollSortLabel(item: MediaItem, sortOrder: String): String {
+    val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+    return when {
+        sortOrder.startsWith("name_") ->
+            item.name.ifBlank { "Unnamed file" }
+
+        sortOrder.startsWith("size_") ->
+            formatFastScrollFileSize(item.sizeBytes)
+
+        sortOrder.startsWith("date_added_") -> {
+            val addedAt = item.dateAddedSeconds * 1_000L
+            if (addedAt > 0L) dateFormat.format(Date(addedAt)) else "Unknown date added"
+        }
+
+        else -> {
+            val takenAt = if (item.dateTakenMillis > 0L) {
+                item.dateTakenMillis
+            } else {
+                item.dateAddedSeconds * 1_000L
+            }
+            if (takenAt > 0L) dateFormat.format(Date(takenAt)) else "Unknown date"
+        }
+    }
+}
+
+/**
+ * Builds the floating indicator's sort-value anchors from the exact LazyColumn structure.
+ * In grid mode each visible mosaic row uses its first item; in list mode every media item
+ * gets its own anchor. Group labels never replace the selected sort value in this pill.
+ */
+internal fun buildFastScrollSortPreviewSections(
+    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    sortOrder: String = "date_desc",
+    listMode: Boolean = false,
+    leadingItemCount: Int = 0,
+    collapsedGroupLabels: Set<String> = emptySet()
+): List<FastScrollSection> {
+    val sections = ArrayList<FastScrollSection>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+
+    groupedRows.forEach { (group, rows) ->
+        if (group.dayLabel.isNotBlank()) itemIndex += 1 // Visible group header.
+
+        if (group.dayLabel in collapsedGroupLabels) return@forEach
+
+        if (listMode) {
+            group.items.forEach { item ->
+                sections += FastScrollSection(
+                    itemIndex = itemIndex++,
+                    label = fastScrollSortLabel(item, sortOrder),
+                    groupKey = group.dayKey
+                )
+            }
+        } else {
+            rows.forEach { row ->
+                val firstItem = row.firstOrNull()
+                if (firstItem != null) {
+                    sections += FastScrollSection(
+                        itemIndex = itemIndex,
+                        label = fastScrollSortLabel(firstItem, sortOrder),
+                        groupKey = group.dayKey
+                    )
+                }
+                itemIndex += 1 // Every rendered mosaic row is one LazyColumn item.
+            }
+        }
     }
 
     return sections

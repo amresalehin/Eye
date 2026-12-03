@@ -6,7 +6,9 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -47,7 +49,13 @@ internal fun mergeMediaItemsByUri(
     appendUniqueMediaItems(merged, seenUris, incoming)
     return merged
 }
-internal data class MediaPage(val items: List<MediaItem>, val nextCursor: MediaPageCursor?, val hasMore: Boolean, val successful: Boolean)
+internal data class MediaPage(
+    val items: List<MediaItem>,
+    val nextCursor: MediaPageCursor?,
+    val hasMore: Boolean,
+    val successful: Boolean,
+    val retryable: Boolean = true
+)
 
 internal fun mediaDisplayTimestamp(dateTakenMillis: Long, dateAddedSeconds: Long): Long =
     if (dateTakenMillis > 0L) dateTakenMillis else dateAddedSeconds * 1_000L
@@ -70,13 +78,29 @@ class MediaRepository(
     @Suppress("UNUSED_PARAMETER") appContext: Context? = null
 ) {
     internal suspend fun loadMediaPage(pageSize: Int = DEFAULT_PAGE_SIZE, after: MediaPageCursor? = null): MediaPage =
-        withContext(Dispatchers.IO) { queryMediaPage(pageSize.coerceAtLeast(1), after) }
+        withContext(Dispatchers.IO) {
+            queryMediaPageWithRetry(pageSize.coerceAtLeast(1), after)
+        }
+
+    private suspend fun queryMediaPageWithRetry(
+        pageSize: Int,
+        after: MediaPageCursor?
+    ): MediaPage {
+        repeat(MAX_PAGE_QUERY_ATTEMPTS) { attempt ->
+            val page = queryMediaPage(pageSize, after)
+            if (page.successful || !page.retryable || attempt == MAX_PAGE_QUERY_ATTEMPTS - 1) {
+                return page
+            }
+            delay(PAGE_QUERY_RETRY_DELAY_MS * (attempt + 1))
+        }
+        return MediaPage(emptyList(), after, after != null, false)
+    }
 
     suspend fun loadMediaResult(): MediaLoadResult = withContext(Dispatchers.IO) {
         val all = ArrayList<MediaItem>()
         var cursor: MediaPageCursor? = null
         do {
-            val page = queryMediaPage(DEFAULT_PAGE_SIZE, cursor)
+            val page = queryMediaPageWithRetry(DEFAULT_PAGE_SIZE, cursor)
             if (!page.successful) return@withContext MediaLoadResult(emptyList(), 0)
             all.addAll(page.items)
             cursor = page.nextCursor
@@ -90,7 +114,7 @@ class MediaRepository(
     suspend fun loadMediaInitialResult(limitPerCollection: Int = 60): MediaLoadResult =
         withContext(Dispatchers.IO) {
             val limit = limitPerCollection.coerceAtLeast(0)
-            val page = queryMediaPage((limit * 2).coerceAtLeast(1), null)
+            val page = queryMediaPageWithRetry((limit * 2).coerceAtLeast(1), null)
             if (!page.successful) return@withContext MediaLoadResult(emptyList(), 0)
             val images = page.items.filterNot { it.isVideo }.take(limit)
             val videos = page.items.filter { it.isVideo }.take(limit)
@@ -169,15 +193,29 @@ class MediaRepository(
                         putInt(ContentResolver.QUERY_ARG_LIMIT, sqlLimit)
                     }
                 }
-                resolver.query(filesUri, projection, queryArgs, null)
+                val bundleCursor = try {
+                    resolver.query(filesUri, projection, queryArgs, null)
+                } catch (error: SecurityException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "MediaStore bundle query failed; retrying with the compatibility overload", error)
+                    null
+                }
+                bundleCursor ?: resolver.query(filesUri, projection, selection, args, sortOrder)
             } else {
                 resolver.query(filesUri, projection, selection, args, sortOrder)
             }
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            null
-        } ?: return MediaPage(emptyList(), after, false, false)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "MediaStore query was denied; media pagination will remain resumable", error)
+            return MediaPage(emptyList(), after, after != null, false, false)
+        } catch (error: Exception) {
+            Log.w(TAG, "MediaStore page query failed; media pagination will remain resumable", error)
+            return MediaPage(emptyList(), after, after != null, false, true)
+        }
+        if (cursor == null) {
+            Log.w(TAG, "MediaStore returned a null cursor; media pagination will remain resumable")
+            return MediaPage(emptyList(), after, after != null, false, true)
+        }
 
         return try {
             cursor.use { c ->
@@ -263,16 +301,21 @@ class MediaRepository(
                 }
                 MediaPage(items, nextCursor, hasMore, true)
             }
-        } catch (_: SecurityException) {
-            MediaPage(emptyList(), after, false, false)
-        } catch (_: Exception) {
-            MediaPage(emptyList(), after, false, false)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "MediaStore cursor access was denied; keeping the page cursor unchanged", error)
+            MediaPage(emptyList(), after, after != null, false, false)
+        } catch (error: Exception) {
+            Log.w(TAG, "MediaStore cursor processing failed; keeping the page cursor unchanged", error)
+            MediaPage(emptyList(), after, after != null, false, true)
         }
     }
 
     companion object {
+        private const val TAG = "MediaRepository"
         private const val LEGACY_EXTERNAL_VOLUME = "external"
         private const val DEFAULT_PAGE_SIZE = 600
+        private const val MAX_PAGE_QUERY_ATTEMPTS = 3
+        private const val PAGE_QUERY_RETRY_DELAY_MS = 120L
         private val mediaDisplayOrder =
             compareByDescending<MediaItem> { mediaDisplayTimestamp(it) }.thenByDescending { it.id }
         private val NON_MEDIA_EXTENSIONS = setOf(

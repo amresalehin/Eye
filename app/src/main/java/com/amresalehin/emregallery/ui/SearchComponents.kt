@@ -1250,14 +1250,17 @@ fun SearchDateGroupHeader(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             ),
-            color = textColor
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))
         Text(
             text = "$count items",
             style = MaterialTheme.typography.bodySmall,
             color = secondaryText,
-            modifier = Modifier.weight(1f)
+            maxLines = 1
         )
         Icon(
             imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,

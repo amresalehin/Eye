@@ -2180,6 +2180,11 @@ fun VideoPlayerControlsBar(
     val isPlaying = videoState.isPlaying
     val isMuted = videoState.isMuted
     val isFullscreen = videoState.isFullscreen
+    val controlContentColor = if (isFullscreen) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
 
     Surface(
         modifier = modifier
@@ -2192,7 +2197,7 @@ fun VideoPlayerControlsBar(
             .padding(horizontal = 14.dp, vertical = 4.dp),
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
-        contentColor = Color.White,
+        contentColor = controlContentColor,
         tonalElevation = 0.dp
     ) {
         Row(
@@ -2221,7 +2226,7 @@ fun VideoPlayerControlsBar(
                         fontFeatureSettings = "tnum",
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = Color.White,
+                    color = controlContentColor,
                     maxLines = 1
                 )
 
@@ -2241,9 +2246,9 @@ fun VideoPlayerControlsBar(
                     },
                     valueRange = 0f..duration.toFloat(),
                     colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.38f)
+                        thumbColor = controlContentColor,
+                        activeTrackColor = controlContentColor,
+                        inactiveTrackColor = controlContentColor.copy(alpha = 0.38f)
                     ),
                     modifier = Modifier
                         .weight(1f, fill = true)
@@ -2256,7 +2261,7 @@ fun VideoPlayerControlsBar(
                         fontFeatureSettings = "tnum",
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = Color.White.copy(alpha = 0.82f),
+                    color = controlContentColor.copy(alpha = 0.82f),
                     maxLines = 1
                 )
 

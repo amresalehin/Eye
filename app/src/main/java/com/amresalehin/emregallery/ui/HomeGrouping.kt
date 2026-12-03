@@ -345,15 +345,19 @@ fun groupMediaByFolder(media: List<MediaItem>, sortOrder: String = "name_asc"): 
         val leftLabel = left.key.substringAfterLast('/').ifBlank { "Internal storage" }
         val rightLabel = right.key.substringAfterLast('/').ifBlank { "Internal storage" }
         val labelCompare = leftLabel.compareTo(rightLabel, ignoreCase = true)
-        val pathCompare = left.key.compareTo(right.key, ignoreCase = true)
+        val pathCompare = left.key.compareTo(right.key)
         val primary = when (sortOrder) {
             "name_desc" -> -labelCompare
             "newest" -> newestFolderTimestamp(right.value).compareTo(newestFolderTimestamp(left.value))
             "oldest" -> {
-                val leftDate = left.value.minOfOrNull { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
-                    ?.takeIf { it > 0L } ?: Long.MAX_VALUE
-                val rightDate = right.value.minOfOrNull { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
-                    ?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                val leftDate = left.value.asSequence()
+                    .map { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
+                    .filter { it > 0L }
+                    .minOrNull() ?: Long.MAX_VALUE
+                val rightDate = right.value.asSequence()
+                    .map { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
+                    .filter { it > 0L }
+                    .minOrNull() ?: Long.MAX_VALUE
                 leftDate.compareTo(rightDate)
             }
             "most_items" -> right.value.size.compareTo(left.value.size)

@@ -66,25 +66,26 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
           fi
 
-      # Always install the pinned NDK: AGP needs its LLVM strip tools even when llama.cpp is cached.
+      # Always install the pinned NDK: AGP needs LLVM strip tools even when llama.cpp is cached.
       - name: Ensure Android NDK and LLVM tools
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-}}"
+          SDK_ROOT="$ANDROID_HOME"
           if [ -z "$SDK_ROOT" ]; then
-            echo "Android SDK root is not configured"
-            exit 1
+            SDK_ROOT="$ANDROID_SDK_ROOT"
           fi
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)
           if [ -z "$SDKMANAGER" ]; then
             echo "Android sdkmanager was not found"
             exit 1
           fi
+
           NDK_ROOT="$SDK_ROOT/ndk/$NDK_VERSION"
-          if [ ! -d "$NDK_ROOT" ]; then
+          if [ ! -f "$NDK_ROOT/source.properties" ]; then
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VERSION"
           fi
+
           TOOLCHAIN_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           LLVM_STRIP="$TOOLCHAIN_BIN/llvm-strip"
           LLVM_READELF="$TOOLCHAIN_BIN/llvm-readelf"
@@ -153,6 +154,8 @@ jobs:
       # Single Gradle invocation shares JVM, configuration cache, and Kotlin compilation
       - name: Run unit tests and assemble debug APK
         shell: bash
+        env:
+          LLAMA_CACHE_HIT: ${{ steps.llama-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
 
@@ -164,65 +167,57 @@ jobs:
             fi
             chmod u+w "$lib_path"
             "$LLVM_STRIP" --strip-debug "$lib_path"
-            if "$LLVM_READELF" --sections --wide "$lib_path" | grep -Eq '\.(z?debug)_[[:alnum:]_]+'; then
+            if "$LLVM_READELF" --sections --wide "$lib_path" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
               echo "Debug sections remain after stripping: $lib_path"
               exit 1
             fi
           }
 
-          if [ "\${{ steps.llama-cache.outputs.cache-hit }}" = "true" ]; then
-            echo "Using cached prebuilt llama.cpp native libraries from \${{ env.PREBUILT_LLAMA_DIR }}"
-            IFS=',' read -ra ABIS <<< "\${{ env.TARGET_ABIS }}"
-            for ABI in "\${ABIS[@]}"; do
-              strip_and_verify "\${{ env.PREBUILT_LLAMA_DIR }}/\${ABI}/libemre_llama_vlm.so"
-              strip_and_verify "\${{ env.PREBUILT_LLAMA_DIR }}/\${ABI}/libc++_shared.so"
-            done
-            bash ./gradlew \\
-              -Dorg.gradle.vfs.watch=false \
-              -PabiFilters="${{ env.TARGET_ABIS }}" \
-              -PbuildLlamaNative=false \
-              -PprebuiltLlamaDir="${{ github.workspace }}/${{ env.PREBUILT_LLAMA_DIR }}" \
-              testDebugUnitTest assembleDebug
-          else
-            echo "Building llama.cpp native libraries from source (${{ env.TARGET_ABIS }})"
-            bash ./gradlew \
-              -Dorg.gradle.vfs.watch=false \
-              -PabiFilters="${{ env.TARGET_ABIS }}" \
-              -PbuildLlamaNative=true \
-              -PllamaCppDir="${{ github.workspace }}/third_party/llama.cpp" \
-              testDebugUnitTest assembleDebug
-
-            # Extract compiled native libs for future cache hits
-            rm -rf "${{ env.PREBUILT_LLAMA_DIR }}"
-            IFS=',' read -ra ABIS <<< "${{ env.TARGET_ABIS }}"
+          if [ "$LLAMA_CACHE_HIT" = "true" ]; then
+            echo "Using cached prebuilt llama.cpp native libraries from $PREBUILT_LLAMA_DIR"
+            IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
             for ABI in "${ABIS[@]}"; do
-              mkdir -p "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}"
-              LLAMA_SO=$(find app/build/intermediates/cxx -path "*/obj/${ABI}/libemre_llama_vlm.so" -print -quit 2>/dev/null)
+              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
+              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
+            done
+            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false -PprebuiltLlamaDir="$GITHUB_WORKSPACE/$PREBUILT_LLAMA_DIR" testDebugUnitTest assembleDebug
+          else
+            echo "Building llama.cpp native libraries from source ($TARGET_ABIS)"
+            bash ./gradlew -Dorg.gradle.vfs.watch=false -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true -PllamaCppDir="$GITHUB_WORKSPACE/third_party/llama.cpp" testDebugUnitTest assembleDebug
+
+            # Extract and strip compiled native libraries before storing the cache.
+            rm -rf "$PREBUILT_LLAMA_DIR"
+            IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
+            for ABI in "${ABIS[@]}"; do
+              mkdir -p "$PREBUILT_LLAMA_DIR/$ABI"
+              LLAMA_SO=$(find app/build/intermediates/cxx -path "*/obj/$ABI/libemre_llama_vlm.so" -print -quit 2>/dev/null)
               if [ -z "$LLAMA_SO" ]; then
-                LLAMA_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/${ABI}/libemre_llama_vlm.so" -print -quit 2>/dev/null)
+                LLAMA_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/$ABI/libemre_llama_vlm.so" -print -quit 2>/dev/null)
               fi
-              CPP_SO=$(find app/build/intermediates/cxx -path "*/obj/${ABI}/libc++_shared.so" -print -quit 2>/dev/null)
+              CPP_SO=$(find app/build/intermediates/cxx -path "*/obj/$ABI/libc++_shared.so" -print -quit 2>/dev/null)
               if [ -z "$CPP_SO" ]; then
-                CPP_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/${ABI}/libc++_shared.so" -print -quit 2>/dev/null)
+                CPP_SO=$(find app/build/intermediates/merged_native_libs -path "*/lib/$ABI/libc++_shared.so" -print -quit 2>/dev/null)
               fi
               if [ -z "$LLAMA_SO" ] || [ -z "$CPP_SO" ]; then
-                echo "Failed to locate compiled native libraries for ${ABI} (llama=$LLAMA_SO, c++=$CPP_SO)"
+                echo "Failed to locate compiled native libraries for $ABI (llama=$LLAMA_SO, c++=$CPP_SO)"
                 exit 1
               fi
-              cp "$LLAMA_SO" "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}/libemre_llama_vlm.so"
-              cp "$CPP_SO" "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}/libc++_shared.so"
-              # Never cache CMake's unstripped Debug intermediates.
-              strip_and_verify "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}/libemre_llama_vlm.so"
-              strip_and_verify "${{ env.PREBUILT_LLAMA_DIR }}/${ABI}/libc++_shared.so"
+              cp "$LLAMA_SO" "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
+              cp "$CPP_SO" "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
+              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libemre_llama_vlm.so"
+              strip_and_verify "$PREBUILT_LLAMA_DIR/$ABI/libc++_shared.so"
             done
           fi
 
           APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          echo "Verifying native libraries inside $APK_PATH"
-          IFS=',' read -ra ABIS <<< "${{ env.TARGET_ABIS }}"
-          for ABI in "${ABIS[@]}"; do
-            unzip -l "$APK_PATH" | grep -q "lib/${ABI}/libemre_llama_vlm.so"
-            unzip -l "$APK_PATH" | grep -q "lib/${ABI}/libc++_shared.so"
+          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+            echo "Debug APK was not produced"
+            exit 1
+          fi
+          echo "Gradle produced $APK_PATH ($(stat -c '%s' "$APK_PATH") bytes)"
+          for ABI in ${ABIS[@]}; do
+            unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/libemre_llama_vlm.so"
+            unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/libc++_shared.so"
           done
 
       # Print full assertion messages because Gradle's default test summary only
@@ -249,7 +244,7 @@ jobs:
                           print(failure.text)
           PY
 
-      # Fail the build instead of publishing an APK with native debug symbols or unexpected bloat.
+      # Fail rather than publish an APK containing native debug sections or unexpected size growth.
       - name: Verify APK native symbols and size
         shell: bash
         run: |
@@ -262,14 +257,14 @@ jobs:
 
           APK_BYTES=$(stat -c '%s' "$APK_PATH")
           MAX_APK_BYTES=$((105 * 1024 * 1024))
-          echo "APK size: $APK_BYTES bytes"
+          echo "APK size: $APK_BYTES bytes (budget: $MAX_APK_BYTES)"
           if [ "$APK_BYTES" -gt "$MAX_APK_BYTES" ]; then
             echo "APK exceeds the 105 MiB regression budget"
             exit 1
           fi
 
           IFS=',' read -ra ABIS <<< "$TARGET_ABIS"
-          for ABI in "\${ABIS[@]}"; do
+          for ABI in "${ABIS[@]}"; do
             for LIB in libemre_llama_vlm.so libc++_shared.so; do
               unzip -Z1 "$APK_PATH" | grep -Fxq "lib/$ABI/$LIB" || {
                 echo "Required native library missing: lib/$ABI/$LIB"
@@ -287,69 +282,18 @@ jobs:
             mkdir -p "$(dirname "$DEST")"
             unzip -p "$APK_PATH" "$APK_ENTRY" > "$DEST"
             NATIVE_COUNT=$((NATIVE_COUNT + 1))
-            if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '\.(z?debug)_[[:alnum:]_]+'; then
+            if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
               echo "Unstripped native library found in APK: $APK_ENTRY"
               exit 1
             fi
-          done < <(unzip -Z1 "$APK_PATH" | grep -E '^lib/[^/]+/[^/]+\.so      - name: Upload debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: emre-gallery-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 90
-
-      # Permanently archive successful builds as GitHub Releases
-      - name: Publish permanent APK release
-        if: success() && github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-
-          if [ -z "$APK_PATH" ]; then
-            echo "No APK found!"
-            exit 1
-          fi
-
-          SHORT_SHA="${GITHUB_SHA:0:12}"
-          SAFE_BRANCH=$(echo "$GITHUB_REF_NAME" | tr '/ ' '--')
-          TAG="build-${SAFE_BRANCH}-${SHORT_SHA}"
-
-          RELEASE_TITLE="Emre Gallery - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
-          RELEASE_NOTES="Automated successful Android debug build.
-
-          Branch: ${GITHUB_REF_NAME}
-          Commit: ${GITHUB_SHA}
-          Workflow: Android Build"
-
-          # A rerun or duplicate push can target a release that already exists.
-          # Update its APK asset instead of failing on the existing tag.
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; replacing its APK asset."
-            gh release upload "$TAG" "$APK_PATH" \
-              --clobber \
-              --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" "$APK_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TITLE" \
-              --notes "$RELEASE_NOTES"
-          fi
-
-          echo "Successfully published APK release: $TAG"
-)
+          done < <(unzip -Z1 "$APK_PATH" | grep -E '^lib/[^/]+/[^/]+[.]so$')
 
           if [ "$NATIVE_COUNT" -eq 0 ]; then
             echo "No native libraries were found in the APK"
             exit 1
           fi
-          echo "Verified $NATIVE_COUNT native libraries: no .debug_* sections"
-          echo "APK passed the native-symbol and size checks."
+          echo "Verified $NATIVE_COUNT native libraries: no debug sections remain."
+          echo "APK passed native-symbol and size checks."
 
       # Upload temporary artifact without re-compressing the already-zipped APK
       - name: Upload debug APK artifact

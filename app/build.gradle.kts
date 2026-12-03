@@ -21,6 +21,8 @@ android {
     compileSdk = 36
     // Keep native stripping available on both CMake and cached-JNI build paths.
     ndkVersion = "27.2.12479018"
+    // Keep native stripping available on both CMake and cached-JNI build paths.
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"

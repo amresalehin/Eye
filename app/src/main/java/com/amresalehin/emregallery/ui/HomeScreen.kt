@@ -450,6 +450,7 @@ fun HomeScreen(
     val scrollPreviewSections = remember(
         groupedRows,
         groupBy,
+        sortOrder,
         isCollectionMediaView,
         collectionListView,
         albumTitle
@@ -457,6 +458,7 @@ fun HomeScreen(
         buildFastScrollPreviewSections(
             groupedRows = groupedRows,
             groupBy = groupBy,
+            sortOrder = sortOrder,
             listMode = isCollectionMediaView && collectionListView,
             leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
         )

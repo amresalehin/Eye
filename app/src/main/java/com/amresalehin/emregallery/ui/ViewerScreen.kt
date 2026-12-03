@@ -859,7 +859,7 @@ fun ViewerScreen(
                                 item.isVideo &&
                                 mainActivity?.supportsPictureInPicture() == true &&
                                 videoState.isFirstFrameRendered &&
-                                !videoState.isPreparing &&
+                                !videoState.isPreparing
                             ) {
                                 enterPictureInPicture
                             } else null,

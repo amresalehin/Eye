@@ -102,7 +102,6 @@ class MediaRepository(
                     .append(timestampExpression).append(" = ? AND (${MediaStore.MediaColumns._ID} < ?")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && after.volumeName.isNotBlank()) {
                     append(" OR (${MediaStore.MediaColumns._ID} = ? AND ${MediaStore.MediaColumns.VOLUME_NAME} > ?)")
-                    append(")")
                 }
                 append(")))")
             }

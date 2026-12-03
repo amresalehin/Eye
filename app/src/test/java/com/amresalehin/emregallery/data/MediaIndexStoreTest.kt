@@ -101,7 +101,11 @@ class MediaIndexStoreTest {
             } else {
                 base
             }
-        }
+        } + record(
+            id = 4L,
+            uri = "content://media/external/images/media/4-duplicate",
+            volume = "external_primary"
+        ).let { it.copy(item = it.item.copy(dateTakenMillis = 5_000L)) }
         store.stageFullSyncBatch("paged-index", records)
         store.commitFullSync(
             volumeName = "external_primary",
@@ -116,16 +120,21 @@ class MediaIndexStoreTest {
         val second = store.loadMediaPage(pageSize = 2, after = first.nextCursor)
         val third = store.loadMediaPage(pageSize = 2, after = second.nextCursor)
 
-        assertEquals(listOf(4L, 5L), first.items.map { it.id })
-        assertEquals(listOf(3L, 2L), second.items.map { it.id })
-        assertEquals(listOf(1L), third.items.map { it.id })
+        assertEquals(
+            listOf(
+                "content://media/external/images/media/4",
+                "content://media/external/images/media/4-duplicate"
+            ),
+            first.items.map { it.uri }
+        )
+        assertEquals(listOf(5L, 3L), second.items.map { it.id })
+        assertEquals(listOf(2L, 1L), third.items.map { it.id })
         assertTrue(first.hasMore)
         assertTrue(second.hasMore)
         assertFalse(third.hasMore)
-        assertEquals(
-            listOf(4L, 5L, 3L, 2L, 1L),
-            (first.items + second.items + third.items).map { it.id }
-        )
+        val allPagedUris = (first.items + second.items + third.items).map { it.uri }
+        assertEquals(6, allPagedUris.size)
+        assertEquals(6, allPagedUris.toSet().size)
     }
 
     @Test

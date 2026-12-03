@@ -337,39 +337,53 @@ fun groupMediaByFolder(media: List<MediaItem>, sortOrder: String = "name_asc"): 
         it.relativePath.substringBeforeLast("/", "Internal storage")
             .trim().trim('/').ifBlank { "Internal storage" }
     }
-    fun newestFolderTimestamp(items: List<MediaItem>): Long = items.maxOfOrNull {
-        if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L
-    } ?: 0L
 
-    val entries = grouped.entries.sortedWith { left, right ->
-        val leftLabel = left.key.substringAfterLast('/').ifBlank { "Internal storage" }
-        val rightLabel = right.key.substringAfterLast('/').ifBlank { "Internal storage" }
-        val labelCompare = leftLabel.compareTo(rightLabel, ignoreCase = true)
-        val pathCompare = left.key.compareTo(right.key)
+    // Compute each folder's sort keys once. Calculating min/max timestamps inside the
+    // comparator repeatedly rescanned every media item in the compared folders.
+    data class FolderSortKey(
+        val path: String,
+        val label: String,
+        val items: List<MediaItem>,
+        val newestTimestamp: Long,
+        val oldestTimestamp: Long
+    )
+
+    val entries = grouped.map { (path, items) ->
+        var newestTimestamp = 0L
+        var oldestTimestamp = Long.MAX_VALUE
+        items.forEach { item ->
+            val timestamp = if (item.dateTakenMillis > 0L) {
+                item.dateTakenMillis
+            } else {
+                item.dateAddedSeconds * 1_000L
+            }
+            if (timestamp > 0L) {
+                if (timestamp > newestTimestamp) newestTimestamp = timestamp
+                if (timestamp < oldestTimestamp) oldestTimestamp = timestamp
+            }
+        }
+        FolderSortKey(
+            path = path,
+            label = path.substringAfterLast('/').ifBlank { "Internal storage" },
+            items = items,
+            newestTimestamp = newestTimestamp,
+            oldestTimestamp = oldestTimestamp
+        )
+    }.sortedWith { left, right ->
+        val labelCompare = left.label.compareTo(right.label, ignoreCase = true)
         val primary = when (sortOrder) {
             "name_desc" -> -labelCompare
-            "newest" -> newestFolderTimestamp(right.value).compareTo(newestFolderTimestamp(left.value))
-            "oldest" -> {
-                val leftDate = left.value.asSequence()
-                    .map { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
-                    .filter { it > 0L }
-                    .minOrNull() ?: Long.MAX_VALUE
-                val rightDate = right.value.asSequence()
-                    .map { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
-                    .filter { it > 0L }
-                    .minOrNull() ?: Long.MAX_VALUE
-                leftDate.compareTo(rightDate)
-            }
-            "most_items" -> right.value.size.compareTo(left.value.size)
-            "fewest_items" -> left.value.size.compareTo(right.value.size)
+            "newest" -> right.newestTimestamp.compareTo(left.newestTimestamp)
+            "oldest" -> left.oldestTimestamp.compareTo(right.oldestTimestamp)
+            "most_items" -> right.items.size.compareTo(left.items.size)
+            "fewest_items" -> left.items.size.compareTo(right.items.size)
             else -> labelCompare
         }
-        if (primary != 0) primary else pathCompare
+        if (primary != 0) primary else left.path.compareTo(right.path)
     }
 
     return entries.mapIndexed { index, entry ->
-        val folderLabel = entry.key.substringAfterLast('/').ifBlank { "Internal storage" }
-        DayGroup(dayKey = index.toLong(), dayLabel = folderLabel, items = entry.value)
+        DayGroup(dayKey = index.toLong(), dayLabel = entry.label, items = entry.items)
     }
 }
 

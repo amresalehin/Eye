@@ -103,11 +103,12 @@ class AlbumsScreenMediaDataTest {
         assertTrue(matchesDeviceFolderPath("", "Internal storage"))
         assertTrue(matchesDeviceFolderPath("/", ""))
         assertFalse(matchesDeviceFolderPath("DCIM/Camera/", "Internal storage"))
-        assertTrue(matchesDeviceFolderPath("DCIM/Camera/", "Camera"))
-        assertTrue(matchesDeviceFolderPath("Pictures/Camera/Edited/", "Camera"))
-        assertTrue(matchesDeviceFolderPath("WhatsApp/Media/Camera/", "camera"))
-        assertFalse(matchesDeviceFolderPath("DCIM/CameraBackup/", "Camera"))
-        assertFalse(matchesDeviceFolderPath("DCIM/Photos/", "Camera"))
+        assertFalse(matchesDeviceFolderPath("DCIM/Camera/", "Camera"))
+        assertFalse(matchesDeviceFolderPath("Pictures/Camera/Edited/", "Camera"))
+        assertFalse(matchesDeviceFolderPath("WhatsApp/Media/Camera/", "camera"))
+        assertTrue(matchesDeviceFolderPath("Camera/", "Camera"))
+        assertTrue(matchesDeviceFolderPath("Pictures/Camera/Edited/", "Pictures/Camera"))
+        assertFalse(matchesDeviceFolderPath("Pictures/CameraBackup/", "Pictures/Camera"))
     }
 
     @Test
@@ -132,7 +133,7 @@ class AlbumsScreenMediaDataTest {
 
         assertEquals(listOf(1L, 2L), result.map { it.id })
 
-        val sameNamedFolders = filterDeviceFolderMedia(
+        val sameNamedFoldersStaySeparate = filterDeviceFolderMedia(
             media = listOf(
                 mediaItem(8L, "DCIM/Camera/"),
                 mediaItem(9L, "Pictures/Camera/"),
@@ -141,9 +142,9 @@ class AlbumsScreenMediaDataTest {
             hidden = emptySet(),
             inBin = emptySet(),
             archive = emptySet(),
-            folderPath = "Camera"
+            folderPath = "DCIM/Camera"
         )
-        assertEquals(listOf(8L, 9L), sameNamedFolders.map { it.id })
+        assertEquals(listOf(8L), sameNamedFoldersStaySeparate.map { it.id })
     }
 
     @Test

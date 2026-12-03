@@ -145,6 +145,7 @@ fun GalleryApp(
     val customAlbums by prefs.customAlbums.collectAsStateWithLifecycle(initialValue = emptyList())
     val sortOrderPref by prefs.sortOrder.collectAsStateWithLifecycle(initialValue = "date_desc")
     val groupByPref by prefs.groupBy.collectAsStateWithLifecycle(initialValue = "day")
+    val folderSortOrderPref by prefs.folderSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
     val gridColumnsPref by prefs.gridColumns.collectAsStateWithLifecycle(initialValue = 3)
     val gridStylePref by prefs.gridStyle.collectAsStateWithLifecycle(initialValue = "masonry")
     val searchSortOrderPref by prefs.searchSortOrder.collectAsStateWithLifecycle(initialValue = "date_desc")

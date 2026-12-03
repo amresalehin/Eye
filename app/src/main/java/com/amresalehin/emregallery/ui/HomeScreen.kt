@@ -483,9 +483,10 @@ fun HomeScreen(
     // The manager also pauses whenever Coil starts a visible MediaStore thumbnail request.
     LaunchedEffect(isVisible, listState, context) {
         if (!isVisible) {
-            ThumbnailPrewarmManager.setScrolling(context.applicationContext, false)
+            ThumbnailPrewarmManager.setActive(context.applicationContext, false)
             return@LaunchedEffect
         }
+        ThumbnailPrewarmManager.setActive(context.applicationContext, true)
         try {
             snapshotFlow { listState.isScrollInProgress }
                 .distinctUntilChanged()

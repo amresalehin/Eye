@@ -55,6 +55,7 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -281,16 +282,25 @@ internal fun HomeFastScrollbar(
     val sectionSnapshot by rememberUpdatedState(sections)
     val scrollInProgress = listState.isScrollInProgress
 
-    // Keep the control visible through the fling/settle phase, then fade it away when idle.
-    LaunchedEffect(dragging, scrollInProgress) {
-        if (dragging || scrollInProgress) {
+    // Hold visibility through short gaps between nested-scroll/fling callbacks. Only a
+    // sustained idle period may hide the handle, preventing rapid alpha reversals ("twinkle").
+    LaunchedEffect(dragging, listState) {
+        if (dragging) {
             scrollbarVisible = true
-        } else {
-            delay(300)
-            if (!dragging && !listState.isScrollInProgress) {
-                scrollbarVisible = false
-            }
+            return@LaunchedEffect
         }
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    scrollbarVisible = true
+                } else {
+                    delay(650)
+                    if (!dragging && !listState.isScrollInProgress) {
+                        scrollbarVisible = false
+                    }
+                }
+            }
     }
 
     // Dragging reveals the date pill immediately. During ordinary scrolling,
@@ -379,16 +389,22 @@ internal fun HomeFastScrollbar(
             }
             val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
             LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
+                // Visible-item count and first-row height can fluctuate as partially clipped
+                // variable-height rows cross the viewport. Do not feed those pixel-by-pixel
+                // layout changes back into thumb height: capture them only when the dataset
+                // size or scrollability changes, keeping the handle's dimensions stable.
                 snapshotFlow {
                     val layout = listState.layoutInfo
+                    layout.totalItemsCount to (listState.canScrollBackward || listState.canScrollForward)
+                }.distinctUntilChanged().collect {
+                    val layout = listState.layoutInfo
                     val visible = layout.visibleItemsInfo
-                    FastScrollbarLayoutSnapshot(
+                    val snapshot = FastScrollbarLayoutSnapshot(
                         totalItemsCount = layout.totalItemsCount,
                         visibleItemsCount = visible.size,
                         firstVisibleItemSizePx = visible.firstOrNull()?.size ?: 1,
                         canScroll = listState.canScrollBackward || listState.canScrollForward
                     )
-                }.distinctUntilChanged().collect { snapshot ->
                     scrollbarGeometry = calculateFastScrollbarGeometry(
                         snapshot = snapshot,
                         viewportHeightPx = viewportHeightPx,
@@ -403,16 +419,17 @@ internal fun HomeFastScrollbar(
             val scrollbarMetricsState = remember(listState) {
                 mutableStateOf(FastScrollbarMetrics())
             }
-            LaunchedEffect(listState, scrollbarGeometry) {
-                val geometry = scrollbarGeometry
-                scrollbarMetricsState.value = fastScrollbarMetrics(
-                    geometry,
-                    listState.firstVisibleItemIndex,
-                    listState.firstVisibleItemScrollOffset
-                )
+            LaunchedEffect(listState) {
+                // Geometry and scroll position share one frame-coalesced stream. Updating
+                // cached layout geometry no longer cancels/restarts the scroll collector,
+                // which previously caused a one-frame thumb reset at row boundaries.
                 snapshotFlow {
-                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-                }.conflate().collect { (index, offset) ->
+                    Triple(
+                        scrollbarGeometry,
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset
+                    )
+                }.conflate().collect { (geometry, index, offset) ->
                     withFrameNanos { }
                     scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
                 }
@@ -543,10 +560,10 @@ internal fun HomeFastScrollbar(
                     }
 
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
-                    val thumbWidth = if (dragging || scrollInProgress) 7.dp.toPx() else 4.dp.toPx()
+                    val thumbWidth = 5.dp.toPx()
                     val thumbTop = metrics.thumbTopPx.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
-                        color = thumbColor.copy(alpha = if (dragging || scrollInProgress) 0.98f else 0.78f),
+                        color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
                         topLeft = Offset(size.width - thumbWidth, thumbTop),
                         size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)

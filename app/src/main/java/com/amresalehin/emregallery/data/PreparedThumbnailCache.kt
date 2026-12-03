@@ -379,10 +379,7 @@ object ThumbnailPrewarmManager {
             appContext = context.applicationContext
             priorityQueue.clear()
             queuedPriorityUris.clear()
-            items.asSequence()
-                .filter { it.uri.isNotBlank() }
-                .distinctBy { it.uri }
-                .take(MAX_QUEUED_ITEMS)
+            boundedThumbnailLookAhead(items, MAX_QUEUED_ITEMS)
                 .forEach { item ->
                     priorityQueue.addLast(item)
                     queuedPriorityUris.add(item.uri)

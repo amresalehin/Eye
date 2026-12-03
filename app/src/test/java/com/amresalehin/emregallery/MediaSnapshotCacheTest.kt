@@ -48,4 +48,26 @@ class MediaSnapshotCacheTest {
 
         assertEquals(listOf(2L, 3L, 1L), result.map { it.id })
     }
+    @Test
+    fun mostRecentDoesNotPersistDuplicateRowsForTheSameMediaUri() {
+        val single = MediaItem(
+            id = 7L,
+            uri = "content://media/external/images/media/7",
+            name = "single.jpg",
+            mimeType = "image/jpeg",
+            dateAddedSeconds = 100L,
+            dateTakenMillis = 100_000L,
+            sizeBytes = 1L,
+            width = 1,
+            height = 1,
+            relativePath = "Pictures/",
+            isVideo = false
+        )
+
+        val result = MediaSnapshotCache.mostRecent(listOf(single, single.copy(id = 99L)))
+
+        assertEquals(1, result.size)
+        assertEquals(single.uri, result.single().uri)
+    }
+
 }

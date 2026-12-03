@@ -305,63 +305,11 @@ internal fun HomeFastScrollbar(
             }
     }
 
-    // Dragging reveals the date pill immediately. During ordinary scrolling,
-    // wait for two item boundaries. Keep the same scroll session across brief idle
-    // gaps so a short pause/resume cannot hide and flash the pill again.
-    LaunchedEffect(dragging, listState) {
-        var sessionStartItemIndex: Int? = null
-        var pillRevealedForSession = false
-        var hideJob: Job? = null
-
-        snapshotFlow {
-            listState.isScrollInProgress to listState.firstVisibleItemIndex
-        }.collect { (isScrolling, currentItemIndex) ->
-            when {
-                dragging -> {
-                    hideJob?.cancel()
-                    hideJob = null
-                    normalScrollPillVisible = false
-                    sessionStartItemIndex = null
-                    pillRevealedForSession = false
-                }
-
-                isScrolling -> {
-                    // Cancel a pending hide, but preserve the session's original
-                    // starting index and reveal state across brief interruptions.
-                    hideJob?.cancel()
-                    hideJob = null
-                    if (sessionStartItemIndex == null) {
-                        sessionStartItemIndex = currentItemIndex
-                        pillRevealedForSession = false
-                    }
-                    val startingItemIndex = sessionStartItemIndex
-                    if (
-                        !pillRevealedForSession &&
-                        startingItemIndex != null &&
-                        hasReachedNormalScrollDatePillThreshold(
-                            startingItemIndex,
-                            currentItemIndex
-                        )
-                    ) {
-                        normalScrollPillVisible = true
-                        pillRevealedForSession = true
-                    }
-                }
-
-                else -> {
-                    // Only a full 300 ms idle period ends the current session.
-                    hideJob?.cancel()
-                    hideJob = launch {
-                        delay(300)
-                        if (!dragging && !listState.isScrollInProgress) {
-                            normalScrollPillVisible = false
-                            sessionStartItemIndex = null
-                            pillRevealedForSession = false
-                        }
-                    }
-                }
-            }
-        }
+    // The sort-value pill is a fast-scroll affordance, not a normal-scroll
+    // indicator. Keep it hidden during touch scrolling and show it only while the
+    // user is actively dragging the scrollbar thumb.
+    LaunchedEffect(dragging) {
+        normalScrollPillVisible = dragging
     }
 
     val scrollbarAlpha by animateFloatAsState(

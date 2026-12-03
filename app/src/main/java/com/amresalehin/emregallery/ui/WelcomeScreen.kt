@@ -180,15 +180,9 @@ fun WelcomeScreen(
         AnimatedContent(
             targetState = currentStep,
             transitionSpec = {
-                val forward = targetState > initialState
-                if (forward) {
-                    (fadeIn(animationSpec = tween(280)) + slideInHorizontally(animationSpec = tween(280)) { it / 3 })
-                        .togetherWith(fadeOut(animationSpec = tween(220)) + slideOutHorizontally(animationSpec = tween(220)) { -it / 3 })
-                } else {
-                    (fadeIn(animationSpec = tween(280)) + slideInHorizontally(animationSpec = tween(280)) { -it / 3 })
-                        .togetherWith(fadeOut(animationSpec = tween(220)) + slideOutHorizontally(animationSpec = tween(220)) { it / 3 })
-                }
+                EnterTransition.None togetherWith ExitTransition.None
             },
+            sizeTransform = null,
             label = "welcome_flow"
         ) { step ->
             when (step) {

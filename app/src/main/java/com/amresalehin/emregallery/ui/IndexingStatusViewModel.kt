@@ -92,9 +92,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     init {
         updateEngineState()
         startServiceMonitoring()
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { aiPrefs.syncInstalledLocalModels() }
-        }
         viewModelScope.launch {
             aiPrefs.aiConfig.collect { cfg ->
                 _uiState.update { state ->

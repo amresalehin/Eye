@@ -569,6 +569,10 @@ internal fun HomeFastScrollbar(
                             // the preview pill and the narrow scrollbar thumb.
                             .padding(start = 2.dp)
                             .size(22.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(6.dp)
+                            )
                             .border(
                                 width = 1.dp,
                                 color = thumbColor,

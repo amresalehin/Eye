@@ -15,11 +15,11 @@ data class DayGroup(
 )
 
 /** Applies the same grouping choices to both Home and Search result sets. */
-fun groupMediaBy(media: List<MediaItem>, groupBy: String): List<DayGroup> = when (groupBy) {
+fun groupMediaBy(media: List<MediaItem>, groupBy: String, folderSortOrder: String = "name_asc"): List<DayGroup> = when (groupBy) {
     "day" -> groupMediaByDay(media)
     "month" -> groupMediaByMonth(media)
     "year" -> groupMediaByYear(media)
-    "folder" -> groupMediaByFolder(media)
+    "folder" -> groupMediaByFolder(media, folderSortOrder)
     "initial" -> groupMediaByInitial(media)
     "none" -> if (media.isEmpty()) emptyList() else {
         listOf(DayGroup(dayKey = 0L, dayLabel = "", items = media))
@@ -337,7 +337,7 @@ fun groupMediaByFolder(media: List<MediaItem>, sortOrder: String = "name_asc"): 
         it.relativePath.substringBeforeLast("/", "Internal storage")
             .trim().trim('/').ifBlank { "Internal storage" }
     }
-    fun folderTimestamp(items: List<MediaItem>): Long = items.maxOfOrNull {
+    fun newestFolderTimestamp(items: List<MediaItem>): Long = items.maxOfOrNull {
         if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L
     } ?: 0L
 
@@ -348,10 +348,12 @@ fun groupMediaByFolder(media: List<MediaItem>, sortOrder: String = "name_asc"): 
         val pathCompare = left.key.compareTo(right.key, ignoreCase = true)
         val primary = when (sortOrder) {
             "name_desc" -> -labelCompare
-            "newest" -> folderTimestamp(right.value).compareTo(folderTimestamp(left.value))
+            "newest" -> newestFolderTimestamp(right.value).compareTo(newestFolderTimestamp(left.value))
             "oldest" -> {
-                val leftDate = folderTimestamp(left.value).takeIf { it > 0L } ?: Long.MAX_VALUE
-                val rightDate = folderTimestamp(right.value).takeIf { it > 0L } ?: Long.MAX_VALUE
+                val leftDate = left.value.minOfOrNull { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
+                    ?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                val rightDate = right.value.minOfOrNull { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L }
+                    ?.takeIf { it > 0L } ?: Long.MAX_VALUE
                 leftDate.compareTo(rightDate)
             }
             "most_items" -> right.value.size.compareTo(left.value.size)

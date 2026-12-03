@@ -42,7 +42,8 @@ fun DeviceFoldersScreen(
 ) {
     val folders = remember(media) {
         media.groupBy { item ->
-            item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
+            item.relativePath.trim().trim('/').substringAfterLast('/')
+                .ifBlank { "Internal storage" }
         }.toList().sortedBy { it.first.lowercase(Locale.getDefault()) }
     }
 
@@ -104,10 +105,10 @@ fun DeviceFoldersScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(folders, key = { it.first }) { (path, itemsInFolder) ->
+                    items(folders, key = { it.first }) { (folderName, itemsInFolder) ->
                         val cover = itemsInFolder.firstOrNull()
                         Surface(
-                            modifier = Modifier.fillMaxWidth().clickable { onOpenFolder(path) },
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenFolder(folderName) },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -137,14 +138,20 @@ fun DeviceFoldersScreen(
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        path.substringAfterLast('/').ifBlank { "Internal storage" },
+                                        folderName,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(Modifier.height(3.dp))
-                                    Text(path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${itemsInFolder.map { it.relativePath.trim().trim('/') }.distinct().size} location(s)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         "${itemsInFolder.size} ${if (itemsInFolder.size == 1) "item" else "items"} · ${itemsInFolder.count { it.isVideo }} videos",

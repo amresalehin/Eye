@@ -273,6 +273,7 @@ fun GalleryApp(
                         // A failed query is not an end-of-library marker. Keep the last
                         // successful cursor so a later near-end event can retry this page.
                         hasMore = true
+                        mediaPaginationAutoLoadBlockedDestination = destination
                         break
                     }
                     val nextCursor = page.nextCursor
@@ -382,7 +383,9 @@ fun GalleryApp(
     }
 
     fun loadMoreMedia() {
-        if (!hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return
+        if (!hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline ||
+            mediaPaginationAutoLoadBlockedDestination == destination
+        ) return
         val requestCursor = mediaPageCursor ?: return
         val requestGeneration = mediaPaginationGeneration
         isLoadingMoreMedia = true
@@ -394,8 +397,9 @@ fun GalleryApp(
                 )
                 if (requestGeneration != mediaPaginationGeneration) return@launch
                 if (!page.successful) {
-                    // Do not advance the cursor or mark the library complete on query failure.
+                    // Keep the same cursor and wait for a user retry gesture.
                     hasMoreMedia = true
+                    mediaPaginationAutoLoadBlockedDestination = destination
                     return@launch
                 }
                 if (page.items.isNotEmpty()) media = mergeMediaItemsByUri(media, page.items)
@@ -403,11 +407,13 @@ fun GalleryApp(
                 val cursorAdvanced = nextCursor != null && isMediaPageCursorAfter(nextCursor, requestCursor)
                 mediaPageCursor = nextCursor ?: requestCursor
                 hasMoreMedia = page.hasMore && cursorAdvanced
+                mediaPaginationAutoLoadBlockedDestination = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Retain the current cursor so a later scroll can retry the same page.
+                // Retain the current cursor and wait for a user retry gesture.
                 hasMoreMedia = true
+                mediaPaginationAutoLoadBlockedDestination = destination
             } finally {
                 if (requestGeneration == mediaPaginationGeneration) {
                     isLoadingMoreMedia = false
@@ -417,7 +423,9 @@ fun GalleryApp(
     }
 
     fun loadAllMedia() {
-        if (!hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return
+        if (!hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline ||
+            mediaPaginationAutoLoadBlockedDestination == destination
+        ) return
         mediaPaginationGeneration++
         isHydratingMediaOutline = false
         val requestGeneration = mediaPaginationGeneration
@@ -1554,6 +1562,11 @@ fun GalleryApp(
                         isLoadingMoreMedia = isLoadingMoreMedia,
                         isHydratingMediaOutline = isHydratingMediaOutline,
                         onLoadMoreMedia = { loadMoreMedia() },
+                        onMediaPageRetryReset = {
+                            if (mediaPaginationAutoLoadBlockedDestination == destination) {
+                                mediaPaginationAutoLoadBlockedDestination = null
+                            }
+                        },
                             onLoadAllMedia = { loadAllMedia() },
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },

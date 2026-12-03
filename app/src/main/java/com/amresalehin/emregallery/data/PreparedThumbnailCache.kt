@@ -333,7 +333,8 @@ object PreparedThumbnailCache {
  * old work, and visible thumbnail requests always pre-empt background preparation.
  */
 object ThumbnailPrewarmManager {
-    private const val MAX_QUEUED_ITEMS = 120
+    // A small queue avoids turning an idle gallery into a sustained thumbnail-encoding job.
+    private const val MAX_QUEUED_ITEMS = 16
 
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO

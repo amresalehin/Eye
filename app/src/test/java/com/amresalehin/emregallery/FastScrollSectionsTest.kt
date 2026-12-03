@@ -7,6 +7,7 @@ import com.amresalehin.emregallery.ui.buildFastScrollPreviewSections
 import com.amresalehin.emregallery.ui.hasReachedNormalScrollDatePillThreshold
 import com.amresalehin.emregallery.ui.shouldDrawFastScrollMarker
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.text.SimpleDateFormat

@@ -238,6 +238,14 @@ fun GalleryApp(
 
     var isRefreshing by remember { mutableStateOf(false) }
     var mediaLoadError by remember { mutableStateOf(false) }
+    var mediaPaginationAutoLoadBlockedDestination by remember { mutableStateOf<Destination?>(null) }
+    var lastMediaPaginationDestination by remember { mutableStateOf(destination) }
+    LaunchedEffect(destination) {
+        if (lastMediaPaginationDestination != destination) {
+            lastMediaPaginationDestination = destination
+            mediaPaginationAutoLoadBlockedDestination = null
+        }
+    }
 
     fun hydrateRemainingMediaOutline(
         requestGeneration: Int,
@@ -262,7 +270,9 @@ fun GalleryApp(
                     )
                     if (requestGeneration != mediaPaginationGeneration) return@launch
                     if (!page.successful) {
-                        hasMore = false
+                        // A failed query is not an end-of-library marker. Keep the last
+                        // successful cursor so a later near-end event can retry this page.
+                        hasMore = true
                         break
                     }
                     val nextCursor = page.nextCursor
@@ -293,7 +303,7 @@ fun GalleryApp(
                 if (requestGeneration == mediaPaginationGeneration) {
                     media = loadedItems.toList()
                     mediaPageCursor = cursor
-                    hasMoreMedia = false
+                    hasMoreMedia = hasMore
                     val snapshotSource = loadedItems.take(180)
                     scope.launch(Dispatchers.IO) {
                         MediaSnapshotCache.writeRecent(context.applicationContext, snapshotSource)
@@ -334,7 +344,11 @@ fun GalleryApp(
         while (hasMore && loadedItems.size < targetItemCount) {
             val page = mediaRepository.loadMediaPage(pageSize = MEDIA_INDEX_PAGE_SIZE, after = cursor)
             if (requestGeneration != mediaPaginationGeneration) return false
-            if (!page.successful) return false
+            if (!page.successful) {
+                // Keep the first usable window and resume from its last successful page.
+                hasMore = true
+                break
+            }
             val nextCursor = page.nextCursor
             val cursorAdvanced = nextCursor != null &&
                 cursor != null && isMediaPageCursorAfter(nextCursor, cursor)
@@ -380,7 +394,8 @@ fun GalleryApp(
                 )
                 if (requestGeneration != mediaPaginationGeneration) return@launch
                 if (!page.successful) {
-                    hasMoreMedia = false
+                    // Do not advance the cursor or mark the library complete on query failure.
+                    hasMoreMedia = true
                     return@launch
                 }
                 if (page.items.isNotEmpty()) media = mergeMediaItemsByUri(media, page.items)
@@ -391,8 +406,8 @@ fun GalleryApp(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Stop automatic retries on a persistent page error; a refresh restarts paging.
-                hasMoreMedia = false
+                // Retain the current cursor so a later scroll can retry the same page.
+                hasMoreMedia = true
             } finally {
                 if (requestGeneration == mediaPaginationGeneration) {
                     isLoadingMoreMedia = false
@@ -422,7 +437,9 @@ fun GalleryApp(
                     )
                     if (requestGeneration != mediaPaginationGeneration) return@launch
                     if (!page.successful) {
-                        hasMore = false
+                        // Keep already loaded media; the failed page remains pending.
+                        hasMore = true
+                        mediaPaginationAutoLoadBlockedDestination = destination
                         break
                     }
                     val nextCursor = page.nextCursor
@@ -439,13 +456,15 @@ fun GalleryApp(
                 if (requestGeneration == mediaPaginationGeneration) {
                     media = loadedItems
                     mediaPageCursor = cursor
-                    hasMoreMedia = false
+                    hasMoreMedia = hasMore
+                    if (!hasMore) mediaPaginationAutoLoadBlockedDestination = null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Keep the already loaded window usable if a later page fails.
-                hasMoreMedia = false
+                // Keep the already loaded window and cursor; avoid an automatic retry loop.
+                hasMoreMedia = hasMore
+                mediaPaginationAutoLoadBlockedDestination = destination
             } finally {
                 if (requestGeneration == mediaPaginationGeneration) {
                     isLoadingMoreMedia = false
@@ -456,6 +475,7 @@ fun GalleryApp(
 
     fun refreshMedia(userInitiated: Boolean = false) {
         scope.launch {
+            mediaPaginationAutoLoadBlockedDestination = null
             mediaPaginationGeneration++
             isLoadingMoreMedia = false
             isHydratingMediaOutline = false
@@ -581,7 +601,9 @@ fun GalleryApp(
             Destination.INDEXING_STATUS,
             Destination.SEARCH
         )
-        if (destinationNeedsCompleteMedia && hasMoreMedia && !isLoadingMoreMedia && !isHydratingMediaOutline) {
+        if (destinationNeedsCompleteMedia && hasMoreMedia && !isLoadingMoreMedia &&
+            !isHydratingMediaOutline && mediaPaginationAutoLoadBlockedDestination != destination
+        ) {
             // These legacy destinations still calculate their contents from the shared
             // in-memory list. Hydrate them only when opened; Home itself remains paged.
             loadAllMedia()

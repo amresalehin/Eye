@@ -1501,36 +1501,40 @@ class ViewerVideoState(
     }
 
     /**
-     * Switches the same source between audio-only and visual playback. Reopening
-     * the media applies VLC's :no-video option before decoding and keeps the
-     * current cached playback position.
+     * Switches video output without replacing the active playback session.
+     * Media3 disables only the video track, leaving audio, position, speed,
+     * volume, track selections and playback controls untouched. LibVLC needs
+     * a media reopen so its :no-video option is applied before decoding.
      */
     fun setAudioOnlyMode(enabled: Boolean) {
         if (!isVideo || isAudioOnly == enabled) return
         isAudioOnly = enabled
-        if (!isUsingLibVlc) {
-            positionMs = currentPositionMs()
-            runCatching { player?.pause() }
-            activeEngine = PlaybackEngine.LIBVLC
+        isHighResolutionPlaybackBlocked = false
+        playbackError = null
+
+        val exo = player
+        if (!isUsingLibVlc && exo != null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, enabled)
+                .build()
+            isPreparing = exo.playbackState == Player.STATE_BUFFERING
+            isOutputModeTransitioning = false
+            // The audio disc is the visible playback surface in audio-only mode.
+            // When video output returns, wait for Media3 to render its next frame.
+            isFirstFrameRendered = enabled
+            return
         }
+
         val mustRecreatePlayer = libVlcPlayer != null
         forceMediaRecreation = mustRecreatePlayer
         isOutputModeTransitioning = mustRecreatePlayer
-        isHighResolutionPlaybackBlocked = false
-        playbackError = null
         isPreparing = true
         isFirstFrameRendered = false
-        if (enabled) {
-            isFullscreen = false
-            setPlaybackSpeed(1f)
-        }
-        // Reopen at the current cached position so :no-video is applied before
-        // decoding starts. This also restores video output when switching back.
         startLibVlcPlayback()
     }
 
     fun toggleFullscreen() {
-        if (isAudioOnly) return
         isFullscreen = !isFullscreen
     }
 }
@@ -2295,25 +2299,23 @@ fun VideoPlayerControlsBar(
                         }
                     }
 
-                    if (!videoState.isAudioOnly) {
-                        IconButton(
-                            onClick = {
-                                onUserInteraction?.invoke()
-                                if (isFullscreen && onExitFullscreen != null) {
-                                    onExitFullscreen()
-                                } else {
-                                    videoState.toggleFullscreen()
-                                }
-                            },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                                tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                    IconButton(
+                        onClick = {
+                            onUserInteraction?.invoke()
+                            if (isFullscreen && onExitFullscreen != null) {
+                                onExitFullscreen()
+                            } else {
+                                videoState.toggleFullscreen()
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             } else {

@@ -25,6 +25,7 @@ class UiPreferencesManager(private val context: Context) {
     private val themeKey = stringPreferencesKey("theme")
     private val sortOrderKey = stringPreferencesKey("sort_order")
     private val groupByKey = stringPreferencesKey("group_by")
+    private val folderSortOrderKey = stringPreferencesKey("folder_sort_order")
     private val gridColumnsKey = stringPreferencesKey("grid_columns")
     private val gridStyleKey = stringPreferencesKey("grid_style")
     private val searchSortOrderKey = stringPreferencesKey("search_sort_order")
@@ -104,6 +105,15 @@ class UiPreferencesManager(private val context: Context) {
 
     suspend fun setGroupBy(value: String) {
         context.galleryDataStore.edit { it[groupByKey] = normalizeGroupByPreference(value) }
+    }
+
+    val folderSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[folderSortOrderKey] ?: "name_asc"
+    }.distinctUntilChanged()
+
+    suspend fun setFolderSortOrder(value: String) {
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        context.galleryDataStore.edit { it[folderSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc" }
     }
 
     val gridColumns: Flow<Int> = context.galleryDataStore.data.map {

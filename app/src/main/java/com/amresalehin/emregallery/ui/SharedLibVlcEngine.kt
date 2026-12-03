@@ -30,9 +30,7 @@ internal object SharedLibVlcEngine {
         }
     }
 
-}
-    
-    /** Initialize the shared native player on an IO dispatcher. */
+    /** Called from an application IO coroutine so the first video avoids cold-init cost. */
     fun warmUp(context: Context) {
         runCatching { get(context.applicationContext) }
     }

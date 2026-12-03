@@ -57,7 +57,6 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MediaLoadEvent
 import com.amresalehin.emregallery.data.MediaLoadResult
 import com.amresalehin.emregallery.data.MediaRepository
-import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.SearchSuggestion
@@ -268,7 +267,6 @@ fun GalleryApp(
                 var hasPublishedProgress = false
                 var lastPublishedCount = previousMedia.size
                 var loadedResult: MediaLoadResult? = null
-                var hasStartedInitialThumbnailPrewarm = false
 
                 fun ensureWorkingSet() {
                     if (progressiveItems != null) return
@@ -286,15 +284,11 @@ fun GalleryApp(
                         when (event) {
                             is MediaLoadEvent.Batch -> {
                                 if (event.items.isNotEmpty()) {
-                                    if (previousMedia.isEmpty() && !hasStartedInitialThumbnailPrewarm) {
-                                        hasStartedInitialThumbnailPrewarm = true
+                                    if (previousMedia.isEmpty()) {
                                         val initialBatch = event.items.toList()
                                         scope.launch(Dispatchers.Default) {
-                                            ThumbnailPrewarmManager.start(
-                                                context.applicationContext,
-                                                initialBatch,
-                                                isCompleteSnapshot = false
-                                            )
+                                            // Only warm a tiny launch window. The rest are loaded
+                                            // and cached on demand as the user browses.
                                             ThumbnailUtils.prefetchStartupThumbnails(
                                                 context.applicationContext,
                                                 initialBatch.map { it.uri }
@@ -395,11 +389,6 @@ fun GalleryApp(
                     loading = false
                     mediaLoadError = false
 
-                    if (completed.isCompleteSnapshot || dataChanged || previousMedia.isEmpty()) {
-                        scope.launch(Dispatchers.Default) {
-                            ThumbnailPrewarmManager.start(context.applicationContext, loadedMedia)
-                        }
-                    }
                 } else {
                     if (previousMedia.isNotEmpty()) media = previousMedia
                     mediaLoadError = media.isEmpty()
@@ -479,11 +468,6 @@ fun GalleryApp(
                             mediaLoadError = false
                             val initialSnapshot = indexedSnapshot
                             scope.launch(Dispatchers.Default) {
-                                ThumbnailPrewarmManager.start(
-                                    context.applicationContext,
-                                    initialSnapshot,
-                                    isCompleteSnapshot = false
-                                )
                                 ThumbnailUtils.prefetchStartupThumbnails(
                                     context.applicationContext,
                                     initialSnapshot.map { it.uri }
@@ -499,9 +483,6 @@ fun GalleryApp(
                     val indexedMedia = indexedItems.toList()
                     loading = false
                     mediaLoadError = false
-                    scope.launch(Dispatchers.Default) {
-                        ThumbnailPrewarmManager.start(context.applicationContext, indexedMedia)
-                    }
                 }
                 // Finish startup index restoration only after the committed index has been read.
                 isIndexRestoring = false

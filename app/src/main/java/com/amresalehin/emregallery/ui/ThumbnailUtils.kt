@@ -28,7 +28,7 @@ object ThumbnailUtils {
     fun prefetchStartupThumbnails(
         context: Context,
         uris: List<String>,
-        maxItems: Int = 24
+        maxItems: Int = 8
     ) {
         if (maxItems <= 0 || uris.isEmpty()) return
         val appContext = context.applicationContext
@@ -96,6 +96,10 @@ object ThumbnailUtils {
                 .placeholderMemoryCacheKey(mediaThumbnailKey(uri))
                 .diskCacheKey("${uri}:viewer-scaled")
                 .memoryCacheKey("${uri}:viewer-scaled")
+                // The full-resolution drawable must remain available while it is on screen,
+                // but it should not be retained in Coil's process-wide memory cache after the
+                // viewer closes. READ_ONLY also preserves the small grid thumbnail placeholder.
+                .memoryCachePolicy(CachePolicy.READ_ONLY)
                 .crossfade(true)
                 .crossfade(150)
         }

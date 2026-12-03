@@ -765,6 +765,94 @@ fun JustifiedMosaicRow(
 }
 
 private val MosaicTileShape = RoundedCornerShape(10.dp)
+private val SkeletonHeaderShape = RoundedCornerShape(8.dp)
+private val SkeletonInnerOutlineShape = RoundedCornerShape(6.dp)
+
+private fun skeletonRowAspectRatios(
+    columnCount: Int,
+    isSquare: Boolean,
+    rowIndex: Int
+): List<Float> = List(columnCount.coerceIn(1, 6)) { colIndex ->
+    if (isSquare) {
+        1f
+    } else {
+        when ((rowIndex * 3 + colIndex).mod(4)) {
+            0 -> 0.78f
+            1 -> 1.0f
+            2 -> 1.25f
+            else -> 0.9f
+        }
+    }
+}
+
+@Composable
+internal fun HomeSkeletonHeader(
+    titleWidth: Dp = 124.dp
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(titleWidth)
+                .height(22.dp)
+                .clip(SkeletonHeaderShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    shape = SkeletonHeaderShape
+                )
+        )
+        Spacer(Modifier.width(10.dp))
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .height(14.dp)
+                .clip(SkeletonHeaderShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f))
+        )
+    }
+}
+
+@Composable
+internal fun HomeSkeletonMosaicRow(
+    columnCount: Int,
+    containerWidth: Dp,
+    rowIndex: Int,
+    isSquare: Boolean
+) {
+    val count = columnCount.coerceIn(1, 6)
+    val aspects = remember(count, isSquare, rowIndex) {
+        skeletonRowAspectRatios(count, isSquare, rowIndex)
+    }
+    val rowHeight = remember(containerWidth, count, aspects) {
+        mosaicRowHeight(containerWidth, count, aspects)
+    }
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val fillColor = MaterialTheme.colorScheme.surfaceContainerLow
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        aspects.forEach { aspect ->
+            Box(
+                modifier = Modifier
+                    .weight(aspect)
+                    .height(rowHeight)
+                    .clip(MosaicTileShape)
+                    .background(fillColor)
+                    .border(width = 1.dp, color = outlineColor, shape = MosaicTileShape)
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -777,6 +865,9 @@ fun MosaicMediaItem(
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
+    var thumbnailLoaded by remember(item.uri) {
+        mutableStateOf(ThumbnailUtils.isThumbnailInMemoryCache(context, item.uri))
+    }
     var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
     var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
     var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
@@ -811,10 +902,20 @@ fun MosaicMediaItem(
         modifier = modifier
             .trackThumbnailBounds(item.uri)
             .clip(MosaicTileShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(
+                if (thumbnailLoaded) {
+                    MaterialTheme.colorScheme.surfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                }
+            )
             .border(
-                width = 1.5.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                width = if (selected) 1.5.dp else 1.dp,
+                color = when {
+                    selected -> MaterialTheme.colorScheme.primary
+                    !thumbnailLoaded -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                },
                 shape = MosaicTileShape
             )
             .combinedClickable(
@@ -824,6 +925,17 @@ fun MosaicMediaItem(
                 onLongClick = { onLongPress() }
             )
     ) {
+        if (!thumbnailLoaded && !videoPreviewUnavailable) {
+            // Immediate lightweight outline/skeleton placeholder: zero animation overhead so
+            // scrolling stays locked at display refresh rate while thumbnails stream in.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .clip(SkeletonInnerOutlineShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.42f))
+            )
+        }
         AsyncImage(
             model = imageRequest,
             contentDescription = item.name,
@@ -832,6 +944,7 @@ fun MosaicMediaItem(
             },
             contentScale = ContentScale.Crop,
             onSuccess = {
+                thumbnailLoaded = true
                 videoPreviewUnavailable = false
             },
             onError = {

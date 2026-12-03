@@ -47,10 +47,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.Coil
+import com.amresalehin.emregallery.data.DEFAULT_DISK_LOOK_AHEAD_ROWS
+import com.amresalehin.emregallery.data.DEFAULT_DISK_MAX_ITEMS
+import com.amresalehin.emregallery.data.DEFAULT_RAM_LOOK_AHEAD_ROWS
+import com.amresalehin.emregallery.data.DEFAULT_RAM_LOOK_BEHIND_ROWS
+import com.amresalehin.emregallery.data.DEFAULT_RAM_MAX_ITEMS
+import com.amresalehin.emregallery.data.DEFAULT_RAM_MICRO_BATCH_SIZE
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.MediaTypeFilter
+import com.amresalehin.emregallery.data.buildGranularLookAheadPlan
+import com.amresalehin.emregallery.data.shouldDeferLookAheadForFling
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
@@ -61,13 +74,11 @@ import androidx.compose.runtime.withFrameNanos
 import com.amresalehin.emregallery.data.ThumbnailPrewarmManager
 import java.util.Locale
 
-// Keep speculative work small: visible thumbnails always load on demand, while this
-// bounded window only warms a few nearby rows after scrolling settles.
-private const val PREFETCH_LOOK_AHEAD_ROWS = 16
-private const val PREFETCH_IDLE_LOOK_AHEAD_ROWS = 4
-private const val PREFETCH_MAX_MEDIA_ITEMS = 16
-private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 12
-private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 96
+// Granular grid publication: get the first screen of outlines painted immediately,
+// then stream remaining rows in small batches without hitching the UI thread.
+private const val HOME_GRID_INITIAL_PUBLISH_ROWS = 8
+private const val HOME_GRID_PROGRESS_PUBLISH_ROWS = 24
+private const val PREFETCH_FLING_MAX_ROWS = DEFAULT_RAM_LOOK_AHEAD_ROWS + DEFAULT_DISK_LOOK_AHEAD_ROWS
 
 internal fun toggleCollapsedGroupLabel(current: Set<String>, groupLabel: String): Set<String> {
     if (groupLabel.isBlank()) return current
@@ -568,15 +579,15 @@ fun HomeScreen(
                 val rowsSnapshot = predictivePrefetchRows
                 homeScope.launch(Dispatchers.Default) {
                     val lastIndex = rowsSnapshot.lastIndex
-                    val predictedRows = (kotlin.math.abs(available.y) * 0.45f / 180f)
-                        .toInt().coerceIn(6, PREFETCH_LOOK_AHEAD_ROWS)
+                    val predictedRows = (kotlin.math.abs(available.y) * 0.35f / 220f)
+                        .toInt().coerceIn(DEFAULT_RAM_LOOK_AHEAD_ROWS, PREFETCH_FLING_MAX_ROWS)
                     val targetRange = if (forward) {
                         (anchor + 1)..(anchor + predictedRows).coerceAtMost(lastIndex)
                     } else {
                         (anchor - 1) downTo (anchor - predictedRows).coerceAtLeast(0)
                     }
                     val lookAheadItems = targetRange.flatMap { rowsSnapshot[it].second }
-                        .asSequence().distinctBy { it.uri }.take(PREFETCH_MAX_MEDIA_ITEMS).toList()
+                        .asSequence().distinctBy { it.uri }.take(DEFAULT_DISK_MAX_ITEMS).toList()
                     ThumbnailPrewarmManager.prioritize(
                         context.applicationContext,
                         lookAheadItems
@@ -587,7 +598,12 @@ fun HomeScreen(
         }
     }
 
-    // Track only visible item index range so scroll-offset pixel changes never trigger work.
+    // Granular visible-first + micro-batched look-ahead pipeline:
+    // - Track only discrete visible item indices + scroll state (never pixel offsets).
+    // - Immediately cancel stale look-ahead work whenever the viewport moves.
+    // - Defer look-ahead during fast flings so visible landing tiles get 100% of Coil slots.
+    // - Warm 3 rows ahead (+ 1 row behind) into Coil's RAM cache in small 3-item micro-batches
+    //   (row +1 before row +2) so scrolling into upcoming rows renders thumbnails in 0ms.
     LaunchedEffect(
         isVisible,
         listState,
@@ -595,62 +611,101 @@ fun HomeScreen(
         predictivePrefetchIndex
     ) {
         if (!isVisible) return@LaunchedEffect
+        val appContext = context.applicationContext
+        val imageLoader = Coil.imageLoader(appContext)
         var previousFirstItem = -1
         var previousAnchor = -1
         var previousDirection = 1
+        var ramPrefetchJob: Job? = null
 
-        snapshotFlow {
-            val info = listState.layoutInfo.visibleItemsInfo
-            if (info.isEmpty()) -1 to -1 else info.first().index to info.last().index
-        }.distinctUntilChanged().debounce(32).collect { (firstItemIdx, lastItemIdx) ->
-            if (firstItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
-                previousFirstItem = firstItemIdx
-                return@collect
-            }
-
-            val visibleRows = listState.layoutInfo.visibleItemsInfo
-                .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
-                .distinct()
-                .sorted()
-            if (visibleRows.isEmpty()) {
-                previousFirstItem = firstItemIdx
-                return@collect
-            }
-
-            val direction = when {
-                previousFirstItem < 0 -> 1
-                firstItemIdx > previousFirstItem -> 1
-                firstItemIdx < previousFirstItem -> -1
-                else -> previousDirection
-            }
-            observedScrollDirection = direction
-            val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
-            val movedEnough = previousAnchor < 0 || anchor != previousAnchor
-            if (movedEnough || direction != previousDirection) {
-                val rowsSnapshot = predictivePrefetchRows
-                withContext(Dispatchers.Default) {
-                    val lastIndex = rowsSnapshot.lastIndex
-                    val moving = listState.isScrollInProgress
-                    val forwardCount = if (moving) PREFETCH_LOOK_AHEAD_ROWS else PREFETCH_IDLE_LOOK_AHEAD_ROWS
-                    val backwardCount = if (moving) 4 else 6
-                    val targetIndices = if (direction > 0) {
-                        (anchor + 1..(anchor + forwardCount).coerceAtMost(lastIndex)).toList() +
-                            (anchor - 1 downTo (anchor - backwardCount).coerceAtLeast(0)).toList()
-                    } else {
-                        (anchor - 1 downTo (anchor - forwardCount).coerceAtLeast(0)).toList() +
-                            (anchor + 1..(anchor + backwardCount).coerceAtMost(lastIndex)).toList()
-                    }
-                    val lookAheadItems = targetIndices.flatMap { rowsSnapshot[it].second }
-                        .asSequence().distinctBy { it.uri }.take(PREFETCH_MAX_MEDIA_ITEMS).toList()
-                    ThumbnailPrewarmManager.prioritize(
-                        context.applicationContext,
-                        lookAheadItems
-                    )
+        try {
+            snapshotFlow {
+                val info = listState.layoutInfo.visibleItemsInfo
+                val first = if (info.isEmpty()) -1 else info.first().index
+                val last = if (info.isEmpty()) -1 else info.last().index
+                Triple(first, last, listState.isScrollInProgress)
+            }.distinctUntilChanged().debounce(16).collect { (firstItemIdx, _, isScrolling) ->
+                if (firstItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
+                    ramPrefetchJob?.cancel()
+                    previousFirstItem = firstItemIdx
+                    return@collect
                 }
-                previousAnchor = anchor
-                previousDirection = direction
+
+                val visibleRows = listState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
+                    .distinct()
+                    .sorted()
+                if (visibleRows.isEmpty()) {
+                    previousFirstItem = firstItemIdx
+                    return@collect
+                }
+
+                val direction = when {
+                    previousFirstItem < 0 -> 1
+                    firstItemIdx > previousFirstItem -> 1
+                    firstItemIdx < previousFirstItem -> -1
+                    else -> previousDirection
+                }
+                observedScrollDirection = direction
+                val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
+
+                if (shouldDeferLookAheadForFling(previousAnchor, anchor, isScrolling)) {
+                    ramPrefetchJob?.cancel()
+                    previousAnchor = anchor
+                    previousDirection = direction
+                    previousFirstItem = firstItemIdx
+                    return@collect
+                }
+
+                val movedEnough = previousAnchor < 0 || anchor != previousAnchor
+                val settledAfterMove = !isScrolling
+                if (movedEnough || direction != previousDirection || settledAfterMove) {
+                    ramPrefetchJob?.cancel()
+                    val rowsSnapshot = predictivePrefetchRows
+                    val plan = withContext(Dispatchers.Default) {
+                        buildGranularLookAheadPlan(
+                            rows = rowsSnapshot,
+                            visibleRowIndices = visibleRows,
+                            direction = direction,
+                            ramAheadRows = DEFAULT_RAM_LOOK_AHEAD_ROWS,
+                            ramBehindRows = DEFAULT_RAM_LOOK_BEHIND_ROWS,
+                            ramMaxItems = DEFAULT_RAM_MAX_ITEMS,
+                            microBatchSize = DEFAULT_RAM_MICRO_BATCH_SIZE,
+                            diskAheadRows = DEFAULT_DISK_LOOK_AHEAD_ROWS,
+                            diskMaxItems = DEFAULT_DISK_MAX_ITEMS
+                        )
+                    }
+                    ThumbnailPrewarmManager.prioritize(appContext, plan.diskItems)
+
+                    if (plan.ramMicroBatches.isNotEmpty()) {
+                        ramPrefetchJob = launch(Dispatchers.Default) {
+                            for (microBatch in plan.ramMicroBatches) {
+                                val uncached = microBatch.filter { item ->
+                                    !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri)
+                                }
+                                if (uncached.isNotEmpty()) {
+                                    coroutineScope {
+                                        uncached.map { item ->
+                                            async {
+                                                imageLoader.execute(
+                                                    ThumbnailUtils.buildThumbnailRequest(appContext, item.uri)
+                                                )
+                                            }
+                                        }.awaitAll()
+                                    }
+                                }
+                                yield()
+                            }
+                        }
+                    }
+
+                    previousAnchor = anchor
+                    previousDirection = direction
+                }
+                previousFirstItem = firstItemIdx
             }
-            previousFirstItem = firstItemIdx
+        } finally {
+            ramPrefetchJob?.cancel()
         }
     }
 
@@ -809,7 +864,38 @@ fun HomeScreen(
                     }
                 }
             } else if (sortedMedia.isEmpty() && (loading || collectionDisplayMedia.isNotEmpty())) {
-                // No loading skeleton: keep the gallery blank until real media rows are ready.
+                // Render an immediate outline/skeleton grid matching the active column count and
+                // mosaic/square style so the gallery structure is visible on frame 1.
+                item(key = "skeleton_header_0", contentType = "skeleton_header") {
+                    HomeSkeletonHeader(titleWidth = 118.dp)
+                }
+                items(
+                    count = 4,
+                    key = { idx -> "skeleton_row_a_$idx" },
+                    contentType = { "skeleton_row" }
+                ) { rowIdx ->
+                    HomeSkeletonMosaicRow(
+                        columnCount = pinchGridColumns,
+                        containerWidth = containerWidth,
+                        rowIndex = rowIdx,
+                        isSquare = (gridStyle == "square")
+                    )
+                }
+                item(key = "skeleton_header_1", contentType = "skeleton_header") {
+                    HomeSkeletonHeader(titleWidth = 148.dp)
+                }
+                items(
+                    count = 4,
+                    key = { idx -> "skeleton_row_b_$idx" },
+                    contentType = { "skeleton_row" }
+                ) { rowIdx ->
+                    HomeSkeletonMosaicRow(
+                        columnCount = pinchGridColumns,
+                        containerWidth = containerWidth,
+                        rowIndex = rowIdx + 4,
+                        isSquare = (gridStyle == "square")
+                    )
+                }
             } else if (sortedMedia.isEmpty()) {
                 item {
                     Box(

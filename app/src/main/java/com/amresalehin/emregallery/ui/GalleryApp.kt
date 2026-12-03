@@ -56,6 +56,7 @@ import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MediaPageCursor
 import com.amresalehin.emregallery.data.MediaRepository
+import com.amresalehin.emregallery.data.MediaSnapshotCache
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.SearchSuggestion
@@ -96,7 +97,8 @@ private data class PreparedFolderCollection(
     val isComplete: Boolean
 )
 
-private const val MEDIA_INDEX_PAGE_SIZE = 600
+private const val INITIAL_MEDIA_PAGE_SIZE = 90
+private const val MEDIA_INDEX_PAGE_SIZE = 400
 
 val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
 
@@ -120,6 +122,7 @@ fun GalleryApp(
     var mediaPageCursor by remember { mutableStateOf<MediaPageCursor?>(null) }
     var hasMoreMedia by remember { mutableStateOf(false) }
     var isLoadingMoreMedia by remember { mutableStateOf(false) }
+    var isHydratingMediaOutline by remember { mutableStateOf(false) }
     var mediaPaginationGeneration by remember { mutableIntStateOf(0) }
     var lockedVaultItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(hasMediaPermission(context)) }
@@ -246,26 +249,121 @@ fun GalleryApp(
     var isRefreshing by remember { mutableStateOf(false) }
     var mediaLoadError by remember { mutableStateOf(false) }
 
-    suspend fun loadMediaWindow(targetItemCount: Int): Boolean {
-        val targetCount = targetItemCount.coerceAtLeast(MEDIA_INDEX_PAGE_SIZE)
-        val loadedItems = ArrayList<MediaItem>(targetCount)
-        var cursor: MediaPageCursor? = null
-        var hasMore = false
-        do {
+    fun hydrateRemainingMediaOutline(
+        requestGeneration: Int,
+        initialItems: List<MediaItem>,
+        initialCursor: MediaPageCursor?,
+        initialHasMore: Boolean
+    ) {
+        if (!initialHasMore || initialCursor == null) return
+        isHydratingMediaOutline = true
+        scope.launch {
+            val loadedItems = ArrayList<MediaItem>(initialItems.size + MEDIA_INDEX_PAGE_SIZE)
+            loadedItems.addAll(initialItems)
+            var cursor: MediaPageCursor? = initialCursor
+            var hasMore = initialHasMore
+            var nextPublishThreshold = 450
+            try {
+                while (hasMore && requestGeneration == mediaPaginationGeneration) {
+                    val page = mediaRepository.loadMediaPage(
+                        pageSize = MEDIA_INDEX_PAGE_SIZE,
+                        after = cursor
+                    )
+                    if (requestGeneration != mediaPaginationGeneration) return@launch
+                    if (!page.successful || page.items.isEmpty()) {
+                        hasMore = false
+                        break
+                    }
+                    loadedItems.addAll(page.items)
+                    cursor = page.nextCursor
+                    hasMore = page.hasMore
+
+                    // Publish outline metadata at spaced checkpoints so the entire library
+                    // becomes immediately scrollable without triggering redundant re-sorts.
+                    if (!hasMore || loadedItems.size >= nextPublishThreshold) {
+                        media = loadedItems.toList()
+                        mediaPageCursor = cursor
+                        hasMoreMedia = hasMore
+                        nextPublishThreshold = when {
+                            nextPublishThreshold < 1_500 -> 1_500
+                            nextPublishThreshold < 5_000 -> 5_000
+                            else -> nextPublishThreshold + 5_000
+                        }
+                    }
+                    if (hasMore) delay(16L)
+                }
+                if (requestGeneration == mediaPaginationGeneration) {
+                    media = loadedItems.toList()
+                    mediaPageCursor = cursor
+                    hasMoreMedia = false
+                    val snapshotSource = loadedItems.take(180)
+                    scope.launch(Dispatchers.IO) {
+                        MediaSnapshotCache.writeRecent(context.applicationContext, snapshotSource)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (requestGeneration == mediaPaginationGeneration) {
+                    mediaPageCursor = cursor
+                    hasMoreMedia = hasMore
+                }
+            } finally {
+                if (requestGeneration == mediaPaginationGeneration) {
+                    isHydratingMediaOutline = false
+                }
+            }
+        }
+    }
+
+    suspend fun loadMediaWindow(
+        targetItemCount: Int,
+        hydrateRemainder: Boolean = true
+    ): Boolean {
+        val requestGeneration = mediaPaginationGeneration
+        val firstPageSize = targetItemCount.coerceIn(INITIAL_MEDIA_PAGE_SIZE, MEDIA_INDEX_PAGE_SIZE)
+        val firstPage = mediaRepository.loadMediaPage(pageSize = firstPageSize, after = null)
+        if (!firstPage.successful) return false
+
+        val loadedItems = ArrayList<MediaItem>(maxOf(targetItemCount, firstPage.items.size))
+        loadedItems.addAll(firstPage.items)
+        var cursor = firstPage.nextCursor
+        var hasMore = firstPage.hasMore
+
+        while (hasMore && loadedItems.size < targetItemCount) {
             val page = mediaRepository.loadMediaPage(pageSize = MEDIA_INDEX_PAGE_SIZE, after = cursor)
             if (!page.successful) return false
+            if (page.items.isEmpty()) {
+                hasMore = false
+                break
+            }
             loadedItems.addAll(page.items)
             cursor = page.nextCursor
             hasMore = page.hasMore
-        } while (hasMore && loadedItems.size < targetCount)
-        media = loadedItems
+        }
+
+        val initialSnapshot = loadedItems.toList()
+        media = initialSnapshot
         mediaPageCursor = cursor
         hasMoreMedia = hasMore
+        if (initialSnapshot.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                MediaSnapshotCache.writeRecent(context.applicationContext, initialSnapshot)
+            }
+        }
+        if (hydrateRemainder && hasMore) {
+            hydrateRemainingMediaOutline(
+                requestGeneration = requestGeneration,
+                initialItems = initialSnapshot,
+                initialCursor = cursor,
+                initialHasMore = true
+            )
+        }
         return true
     }
 
     fun loadMoreMedia() {
-        if (!hasMoreMedia || isLoadingMoreMedia) return
+        if (!hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return
         val requestCursor = mediaPageCursor ?: return
         val requestGeneration = mediaPaginationGeneration
         isLoadingMoreMedia = true
@@ -295,6 +393,7 @@ fun GalleryApp(
     fun loadAllMedia() {
         if (!hasMoreMedia || isLoadingMoreMedia) return
         mediaPaginationGeneration++
+        isHydratingMediaOutline = false
         val requestGeneration = mediaPaginationGeneration
         isLoadingMoreMedia = true
         scope.launch {
@@ -338,6 +437,7 @@ fun GalleryApp(
         scope.launch {
             mediaPaginationGeneration++
             isLoadingMoreMedia = false
+            isHydratingMediaOutline = false
             val previousLoadedCount = media.size
             if (userInitiated) {
                 isRefreshing = true
@@ -424,11 +524,26 @@ fun GalleryApp(
                 context.deleteDatabase("media_index.db")
             }
 
-            // MediaStore is authoritative, so the initial query is also the refresh.
-            // Avoid querying the same first pages twice during startup.
-            val loaded = loadMediaWindow(MEDIA_INDEX_PAGE_SIZE)
+            // Paint the cached recent outline immediately on cold start while MediaStore
+            // loads the authoritative first page and hydrates the rest in the background.
+            val cachedSnapshot = withContext(Dispatchers.IO) {
+                MediaSnapshotCache.read(context.applicationContext)
+            }
+            if (!cachedSnapshot.isNullOrEmpty() && media.isEmpty()) {
+                media = cachedSnapshot
+                loading = false
+                val cachedUris = cachedSnapshot.map { it.uri }
+                scope.launch(Dispatchers.Default) {
+                    ThumbnailUtils.prefetchStartupThumbnails(context.applicationContext, cachedUris)
+                }
+            }
+
+            // Load a small, fast first page immediately, then stream the remaining metadata
+            // outline in the background so the entire gallery is immediately scrollable.
+            val initialTarget = maxOf(INITIAL_MEDIA_PAGE_SIZE, cachedSnapshot?.size ?: 0)
+            val loaded = loadMediaWindow(initialTarget, hydrateRemainder = true)
             loading = false
-            mediaLoadError = !loaded
+            mediaLoadError = !loaded && media.isEmpty()
             if (loaded && media.isNotEmpty()) {
                 val startupUris = media.map { it.uri }
                 scope.launch(Dispatchers.Default) {
@@ -787,13 +902,8 @@ fun GalleryApp(
             )
             previousDestination = destination
         }
-        if (dest == Destination.HOME && destination != Destination.HOME &&
-            media.size > MEDIA_INDEX_PAGE_SIZE
-        ) {
-            mediaPaginationGeneration++
-            isLoadingMoreMedia = false
-            scope.launch { loadMediaWindow(MEDIA_INDEX_PAGE_SIZE) }
-        }
+        // Preserve the hydrated media outline when returning to Home so the user can
+        // keep scrolling across their full library without truncating or clamping scroll.
         destination = dest
         selectedMedia = newSelectedMedia
         mapFocusItem = newMapFocusItem

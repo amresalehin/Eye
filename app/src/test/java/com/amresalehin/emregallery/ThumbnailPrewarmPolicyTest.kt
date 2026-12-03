@@ -21,6 +21,12 @@ class ThumbnailPrewarmPolicyTest {
         isVideo = false
     )
 
+    private fun sampleRows(rowCount: Int, perRow: Int = 3): List<Pair<String, List<MediaItem>>> =
+        (0 until rowCount).map { rowIdx ->
+            val startId = rowIdx * perRow + 1L
+            "row_$rowIdx" to (0 until perRow).map { offset -> item(startId + offset) }
+        }
+
     @Test
     fun allowsPrewarmWhenGalleryIsIdleAndNoVisibleFetchIsRunning() {
         assertTrue(shouldAllowBackgroundThumbnailPreparation(isScrolling = false, activeVisibleRequests = 0))
@@ -68,5 +74,68 @@ class ThumbnailPrewarmPolicyTest {
     fun lookAheadRejectsBlankUrisAndNonPositiveLimits() {
         assertTrue(boundedThumbnailLookAhead(listOf(item(1L, "")), 10).isEmpty())
         assertTrue(boundedThumbnailLookAhead(listOf(item(1L)), 0).isEmpty())
+    }
+
+    @Test
+    fun granularLookAheadSplitsNearestForwardRowsIntoMicroBatchesAndExcludesVisible() {
+        val rows = sampleRows(rowCount = 12, perRow = 3)
+        // Visible rows: 2 and 3. Forward (+1) RAM window should be rows 4, 5, 6 then behind row 1.
+        // Disk window should be rows 7, 8, 9.
+        val plan = buildGranularLookAheadPlan(
+            rows = rows,
+            visibleRowIndices = listOf(2, 3),
+            direction = 1
+        )
+
+        assertEquals(4, plan.ramMicroBatches.size)
+        assertEquals(rows[4].second, plan.ramMicroBatches[0])
+        assertEquals(rows[5].second, plan.ramMicroBatches[1])
+        assertEquals(rows[6].second, plan.ramMicroBatches[2])
+        assertEquals(rows[1].second, plan.ramMicroBatches[3])
+
+        val expectedDisk = rows[7].second + rows[8].second + rows[9].second
+        assertEquals(expectedDisk, plan.diskItems)
+
+        val visibleUris = (rows[2].second + rows[3].second).map { it.uri }.toSet()
+        assertTrue(plan.ramMicroBatches.flatten().none { it.uri in visibleUris })
+        assertTrue(plan.diskItems.none { it.uri in visibleUris })
+    }
+
+    @Test
+    fun granularLookAheadFollowsBackwardScrollDirection() {
+        val rows = sampleRows(rowCount = 12, perRow = 3)
+        // Visible rows: 8 and 9. Backward (-1) RAM window should be rows 7, 6, 5 then behind row 10.
+        // Disk window should be rows 4, 3, 2.
+        val plan = buildGranularLookAheadPlan(
+            rows = rows,
+            visibleRowIndices = listOf(8, 9),
+            direction = -1
+        )
+
+        assertEquals(4, plan.ramMicroBatches.size)
+        assertEquals(rows[7].second, plan.ramMicroBatches[0])
+        assertEquals(rows[6].second, plan.ramMicroBatches[1])
+        assertEquals(rows[5].second, plan.ramMicroBatches[2])
+        assertEquals(rows[10].second, plan.ramMicroBatches[3])
+
+        val expectedDisk = rows[4].second + rows[3].second + rows[2].second
+        assertEquals(expectedDisk, plan.diskItems)
+    }
+
+    @Test
+    fun granularLookAheadHandlesEmptyAndOutOfBoundsInputs() {
+        val rows = sampleRows(rowCount = 3, perRow = 3)
+        assertTrue(buildGranularLookAheadPlan(emptyList(), listOf(0), 1).ramMicroBatches.isEmpty())
+        assertTrue(buildGranularLookAheadPlan(rows, emptyList(), 1).ramMicroBatches.isEmpty())
+        assertTrue(buildGranularLookAheadPlan(rows, listOf(-1, 99), 1).ramMicroBatches.isEmpty())
+    }
+
+    @Test
+    fun flingGuardDefersOnlyDuringFastScrollJumps() {
+        assertFalse(shouldDeferLookAheadForFling(previousAnchor = -1, currentAnchor = 10, isScrolling = true))
+        assertFalse(shouldDeferLookAheadForFling(previousAnchor = 5, currentAnchor = 8, isScrolling = true))
+        assertTrue(shouldDeferLookAheadForFling(previousAnchor = 5, currentAnchor = 9, isScrolling = true))
+        assertTrue(shouldDeferLookAheadForFling(previousAnchor = 10, currentAnchor = 5, isScrolling = true))
+        assertFalse(shouldDeferLookAheadForFling(previousAnchor = 5, currentAnchor = 20, isScrolling = false))
     }
 }

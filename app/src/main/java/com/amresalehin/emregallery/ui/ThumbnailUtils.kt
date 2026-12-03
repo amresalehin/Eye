@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import coil.Coil
+import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -20,6 +21,12 @@ object ThumbnailUtils {
 
     fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
 
+    fun isThumbnailInMemoryCache(context: Context, uri: String): Boolean {
+        if (uri.isBlank()) return false
+        val cache = Coil.imageLoader(context.applicationContext).memoryCache ?: return false
+        return cache[MemoryCache.Key(mediaThumbnailKey(uri))] != null
+    }
+
     /**
      * Warm a bounded launch batch in Coil's memory cache before the Home grid is composed.
      * The exact same request builder/cache keys are used by MosaicMediaItem, allowing the
@@ -28,14 +35,16 @@ object ThumbnailUtils {
     fun prefetchStartupThumbnails(
         context: Context,
         uris: List<String>,
-        maxItems: Int = 8
+        maxItems: Int = 9
     ) {
         if (maxItems <= 0 || uris.isEmpty()) return
         val appContext = context.applicationContext
         val loader = Coil.imageLoader(appContext)
+        val memoryCache = loader.memoryCache
         uris.asSequence()
             .filter { it.isNotBlank() }
             .distinct()
+            .filter { uri -> memoryCache?.get(MemoryCache.Key(mediaThumbnailKey(uri))) == null }
             .take(maxItems)
             .forEach { uri ->
                 loader.enqueue(buildThumbnailRequest(appContext, uri))
@@ -53,9 +62,9 @@ object ThumbnailUtils {
             .data(Uri.parse(uri))
             .size(widthPx, heightPx)
             .precision(Precision.INEXACT)
-            // Coil skips crossfade automatically for MEMORY_CACHE hits; a brief 120ms ramp
-            // for disk/decode loads prevents abrupt pop-in during 90/120 Hz smooth pursuit.
-            .crossfade(120)
+            // Coil skips crossfade automatically for MEMORY_CACHE hits; a brief 70ms ramp
+            // for disk/decode loads snaps thumbnails in crisply without abrupt flicker.
+            .crossfade(70)
             .diskCacheKey(mediaThumbnailKey(uri))
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCacheKey(mediaThumbnailKey(uri))

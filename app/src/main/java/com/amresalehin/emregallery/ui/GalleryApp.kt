@@ -267,6 +267,7 @@ fun GalleryApp(
                 var hasPublishedProgress = false
                 var lastPublishedCount = previousMedia.size
                 var loadedResult: MediaLoadResult? = null
+                var hasStartedInitialThumbnailPrewarm = false
 
                 fun ensureWorkingSet() {
                     if (progressiveItems != null) return
@@ -284,6 +285,17 @@ fun GalleryApp(
                         when (event) {
                             is MediaLoadEvent.Batch -> {
                                 if (event.items.isNotEmpty()) {
+                                    if (previousMedia.isEmpty() && !hasStartedInitialThumbnailPrewarm) {
+                                        hasStartedInitialThumbnailPrewarm = true
+                                        val initialBatch = event.items.toList()
+                                        scope.launch(Dispatchers.Default) {
+                                            ThumbnailPrewarmManager.start(
+                                                context.applicationContext,
+                                                initialBatch,
+                                                isCompleteSnapshot = false
+                                            )
+                                        }
+                                    }
                                     // This collector resumes on Main. Build/update the working
                                     // URI map and list off-thread so large batches never monopolize
                                     // the UI event loop during pull-to-refresh.
@@ -460,6 +472,14 @@ fun GalleryApp(
                             isFirstBatch = false
                             loading = false
                             mediaLoadError = false
+                            val initialSnapshot = indexedSnapshot
+                            scope.launch(Dispatchers.Default) {
+                                ThumbnailPrewarmManager.start(
+                                    context.applicationContext,
+                                    initialSnapshot,
+                                    isCompleteSnapshot = false
+                                )
+                            }
                         }
                         // Let Compose observe each publication before the next cursor batch.
                         withFrameNanos { }
@@ -1552,7 +1572,8 @@ fun GalleryApp(
                         },
                         selectedUris = homeSelectedUris,
                         onSelectionChange = { homeSelectedUris = it },
-                        onOpen = { item, orderedItems -> openMediaInViewer(item, orderedItems) }
+                        onOpen = { item, orderedItems -> openMediaInViewer(item, orderedItems) },
+                        trackInitialThumbnailReadiness = activeCollectionMediaType == null
                         )
                         }
                     }
@@ -2226,7 +2247,11 @@ fun GalleryApp(
                             else -> "Search photos, people, places…"
                         },
                         showMoreOptions = returnDestination == Destination.HOME,
-                        isIndexLoading = isIndexRestoring,
+                        isIndexLoading = if (media.isEmpty()) {
+                            loading || isIndexRestoring
+                        } else {
+                            !homeGridState.initialThumbnailsReady.value
+                        },
                         onMenuClick = { showSidePanel = true },
                         onOptionsClick = { showHomeViewOptionsSheet = true },
                         onClick = {

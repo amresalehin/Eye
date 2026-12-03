@@ -502,7 +502,8 @@ fun JustifiedMosaicRow(
     selectedUris: Set<String> = emptySet(),
     onLongPress: (MediaItem) -> Unit = {},
     onToggleSelection: (MediaItem) -> Unit = {},
-    onOpen: (MediaItem) -> Unit
+    onOpen: (MediaItem) -> Unit,
+    onThumbnailSettled: (String) -> Unit = {}
 ) {
     if (items.isEmpty()) return
 
@@ -529,7 +530,8 @@ fun JustifiedMosaicRow(
                 selected = item.uri in selectedUris,
                 onLongPress = { onLongPress(item) },
                 onToggleSelection = { onToggleSelection(item) },
-                onOpen = onOpen
+                onOpen = onOpen,
+                onThumbnailSettled = onThumbnailSettled
             )
         }
     }
@@ -543,12 +545,20 @@ fun MosaicMediaItem(
     selected: Boolean = false,
     onLongPress: () -> Unit = {},
     onToggleSelection: () -> Unit = {},
-    onOpen: (MediaItem) -> Unit
+    onOpen: (MediaItem) -> Unit,
+    onThumbnailSettled: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
     var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
     var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
+    var hasReportedThumbnailResult by remember(item.uri) { mutableStateOf(false) }
+    val reportThumbnailResult = {
+        if (!hasReportedThumbnailResult) {
+            hasReportedThumbnailResult = true
+            onThumbnailSettled(item.uri)
+        }
+    }
 
     LaunchedEffect(item.uri, videoRetryScheduled, videoRetryAttempt) {
         if (videoRetryScheduled && item.isVideo) {
@@ -598,14 +608,20 @@ fun MosaicMediaItem(
                 alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
             },
             contentScale = ContentScale.Crop,
-            onSuccess = { videoPreviewUnavailable = false },
+            onSuccess = {
+                videoPreviewUnavailable = false
+                reportThumbnailResult()
+            },
             onError = {
                 if (item.isVideo) {
                     if (videoRetryAttempt < 2 && !videoRetryScheduled) {
                         videoRetryScheduled = true
                     } else if (videoRetryAttempt >= 2) {
                         videoPreviewUnavailable = true
+                        reportThumbnailResult()
                     }
+                } else {
+                    reportThumbnailResult()
                 }
             }
         )

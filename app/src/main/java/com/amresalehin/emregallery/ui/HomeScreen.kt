@@ -119,6 +119,43 @@ class HomeScreenGridState internal constructor() {
     internal val gridData = mutableStateOf(HomeGridData())
     internal val completedGridInputs = mutableStateOf<HomeGridBuildInputs?>(null)
     internal val hasPreviouslyPublishedMedia = mutableStateOf(false)
+
+    // The launch glow follows the thumbnails in the current viewport, not the SQLite
+    // cursor. Keep a small settled set so fast Coil callbacks cannot beat first layout.
+    internal val initialThumbnailsReady = mutableStateOf(false)
+    private var initialVisibleThumbnailUris: Set<String> = emptySet()
+    private val settledInitialThumbnailUris = LinkedHashSet<String>()
+
+    internal fun updateInitialVisibleThumbnailUris(uris: Set<String>) {
+        if (initialThumbnailsReady.value || uris.isEmpty() || uris == initialVisibleThumbnailUris) return
+        initialVisibleThumbnailUris = uris
+        completeInitialThumbnailGateIfReady()
+    }
+
+    internal fun markInitialThumbnailSettled(uri: String) {
+        if (initialThumbnailsReady.value || uri.isBlank()) return
+        settledInitialThumbnailUris.add(uri)
+        while (settledInitialThumbnailUris.size > 256) {
+            settledInitialThumbnailUris.remove(settledInitialThumbnailUris.first())
+        }
+        completeInitialThumbnailGateIfReady()
+    }
+
+    internal fun markInitialThumbnailReadinessComplete() {
+        if (initialThumbnailsReady.value) return
+        initialVisibleThumbnailUris = emptySet()
+        settledInitialThumbnailUris.clear()
+        initialThumbnailsReady.value = true
+    }
+
+    private fun completeInitialThumbnailGateIfReady() {
+        if (
+            initialVisibleThumbnailUris.isNotEmpty() &&
+            initialVisibleThumbnailUris.all(settledInitialThumbnailUris::contains)
+        ) {
+            markInitialThumbnailReadinessComplete()
+        }
+    }
 }
 
 private fun buildHomeGroupedData(
@@ -198,7 +235,8 @@ fun HomeScreen(
     selectedUris: Set<String> = emptySet(),
     onSelectionChange: (Set<String>) -> Unit = {},
     onOpen: (MediaItem, List<MediaItem>) -> Unit,
-    isVisible: Boolean = true
+    isVisible: Boolean = true,
+    trackInitialThumbnailReadiness: Boolean = false
 ) {
     val context = LocalContext.current
     val homeScope = rememberCoroutineScope()
@@ -289,6 +327,18 @@ fun HomeScreen(
     // reconstruction. A hidden Home screen can resume at any previously published
     // row, not just a row from a fully completed preparation pass.
     var hasPreviouslyPublishedMedia by persistentGridState.hasPreviouslyPublishedMedia
+
+    LaunchedEffect(trackInitialThumbnailReadiness, isVisible, loading, collectionDisplayMedia) {
+        if (
+            trackInitialThumbnailReadiness &&
+            isVisible &&
+            !loading &&
+            collectionDisplayMedia.isEmpty()
+        ) {
+            persistentGridState.markInitialThumbnailReadinessComplete()
+        }
+    }
+
     // Home remains composed while other destinations are shown. Visibility changes
     // restart this effect, but an unchanged completed input set must reuse the current
     // grid rather than rebuilding it and temporarily shrinking the LazyColumn.
@@ -517,7 +567,13 @@ fun HomeScreen(
     }
 
     // Track only visible item index range so scroll-offset pixel changes never trigger work.
-    LaunchedEffect(isVisible, listState, predictivePrefetchRows, predictivePrefetchIndex) {
+    LaunchedEffect(
+        isVisible,
+        listState,
+        predictivePrefetchRows,
+        predictivePrefetchIndex,
+        trackInitialThumbnailReadiness
+    ) {
         if (!isVisible) return@LaunchedEffect
         var previousFirstItem = -1
         var previousAnchor = -1
@@ -539,6 +595,14 @@ fun HomeScreen(
             if (visibleRows.isEmpty()) {
                 previousFirstItem = firstItemIdx
                 return@collect
+            }
+
+            if (trackInitialThumbnailReadiness) {
+                val visibleThumbnailUris = visibleRows
+                    .flatMap { predictivePrefetchRows.getOrNull(it)?.second.orEmpty() }
+                    .map { it.uri }
+                    .toSet()
+                persistentGridState.updateInitialVisibleThumbnailUris(visibleThumbnailUris)
             }
 
             val direction = when {
@@ -814,7 +878,12 @@ fun HomeScreen(
                                     selectedUris = selectedUris,
                                     onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
                                     onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) },
+                                    onThumbnailSettled = if (trackInitialThumbnailReadiness) {
+                                        persistentGridState::markInitialThumbnailSettled
+                                    } else {
+                                        {}
+                                    }
                                 )
                             }
                         }

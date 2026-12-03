@@ -265,6 +265,7 @@ fun GalleryApp(
                 var uriPositions: HashMap<String, Int>? = null
                 var hasPublishedProgress = false
                 var lastPublishedCount = previousMedia.size
+                var hasStartedInitialThumbnailPrefetch = false
                 var loadedResult: MediaLoadResult? = null
 
                 fun ensureWorkingSet() {
@@ -283,7 +284,8 @@ fun GalleryApp(
                         when (event) {
                             is MediaLoadEvent.Batch -> {
                                 if (event.items.isNotEmpty()) {
-                                    if (previousMedia.isEmpty()) {
+                                    if (previousMedia.isEmpty() && !hasStartedInitialThumbnailPrefetch) {
+                                        hasStartedInitialThumbnailPrefetch = true
                                         val initialBatch = event.items.toList()
                                         scope.launch(Dispatchers.Default) {
                                             // Only warm a tiny launch window. The rest are loaded

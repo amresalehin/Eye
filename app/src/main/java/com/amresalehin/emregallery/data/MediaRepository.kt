@@ -29,7 +29,7 @@ class MediaRepository(
     private val resolver: ContentResolver,
     @Suppress("UNUSED_PARAMETER") appContext: Context? = null
 ) {
-    suspend fun loadMediaPage(pageSize: Int = DEFAULT_PAGE_SIZE, after: MediaPageCursor? = null): MediaPage =
+    internal suspend fun loadMediaPage(pageSize: Int = DEFAULT_PAGE_SIZE, after: MediaPageCursor? = null): MediaPage =
         withContext(Dispatchers.IO) { queryMediaPage(pageSize.coerceAtLeast(1), after) }
 
     suspend fun loadMediaResult(): MediaLoadResult = withContext(Dispatchers.IO) {
@@ -120,7 +120,7 @@ class MediaRepository(
             null
         } ?: return MediaPage(emptyList(), after, false, false)
 
-        try {
+        return try {
             cursor.use { c ->
                 val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)

@@ -50,6 +50,9 @@ import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MediaPageCursor
 import com.amresalehin.emregallery.data.MediaRepository
+import com.amresalehin.emregallery.data.appendUniqueMediaItems
+import com.amresalehin.emregallery.data.isMediaPageCursorAfter
+import com.amresalehin.emregallery.data.mergeMediaItemsByUri
 import com.amresalehin.emregallery.data.MediaSnapshotCache
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.SearchFilterState
@@ -246,7 +249,8 @@ fun GalleryApp(
         isHydratingMediaOutline = true
         scope.launch {
             val loadedItems = ArrayList<MediaItem>(initialItems.size + MEDIA_INDEX_PAGE_SIZE)
-            loadedItems.addAll(initialItems)
+            val seenUris = HashSet<String>(initialItems.size + MEDIA_INDEX_PAGE_SIZE)
+            appendUniqueMediaItems(loadedItems, seenUris, initialItems)
             var cursor: MediaPageCursor? = initialCursor
             var hasMore = initialHasMore
             var nextPublishThreshold = 450
@@ -257,12 +261,19 @@ fun GalleryApp(
                         after = cursor
                     )
                     if (requestGeneration != mediaPaginationGeneration) return@launch
-                    if (!page.successful || page.items.isEmpty()) {
+                    if (!page.successful) {
                         hasMore = false
                         break
                     }
-                    loadedItems.addAll(page.items)
-                    cursor = page.nextCursor
+                    val nextCursor = page.nextCursor
+                    val cursorAdvanced = nextCursor != null &&
+                        cursor != null && isMediaPageCursorAfter(nextCursor, cursor)
+                    appendUniqueMediaItems(loadedItems, seenUris, page.items)
+                    if (page.hasMore && !cursorAdvanced) {
+                        hasMore = false
+                        break
+                    }
+                    cursor = nextCursor ?: cursor
                     hasMore = page.hasMore
 
                     // Publish outline metadata at spaced checkpoints so the entire library
@@ -312,20 +323,26 @@ fun GalleryApp(
         val firstPage = mediaRepository.loadMediaPage(pageSize = firstPageSize, after = null)
         if (!firstPage.successful) return false
 
+        if (requestGeneration != mediaPaginationGeneration) return false
         val loadedItems = ArrayList<MediaItem>(maxOf(targetItemCount, firstPage.items.size))
-        loadedItems.addAll(firstPage.items)
+        val seenUris = HashSet<String>(maxOf(targetItemCount, firstPage.items.size))
+        appendUniqueMediaItems(loadedItems, seenUris, firstPage.items)
         var cursor = firstPage.nextCursor
-        var hasMore = firstPage.hasMore
+        var hasMore = firstPage.hasMore && cursor != null
 
         while (hasMore && loadedItems.size < targetItemCount) {
             val page = mediaRepository.loadMediaPage(pageSize = MEDIA_INDEX_PAGE_SIZE, after = cursor)
+            if (requestGeneration != mediaPaginationGeneration) return false
             if (!page.successful) return false
-            if (page.items.isEmpty()) {
+            val nextCursor = page.nextCursor
+            val cursorAdvanced = nextCursor != null &&
+                cursor != null && isMediaPageCursorAfter(nextCursor, cursor)
+            appendUniqueMediaItems(loadedItems, seenUris, page.items)
+            if (page.hasMore && !cursorAdvanced) {
                 hasMore = false
                 break
             }
-            loadedItems.addAll(page.items)
-            cursor = page.nextCursor
+            cursor = nextCursor ?: cursor
             hasMore = page.hasMore
         }
 
@@ -361,9 +378,15 @@ fun GalleryApp(
                     after = requestCursor
                 )
                 if (requestGeneration != mediaPaginationGeneration) return@launch
-                if (page.items.isNotEmpty()) media = media + page.items
-                mediaPageCursor = page.nextCursor ?: requestCursor
-                hasMoreMedia = page.hasMore
+                if (!page.successful) {
+                    hasMoreMedia = false
+                    return@launch
+                }
+                if (page.items.isNotEmpty()) media = mergeMediaItemsByUri(media, page.items)
+                val nextCursor = page.nextCursor
+                val cursorAdvanced = nextCursor != null && isMediaPageCursorAfter(nextCursor, requestCursor)
+                mediaPageCursor = nextCursor ?: requestCursor
+                hasMoreMedia = page.hasMore && cursorAdvanced
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -378,28 +401,38 @@ fun GalleryApp(
     }
 
     fun loadAllMedia() {
-        if (!hasMoreMedia || isLoadingMoreMedia) return
+        if (!hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return
         mediaPaginationGeneration++
         isHydratingMediaOutline = false
         val requestGeneration = mediaPaginationGeneration
         isLoadingMoreMedia = true
         scope.launch {
-            val loadedItems = ArrayList(media)
+            val loadedItems = ArrayList<MediaItem>(media.size + MEDIA_INDEX_PAGE_SIZE)
+            val seenUris = HashSet<String>(media.size + MEDIA_INDEX_PAGE_SIZE)
+            appendUniqueMediaItems(loadedItems, seenUris, media)
             var cursor = mediaPageCursor
-            var hasMore = hasMoreMedia
+            var hasMore = hasMoreMedia && cursor != null
             try {
                 while (hasMore) {
+                    val currentCursor = cursor ?: break
                     val page = mediaRepository.loadMediaPage(
                         pageSize = MEDIA_INDEX_PAGE_SIZE,
-                        after = cursor
+                        after = currentCursor
                     )
                     if (requestGeneration != mediaPaginationGeneration) return@launch
-                    if (page.items.isEmpty()) {
+                    if (!page.successful) {
                         hasMore = false
                         break
                     }
-                    loadedItems.addAll(page.items)
-                    cursor = page.nextCursor
+                    val nextCursor = page.nextCursor
+                    val cursorAdvanced = nextCursor != null &&
+                        isMediaPageCursorAfter(nextCursor, currentCursor)
+                    appendUniqueMediaItems(loadedItems, seenUris, page.items)
+                    if (page.hasMore && !cursorAdvanced) {
+                        hasMore = false
+                        break
+                    }
+                    cursor = nextCursor ?: currentCursor
                     hasMore = page.hasMore
                 }
                 if (requestGeneration == mediaPaginationGeneration) {
@@ -508,7 +541,7 @@ fun GalleryApp(
             // Paint the cached recent outline immediately on cold start while MediaStore
             // loads the authoritative first page and hydrates the rest in the background.
             val cachedSnapshot = withContext(Dispatchers.IO) {
-                MediaSnapshotCache.read(context.applicationContext)
+                MediaSnapshotCache.read(context.applicationContext)?.distinctBy { it.uri }
             }
             if (!cachedSnapshot.isNullOrEmpty() && media.isEmpty()) {
                 media = cachedSnapshot
@@ -533,7 +566,7 @@ fun GalleryApp(
             }
         }
     }
-    LaunchedEffect(destination, hasMoreMedia, isLoadingMoreMedia) {
+    LaunchedEffect(destination, hasMoreMedia, isLoadingMoreMedia, isHydratingMediaOutline) {
         val destinationNeedsCompleteMedia = destination in setOf(
             Destination.ALBUMS,
             Destination.FAVOURITES,
@@ -547,7 +580,7 @@ fun GalleryApp(
             Destination.INDEXING_STATUS,
             Destination.SEARCH
         )
-        if (destinationNeedsCompleteMedia && hasMoreMedia && !isLoadingMoreMedia) {
+        if (destinationNeedsCompleteMedia && hasMoreMedia && !isLoadingMoreMedia && !isHydratingMediaOutline) {
             // These legacy destinations still calculate their contents from the shared
             // in-memory list. Hydrate them only when opened; Home itself remains paged.
             loadAllMedia()
@@ -1496,6 +1529,7 @@ fun GalleryApp(
                         mediaLoadError = mediaLoadError,
                         hasMoreMedia = hasMoreMedia,
                         isLoadingMoreMedia = isLoadingMoreMedia,
+                        isHydratingMediaOutline = isHydratingMediaOutline,
                         onLoadMoreMedia = { loadMoreMedia() },
                             onLoadAllMedia = { loadAllMedia() },
                         isRefreshing = isRefreshing,

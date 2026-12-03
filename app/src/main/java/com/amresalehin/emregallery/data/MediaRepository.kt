@@ -16,6 +16,37 @@ internal data class MediaPageCursor(
     val mediaId: Long,
     val volumeName: String = ""
 )
+internal fun isMediaPageCursorAfter(
+    candidate: MediaPageCursor,
+    current: MediaPageCursor
+): Boolean = when {
+    candidate.displayTimestampMillis != current.displayTimestampMillis ->
+        candidate.displayTimestampMillis < current.displayTimestampMillis
+    candidate.mediaId != current.mediaId ->
+        candidate.mediaId < current.mediaId
+    else -> candidate.volumeName > current.volumeName
+}
+
+internal fun appendUniqueMediaItems(
+    target: MutableList<MediaItem>,
+    seenUris: MutableSet<String>,
+    incoming: Iterable<MediaItem>
+) {
+    incoming.forEach { item ->
+        if (seenUris.add(item.uri)) target.add(item)
+    }
+}
+
+internal fun mergeMediaItemsByUri(
+    existing: List<MediaItem>,
+    incoming: List<MediaItem>
+): List<MediaItem> {
+    val merged = ArrayList<MediaItem>(existing.size + incoming.size)
+    val seenUris = HashSet<String>(existing.size + incoming.size)
+    appendUniqueMediaItems(merged, seenUris, existing)
+    appendUniqueMediaItems(merged, seenUris, incoming)
+    return merged
+}
 internal data class MediaPage(val items: List<MediaItem>, val nextCursor: MediaPageCursor?, val hasMore: Boolean, val successful: Boolean)
 
 internal fun mediaDisplayTimestamp(dateTakenMillis: Long, dateAddedSeconds: Long): Long =

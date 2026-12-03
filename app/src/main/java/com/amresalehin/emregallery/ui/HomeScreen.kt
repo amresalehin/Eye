@@ -196,6 +196,7 @@ fun HomeScreen(
     mediaLoadError: Boolean = false,
     hasMoreMedia: Boolean = false,
     isLoadingMoreMedia: Boolean = false,
+    isHydratingMediaOutline: Boolean = false,
     onLoadMoreMedia: (() -> Unit)? = null,
     onLoadAllMedia: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
@@ -472,12 +473,13 @@ fun HomeScreen(
         sortedMedia.size,
         hasMoreMedia,
         isLoadingMoreMedia,
+        isHydratingMediaOutline,
         sortOrder,
         groupBy,
         albumTitle,
         isCollectionMediaView
     ) {
-        if (!isVisible || !hasMoreMedia || isLoadingMoreMedia) return@LaunchedEffect
+        if (!isVisible || !hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return@LaunchedEffect
 
         // Non-default sorts cannot be keyset-paged by the default date index order.
         // Preserve their exact global ordering by completing the index load on demand.

@@ -153,7 +153,7 @@ fun SearchBarCapsule(
                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                         color = secondaryText,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.MiddleEllipsis
                     )
                 }
                 BasicTextField(

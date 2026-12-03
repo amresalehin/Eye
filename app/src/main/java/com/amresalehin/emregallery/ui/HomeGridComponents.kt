@@ -687,7 +687,7 @@ internal fun HomeFastScrollbar(
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.MiddleEllipsis
                     )
                 }
             }

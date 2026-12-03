@@ -19,6 +19,8 @@ concurrency:
 env:
   TARGET_ABIS: arm64-v8a
   NDK_VERSION: 27.2.12479018
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_HOME: /usr/local/lib/android/sdk
 
 jobs:
   assemble-debug:
@@ -63,6 +65,14 @@ jobs:
             fi
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
           fi
+
+      # Hosted runners are ephemeral; cache the pinned NDK so sdkmanager does not
+      # download and unpack the large native toolchain on every push.
+      - name: Cache Android NDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+          key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
 
       # Ensure AGP has the pinned NDK tools for native libraries supplied by AAR dependencies.
       - name: Ensure Android NDK and LLVM tools
@@ -130,23 +140,19 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Run tests and package both APK variants. Release lint is retained for PR
-      # and manual validation, but omitted from every-push APK builds because its
-      # optimized-variant analysis dominated the previous CI runtime.
-      - name: Run unit tests and assemble debug APK
+      # Every push produces a tested debug APK quickly. The R8 optimized variant
+      # is retained for PR/manual validation, where the extra shrinker work is useful.
+      - name: Run unit tests and assemble APKs
         shell: bash
         run: |
           set -euo pipefail
-          GRADLE_ARGS=()
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            echo "Skipping optimized release-lint tasks on push; they remain enabled for pull requests and manual runs."
-            GRADLE_ARGS+=(
-              -x lintVitalAnalyzeOptimized
-              -x lintVitalReportOptimized
-              -x lintVitalOptimized
-            )
+          GRADLE_TASKS=(testDebugUnitTest assembleDebug)
+          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
+            GRADLE_TASKS+=(assembleOptimized)
+          else
+            echo "Push build: skipping the additional R8 optimized APK; debug APK and unit tests remain required."
           fi
-          bash ./gradlew -PabiFilters="$TARGET_ABIS" "${GRADLE_ARGS[@]}" testDebugUnitTest assembleDebug assembleOptimized
+          bash ./gradlew -PabiFilters="$TARGET_ABIS" "${GRADLE_TASKS[@]}"
 
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
           if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
@@ -186,30 +192,39 @@ jobs:
           set -euo pipefail
 
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          OPTIMIZED_APK=""
+          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
+            OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          fi
           if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
             echo "Debug APK was not produced"
             exit 1
           fi
-          if [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; then
+          if [ "$GITHUB_EVENT_NAME" != "push" ] && { [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; }; then
             echo "R8 optimized APK was not produced"
             exit 1
           fi
 
           MAX_APK_BYTES=$((105 * 1024 * 1024))
           DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
-          OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
           echo "Debug APK: $DEBUG_BYTES bytes"
-          echo "Optimized APK: $OPTIMIZED_BYTES bytes"
-          if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ] || [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "An APK exceeds the 105 MiB regression budget"
+          if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ]; then
+            echo "Debug APK exceeds the 105 MiB regression budget"
             exit 1
           fi
-          if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then
-            echo "R8 optimized APK is not smaller than the debug APK"
-            exit 1
+          if [ -n "$OPTIMIZED_APK" ]; then
+            OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
+            echo "Optimized APK: $OPTIMIZED_BYTES bytes"
+            if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
+              echo "Optimized APK exceeds the 105 MiB regression budget"
+              exit 1
+            fi
+            if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then
+              echo "R8 optimized APK is not smaller than the debug APK"
+              exit 1
+            fi
+            echo "R8/resource shrinking reduced APK size by $((DEBUG_BYTES - OPTIMIZED_BYTES)) bytes"
           fi
-          echo "R8/resource shrinking reduced APK size by $((DEBUG_BYTES - OPTIMIZED_BYTES)) bytes"
 
           verify_apk() {
             local APK_PATH="$1"
@@ -238,19 +253,22 @@ jobs:
           }
 
           verify_apk "$DEBUG_APK" "Debug APK"
-          verify_apk "$OPTIMIZED_APK" "Optimized APK"
-
-          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-          APKSIGNER="$BUILD_TOOLS/apksigner"
-          if [ ! -x "$APKSIGNER" ]; then
-            echo "Android apksigner was not found"
-            exit 1
+          if [ -n "$OPTIMIZED_APK" ]; then
+            verify_apk "$OPTIMIZED_APK" "Optimized APK"
+            BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+            APKSIGNER="$BUILD_TOOLS/apksigner"
+            if [ ! -x "$APKSIGNER" ]; then
+              echo "Android apksigner was not found"
+              exit 1
+            fi
+            "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
+            echo "Optimized APK signature is valid."
+          else
+            echo "Push validation complete: debug APK and native libraries verified."
           fi
-          "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
-          echo "Optimized APK signature is valid."
 
-      # Upload both APK variants without re-compressing the already-zipped APKs.
-      - name: Upload debug and optimized APK artifacts
+      # The debug APK is required for every event; optimized output is optional on pushes.
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: emre-gallery-apks-${{ github.sha }}
@@ -258,7 +276,7 @@ jobs:
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/optimized/*.apk
           compression-level: 0
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 90
 
       # Permanently archive both successful APK variants as GitHub Releases.
@@ -271,13 +289,8 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
           if [ -z "$DEBUG_APK" ] || [ ! -f "$DEBUG_APK" ]; then
             echo "No debug APK found"
-            exit 1
-          fi
-          if [ -z "$OPTIMIZED_APK" ] || [ ! -f "$OPTIMIZED_APK" ]; then
-            echo "No optimized APK found"
             exit 1
           fi
 
@@ -285,22 +298,20 @@ jobs:
           SAFE_BRANCH=$(echo "$GITHUB_REF_NAME" | tr '/ ' '--')
           TAG="build-${SAFE_BRANCH}-${SHORT_SHA}"
           RELEASE_TITLE="Emre Gallery - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
-          RELEASE_NOTES="Automated Android build with debug and R8-optimized APKs.
-
-          The optimized APK uses R8 and resource shrinking, signed with the standard Android debug certificate for direct installation/testing.
+          RELEASE_NOTES="Automated Android build with unit tests and a verified debug APK.
 
           Branch: ${GITHUB_REF_NAME}
           Commit: ${GITHUB_SHA}
           Workflow: Android Build"
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; replacing both APK assets."
-            gh release upload "$TAG" "$OPTIMIZED_APK" "$DEBUG_APK" --clobber --repo "$GITHUB_REPOSITORY"
+            echo "Release $TAG already exists; replacing the debug APK asset."
+            gh release upload "$TAG" "$DEBUG_APK" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" "$OPTIMIZED_APK" "$DEBUG_APK" \
+            gh release create "$TAG" "$DEBUG_APK" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$RELEASE_TITLE" \
               --notes "$RELEASE_NOTES"
           fi
 
-          echo "Published optimized and debug APKs: $TAG"
+          echo "Published verified debug APK: $TAG"

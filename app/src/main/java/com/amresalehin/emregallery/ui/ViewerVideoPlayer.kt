@@ -1501,10 +1501,9 @@ class ViewerVideoState(
     }
 
     /**
-     * Switches video output without replacing the active playback session.
-     * Media3 disables only the video track, leaving audio, position, speed,
-     * volume, track selections and playback controls untouched. LibVLC needs
-     * a media reopen so its :no-video option is applied before decoding.
+     * Changes only the rendered output. Media3 disables its video track while
+     * LibVLC keeps the same player and lets the VLCVideoLayout surface lifecycle
+     * disable/re-enable video output as the viewer swaps the surface for the disc.
      */
     fun setAudioOnlyMode(enabled: Boolean) {
         if (!isVideo || isAudioOnly == enabled) return
@@ -1520,18 +1519,15 @@ class ViewerVideoState(
                 .build()
             isPreparing = exo.playbackState == Player.STATE_BUFFERING
             isOutputModeTransitioning = false
-            // The audio disc is the visible playback surface in audio-only mode.
-            // When video output returns, wait for Media3 to render its next frame.
             isFirstFrameRendered = enabled
             return
         }
 
-        val mustRecreatePlayer = libVlcPlayer != null
-        forceMediaRecreation = mustRecreatePlayer
-        isOutputModeTransitioning = mustRecreatePlayer
-        isPreparing = true
-        isFirstFrameRendered = false
-        startLibVlcPlayback()
+        // Do not reopen LibVLC or replace its player. Removing VideoPlayerSurface
+        // detaches its VLCVideoLayout; restoring it reattaches video output while
+        // preserving the current audio session, position, rate and selected tracks.
+        isOutputModeTransitioning = false
+        isFirstFrameRendered = enabled
     }
 
     fun toggleFullscreen() {

@@ -692,8 +692,7 @@ fun JustifiedMosaicRow(
     selectedUris: Set<String> = emptySet(),
     onLongPress: (MediaItem) -> Unit = {},
     onToggleSelection: (MediaItem) -> Unit = {},
-    onOpen: (MediaItem) -> Unit,
-    onThumbnailSettled: (String) -> Unit = {}
+    onOpen: (MediaItem) -> Unit
 ) {
     if (items.isEmpty()) return
 
@@ -720,8 +719,7 @@ fun JustifiedMosaicRow(
                 selected = item.uri in selectedUris,
                 onLongPress = { onLongPress(item) },
                 onToggleSelection = { onToggleSelection(item) },
-                onOpen = onOpen,
-                onThumbnailSettled = onThumbnailSettled
+                onOpen = onOpen
             )
         }
     }
@@ -735,20 +733,12 @@ fun MosaicMediaItem(
     selected: Boolean = false,
     onLongPress: () -> Unit = {},
     onToggleSelection: () -> Unit = {},
-    onOpen: (MediaItem) -> Unit,
-    onThumbnailSettled: (String) -> Unit = {}
+    onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
     var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
     var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
     var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
-    var hasReportedThumbnailResult by remember(item.uri) { mutableStateOf(false) }
-    val reportThumbnailResult = {
-        if (!hasReportedThumbnailResult) {
-            hasReportedThumbnailResult = true
-            onThumbnailSettled(item.uri)
-        }
-    }
 
     LaunchedEffect(item.uri, videoRetryScheduled, videoRetryAttempt) {
         if (videoRetryScheduled && item.isVideo) {
@@ -800,7 +790,6 @@ fun MosaicMediaItem(
             contentScale = ContentScale.Crop,
             onSuccess = {
                 videoPreviewUnavailable = false
-                reportThumbnailResult()
             },
             onError = {
                 if (item.isVideo) {
@@ -808,10 +797,8 @@ fun MosaicMediaItem(
                         videoRetryScheduled = true
                     } else if (videoRetryAttempt >= 2) {
                         videoPreviewUnavailable = true
-                        reportThumbnailResult()
                     }
                 } else {
-                    reportThumbnailResult()
                 }
             }
         )

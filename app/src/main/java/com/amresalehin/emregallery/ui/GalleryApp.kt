@@ -445,42 +445,43 @@ fun GalleryApp(
             }
 
             if (hasCompleteIndex) {
-                // Restore directly from SQLite. The first cursor batch is published immediately;
-                // the remaining rows continue loading on IO while Home prepares its first grid.
+                // Restore directly from SQLite. Publish the first small batch immediately so
+                // Home can render real thumbnails, then keep collecting into one mutable
+                // startup buffer. Publishing every 2,048-row batch copied the entire growing
+                // library and repeatedly triggered full Home filtering/sorting/grouping.
                 val indexedItems = ArrayList<MediaItem>()
-                var isFirstBatch = true
+                var publishedItemCount = 0
                 mediaRepository.loadIndexedMediaBatches().collect { batch ->
                     if (batch.isNotEmpty()) {
                         indexedItems.addAll(batch)
-                        // Publish every cursor batch. There is no 8,192-item publication
-                        // threshold: Home can keep exposing already-restored media while
-                        // the remaining index is still being read.
-                        val indexedSnapshot = indexedItems.toList()
-                        media = indexedSnapshot
-                        if (isFirstBatch) {
-                            isFirstBatch = false
+                        if (publishedItemCount == 0) {
+                            val initialSnapshot = indexedItems.toList()
+                            media = initialSnapshot
+                            publishedItemCount = initialSnapshot.size
                             loading = false
                             mediaLoadError = false
-                            val initialSnapshot = indexedSnapshot
                             scope.launch(Dispatchers.Default) {
                                 ThumbnailUtils.prefetchStartupThumbnails(
                                     context.applicationContext,
                                     initialSnapshot.map { it.uri }
                                 )
                             }
+                            // Give the first real media rows one frame before continuing the
+                            // SQLite cursor. Later batches stay off the Compose publication path.
+                            withFrameNanos { }
                         }
-                        // Let Compose observe each publication before the next cursor batch.
-                        withFrameNanos { }
                     }
                 }
 
                 if (indexedItems.isNotEmpty()) {
+                    // One final immutable snapshot replaces the initial launch window. This
+                    // avoids O(n²) cumulative list copying and repeated whole-library grid builds.
+                    if (indexedItems.size != publishedItemCount) {
+                        media = indexedItems.toList()
+                    }
                     loading = false
                     mediaLoadError = false
                 }
-                // Finish startup index restoration only after the committed index has been read.
-                isIndexRestoring = false
-            }
             // Use generation checkpoints on relaunch; the repository falls back to a
             // full scan only when its saved sync state is missing or no longer trustworthy.
             refreshMedia()

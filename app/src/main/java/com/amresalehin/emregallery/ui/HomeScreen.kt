@@ -863,40 +863,7 @@ fun HomeScreen(
                         }
                     }
                 }
-            } else if (sortedMedia.isEmpty() && (loading || collectionDisplayMedia.isNotEmpty())) {
-                // Render an immediate outline/skeleton grid matching the active column count and
-                // mosaic/square style so the gallery structure is visible on frame 1.
-                item(key = "skeleton_header_0", contentType = "skeleton_header") {
-                    HomeSkeletonHeader(titleWidth = 118.dp)
-                }
-                items(
-                    count = 4,
-                    key = { idx -> "skeleton_row_a_$idx" },
-                    contentType = { "skeleton_row" }
-                ) { rowIdx ->
-                    HomeSkeletonMosaicRow(
-                        columnCount = pinchGridColumns,
-                        containerWidth = containerWidth,
-                        rowIndex = rowIdx,
-                        isSquare = (gridStyle == "square")
-                    )
-                }
-                item(key = "skeleton_header_1", contentType = "skeleton_header") {
-                    HomeSkeletonHeader(titleWidth = 148.dp)
-                }
-                items(
-                    count = 4,
-                    key = { idx -> "skeleton_row_b_$idx" },
-                    contentType = { "skeleton_row" }
-                ) { rowIdx ->
-                    HomeSkeletonMosaicRow(
-                        columnCount = pinchGridColumns,
-                        containerWidth = containerWidth,
-                        rowIndex = rowIdx + 4,
-                        isSquare = (gridStyle == "square")
-                    )
-                }
-            } else if (sortedMedia.isEmpty()) {
+            } else if (sortedMedia.isEmpty() && !loading && collectionDisplayMedia.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier

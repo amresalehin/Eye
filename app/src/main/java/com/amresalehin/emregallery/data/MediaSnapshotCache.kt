@@ -32,6 +32,7 @@ object MediaSnapshotCache {
             hash = hash * 31L + item.id
             hash = hash * 31L + item.dateAddedSeconds
             hash = hash * 31L + item.dateTakenMillis
+            hash = hash * 31L + item.uri.hashCode().toLong()
             if (item.isTrashed) hash += 1L
             hash = hash * 31L + item.orientationDegrees
         }
@@ -50,7 +51,9 @@ object MediaSnapshotCache {
      */
     fun mostRecent(media: Iterable<MediaItem>): List<MediaItem> {
         val newest = PriorityQueue<MediaItem>(MAX_ITEMS, oldestFirst)
+        val seenUris = HashSet<String>()
         for (item in media) {
+            if (item.uri.isBlank() || !seenUris.add(item.uri)) continue
             if (newest.size < MAX_ITEMS) {
                 newest.add(item)
             } else if (oldestFirst.compare(item, newest.peek()) > 0) {
@@ -134,9 +137,10 @@ object MediaSnapshotCache {
                     }
                 }
             }
-        }.onSuccess { snapshot ->
+        }.map { snapshot -> snapshot.distinctBy { it.uri } }
+            .onSuccess { snapshot ->
             lastWrittenFingerprint = computeFingerprint(snapshot)
-            Log.d(TAG, "Snapshot restored: ${snapshot.size} media records")
+            Log.d(TAG, "Snapshot restored: ${snapshot.size} unique media records")
         }.onFailure { error ->
             Log.w(TAG, "Snapshot read failed; removing invalid cache", error)
             runCatching { AtomicFile(file).delete() }
@@ -146,7 +150,7 @@ object MediaSnapshotCache {
     @Synchronized
     fun write(context: Context, media: List<MediaItem>) {
         val file = snapshotFile(context)
-        val snapshot = media.take(MAX_ITEMS)
+        val snapshot = media.asSequence().filter { it.uri.isNotBlank() }.distinctBy { it.uri }.take(MAX_ITEMS).toList()
         val fingerprint = computeFingerprint(snapshot)
         if (fingerprint == lastWrittenFingerprint && file.isFile && file.length() > 0L) return
         val parent = file.parentFile

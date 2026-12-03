@@ -179,7 +179,6 @@ class MainActivity : FragmentActivity() {
 
     private fun canManuallyEnterPictureInPicture(state: ViewerVideoState): Boolean =
         state.isVideo &&
-            !state.isAudioOnly &&
             state.isFirstFrameRendered &&
             !state.isPreparing &&
             !state.isHighResolutionPlaybackBlocked &&
@@ -270,10 +269,9 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isFinishing || isDestroyed) return
         runCatching {
             val state = activePipPlaybackState
-            if (state != null && state.isVideo && !state.isAudioOnly) {
-                // Keep the current PiP ratio and remote actions even while the decoder buffers
-                // or playback is temporarily unavailable. buildPictureInPictureParams disables
-                // auto-entry unless the video is actively playing and fully ready.
+            if (state != null && state.isVideo) {
+                // Keep the current PiP ratio and remote actions even in audio-only mode.
+                // Automatic PiP entry remains disabled for audio-only playback.
                 setPictureInPictureParams(buildPictureInPictureParams(state))
             } else {
                 val builder = PictureInPictureParams.Builder()

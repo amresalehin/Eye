@@ -455,7 +455,7 @@ fun SearchScreen(
                             gridColumns = gridColumns,
                             sortOrder = sortOrder,
                             groupBy = groupBy,
-                            folderSortOrder = folderSortOrder,
+                          folderSortOrder = folderSortOrder,
                             gridStyle = gridStyle,
                             listView = listView,
                             hasActiveFilters = !filterState.isDefault,

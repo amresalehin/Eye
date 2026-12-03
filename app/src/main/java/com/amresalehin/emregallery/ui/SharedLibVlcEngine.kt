@@ -30,8 +30,4 @@ internal object SharedLibVlcEngine {
         }
     }
 
-    /** Called from an application IO coroutine so the first video avoids cold-init cost. */
-    fun warmUp(context: Context) {
-        runCatching { get(context.applicationContext) }
-    }
 }

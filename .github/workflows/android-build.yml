@@ -83,7 +83,11 @@ jobs:
 
           NDK_ROOT="$SDK_ROOT/ndk/$NDK_VERSION"
           if [ ! -f "$NDK_ROOT/source.properties" ]; then
+            # sdkmanager closes stdin after accepting licenses; avoid pipefail treating
+            # the resulting SIGPIPE from yes as an installation failure.
+            set +o pipefail
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VERSION"
+            set -o pipefail
           fi
 
           TOOLCHAIN_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"

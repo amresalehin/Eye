@@ -348,7 +348,10 @@ internal fun HomeFastScrollbar(
             val markerX = remember(density) { with(density) { 32.dp.toPx() } }
             val markerPath = remember(
                 sections,
-                scrollbarGeometry,
+                scrollbarGeometry.totalItemsCount,
+                scrollbarGeometry.thumbHeightPx,
+                scrollbarGeometry.maxThumbTravelPx,
+                scrollbarGeometry.canScroll,
                 markerX,
                 markerRadiusPx
             ) {
@@ -480,7 +483,7 @@ internal fun HomeFastScrollbar(
 
             val previewSection = activePreviewSection
             val pillAlpha = scrollbarAlpha
-            if ((dragging || normalScrollPillVisible) && canScroll && previewSection != null) {
+            if ((dragging || normalScrollPillVisible) && scrollbarGeometry.canScroll && previewSection != null) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)

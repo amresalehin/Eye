@@ -420,79 +420,6 @@ internal fun HomeFastScrollbar(
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(36.dp)
-                    .pointerInput(listState, sections) {
-                        var grabOffsetPx = 0f
-                        var scrollJob: Job? = null
-
-                        // Only the thumb is interactive. Touches on the empty rail are left
-                        // untouched so the underlying gallery can receive normal gestures.
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val initialMetrics = scrollbarMetricsState.value
-                            val thumbBottom = initialMetrics.thumbTopPx + initialMetrics.thumbHeightPx
-                            if (
-                                !initialMetrics.canScroll ||
-                                down.position.y < initialMetrics.thumbTopPx ||
-                                down.position.y > thumbBottom
-                            ) {
-                                return@awaitEachGesture
-                            }
-
-                            grabOffsetPx = down.position.y - initialMetrics.thumbTopPx
-                            val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
-                                change.consume()
-                            }
-
-                            if (dragStart != null) {
-                                dragging = true
-                                try {
-                                    verticalDrag(down.id) { change ->
-                                        change.consume()
-                                        val geometry = currentScrollbarGeometry
-                                        val totalItems = geometry.totalItemsCount
-                                        val visibleCount = geometry.visibleItemsCount
-                                        val trackHeight = size.height.toFloat()
-                                        if (totalItems > visibleCount && visibleCount > 0 && trackHeight > 0f) {
-                                            val current = scrollbarMetricsState.value
-                                            val thumbHeight = current.thumbHeightPx.coerceIn(minThumbPx, trackHeight)
-                                            val maxThumbTravel = (trackHeight - thumbHeight).coerceAtLeast(1f)
-                                            val desiredThumbTop = (change.position.y - grabOffsetPx)
-                                                .coerceIn(0f, maxThumbTravel)
-                                            val maxItemIndex = (totalItems - visibleCount).coerceAtLeast(1)
-                                            var targetIndex = (
-                                                desiredThumbTop / maxThumbTravel * maxItemIndex
-                                            ).roundToInt()
-
-                                            // Magnetic landing: gently pull the thumb onto nearby section starts.
-                                            val magnetRadiusPx = with(density) { 22.dp.toPx() }
-                                            val targetItemPosition = (
-                                                desiredThumbTop / maxThumbTravel * maxItemIndex
-                                            )
-                                            val nearestSection = findNearestFastScrollSection(
-                                                sectionSnapshot,
-                                                targetItemPosition
-                                            )
-                                            if (nearestSection != null) {
-                                                val sectionTop = (
-                                                    nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()
-                                                ).coerceIn(0f, 1f) * maxThumbTravel
-                                                if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
-                                                    targetIndex = nearestSection.itemIndex
-                                                }
-                                            }
-
-                                            val target = targetIndex.coerceIn(0, totalItems - 1)
-                                            scrollJob?.cancel()
-                                            scrollJob = scope.launch { listState.scrollToItem(target) }
-                                        }
-                                    }
-                                } finally {
-                                    dragging = false
-                                    scrollJob?.cancel()
-                                }
-                            }
-                        }
-                    }
             ) {
                 Canvas(
                     Modifier
@@ -533,8 +460,106 @@ internal fun HomeFastScrollbar(
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
                     )
                 }
-            }
 
+                // This is the only pointer-input node: its hitbox follows the thumb,
+                // not the full-height rail. Empty rail space remains transparent to touches.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset {
+                            IntOffset(0, scrollbarMetricsState.value.thumbTopPx.roundToInt())
+                        }
+                        .fillMaxWidth()
+                        .height(
+                            with(density) {
+                                scrollbarMetricsState.value.thumbHeightPx
+                                    .coerceAtLeast(0f)
+                                    .toDp()
+                            }
+                        )
+                        .pointerInput(listState, sections, viewportHeightPx) {
+                            var grabOffsetPx = 0f
+                            var scrollJob: Job? = null
+
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val initialMetrics = scrollbarMetricsState.value
+                                if (!initialMetrics.canScroll || initialMetrics.thumbHeightPx <= 0f) {
+                                    return@awaitEachGesture
+                                }
+
+                                // Pointer coordinates are local to this moving thumb hitbox.
+                                grabOffsetPx = down.position.y
+                                val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                    change.consume()
+                                }
+
+                                if (dragStart != null) {
+                                    dragging = true
+                                    try {
+                                        verticalDrag(down.id) { change ->
+                                            change.consume()
+                                            val geometry = currentScrollbarGeometry
+                                            val totalItems = geometry.totalItemsCount
+                                            val visibleCount = geometry.visibleItemsCount
+                                            val trackHeight = viewportHeightPx
+                                            if (
+                                                totalItems > visibleCount &&
+                                                visibleCount > 0 &&
+                                                trackHeight > 0f
+                                            ) {
+                                                val current = scrollbarMetricsState.value
+                                                val thumbHeight = current.thumbHeightPx
+                                                    .coerceIn(minThumbPx, trackHeight)
+                                                val maxThumbTravel =
+                                                    (trackHeight - thumbHeight).coerceAtLeast(1f)
+
+                                                // Convert the moving hitbox's local pointer coordinate
+                                                // back into track coordinates before mapping to an item.
+                                                val pointerYInTrack =
+                                                    current.thumbTopPx + change.position.y
+                                                val desiredThumbTop = (pointerYInTrack - grabOffsetPx)
+                                                    .coerceIn(0f, maxThumbTravel)
+                                                val maxItemIndex =
+                                                    (totalItems - visibleCount).coerceAtLeast(1)
+                                                var targetIndex = (
+                                                    desiredThumbTop / maxThumbTravel * maxItemIndex
+                                                ).roundToInt()
+
+                                                // Magnetic landing: gently pull the thumb onto nearby section starts.
+                                                val magnetRadiusPx = with(density) { 22.dp.toPx() }
+                                                val targetItemPosition =
+                                                    desiredThumbTop / maxThumbTravel * maxItemIndex
+                                                val nearestSection = findNearestFastScrollSection(
+                                                    sectionSnapshot,
+                                                    targetItemPosition
+                                                )
+                                                if (nearestSection != null) {
+                                                    val sectionTop = (
+                                                        nearestSection.itemIndex.toFloat() /
+                                                            maxItemIndex.toFloat()
+                                                    ).coerceIn(0f, 1f) * maxThumbTravel
+                                                    if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
+                                                        targetIndex = nearestSection.itemIndex
+                                                    }
+                                                }
+
+                                                val target = targetIndex.coerceIn(0, totalItems - 1)
+                                                scrollJob?.cancel()
+                                                scrollJob = scope.launch {
+                                                    listState.scrollToItem(target)
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        dragging = false
+                                        scrollJob?.cancel()
+                                    }
+                                }
+                            }
+                        }
+                )
+            }
             val previewSection = activeSortPreviewSection
             val pillAlpha = scrollbarAlpha
             if ((dragging || normalScrollPillVisible) && scrollbarGeometry.canScroll && previewSection != null) {

@@ -427,17 +427,15 @@ object ThumbnailPrewarmManager {
                     }
                 } ?: break
 
-                if (PreparedThumbnailCache.hasPrepared(context, item.uri)) continue
-                if (!PreparedThumbnailCache.hasStorageHeadroom(context)) {
-                    synchronized(lock) {
-                        priorityQueue.clear()
-                        queuedPriorityUris.clear()
-                    }
-                    break
-                }
-
                 try {
-                    PreparedThumbnailCache.prepareIfMissing(context, item.uri)
+                    val prepared = PreparedThumbnailCache.prepareIfMissing(context, item.uri)
+                    if (!prepared && !PreparedThumbnailCache.hasStorageHeadroom(context)) {
+                        synchronized(lock) {
+                            priorityQueue.clear()
+                            queuedPriorityUris.clear()
+                        }
+                        break
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

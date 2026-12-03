@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery
 
 import android.content.Context
-import android.os.Environment
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.data.ContentAwareMediaFilter
 import com.amresalehin.emregallery.data.DualMediaExtractor

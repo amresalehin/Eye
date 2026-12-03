@@ -23,6 +23,18 @@ internal data class MediaStoreMediaRecord(
     val generationModified: Long
 )
 
+internal data class MediaPageCursor(
+    val dateAddedSeconds: Long,
+    val mediaId: Long,
+    val uri: String
+)
+
+internal data class MediaIndexPage(
+    val items: List<MediaItem>,
+    val nextCursor: MediaPageCursor?,
+    val hasMore: Boolean
+)
+
 /**
  * Durable metadata index for MediaStore.
  *
@@ -59,6 +71,7 @@ internal class MediaIndexStore(context: Context) :
         )
         db.execSQL("CREATE INDEX media_index_volume_idx ON media_index(volume_name)")
         db.execSQL("CREATE INDEX media_index_date_idx ON media_index(date_added_seconds DESC)")
+        db.execSQL("CREATE INDEX media_index_page_idx ON media_index(date_added_seconds DESC, media_id DESC, uri DESC)")
         db.execSQL(
             """
             CREATE TABLE media_index_sync_state (
@@ -115,6 +128,9 @@ internal class MediaIndexStore(context: Context) :
         if (oldVersion < 7) {
             addOrientationColumnIfMissing(db, "media_index")
             addOrientationColumnIfMissing(db, "media_index_staging")
+        }
+        if (oldVersion < 8) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS media_index_page_idx ON media_index(date_added_seconds DESC, media_id DESC, uri DESC)")
         }
         if (oldVersion < 5) {
             val columns = mutableSetOf<String>()
@@ -513,41 +529,63 @@ internal class MediaIndexStore(context: Context) :
     }
 
     /**
-     * Streams the committed index in display order without materialising the entire table
-     * before the first result is available. The first batch is intentionally small so Home
-     * can render real media early; subsequent batches are larger to limit UI rebuild churn.
+     * Loads one stable keyset page from the persistent index. The cursor uses the
+     * same three columns as ORDER BY so equal timestamps and IDs cannot duplicate
+     * or skip rows between pages.
      */
-    fun loadAllMediaBatches(
-        firstBatchSize: Int = 180,
-        batchSize: Int = 2_048
-    ): Flow<List<MediaItem>> = flow {
-        val firstLimit = firstBatchSize.coerceAtLeast(1)
-        val nextLimit = batchSize.coerceAtLeast(1)
-        val pending = ArrayList<MediaItem>(firstLimit)
-        var firstBatchEmitted = false
-
+    fun loadMediaPage(
+        pageSize: Int,
+        after: MediaPageCursor? = null
+    ): MediaIndexPage {
+        val safePageSize = pageSize.coerceIn(1, 2_000)
+        val selection = if (after == null) {
+            null
+        } else {
+            "(date_added_seconds < ?) OR " +
+                "(date_added_seconds = ? AND media_id < ?) OR " +
+                "(date_added_seconds = ? AND media_id = ? AND uri < ?)"
+        }
+        val selectionArgs = after?.let {
+            arrayOf(
+                it.dateAddedSeconds.toString(),
+                it.dateAddedSeconds.toString(),
+                it.mediaId.toString(),
+                it.dateAddedSeconds.toString(),
+                it.mediaId.toString(),
+                it.uri
+            )
+        }
+        val rows = ArrayList<MediaItem>(safePageSize + 1)
+        val whereClause = if (selection == null) "" else "WHERE $selection"
         readableDatabase.rawQuery(
             """
             SELECT media_id, uri, name, mime_type, date_added_seconds, date_taken_millis,
                    size_bytes, width, height, relative_path, is_video, duration_millis, is_trashed,
                    orientation_degrees
             FROM media_index
-            ORDER BY date_added_seconds DESC, media_id DESC
+            $whereClause
+            ORDER BY date_added_seconds DESC, media_id DESC, uri DESC
+            LIMIT ?
             """.trimIndent(),
-            null
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                pending.add(cursor.toMediaItem())
-                val targetSize = if (firstBatchEmitted) nextLimit else firstLimit
-                if (pending.size >= targetSize) {
-                    emit(pending.toList())
-                    pending.clear()
-                    firstBatchEmitted = true
-                }
+            if (selectionArgs == null) {
+                arrayOf((safePageSize + 1).toString())
+            } else {
+                selectionArgs + (safePageSize + 1).toString()
             }
+        ).use { cursor ->
+            while (cursor.moveToNext()) rows.add(cursor.toMediaItem())
         }
 
-        if (pending.isNotEmpty()) emit(pending.toList())
+        val hasMore = rows.size > safePageSize
+        if (hasMore) rows.removeAt(rows.lastIndex)
+        val nextCursor = rows.lastOrNull()?.let { item ->
+            MediaPageCursor(
+                dateAddedSeconds = item.dateAddedSeconds,
+                mediaId = item.id,
+                uri = item.uri
+            )
+        }
+        return MediaIndexPage(rows, nextCursor, hasMore)
     }
 
     /**
@@ -978,7 +1016,7 @@ internal class MediaIndexStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "media_index.db"
-        private const val DATABASE_VERSION = 7
+        private const val DATABASE_VERSION = 8
         const val MEMBERSHIP_AUDIT_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L
     }
 }

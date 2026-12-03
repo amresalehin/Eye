@@ -1580,8 +1580,7 @@ fun GalleryApp(
                         },
                         selectedUris = homeSelectedUris,
                         onSelectionChange = { homeSelectedUris = it },
-                        onOpen = { item, orderedItems -> openMediaInViewer(item, orderedItems) },
-                        trackInitialThumbnailReadiness = activeCollectionMediaType == null
+                        onOpen = { item, orderedItems -> openMediaInViewer(item, orderedItems) }
                         )
                         }
                     }

@@ -9,21 +9,18 @@ internal fun shouldAllowBackgroundThumbnailPreparation(
     activeVisibleRequests: Int
 ): Boolean = !isScrolling && activeVisibleRequests == 0
 
-
 /**
- * Restores durable progress. An incomplete checkpoint at the end means the previous pass
- * finished with at least one failed item; restart from the beginning to recheck missing files.
+ * Produce a bounded, URI-deduplicated look-ahead list. Never pass the complete library to the
+ * thumbnail worker; each new viewport replaces the previous window.
  */
-internal fun restoreThumbnailPrewarmIndex(
-    mediaSize: Int,
-    savedNextIndex: Int?,
-    savedCompleted: Boolean
-): Int {
-    if (mediaSize <= 0) return 0
-    val saved = savedNextIndex?.takeIf { it in 0..mediaSize } ?: return 0
-    return when {
-        savedCompleted && saved == mediaSize -> mediaSize
-        saved < mediaSize -> saved
-        else -> 0
-    }
+internal fun boundedThumbnailLookAhead(
+    items: Iterable<MediaItem>,
+    maxItems: Int
+): List<MediaItem> {
+    if (maxItems <= 0) return emptyList()
+    return items.asSequence()
+        .filter { it.uri.isNotBlank() }
+        .distinctBy { it.uri }
+        .take(maxItems)
+        .toList()
 }

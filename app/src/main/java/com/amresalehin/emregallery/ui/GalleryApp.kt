@@ -147,7 +147,7 @@ fun GalleryApp(
     val gridStylePref by prefs.gridStyle.collectAsStateWithLifecycle(initialValue = "masonry")
     val deviceFoldersCatalogueSortOrderPref by prefs.deviceFoldersCatalogueSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
     val deviceFoldersCatalogueGroupByPref by prefs.deviceFoldersCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "initial")
-    val albumCatalogueGroupByPref by prefs.albumCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "none")
+    val albumCatalogueGroupByPref by prefs.albumCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "initial")
     val albumCatalogueSortOrderPref by prefs.albumCatalogueSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
     val deviceFoldersCatalogueGridColumnsPref by prefs.deviceFoldersCatalogueGridColumns.collectAsStateWithLifecycle(initialValue = 3)
     val deviceFoldersCatalogueGridStylePref by prefs.deviceFoldersCatalogueGridStyle.collectAsStateWithLifecycle(initialValue = "square")

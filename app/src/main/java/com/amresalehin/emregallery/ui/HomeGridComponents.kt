@@ -808,6 +808,7 @@ class HomeSlideSelectionController {
     private var selectionCallback: ((Set<String>) -> Unit)? = null
     private var tapCallback: (MediaItem) -> Unit = {}
     private var gestureSelection: MutableSet<String>? = null
+    private var previousGesturePosition: Offset? = null
     private var viewportBounds: Rect? = null
     private var edgeZonePx: Float = 0f
     private var maxEdgeVelocityPxPerSecond: Float = 0f
@@ -869,16 +870,34 @@ class HomeSlideSelectionController {
 
     fun begin(item: MediaItem) {
         gestureSelection = selectedUris.toMutableSet()
+        previousGesturePosition = null
         addToGesture(item)
     }
 
+    /**
+     * Select every thumbnail rectangle intersected by the segment from the previous
+     * finger position to the current one. This avoids skipping tiles when pointer
+     * events arrive sparsely during fast or diagonal drags.
+     */
     fun selectAt(positionInRoot: Offset) {
-        val item = itemAt(positionInRoot) ?: return
-        addToGesture(item)
+        val previous = previousGesturePosition
+        if (previous == null) {
+            itemAt(positionInRoot)?.let(::addToGesture)
+        } else {
+            positionedMedia.values
+                .mapNotNull { positioned ->
+                    segmentEntryFraction(previous, positionInRoot, positioned.bounds)
+                        ?.let { fraction -> fraction to positioned.item }
+                }
+                .sortedBy { it.first }
+                .forEach { (_, item) -> addToGesture(item) }
+        }
+        previousGesturePosition = positionInRoot
     }
 
     fun end() {
         gestureSelection = null
+        previousGesturePosition = null
     }
 
     private fun addToGesture(item: MediaItem) {
@@ -889,6 +908,48 @@ class HomeSlideSelectionController {
             selectionCallback?.invoke(updatedSelection)
         }
     }
+}
+
+/**
+ * Returns the first fraction along a segment that enters [rect], or null when
+ * the segment does not intersect it. Liang-Barsky clipping avoids sampling gaps.
+ */
+internal fun segmentEntryFraction(
+    start: Offset,
+    end: Offset,
+    rect: Rect
+): Float? {
+    val dx = end.x - start.x
+    val dy = end.y - start.y
+    val p = floatArrayOf(-dx, dx, -dy, dy)
+    val q = floatArrayOf(
+        start.x - rect.left,
+        rect.right - start.x,
+        start.y - rect.top,
+        rect.bottom - start.y
+    )
+
+    var entering = 0f
+    var leaving = 1f
+    for (index in p.indices) {
+        val direction = p[index]
+        val distance = q[index]
+        if (kotlin.math.abs(direction) < 0.0001f) {
+            if (distance < 0f) return null
+            continue
+        }
+
+        val fraction = distance / direction
+        if (direction < 0f) {
+            if (fraction > leaving) return null
+            if (fraction > entering) entering = fraction
+        } else {
+            if (fraction < entering) return null
+            if (fraction < leaving) leaving = fraction
+        }
+    }
+
+    return entering.takeIf { entering <= leaving && leaving >= 0f && entering <= 1f }
 }
 
 @Composable

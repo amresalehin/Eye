@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.ui.DayGroup
 import com.amresalehin.emregallery.ui.FastScrollSection
 import com.amresalehin.emregallery.ui.findNearestFastScrollSection
+import com.amresalehin.emregallery.ui.findMagneticFastScrollSection
 import com.amresalehin.emregallery.ui.buildFastScrollSections
 import com.amresalehin.emregallery.ui.buildFastScrollSortPreviewSections
 import com.amresalehin.emregallery.ui.fastScrollSortLabel
@@ -233,6 +234,45 @@ class FastScrollSectionsTest {
         assertEquals(30, findNearestFastScrollSection(sections, 28.0f)?.itemIndex)
         assertEquals(120, findNearestFastScrollSection(sections, 150.0f)?.itemIndex)
         assertEquals(null, findNearestFastScrollSection(emptyList(), 5.0f))
+    }
+
+    @Test
+    fun magneticSectionLandingOnlyQualifiesWithinReleaseRadius() {
+        val sections = listOf(
+            FastScrollSection(itemIndex = 10, label = "January"),
+            FastScrollSection(itemIndex = 30, label = "February")
+        )
+
+        assertEquals(
+            10,
+            findMagneticFastScrollSection(
+                sections = sections,
+                targetItemPosition = 11f,
+                maxItemIndex = 100,
+                maxThumbTravelPx = 1_000f,
+                magnetRadiusPx = 22f
+            )?.itemIndex
+        )
+        assertEquals(
+            null,
+            findMagneticFastScrollSection(
+                sections = sections,
+                targetItemPosition = 13f,
+                maxItemIndex = 100,
+                maxThumbTravelPx = 1_000f,
+                magnetRadiusPx = 22f
+            )
+        )
+        assertEquals(
+            null,
+            findMagneticFastScrollSection(
+                sections = sections,
+                targetItemPosition = 11f,
+                maxItemIndex = 0,
+                maxThumbTravelPx = 1_000f,
+                magnetRadiusPx = 22f
+            )
+        )
     }
 
     @Test

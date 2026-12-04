@@ -743,6 +743,7 @@ fun OverviewTabContent(
     onAddTags: (Collection<String>) -> Unit = {},
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenTag: (String) -> Unit = {},
+    onOpenAlbum: (String) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -859,12 +860,14 @@ fun OverviewTabContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        assignedAlbums.forEach { album ->
+                        assignedAlbums.forEachIndexed { index, album ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                                modifier = Modifier.clickable { onAddToAlbum() }
+                                modifier = Modifier
+                                    .clickable { onOpenAlbum(album.id) }
+                                    .testTag("viewer_album_chip_$index")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),

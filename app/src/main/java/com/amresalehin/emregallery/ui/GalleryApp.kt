@@ -2176,6 +2176,10 @@ fun GalleryApp(
                         newSelectedMedia = null
                     )
                 },
+                onOpenAlbum = { albumId ->
+                    showDetails = false
+                    openCollection(albumId, Destination.VIEWER)
+                },
                 onAddToNamedAlbum = { albumNames ->
                     scope.launch {
                         val cleanNames = albumNames.map { it.trim() }

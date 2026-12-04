@@ -147,6 +147,7 @@ fun ViewerScreen(
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     onOpenTag: (String) -> Unit = {},
+    onOpenAlbum: (String) -> Unit = {},
     transitionProgress: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }
 ) {
     val context = LocalContext.current
@@ -924,7 +925,8 @@ fun ViewerScreen(
                     onAddTags = onAddTags,
                     onAddToNamedAlbum = onAddToNamedAlbum,
                     onOpenAiSettings = onOpenAiSettings,
-                    onOpenTag = onOpenTag
+                    onOpenTag = onOpenTag,
+                    onOpenAlbum = onOpenAlbum
                 )
             }
 

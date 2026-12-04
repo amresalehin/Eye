@@ -66,4 +66,21 @@ class HomeSlideSelectionPathTest {
 
         assertEquals(0f, entry!!, 0.0001f)
     }
+    @Test
+    fun inclusiveSelectionRangeIncludesEveryItemBetweenEndpoints() {
+        assertEquals(2..7, inclusiveSelectionRange(2, 7, 10))
+    }
+
+    @Test
+    fun inclusiveSelectionRangeWorksWhenDraggingBackwards() {
+        assertEquals(2..7, inclusiveSelectionRange(7, 2, 10))
+    }
+
+    @Test
+    fun inclusiveSelectionRangeRejectsInvalidIndices() {
+        assertNull(inclusiveSelectionRange(-1, 2, 5))
+        assertNull(inclusiveSelectionRange(2, 5, 5))
+        assertNull(inclusiveSelectionRange(0, 0, 0))
+    }
+
 }

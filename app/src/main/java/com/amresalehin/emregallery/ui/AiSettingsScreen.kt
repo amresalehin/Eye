@@ -1215,6 +1215,55 @@ fun AiSettingsScreen(
                             .fillMaxWidth()
                             .testTag("ai_custom_prompt_input")
                     )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_prompt_metadata_preview")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Automatic media metadata",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "The following context is appended automatically to each image-analysis request. Values are read from the media item at analysis time; they do not need to be added to the editable prompt above.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider()
+                            AiPromptMetadataRow(
+                                label = "File Name",
+                                description = "Original filename of the selected media."
+                            )
+                            AiPromptMetadataRow(
+                                label = "Local Path",
+                                description = "Full device path, or relative folder path when the full path is unavailable."
+                            )
+                            AiPromptMetadataRow(
+                                label = "Location",
+                                description = "GPS coordinates. Included only when valid GPS metadata is available."
+                            )
+                            AiPromptMetadataRow(
+                                label = "Date and Time",
+                                description = "Capture time, with EXIF and file timestamps used as fallbacks."
+                            )
+                            AiPromptMetadataRow(
+                                label = "People",
+                                description = "Names linked to identified faces. Unnamed or unmatched faces are excluded."
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1285,6 +1334,34 @@ fun AiSettingsScreen(
         )
     }
 
+}
+
+@Composable
+private fun AiPromptMetadataRow(
+    label: String,
+    description: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_prompt_metadata_${label.lowercase().replace(' ', '_')}"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.width(104.dp)
+        )
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 @Composable

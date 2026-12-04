@@ -169,6 +169,7 @@ fun ViewerDetailsDrawer(
     onAddTags: (Collection<String>) -> Unit = { tags -> tags.forEach(onAddTag) },
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
+    onOpenTag: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -558,6 +559,7 @@ fun ViewerDetailsDrawer(
                             },
                             onAddTags = onAddTags,
                             onAddToNamedAlbum = onAddToNamedAlbum,
+                            onOpenTag = onOpenTag,
                             onOpenAiSettings = onOpenAiSettings?.let { openSettings ->
                                 {
                                     onClose()

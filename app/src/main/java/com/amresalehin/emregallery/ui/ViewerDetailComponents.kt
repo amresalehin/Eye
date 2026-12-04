@@ -742,6 +742,7 @@ fun OverviewTabContent(
     onSelectEngine: (String) -> Unit = {},
     onAddTags: (Collection<String>) -> Unit = {},
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
+    onOpenTag: (String) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -940,11 +941,14 @@ fun OverviewTabContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        customTags.sorted().forEach { tag ->
+                        customTags.sorted().forEachIndexed { index, tag ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .clickable { onOpenTag(tag) }
+                                    .testTag("viewer_tag_chip_$index")
                             ) {
                                 Text(
                                     text = tag,

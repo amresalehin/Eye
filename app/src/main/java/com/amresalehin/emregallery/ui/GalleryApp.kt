@@ -2165,6 +2165,17 @@ fun GalleryApp(
                 customPeople = customPeopleMap[currentItem.uri] ?: emptySet(),
                 onAddTag = { tag -> scope.launch { prefs.addTagForMedia(currentItem.uri, tag) } },
                 onAddTags = { tags -> scope.launch { prefs.addTagsForMedia(currentItem.uri, tags) } },
+                onOpenTag = { tag ->
+                    showDetails = false
+                    searchQuery = ""
+                    searchStage = SearchStage.DISCOVERY
+                    pendingSearchFilter = SearchFilterState(selectedTag = tag)
+                    navigateTo(
+                        Destination.SEARCH,
+                        rememberPrevious = true,
+                        newSelectedMedia = null
+                    )
+                },
                 onAddToNamedAlbum = { albumNames ->
                     scope.launch {
                         val cleanNames = albumNames.map { it.trim() }

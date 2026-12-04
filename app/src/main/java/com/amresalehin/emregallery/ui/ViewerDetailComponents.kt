@@ -1342,10 +1342,13 @@ fun OverviewTabContent(
                                             modifier = Modifier.weight(1.1f)
                                         )
                                         Text(
-                                            text = value,
+                                            text = if (label == "Local Path") value.replace("/", "/\u200B") else value,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface,
+                                            softWrap = true,
+                                            maxLines = Int.MAX_VALUE,
+                                            overflow = TextOverflow.Clip,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }

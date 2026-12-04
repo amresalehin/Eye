@@ -808,6 +808,42 @@ class HomeSlideSelectionController {
     private var selectedUris: Set<String> = emptySet()
     private var selectionCallback: ((Set<String>) -> Unit)? = null
     private var gestureSelection: MutableSet<String>? = null
+    private var viewportBounds: Rect? = null
+    private var edgeZonePx: Float = 0f
+    private var maxEdgeVelocityPxPerSecond: Float = 0f
+
+    fun updateViewport(
+        bounds: Rect,
+        edgeZonePx: Float,
+        maxEdgeVelocityPxPerSecond: Float
+    ) {
+        viewportBounds = bounds
+        this.edgeZonePx = edgeZonePx.coerceAtLeast(1f)
+        this.maxEdgeVelocityPxPerSecond = maxEdgeVelocityPxPerSecond.coerceAtLeast(0f)
+    }
+
+    fun itemAt(positionInRoot: Offset): MediaItem? =
+        positionedMedia.values.lastOrNull { it.bounds.contains(positionInRoot) }?.item
+
+    fun edgeScrollVelocity(positionInRoot: Offset): Float {
+        val bounds = viewportBounds ?: return 0f
+        val zone = edgeZonePx
+        if (zone <= 0f || maxEdgeVelocityPxPerSecond <= 0f) return 0f
+
+        val distanceFromTop = positionInRoot.y - bounds.top
+        if (distanceFromTop < zone) {
+            val intensity = ((zone - distanceFromTop) / zone).coerceIn(0f, 1f)
+            return -maxEdgeVelocityPxPerSecond * intensity * intensity
+        }
+
+        val distanceFromBottom = bounds.bottom - positionInRoot.y
+        if (distanceFromBottom < zone) {
+            val intensity = ((zone - distanceFromBottom) / zone).coerceIn(0f, 1f)
+            return maxEdgeVelocityPxPerSecond * intensity * intensity
+        }
+
+        return 0f
+    }
 
     fun updateSelection(
         selectedUris: Set<String>,
@@ -831,8 +867,7 @@ class HomeSlideSelectionController {
     }
 
     fun selectAt(positionInRoot: Offset) {
-        val item = positionedMedia.values.lastOrNull { it.bounds.contains(positionInRoot) }?.item
-            ?: return
+        val item = itemAt(positionInRoot) ?: return
         addToGesture(item)
     }
 
@@ -941,9 +976,6 @@ fun MosaicMediaItem(
     }
 
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    var tileCoordinates by remember(item.uri, dragSelectionController) {
-        mutableStateOf<LayoutCoordinates?>(null)
-    }
     DisposableEffect(item.uri, dragSelectionController) {
         onDispose { dragSelectionController?.unregister(item.uri) }
     }
@@ -969,7 +1001,6 @@ fun MosaicMediaItem(
                 shape = MosaicTileShape
             )
             .onGloballyPositioned { coordinates ->
-                tileCoordinates = coordinates
                 dragSelectionController?.register(item, coordinates.boundsInRoot())
             }
             .combinedClickable(
@@ -977,36 +1008,6 @@ fun MosaicMediaItem(
                 indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 onClick = { if (selected) onToggleSelection() else onOpen(item) },
                 onLongClick = if (dragSelectionController == null) onLongPress else null
-            )
-            .then(
-                dragSelectionController?.let { controller ->
-                    Modifier.pointerInput(item.uri, controller) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val longPress = awaitLongPressOrCancellation(down.id)
-                                ?: return@awaitEachGesture
-
-                            controller.begin(item)
-                            try {
-                                longPress.consume()
-                                tileCoordinates?.localToRoot(longPress.position)
-                                    ?.let(controller::selectAt)
-
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: break
-                                    if (!change.pressed) break
-                                    change.consume()
-                                    tileCoordinates?.localToRoot(change.position)
-                                        ?.let(controller::selectAt)
-                                }
-                            } finally {
-                                controller.end()
-                            }
-                        }
-                    }
-                } ?: Modifier
             )
     ) {
         if (!thumbnailLoaded && !videoPreviewUnavailable) {

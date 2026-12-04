@@ -3,8 +3,9 @@ package com.amresalehin.emregallery.data
 import kotlin.math.abs
 
 internal const val DEFAULT_RAM_LOOK_AHEAD_ROWS = 3
+internal const val DEFAULT_RAM_PREFETCH_ITEMS = 120
 internal const val DEFAULT_RAM_LOOK_BEHIND_ROWS = 1
-internal const val DEFAULT_RAM_MAX_ITEMS = 12
+internal const val DEFAULT_RAM_MAX_ITEMS = DEFAULT_RAM_PREFETCH_ITEMS
 internal const val DEFAULT_RAM_MICRO_BATCH_SIZE = 3
 internal const val DEFAULT_DISK_LOOK_AHEAD_ROWS = 3
 internal const val DEFAULT_DISK_MAX_ITEMS = 12
@@ -13,9 +14,8 @@ internal const val FAST_FLING_ROW_DELTA_THRESHOLD = 3
 /**
  * Granular look-ahead schedule around the currently visible rows.
  *
- * - [ramMicroBatches]: Immediate look-ahead rows closest to the viewport (default 3 rows ahead +
- *   1 row behind), split into small row-sized micro-batches so row +1 warms into Coil's RAM cache
- *   before row +2 starts, and stale work cancels immediately when the user keeps scrolling.
+ * - [ramMicroBatches]: Up to 120 forward items, split into small micro-batches so nearby items
+ *   warm into Coil's RAM cache first; visible requests retain priority.
  * - [diskItems]: A tight, bounded band just beyond the RAM window for idle disk-cache preparation.
  */
 internal data class GranularLookAheadPlan(
@@ -60,8 +60,8 @@ internal fun boundedThumbnailLookAhead(
 }
 
 /**
- * Build a granular two-tier look-ahead plan around [visibleRowIndices]:
- * 1. Nearest rows ahead (and 1 row behind) chunked into small RAM-warmup micro-batches.
+ * Build a two-tier look-ahead plan around [visibleRowIndices]:
+ * 1. Up to [ramMaxItems] forward items, chunked into small RAM-warmup micro-batches.
  * 2. Next few rows beyond the RAM window for low-priority disk preparation.
  *
  * Items already visible on screen are excluded so look-ahead never duplicates visible requests.
@@ -70,8 +70,8 @@ internal fun buildGranularLookAheadPlan(
     rows: List<Pair<String, List<MediaItem>>>,
     visibleRowIndices: List<Int>,
     direction: Int,
-    ramAheadRows: Int = DEFAULT_RAM_LOOK_AHEAD_ROWS,
-    ramBehindRows: Int = DEFAULT_RAM_LOOK_BEHIND_ROWS,
+    ramAheadRows: Int = rows.size,
+    ramBehindRows: Int = 0,
     ramMaxItems: Int = DEFAULT_RAM_MAX_ITEMS,
     microBatchSize: Int = DEFAULT_RAM_MICRO_BATCH_SIZE,
     diskAheadRows: Int = DEFAULT_DISK_LOOK_AHEAD_ROWS,
@@ -118,7 +118,7 @@ internal fun buildGranularLookAheadPlan(
         ramItems.chunked(microBatchSize.coerceAtLeast(1))
     }
 
-    val diskStartOffset = ramAheadRows.coerceAtLeast(0) + 1
+    val diskStartOffset = (ramRowIndices.maxOfOrNull { kotlin.math.abs(it - forwardAnchor) } ?: 0) + 1
     val diskEndOffset = diskStartOffset + diskAheadRows.coerceAtLeast(0) - 1
     val diskRowIndices = ArrayList<Int>(diskAheadRows.coerceAtLeast(0))
     if (diskAheadRows > 0) {

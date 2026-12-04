@@ -93,8 +93,7 @@ object TesseractOcr {
         File(cacheDirectory(context), "${cacheKey(uri)}.json")
 
     private fun importLegacyCacheFiles(context: Context, uri: Uri) {
-        val store = OcrResultStore(context)
-        try {
+        val store = OcrResultStore.get(context)
         val structuredFile = runCatching { cacheResultsFile(context, uri) }.getOrNull()
         if (structuredFile?.isFile == true) {
             val imported = runCatching {
@@ -137,18 +136,6 @@ object TesseractOcr {
             )))
             legacyFile.delete()
         }
-        } finally {
-            store.close()
-        }
-    }
-
-    private inline fun <T> withResultStore(context: Context, block: (OcrResultStore) -> T): T {
-        val store = OcrResultStore(context)
-        return try {
-            block(store)
-        } finally {
-            store.close()
-        }
     }
 
     fun hasCachedResult(context: Context, uri: Uri): Boolean =
@@ -157,7 +144,7 @@ object TesseractOcr {
     /** Reads all independent engine/model/language records, migrating old cache files once. */
     fun readCachedResults(context: Context, uri: Uri): List<OcrLanguageResult> {
         importLegacyCacheFiles(context, uri)
-        return withResultStore(context) { it.readForMedia(uri.toString()) }
+        return OcrResultStore.get(context).readForMedia(uri.toString())
     }
 
     /** Compatibility accessor used by document search and older call sites. */
@@ -190,7 +177,7 @@ object TesseractOcr {
     fun saveCachedResults(context: Context, uri: Uri, results: List<OcrLanguageResult>) {
         if (results.isEmpty()) return
         importLegacyCacheFiles(context, uri)
-        withResultStore(context) { it.upsert(uri.toString(), results) }
+        OcrResultStore.get(context).upsert(uri.toString(), results)
         refreshSearchIndex(context, listOf(uri.toString()))
     }
 
@@ -209,9 +196,11 @@ object TesseractOcr {
         mediaUris.distinct().forEach { mediaUri ->
             runCatching { importLegacyCacheFiles(context, Uri.parse(mediaUri)) }
         }
-        val (deleted, affectedUris) = withResultStore(context) {
-            it.deleteSelection(engine, modelId, languageCodes)
-        }
+        val (deleted, affectedUris) = OcrResultStore.get(context).deleteSelection(
+            engine,
+            modelId,
+            languageCodes
+        )
         refreshSearchIndex(context, affectedUris)
         return deleted
     }
@@ -219,7 +208,7 @@ object TesseractOcr {
     private fun refreshSearchIndex(context: Context, mediaUris: Collection<String>) {
         if (mediaUris.isEmpty()) return
         runCatching {
-            val store = OcrResultStore(context)
+            val store = OcrResultStore.get(context)
             val index = OcrSearchIndex(context)
             try {
                 mediaUris.distinct().forEach { mediaUri ->
@@ -230,7 +219,6 @@ object TesseractOcr {
                 }
             } finally {
                 index.close()
-                store.close()
             }
         }
     }
@@ -391,7 +379,7 @@ object TesseractOcr {
     }
 
     fun cachedResultCount(context: Context): Int {
-        val databaseCount = runCatching { withResultStore(context) { it.cachedMediaCount() } }.getOrDefault(0)
+        val databaseCount = runCatching { OcrResultStore.get(context).cachedMediaCount() }.getOrDefault(0)
         val legacyFileCount = File(context.filesDir, "ocr-results").listFiles()
             ?.count { it.isFile && (it.extension == "txt" || it.extension == "json") } ?: 0
         return databaseCount + legacyFileCount
@@ -401,7 +389,7 @@ object TesseractOcr {
         val legacyDirectory = File(context.filesDir, "ocr-results")
         val legacyFileCount = legacyDirectory.listFiles()
             ?.count { it.isFile && (it.extension == "txt" || it.extension == "json") } ?: 0
-        val deletedMediaCount = runCatching { withResultStore(context) { it.clearAll() } }.getOrDefault(0)
+        val deletedMediaCount = runCatching { OcrResultStore.get(context).clearAll() }.getOrDefault(0)
         val directory = File(context.filesDir, "ocr-results")
         directory.listFiles()?.filter {
             it.isFile && (it.extension == "txt" || it.extension == "json")

@@ -1241,11 +1241,6 @@ fun AiSettingsScreen(
                             .fillMaxWidth()
                             .testTag("ai_custom_prompt_input")
                     )
-                    Text(
-                        text = "Edit the prompt and output rules, then save both together. Reset restores the built-in defaults.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

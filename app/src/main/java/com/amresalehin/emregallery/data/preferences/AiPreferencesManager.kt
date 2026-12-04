@@ -49,6 +49,17 @@ data class AiConfig(
     val providerName: String = "Default provider"
 ) {
     companion object {
+        const val MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = """Mandatory output requirements:
+Return the collections key as an array of strings, never as a single collection string.
+Generate 1–3 distinct collections that genuinely and meaningfully apply to this image; avoid redundant variations.
+Make collections context-aware, using a combination of broad, general categories and specific groupings where appropriate.
+Return an empty collections array only when no meaningful collection can be identified.
+Format every tag in Title Case, preserving standard acronyms and established brand casing.
+Format every collection name in Title Case; keep short connecting words lowercase and preserve standard acronyms and established brand casing.
+Keep tags relevant to the visual content of the image.
+Write a detailed description of the image.
+Do not return a separate details field; keep useful facts in the description."""
+
         const val DEFAULT_ANALYSIS_PROMPT_TEMPLATE = """Analyze this image for an media organizer app.
 Return ONLY a valid JSON object with this exact schema:
 {

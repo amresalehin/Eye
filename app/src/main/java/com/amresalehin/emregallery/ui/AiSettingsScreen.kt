@@ -1207,7 +1207,7 @@ fun AiSettingsScreen(
                     OutlinedTextField(
                         value = promptInput,
                         onValueChange = { promptInput = it },
-                        label = { Text("Prompt sent to API") },
+                        label = { Text("Editable prompt") },
                         minLines = 12,
                         maxLines = 20,
                         shape = RoundedCornerShape(14.dp),
@@ -1215,6 +1215,40 @@ fun AiSettingsScreen(
                             .fillMaxWidth()
                             .testTag("ai_custom_prompt_input")
                     )
+                    Text(
+                        text = "Your editable prompt is followed by the fixed output requirements and automatic media metadata below. Both are appended to the image-analysis request.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_prompt_output_requirements_preview")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Automatically appended output requirements",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("ai_prompt_mandatory_output_requirements")
+                            )
+                        }
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),

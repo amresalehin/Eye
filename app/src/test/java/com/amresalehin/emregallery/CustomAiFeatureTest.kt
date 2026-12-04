@@ -400,6 +400,7 @@ class CustomAiFeatureTest {
             )
         )
 
+        assertTrue(prompt.contains(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS))
         assertTrue(prompt.contains("File Name - family.jpg"))
         assertTrue(prompt.contains("Local Path - /storage/emulated/0/DCIM/Camera/family.jpg"))
         assertTrue(prompt.contains("Date and Time - 2026-12-04 09:30:00 IST"))

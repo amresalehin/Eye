@@ -1139,7 +1139,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearAiCache() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { aiStore.clearAll() }
+            withContext(Dispatchers.IO) { aiStore.clearSearchIndexCache() }
             refreshCounts()
         }
     }

@@ -175,7 +175,8 @@ fun ArchiveScreen(
                 } else {
                     onOpen(item)
                 }
-            }
+            },
+            orderedMedia = visibleItems
         )
     }
 

@@ -178,7 +178,8 @@ fun FavouritesScreen(
                 } else {
                     onOpen(item)
                 }
-            }
+            },
+            orderedMedia = visibleItems
         )
     }
 

@@ -132,6 +132,7 @@ fun GalleryApp(
     var searchStage by remember { mutableStateOf(SearchStage.DISCOVERY) }
     var searchQuery by remember { mutableStateOf("") }
     var pendingSearchFilter by remember { mutableStateOf<SearchFilterState?>(null) }
+    var returnToViewerOnSearchFilterBack by remember { mutableStateOf(false) }
     var albumFilter by remember { mutableStateOf<String?>(null) }
     val favourites by prefs.favourites.collectAsStateWithLifecycle(initialValue = emptySet())
     val hidden by prefs.hidden.collectAsStateWithLifecycle(initialValue = emptySet())
@@ -2170,6 +2171,7 @@ fun GalleryApp(
                             },
                             onClearRecent = { scope.launch { prefs.clearRecentSearches() } },
                             onBack = {
+                                returnToViewerOnSearchFilterBack = false
                                 searchQuery = ""
                                 searchStage = SearchStage.DISCOVERY
                                 performBackNavigation()
@@ -2215,6 +2217,7 @@ fun GalleryApp(
                                 }
                             },
                             initialFilter = pendingSearchFilter,
+                            returnToOriginOnActiveFilterBack = returnToViewerOnSearchFilterBack,
                             onConsumeInitialFilter = { pendingSearchFilter = null }
                         )
                     }
@@ -2251,6 +2254,7 @@ fun GalleryApp(
                 onAddTags = { tags -> scope.launch { prefs.addTagsForMedia(currentItem.uri, tags) } },
                 onOpenTag = { tag ->
                     showDetails = false
+                    returnToViewerOnSearchFilterBack = true
                     searchQuery = ""
                     searchStage = SearchStage.DISCOVERY
                     pendingSearchFilter = SearchFilterState(selectedTag = tag)
@@ -2444,6 +2448,7 @@ fun GalleryApp(
                         onMenuClick = { showSidePanel = true },
                         onOptionsClick = { showHomeViewOptionsSheet = true },
                         onClick = {
+                            returnToViewerOnSearchFilterBack = false
                             navigateTo(Destination.SEARCH)
                             searchStage = SearchStage.DISCOVERY
                             searchQuery = ""

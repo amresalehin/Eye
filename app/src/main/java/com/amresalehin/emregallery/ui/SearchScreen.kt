@@ -65,6 +65,11 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
+internal fun shouldExitSearchToOriginOnBack(
+    returnToOriginOnActiveFilter: Boolean,
+    hasActiveFilter: Boolean
+): Boolean = returnToOriginOnActiveFilter && hasActiveFilter
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
@@ -96,6 +101,7 @@ fun SearchScreen(
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     onOpenSuggestion: (SearchSuggestion) -> Unit,
     initialFilter: SearchFilterState? = null,
+    returnToOriginOnActiveFilterBack: Boolean = false,
     onConsumeInitialFilter: () -> Unit = {},
     onShareSelected: (List<MediaItem>) -> Unit = {},
     onMoveSelectedToLocked: (List<MediaItem>) -> Unit = {},
@@ -320,6 +326,10 @@ fun SearchScreen(
     // Handle Back Press navigation cleanly
     BackHandler {
         when {
+            shouldExitSearchToOriginOnBack(
+                returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
+                hasActiveFilter = !filterState.isDefault
+            ) -> onBack()
             !filterState.isDefault -> {
                 clearFilterAndReturnToDiscoveryIfNeeded()
             }

@@ -195,7 +195,8 @@ fun LockedFolderScreen(
                 } else {
                     onOpen(item)
                 }
-            }
+            },
+            orderedMedia = visibleItems
         )
     }
 

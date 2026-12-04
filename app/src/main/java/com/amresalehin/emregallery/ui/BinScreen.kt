@@ -193,7 +193,8 @@ fun BinScreen(
                 } else {
                     onOpen(item)
                 }
-            }
+            },
+            orderedMedia = visibleItems
         )
     }
 

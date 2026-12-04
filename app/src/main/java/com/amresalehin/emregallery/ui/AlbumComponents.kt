@@ -43,7 +43,7 @@ fun CreateAlbumDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (parentPath.isBlank()) "Create new folder or album" else "Create nested sub-folder")
+            Text(if (parentPath.isBlank()) "Create New Album" else "Create Nested Album")
         },
         text = {
             Column(
@@ -53,7 +53,7 @@ fun CreateAlbumDialog(
                 OutlinedTextField(
                     value = albumName,
                     onValueChange = { albumName = it },
-                    label = { Text("Folder / Album name") },
+                    label = { Text("Album Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -131,7 +131,7 @@ fun AddToAlbumBottomSheet(
     onDismiss: () -> Unit,
     onToggleAlbum: (CustomAlbum) -> Unit,
     onCreateNewAlbum: () -> Unit,
-    title: String = "Move to folder / album"
+    title: String = "Add to Album"
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss
@@ -172,9 +172,9 @@ fun AddToAlbumBottomSheet(
                         onCreateNewAlbum()
                     }
                 ) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("New Folder")
+                    Text("New Album")
                 }
             }
 
@@ -189,14 +189,14 @@ fun AddToAlbumBottomSheet(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Default.FolderOpen,
+                            imageVector = Icons.Default.PhotoAlbum,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(40.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "No custom folders yet. Tap 'New Folder' to create one and organize your photos!",
+                            text = "No albums yet. Tap 'New Album' to create one and organize your media.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -244,7 +244,7 @@ fun AddToAlbumBottomSheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (contains) Icons.Default.FolderOpen else Icons.Default.Folder,
+                                            imageVector = Icons.Default.PhotoAlbum,
                                             contentDescription = null,
                                             tint = if (contains) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(22.dp)

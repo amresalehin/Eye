@@ -22,7 +22,8 @@ android {
         applicationId = "com.amresalehin.emregallery"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        // Epoch seconds keep local and CI builds on a monotonically increasing update path.
+        versionCode = (System.currentTimeMillis() / 1_000L).toInt()
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -30,9 +31,20 @@ android {
         }
     }
 
+    signingConfigs {
+        // Stable debug-only signing identity shared by local and CI builds.
+        create("ciDebug") {
+            storeFile = file("ci-debug.keystore")
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug {
-            // Debug build configuration
+            signingConfig = signingConfigs.getByName("ciDebug")
         }
         release {
             isMinifyEnabled = true
@@ -43,7 +55,7 @@ android {
             // Use the exact release shrinker configuration, but sign with the debug key
             // so the optimized APK remains directly installable from GitHub releases.
             initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("ciDebug")
             matchingFallbacks += listOf("release")
         }
     }

@@ -149,8 +149,15 @@ fun DeviceFoldersScreen(
                     else -> ""
                 }
             }
+            val sortPositionByFolderPath = filteredFolders.withIndex()
+                .associate { (index, folder) -> folder.path to index }
+
             grouped.entries
-                .sortedByDescending { it.key }
+                .sortedBy { (_, entries) ->
+                    entries.minOfOrNull { folder ->
+                        sortPositionByFolderPath[folder.path] ?: Int.MAX_VALUE
+                    } ?: Int.MAX_VALUE
+                }
                 .map { (key, entries) ->
                     val label = when (groupBy) {
                         "day" -> formatDeviceFolderDate(entries.firstOrNull()?.creationTimestampMillis ?: 0L, "EEE, d MMM yyyy")

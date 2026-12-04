@@ -590,6 +590,27 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         AiStoreEvents.notifyMediaUpdated()
     }
 
+    /**
+     * Clears and rebuilds the derived full-text search cache without touching
+     * persisted AI analyses (titles, descriptions, tags, or collections).
+     */
+    @Synchronized
+    fun clearSearchIndexCache() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            createAiSearchIndex(db)
+            if (hasAiSearchIndex(db)) {
+                db.delete("ai_search_fts", null, null)
+                rebuildAiSearchIndex(db)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        AiStoreEvents.notifyMediaUpdated()
+    }
+
     @Synchronized
     fun clearAll() {
         val db = writableDatabase

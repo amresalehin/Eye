@@ -83,16 +83,20 @@ private data class FastScrollbarMetrics(
 internal const val FAST_SCROLLBAR_REVEAL_DISTANCE_DP = 240f
 
 internal fun hasReachedFastScrollbarRevealDistance(
-    firstVisibleItemIndex: Int,
-    firstVisibleItemScrollOffset: Int,
+    startItemIndex: Int,
+    startScrollOffset: Int,
+    currentItemIndex: Int,
+    currentScrollOffset: Int,
     estimatedItemHeightPx: Float,
     revealDistancePx: Float
 ): Boolean {
     if (revealDistancePx <= 0f) return true
-    val estimatedDistancePx =
-        firstVisibleItemIndex.coerceAtLeast(0) * estimatedItemHeightPx.coerceAtLeast(1f) +
-            firstVisibleItemScrollOffset.coerceAtLeast(0)
-    return estimatedDistancePx >= revealDistancePx
+    val itemHeight = estimatedItemHeightPx.coerceAtLeast(1f)
+    val startPositionPx =
+        startItemIndex.coerceAtLeast(0) * itemHeight + startScrollOffset.coerceAtLeast(0)
+    val currentPositionPx =
+        currentItemIndex.coerceAtLeast(0) * itemHeight + currentScrollOffset.coerceAtLeast(0)
+    return abs(currentPositionPx - startPositionPx) >= revealDistancePx
 }
 
 internal fun shouldDrawFastScrollMarker(
@@ -373,15 +377,30 @@ internal fun HomeFastScrollbar(
             }
             val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
             LaunchedEffect(listState, scrollbarGeometry.firstVisibleItemSizePx, scrollbarRevealDistancePx) {
+                var sessionStartPosition: Pair<Int, Int>? = null
                 snapshotFlow {
-                    hasReachedFastScrollbarRevealDistance(
-                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                        firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                        estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
-                        revealDistancePx = scrollbarRevealDistancePx
+                    Triple(
+                        listState.isScrollInProgress,
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset
                     )
-                }.distinctUntilChanged().collect { passedRevealDistance ->
-                    hasScrolledPastRevealDistance = passedRevealDistance
+                }.collect { (scrolling, itemIndex, scrollOffset) ->
+                    if (!scrolling) {
+                        sessionStartPosition = null
+                        hasScrolledPastRevealDistance = false
+                    } else {
+                        val start = sessionStartPosition ?: (itemIndex to scrollOffset).also {
+                            sessionStartPosition = it
+                        }
+                        hasScrolledPastRevealDistance = hasReachedFastScrollbarRevealDistance(
+                            startItemIndex = start.first,
+                            startScrollOffset = start.second,
+                            currentItemIndex = itemIndex,
+                            currentScrollOffset = scrollOffset,
+                            estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
+                            revealDistancePx = scrollbarRevealDistancePx
+                        )
+                    }
                 }
             }
             LaunchedEffect(listState, viewportHeightPx, minThumbPx) {

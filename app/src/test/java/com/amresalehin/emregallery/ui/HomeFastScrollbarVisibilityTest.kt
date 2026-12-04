@@ -10,8 +10,10 @@ class HomeFastScrollbarVisibilityTest {
     fun scrollbarRemainsHiddenBeforeRevealDistance() {
         assertFalse(
             hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 1,
-                firstVisibleItemScrollOffset = 139,
+                startItemIndex = 0,
+                startScrollOffset = 0,
+                currentItemIndex = 1,
+                currentScrollOffset = 139,
                 estimatedItemHeightPx = 100f,
                 revealDistancePx = 240f
             )
@@ -22,9 +24,25 @@ class HomeFastScrollbarVisibilityTest {
     fun scrollbarAppearsAtRevealDistance() {
         assertTrue(
             hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 1,
-                firstVisibleItemScrollOffset = 140,
+                startItemIndex = 0,
+                startScrollOffset = 0,
+                currentItemIndex = 1,
+                currentScrollOffset = 140,
                 estimatedItemHeightPx = 100f,
+                revealDistancePx = 240f
+            )
+        )
+    }
+
+    @Test
+    fun shortScrollFromMiddleOfLibraryDoesNotRevealScrollbar() {
+        assertFalse(
+            hasReachedFastScrollbarRevealDistance(
+                startItemIndex = 120,
+                startScrollOffset = 20,
+                currentItemIndex = 121,
+                currentScrollOffset = 80,
+                estimatedItemHeightPx = 120f,
                 revealDistancePx = 240f
             )
         )
@@ -34,8 +52,10 @@ class HomeFastScrollbarVisibilityTest {
     fun scrollbarAppearsAfterMultipleRows() {
         assertTrue(
             hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 2,
-                firstVisibleItemScrollOffset = 0,
+                startItemIndex = 0,
+                startScrollOffset = 0,
+                currentItemIndex = 2,
+                currentScrollOffset = 0,
                 estimatedItemHeightPx = 120f,
                 revealDistancePx = 240f
             )
@@ -46,8 +66,10 @@ class HomeFastScrollbarVisibilityTest {
     fun negativeScrollValuesDoNotCreateFalseDistance() {
         assertFalse(
             hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = -1,
-                firstVisibleItemScrollOffset = -50,
+                startItemIndex = 0,
+                startScrollOffset = 0,
+                currentItemIndex = -1,
+                currentScrollOffset = -50,
                 estimatedItemHeightPx = 120f,
                 revealDistancePx = 240f
             )
@@ -58,8 +80,10 @@ class HomeFastScrollbarVisibilityTest {
     fun zeroRevealDistanceShowsImmediately() {
         assertTrue(
             hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 0,
-                firstVisibleItemScrollOffset = 0,
+                startItemIndex = 0,
+                startScrollOffset = 0,
+                currentItemIndex = 0,
+                currentScrollOffset = 0,
                 estimatedItemHeightPx = 120f,
                 revealDistancePx = 0f
             )

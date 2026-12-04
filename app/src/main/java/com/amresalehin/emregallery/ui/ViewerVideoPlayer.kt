@@ -106,6 +106,18 @@ enum class PlaybackDecoderPreference { AUTOMATIC, HARDWARE, SOFTWARE }
 
 enum class PlaybackTrackType { AUDIO, SUBTITLE }
 
+internal const val VIDEO_SEEK_EDGE_FRACTION = 0.25f
+
+/** Keep seek gestures at the outer quarter of the video, reserving its center for play/pause. */
+internal fun videoTapSeekDirection(positionX: Float, containerWidth: Float): Int {
+    if (containerWidth <= 0f) return 0
+    return when {
+        positionX < containerWidth * VIDEO_SEEK_EDGE_FRACTION -> -1
+        positionX > containerWidth * (1f - VIDEO_SEEK_EDGE_FRACTION) -> 1
+        else -> 0
+    }
+}
+
 data class PlaybackTrackOption(
     val key: String,
     val label: String,
@@ -1978,7 +1990,7 @@ fun VideoPlayerSurface(
             version = currentSeekFeedbackVersion,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .fillMaxWidth(0.528f)
+                .fillMaxWidth(VIDEO_SEEK_EDGE_FRACTION)
                 .fillMaxHeight(),
             onTapSeek = {
                 val nextAmount = nextSeekFeedbackAmountMs(
@@ -1996,7 +2008,7 @@ fun VideoPlayerSurface(
             version = currentSeekFeedbackVersion,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .fillMaxWidth(0.528f)
+                .fillMaxWidth(VIDEO_SEEK_EDGE_FRACTION)
                 .fillMaxHeight(),
             onTapSeek = {
                 val nextAmount = nextSeekFeedbackAmountMs(

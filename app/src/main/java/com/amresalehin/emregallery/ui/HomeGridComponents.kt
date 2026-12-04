@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
@@ -21,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,12 +37,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
@@ -59,6 +64,7 @@ import coil.size.Size
 import coil.size.Precision
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.withFrameNanos
@@ -67,6 +73,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
@@ -879,6 +886,121 @@ fun HomeGroupHeader(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )
+        }
+    }
+}
+
+@Composable
+internal fun rememberSlideSelectionGestureModifier(
+    controller: HomeSlideSelectionController,
+    gridState: LazyGridState
+): Modifier {
+    val density = LocalDensity.current
+    var gridCoordinates by remember(gridState, controller) {
+        mutableStateOf<LayoutCoordinates?>(null)
+    }
+    val latestGridCoordinates = rememberUpdatedState(gridCoordinates)
+
+    return Modifier
+        .onGloballyPositioned { coordinates ->
+            gridCoordinates = coordinates
+            controller.updateViewport(
+                bounds = coordinates.boundsInRoot(),
+                edgeZonePx = with(density) { 160.dp.toPx() },
+                maxEdgeVelocityPxPerSecond = with(density) { 2_400.dp.toPx() }
+            )
+        }
+        .pointerInput(controller, gridState) {
+            coroutineScope {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    val startCoordinates = latestGridCoordinates.value
+                        ?: return@awaitEachGesture
+                    val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                    val startItem = controller.itemAt(startPositionInRoot)
+                        ?: return@awaitEachGesture
+
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                    if (longPress == null) {
+                        val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                        if (upChange != null && !upChange.pressed && !upChange.isConsumed) {
+                            val delta = upChange.position - down.position
+                            val touchSlop = viewConfiguration.touchSlop
+                            val distanceSquared = delta.x * delta.x + delta.y * delta.y
+                            if (distanceSquared <= touchSlop * touchSlop) {
+                                controller.tap(startItem)
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    controller.begin(startItem)
+                    try {
+                        longPress.consume()
+                        var pointerPositionInRoot = startCoordinates.localToRoot(longPress.position)
+                        controller.selectAt(pointerPositionInRoot)
+
+                        val autoScrollJob = launch {
+                            var previousFrameNanos = 0L
+                            while (isActive) {
+                                val frameNanos = withFrameNanos { it }
+                                val previous = previousFrameNanos
+                                previousFrameNanos = frameNanos
+                                val velocity = controller.edgeScrollVelocity(pointerPositionInRoot)
+                                if (previous == 0L || velocity == 0f) continue
+
+                                val frameSeconds = (
+                                    (frameNanos - previous).coerceAtLeast(0L) /
+                                        1_000_000_000f
+                                    ).coerceAtMost(0.05f)
+                                val scrollDelta = velocity * frameSeconds
+                                if (kotlin.math.abs(scrollDelta) >= 0.25f) {
+                                    gridState.scrollBy(scrollDelta)
+                                    controller.selectAt(pointerPositionInRoot)
+                                }
+                            }
+                        }
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: break
+                                if (!change.pressed) break
+                                if (event.changes.any { it.id != down.id && it.pressed }) break
+
+                                val coordinates = latestGridCoordinates.value ?: break
+                                pointerPositionInRoot = coordinates.localToRoot(change.position)
+                                change.consume()
+                                controller.selectAt(pointerPositionInRoot)
+                            }
+                        } finally {
+                            autoScrollJob.cancel()
+                        }
+                    } finally {
+                        controller.end()
+                    }
+                }
+            }
+        }
+}
+
+@Composable
+internal fun rememberSlideSelectionTargetModifier(
+    item: MediaItem,
+    controller: HomeSlideSelectionController?
+): Modifier {
+    DisposableEffect(item.uri, controller) {
+        onDispose { controller?.unregister(item.uri) }
+    }
+    return if (controller == null) {
+        Modifier
+    } else {
+        Modifier.onGloballyPositioned { coordinates ->
+            controller.register(item, coordinates.boundsInRoot())
         }
     }
 }

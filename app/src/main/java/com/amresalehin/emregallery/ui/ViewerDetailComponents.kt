@@ -1443,12 +1443,12 @@ private fun OcrSavedResultSelector(
                     onClick = { onSelect(result.id) },
                     label = {
                         Text(
-                            "$engineLabel · \${result.languageName}",
+                            "$engineLabel · ${result.languageName}",
                             maxLines = 1,
                             style = MaterialTheme.typography.labelSmall
                         )
                     },
-                    modifier = Modifier.testTag("viewer_ocr_result_\${result.id}")
+                    modifier = Modifier.testTag("viewer_ocr_result_${result.id}")
                 )
             }
         }

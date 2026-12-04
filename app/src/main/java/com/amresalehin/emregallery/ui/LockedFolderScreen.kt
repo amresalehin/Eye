@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +41,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -173,6 +176,28 @@ fun LockedFolderScreen(
         filterLockedFolderItems(sortedItems, searchQuery)
     }
     val sections = remember(visibleItems, groupBy) { groupLockedFolderItems(visibleItems, groupBy) }
+    val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
+    val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
+    val gridState = rememberLazyGridState()
+    val slideSelectionController = remember { HomeSlideSelectionController() }
+
+    SideEffect {
+        slideSelectionController.updateSelection(
+            selectedUris = selectedUris,
+            onSelectionChange = { selectedUris = it },
+            onTap = { item ->
+                if (selectedUris.isNotEmpty()) {
+                    selectedUris = if (item.uri in selectedUris) {
+                        selectedUris - item.uri
+                    } else {
+                        selectedUris + item.uri
+                    }
+                } else {
+                    onOpen(item)
+                }
+            }
+        )
+    }
 
     fun handleBack() {
         when {
@@ -365,6 +390,18 @@ fun LockedFolderScreen(
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
+                        TextButton(
+                            onClick = {
+                                selectedUris = if (allVisibleItemsSelected) {
+                                    selectedUris - visibleUris
+                                } else {
+                                    selectedUris + visibleUris
+                                }
+                            },
+                            enabled = visibleUris.isNotEmpty()
+                        ) {
+                            Text(if (allVisibleItemsSelected) "Deselect all" else "Select all")
+                        }
                         FilledTonalButton(
                             onClick = {
                                 val targets = selectedUris
@@ -440,8 +477,12 @@ fun LockedFolderScreen(
                 }
             } else {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
-                    modifier = Modifier.fillMaxSize().testTag("locked_folder_items_grid"),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(rememberSlideSelectionGestureModifier(slideSelectionController, gridState))
+                        .testTag("locked_folder_items_grid"),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -472,6 +513,7 @@ fun LockedFolderScreen(
                                 selectionMode = selectedUris.isNotEmpty(),
                                 listViewSelected = listViewSelected,
                                 gridStyle = gridStyle,
+                                dragSelectionController = slideSelectionController,
                                 onOpen = {
                                     if (selectedUris.isNotEmpty()) {
                                         selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
@@ -511,6 +553,7 @@ private fun LockedMediaCard(
     selectionMode: Boolean,
     listViewSelected: Boolean,
     gridStyle: String,
+    dragSelectionController: HomeSlideSelectionController? = null,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onUnlock: () -> Unit
@@ -535,6 +578,7 @@ private fun LockedMediaCard(
                     selectionMode = selectionMode,
                     onOpen = onOpen,
                     onLongPress = onLongPress,
+                    dragSelectionController = dragSelectionController,
                     modifier = Modifier.size(76.dp)
                 )
                 Spacer(Modifier.width(10.dp))
@@ -557,6 +601,7 @@ private fun LockedMediaCard(
                     selectionMode = selectionMode,
                     onOpen = onOpen,
                     onLongPress = onLongPress,
+                    dragSelectionController = dragSelectionController,
                     modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
                 )
                 LockedMediaDetails(
@@ -577,13 +622,21 @@ private fun LockedMediaThumbnail(
     selectionMode: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
+    dragSelectionController: HomeSlideSelectionController? = null,
     modifier: Modifier
 ) {
     val context = LocalContext.current
     Box(
         modifier = modifier
+            .then(rememberSlideSelectionTargetModifier(item, dragSelectionController))
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .then(
+                if (dragSelectionController == null) {
+                    Modifier.combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+                } else {
+                    Modifier.semantics { onClick { onOpen(); true } }
+                }
+            )
     ) {
         AsyncImage(
             model = remember(item.uri, context) {

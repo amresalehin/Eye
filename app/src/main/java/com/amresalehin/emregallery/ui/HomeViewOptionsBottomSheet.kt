@@ -25,6 +25,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+/** Keeps persisted/legacy view-mode values aligned with the Home renderer. */
+internal fun normalizeHomeGridStyle(value: String): String = when (value.trim().lowercase()) {
+    "square", "grid" -> "square"
+    "masonry", "mosaic" -> "masonry"
+    else -> "square"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeViewOptionsBottomSheet(
@@ -50,7 +57,7 @@ fun HomeViewOptionsBottomSheet(
     hideFolderSortSection: Boolean = false,
     resetGridColumns: Int = 3
 ) {
-    var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
+    var tempGridStyle by remember(gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
     var tempListView by remember(listViewSelected) { mutableStateOf(listViewSelected) }
 
@@ -77,7 +84,7 @@ fun HomeViewOptionsBottomSheet(
     var tempFolderSortOrder by remember(folderSortOrder) { mutableStateOf(folderSortOrder) }
 
     val applySelections = {
-        onGridStyleChange(tempGridStyle)
+        onGridStyleChange(normalizeHomeGridStyle(tempGridStyle))
         onGridColumnsChange(tempGridColumns)
         if (showListOption) onListViewSelected(tempListView)
         val mappedSortOrder = when (tempSortField) {
@@ -124,7 +131,7 @@ fun HomeViewOptionsBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Grid Button
-                val isGridSelected = !tempListView && tempGridStyle == "square"
+                val isGridSelected = !tempListView && normalizeHomeGridStyle(tempGridStyle) == "square"
                 Surface(
                     onClick = { tempListView = false; tempGridStyle = "square" },
                     shape = RoundedCornerShape(16.dp),
@@ -164,7 +171,7 @@ fun HomeViewOptionsBottomSheet(
                 }
 
                 // Masonry Button
-                val isMasonrySelected = !tempListView && tempGridStyle == "masonry"
+                val isMasonrySelected = !tempListView && normalizeHomeGridStyle(tempGridStyle) == "masonry"
                 Surface(
                     onClick = { tempListView = false; tempGridStyle = "masonry" },
                     shape = RoundedCornerShape(16.dp),

@@ -214,7 +214,7 @@ fun HomeScreen(
     groupBy: String = "day",
     folderSortOrder: String = "name_asc",
     gridColumns: Int = 3,
-    gridStyle: String = "masonry",
+    gridStyle: String = "square",
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     onClearAlbumFilter: () -> Unit = {},

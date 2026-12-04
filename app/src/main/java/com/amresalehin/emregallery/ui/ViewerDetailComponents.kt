@@ -52,6 +52,7 @@ import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
+import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.TesseractModel
 import kotlinx.coroutines.Dispatchers
@@ -710,6 +711,8 @@ fun OverviewTabContent(
     customTags: Set<String>,
     detectedFaces: List<DetectedMediaFace>,
     metadata: Map<String, String>,
+    ocrResult: OcrLanguageResult? = null,
+    onCopyOcrText: () -> Unit = {},
     onOpenMap: () -> Unit,
     onAddToAlbum: () -> Unit,
     onAddTag: () -> Unit,
@@ -1174,6 +1177,24 @@ fun OverviewTabContent(
             }
         }
 
+        // Show cached OCR text here as well as in Actions. OCR configuration stays in Actions.
+        if (ocrResult != null) {
+            item(key = "overview_extracted_text") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Extracted text",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    ExtractedTextCard(
+                        result = ocrResult,
+                        onCopy = onCopyOcrText
+                    )
+                }
+            }
+        }
+
         // 4. Metadata Section
         if (metadataRows.isNotEmpty()) {
             item(key = "overview_metadata") {
@@ -1378,6 +1399,63 @@ fun OverviewFacePortrait(
 /**
  * Stylized cartoon avatar portrait matching reference screenshot.
  */
+
+@Composable
+private fun ExtractedTextCard(
+    result: OcrLanguageResult?,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    DetailCard(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                when (result?.status) {
+                    com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ->
+                        Text(
+                            result.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY ->
+                        Text(
+                            "No text detected by ${result.languageName}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED ->
+                        Text(
+                            result.errorMessage ?: "Recognition failed for ${result.languageName}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    else ->
+                        Text(
+                            "Waiting for recognition…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                }
+            }
+            IconButton(
+                onClick = onCopy,
+                enabled = result?.hasText == true,
+                modifier = Modifier
+                    .size(28.dp)
+                    .testTag("viewer_ocr_copy_button")
+            ) {
+                Icon(
+                    Icons.Default.ContentCopy,
+                    contentDescription = "Copy extracted text",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1711,62 +1789,12 @@ fun ActionsTabContent(
                 }
 
                 if (detailsState.ocrResults.isNotEmpty()) {
-                    DetailCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp)
-                    ) {
-                        val selectedResult = detailsState.selectedOcrResult
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                when (selectedResult?.status) {
-                                    com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ->
-                                        Text(
-                                            selectedResult.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY ->
-                                        Text(
-                                            "No text detected by ${selectedResult.languageName}.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED ->
-                                        Text(
-                                            selectedResult.errorMessage
-                                                ?: "Recognition failed for ${selectedResult.languageName}.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    else ->
-                                        Text(
-                                            "Waiting for recognition…",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                }
-                            }
-                            IconButton(
-                                onClick = { detailsState.copyOcrText() },
-                                enabled = selectedResult?.hasText == true,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .testTag("viewer_ocr_copy_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.ContentCopy,
-                                    contentDescription = "Copy extracted text",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                ExtractedTextCard(
+                    result = detailsState.selectedOcrResult,
+                    onCopy = { detailsState.copyOcrText() },
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
             }
         }
     }

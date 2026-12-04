@@ -469,6 +469,8 @@ fun ViewerDetailsDrawer(
                     DetailDrawerTab.OVERVIEW -> {
                         OverviewTabContent(
                             item = item,
+                            ocrResult = detailsState.selectedOcrResult,
+                            onCopyOcrText = { detailsState.copyOcrText() },
                             customAlbums = customAlbums,
                             customTags = customTags,
                             detectedFaces = detectedFaces,

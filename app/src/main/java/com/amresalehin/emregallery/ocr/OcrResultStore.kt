@@ -203,5 +203,13 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
         private const val DATABASE_NAME = "ocr_results.db"
         private const val DATABASE_VERSION = 1
         private val DATABASE_LOCK = Any()
+
+        @Volatile
+        private var instance: OcrResultStore? = null
+
+        fun get(context: Context): OcrResultStore =
+            instance ?: synchronized(DATABASE_LOCK) {
+                instance ?: OcrResultStore(context.applicationContext).also { instance = it }
+            }
     }
 }

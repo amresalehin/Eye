@@ -1229,9 +1229,6 @@ fun AiSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

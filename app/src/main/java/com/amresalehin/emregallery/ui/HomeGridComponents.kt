@@ -289,6 +289,32 @@ internal fun findNearestFastScrollSection(
     }
 }
 
+/**
+ * Returns a section only when the released thumb is within the magnetic landing radius.
+ * The caller invokes this after the drag ends, so section snapping never interrupts scrubbing.
+ */
+internal fun findMagneticFastScrollSection(
+    sections: List<FastScrollSection>,
+    targetItemPosition: Float,
+    maxItemIndex: Int,
+    maxThumbTravelPx: Float,
+    magnetRadiusPx: Float
+): FastScrollSection? {
+    if (maxItemIndex <= 0 || maxThumbTravelPx <= 0f || magnetRadiusPx < 0f) return null
+
+    val nearestSection = findNearestFastScrollSection(sections, targetItemPosition) ?: return null
+    val targetThumbTop = (
+        targetItemPosition / maxItemIndex.toFloat()
+    ).coerceIn(0f, 1f) * maxThumbTravelPx
+    val sectionThumbTop = (
+        nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()
+    ).coerceIn(0f, 1f) * maxThumbTravelPx
+
+    return nearestSection.takeIf {
+        abs(sectionThumbTop - targetThumbTop) <= magnetRadiusPx
+    }
+}
+
 @Composable
 internal fun HomeFastScrollbar(
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -580,7 +606,7 @@ internal fun HomeFastScrollbar(
                                         }
                                     }
                                     try {
-                                        verticalDrag(down.id) { change ->
+                                        val dragCompleted = verticalDrag(down.id) { change ->
                                             change.consume()
                                             val geometry = currentScrollbarGeometry
                                             val totalItems = geometry.totalItemsCount
@@ -612,7 +638,7 @@ internal fun HomeFastScrollbar(
                                                 val targetIndex = targetItemPosition
                                                     .toInt()
                                                     .coerceIn(0, totalItems - 1)
-                                                var targetOffsetPx = (
+                                                val targetOffsetPx = (
                                                     (targetItemPosition - targetIndex).coerceIn(0f, 1f) *
                                                         geometry.firstVisibleItemSizePx
                                                 ).roundToInt().coerceAtLeast(0)
@@ -623,6 +649,59 @@ internal fun HomeFastScrollbar(
                                                 // position is applied next; commands never queue up.
                                                 scrollTargets.trySend(targetIndex to targetOffsetPx)
                                             }
+                                        }
+
+                                        scrollTargets.close()
+                                        if (dragCompleted) {
+                                            // Drain the final finger position before considering a magnetic
+                                            // landing. While the finger is down, every scroll target remains
+                                            // an exact linear mapping from the thumb position.
+                                            scrollJob.join()
+
+                                            val geometry = currentScrollbarGeometry
+                                            val totalItems = geometry.totalItemsCount
+                                            val visibleCount = geometry.visibleItemsCount
+                                            val trackHeight = viewportHeightPx
+                                            if (
+                                                totalItems > visibleCount &&
+                                                visibleCount > 0 &&
+                                                trackHeight > 0f
+                                            ) {
+                                                val thumbHeight = geometry.thumbHeightPx
+                                                    .coerceIn(minThumbPx, trackHeight)
+                                                val maxThumbTravel =
+                                                    (trackHeight - thumbHeight).coerceAtLeast(1f)
+                                                val maxItemIndex =
+                                                    (totalItems - visibleCount).coerceAtLeast(1)
+                                                val finalItemPosition =
+                                                    currentThumbTop / maxThumbTravel * maxItemIndex
+                                                val magnetRadiusPx = with(density) { 22.dp.toPx() }
+                                                val magneticSection = findMagneticFastScrollSection(
+                                                    sections = sections,
+                                                    targetItemPosition = finalItemPosition,
+                                                    maxItemIndex = maxItemIndex,
+                                                    maxThumbTravelPx = maxThumbTravel,
+                                                    magnetRadiusPx = magnetRadiusPx
+                                                )
+
+                                                if (magneticSection != null) {
+                                                    val sectionIndex = magneticSection.itemIndex
+                                                        .coerceIn(0, totalItems - 1)
+                                                    dragThumbTopState.floatValue = (
+                                                        sectionIndex.toFloat() / maxItemIndex.toFloat()
+                                                    ).coerceIn(0f, 1f) * maxThumbTravel
+                                                    listState.scrollToItem(sectionIndex)
+                                                }
+                                            }
+
+                                            // Synchronize the cached thumb before handing it back to
+                                            // the scroll-state collector, preventing a release-time jump.
+                                            val settledGeometry = currentScrollbarGeometry
+                                            scrollbarMetricsState.value = fastScrollbarMetrics(
+                                                settledGeometry,
+                                                listState.firstVisibleItemIndex,
+                                                listState.firstVisibleItemScrollOffset
+                                            )
                                         }
                                     } finally {
                                         scrollTargets.close()

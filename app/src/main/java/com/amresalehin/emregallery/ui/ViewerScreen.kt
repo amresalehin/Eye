@@ -1257,11 +1257,10 @@ private fun ZoomableMediaItem(
                                 } else {
                                     val now = down.uptimeMillis
                                     if (isVideo && videoState != null) {
-                                        val tapSeekDirection = when {
-                                            down.position.x < width * 0.34f -> -1
-                                            down.position.x > width * 0.66f -> 1
-                                            else -> 0
-                                        }
+                                        val tapSeekDirection = videoTapSeekDirection(
+                                            positionX = down.position.x,
+                                            containerWidth = width.toFloat()
+                                        )
 
                                         // After the initial double-tap, each additional tap on
                                         // that same side immediately adds another 10 seconds.

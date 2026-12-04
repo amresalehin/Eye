@@ -286,10 +286,10 @@ fun HomeViewOptionsBottomSheet(
             )
 
             val sortFields = listOf(
-                Triple("date_taken", "Date taken", Icons.Default.CalendarMonth),
-                Triple("date_added", "Date added", Icons.Default.EventAvailable),
-                Triple("name", "File name", Icons.Default.SortByAlpha),
-                Triple("size", "File size", Icons.Default.Description)
+                Triple("date_taken", "Date Taken", Icons.Default.CalendarMonth),
+                Triple("date_added", "Date Added", Icons.Default.EventAvailable),
+                Triple("name", "File Name", Icons.Default.SortByAlpha),
+                Triple("size", "File Size", Icons.Default.Description)
             )
 
             Row(
@@ -478,9 +478,9 @@ fun HomeViewOptionsBottomSheet(
                     else -> "desc"
                 }
                 val folderSortFields = listOf(
-                    Triple("name", "${catalogueSortLabel} name", Icons.Default.Folder),
-                    Triple("date", "Item date", Icons.Default.CalendarMonth),
-                    Triple("count", "Item count", Icons.Default.Collections)
+                    Triple("name", "${catalogueSortLabel} Name", Icons.Default.Folder),
+                    Triple("date", "Item Date", Icons.Default.CalendarMonth),
+                    Triple("count", "Item Count", Icons.Default.Collections)
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -636,7 +636,7 @@ fun HomeViewOptionsBottomSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Reset to default",
+                            text = "Reset to Default",
                             fontWeight = FontWeight.SemiBold,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface

@@ -1486,7 +1486,7 @@ private fun SubmittedResultsContent(
                     slideSelectionController.updateViewport(
                         bounds = coordinates.boundsInRoot(),
                         edgeZonePx = with(density) { 160.dp.toPx() },
-                        maxEdgeVelocityPxPerSecond = with(density) { 1_350.dp.toPx() }
+                        maxEdgeVelocityPxPerSecond = with(density) { 2_400.dp.toPx() }
                     )
                 }
                 .pointerInput(slideSelectionController, resultsListState) {

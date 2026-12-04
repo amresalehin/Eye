@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ai
 
 import android.content.Context
+import android.os.Build
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -9,6 +11,9 @@ import android.net.Uri
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
+import com.amresalehin.emregallery.data.PhotoMapLocationCache
+import com.amresalehin.emregallery.face.FaceClusterStore
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import kotlinx.coroutines.CancellationException
@@ -22,7 +27,11 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -40,6 +49,14 @@ internal inline fun <T> suspendRunCatching(block: () -> T): Result<T> =
     } catch (e: Throwable) {
         Result.failure(e)
     }
+
+internal data class AiPromptMediaMetadata(
+    val fileName: String = "Not available",
+    val localPath: String = "Not available",
+    val dateTime: String = "Not available",
+    val location: String? = null,
+    val people: List<String> = emptyList()
+)
 
 data class AiSearchMatchResult(
     val matchingUris: List<String>,
@@ -281,7 +298,11 @@ class CustomAiClient(
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
 
-            val prompt = buildAnalysisPrompt(template = config.analysisPromptTemplate)
+            val mediaMetadata = readMediaPromptMetadata(context.applicationContext, mediaUri)
+            val prompt = buildAnalysisPrompt(
+                template = config.analysisPromptTemplate,
+                mediaMetadata = mediaMetadata
+            )
             val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
                 ?: error("Could not decode image for AI analysis.")
             val adapter = selectAdapter(config.normalizedBaseUrl)
@@ -789,7 +810,10 @@ class CustomAiClient(
         return withoutOpenThink.trim()
     }
 
-    private fun buildAnalysisPrompt(template: String): String {
+    internal fun buildAnalysisPrompt(
+        template: String,
+        mediaMetadata: AiPromptMediaMetadata = AiPromptMediaMetadata()
+    ): String {
         val editablePrompt = template.ifBlank { AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE }
             .replace(
                 Regex("""(?m)^[ \t]*"key_details"\s*:\s*[^\r\n]*,?[ \t]*\r?\n?"""),
@@ -820,8 +844,155 @@ class CustomAiClient(
             append("Keep tags relevant to the visual content of the image. ")
             append("Write a detailed description of the image. ")
             append("Do not return a separate details field; keep useful facts in the description.")
+
+            append("\n\nMedia metadata context (verified file and app metadata):\n")
+            append("File Name - ").append(mediaMetadata.fileName.ifBlank { "Not available" }).append('\n')
+            append("Local Path - ").append(mediaMetadata.localPath.ifBlank { "Not available" }).append('\n')
+            append("Date and Time - ").append(mediaMetadata.dateTime.ifBlank { "Not available" }).append('\n')
+            mediaMetadata.location?.takeIf { it.isNotBlank() }?.let {
+                append("Location - ").append(it).append('\n')
+            }
+            val namedPeople = mediaMetadata.people
+                .map(String::trim)
+                .filter { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                .distinct()
+            if (namedPeople.isNotEmpty()) {
+                append("People - ").append(namedPeople.joinToString(", ")).append('\n')
+            }
+            append("Use this metadata only as factual context. Do not invent absent values, infer a location without GPS metadata, or identify people from the image unless their names are supplied in the People section.")
         }
     }
+
+    private fun readMediaPromptMetadata(context: Context, mediaUri: String): AiPromptMediaMetadata {
+        val uri = runCatching { Uri.parse(mediaUri) }.getOrNull()
+            ?: return AiPromptMediaMetadata()
+        val localFile = if (uri.scheme == "file" || uri.scheme == null) {
+            runCatching { File(uri.path ?: mediaUri) }.getOrNull()
+        } else null
+
+        var displayName: String? = null
+        var relativePath: String? = null
+        var absolutePath: String? = localFile?.absolutePath
+        var dateTakenMillis = 0L
+        var dateAddedSeconds = 0L
+        var dateModifiedSeconds = 0L
+        var mimeType: String? = null
+
+        if (uri.scheme == "content") {
+            runCatching {
+                val projection = arrayOf(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.MediaColumns.DATA,
+                    MediaStore.Images.ImageColumns.DATE_TAKEN,
+                    MediaStore.MediaColumns.DATE_ADDED,
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.MIME_TYPE
+                )
+                context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        fun stringValue(column: String): String? {
+                            val index = cursor.getColumnIndex(column)
+                            return if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
+                        }
+                        fun longValue(column: String): Long {
+                            val index = cursor.getColumnIndex(column)
+                            return if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else 0L
+                        }
+                        displayName = stringValue(MediaStore.MediaColumns.DISPLAY_NAME)
+                        relativePath = stringValue(MediaStore.MediaColumns.RELATIVE_PATH)
+                        absolutePath = stringValue(MediaStore.MediaColumns.DATA)?.takeIf { it.isNotBlank() }
+                        dateTakenMillis = longValue(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                        dateAddedSeconds = longValue(MediaStore.MediaColumns.DATE_ADDED)
+                        dateModifiedSeconds = longValue(MediaStore.MediaColumns.DATE_MODIFIED)
+                        mimeType = stringValue(MediaStore.MediaColumns.MIME_TYPE)
+                    }
+                }
+            }
+        }
+
+        val fileName = displayName?.takeIf { it.isNotBlank() }
+            ?: localFile?.name?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "Not available"
+        val localPath = absolutePath?.takeIf { it.isNotBlank() }
+            ?: relativePath?.takeIf { it.isNotBlank() }?.trimEnd('/')?.let { "$it/$fileName" }
+            ?: "Not available"
+
+        val exifDateTime = readExifDateTime(context, uri)
+        val fileModifiedMillis = localFile?.lastModified()?.takeIf { it > 0L } ?: 0L
+        val (timestamp, timestampSource) = when {
+            dateTakenMillis > 0L -> dateTakenMillis to "capture time"
+            exifDateTime != null -> exifDateTime to "EXIF DateTimeOriginal"
+            fileModifiedMillis > 0L -> fileModifiedMillis to "file modified time"
+            dateModifiedSeconds > 0L -> dateModifiedSeconds * 1000L to "file modified time"
+            dateAddedSeconds > 0L -> dateAddedSeconds * 1000L to "MediaStore added time"
+            else -> 0L to ""
+        }
+        val dateTime = if (timestamp > 0L) {
+            "${formatPromptDateTime(timestamp)} ($timestampSource)"
+        } else {
+            "Not available"
+        }
+
+        val location = runCatching {
+            val point = PhotoMapLocationCache.extractLocation(
+                context = context,
+                uriString = mediaUri,
+                isVideo = mimeType?.startsWith("video/", ignoreCase = true) == true
+            ) ?: return@runCatching null
+            if (!point.latitude.isFinite() || !point.longitude.isFinite() ||
+                point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0 ||
+                (point.latitude == 0.0 && point.longitude == 0.0)
+            ) {
+                null
+            } else {
+                String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
+            }
+        }.getOrNull()
+
+        val namedPeople = runCatching {
+            val store = FaceClusterStore(context.applicationContext)
+            try {
+                store.namedPeopleForMedia(
+                    mediaUri = mediaUri,
+                    engineId = FaceRecognitionSettings.getActiveEngine(context)
+                )
+            } finally {
+                store.close()
+            }
+        }.getOrDefault(emptyList())
+
+        return AiPromptMediaMetadata(
+            fileName = fileName,
+            localPath = localPath,
+            dateTime = dateTime,
+            location = location,
+            people = namedPeople
+        )
+    }
+
+    private fun readExifDateTime(context: Context, uri: Uri): Long? {
+        val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
+            runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+        } else {
+            uri
+        }
+        val rawDate = runCatching {
+            context.contentResolver.openInputStream(targetUri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            }
+        }.getOrNull() ?: return null
+        val parser = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).apply {
+            isLenient = false
+        }
+        return runCatching { parser.parse(rawDate)?.time }.getOrNull()
+    }
+
+    private fun formatPromptDateTime(timestampMillis: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.getDefault()).format(Date(timestampMillis))
 
     internal fun parseAnalysisJson(
         mediaUri: String,

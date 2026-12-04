@@ -15,6 +15,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +41,8 @@ import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,15 +56,21 @@ fun AlbumCatalogScreen(
     onRefresh: (() -> Unit)? = null,
     onBack: () -> Unit,
     onCreateAlbum: (String) -> Unit,
-    onOpenAlbum: (CustomAlbum) -> Unit
+    onOpenAlbum: (CustomAlbum) -> Unit,
+    folderSortOrder: String = "name_asc",
+    groupBy: String = "none",
+    gridColumns: Int = 3,
+    gridStyle: String = "masonry",
+    listViewSelected: Boolean = true,
+    onOpenViewOptions: () -> Unit
 ) {
-    val sortedAlbums = remember(albums) { albums.sortedBy { it.fullPath.lowercase(Locale.getDefault()) } }
+    var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
     var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
+
     LaunchedEffect(albums, media, hidden, inBin, archive) {
-        if (albums.isEmpty()) {
-            albumMediaData = AlbumsScreenMediaData()
-        } else {
-            albumMediaData = withContext(Dispatchers.Default) {
+        albumMediaData = if (albums.isEmpty()) AlbumsScreenMediaData() else {
+            withContext(Dispatchers.Default) {
                 buildAlbumsScreenMediaData(
                     media = media,
                     hidden = hidden,
@@ -73,32 +83,94 @@ fun AlbumCatalogScreen(
         }
     }
 
+    val mediaByUri = remember(media) { media.associateBy { it.uri } }
+    val latestMediaByAlbum = remember(albums, mediaByUri) {
+        albums.associate { album ->
+            val latest = album.mediaUris.asSequence()
+                .mapNotNull { mediaByUri[it] }
+                .maxOfOrNull { item ->
+                    if (item.dateTakenMillis > 0L) item.dateTakenMillis
+                    else item.dateAddedSeconds * 1_000L
+                } ?: 0L
+            album.id to latest
+        }
+    }
+    val visibleAlbums = remember(albums, searchQuery) {
+        val query = searchQuery.trim()
+        if (query.isBlank()) albums else albums.filter { album ->
+            album.name.contains(query, ignoreCase = true) ||
+                album.parentPath.contains(query, ignoreCase = true) ||
+                album.fullPath.contains(query, ignoreCase = true)
+        }
+    }
+    val sortedAlbums = remember(visibleAlbums, folderSortOrder, latestMediaByAlbum, albumMediaData.albumCounts) {
+        when (folderSortOrder) {
+            "name_desc" -> visibleAlbums.sortedByDescending { it.fullPath.lowercase(Locale.getDefault()) }
+            "newest" -> visibleAlbums.sortedByDescending { latestMediaByAlbum[it.id] ?: 0L }
+            "oldest" -> visibleAlbums.sortedBy { latestMediaByAlbum[it.id] ?: 0L }
+            "most_items" -> visibleAlbums.sortedByDescending { albumMediaData.albumCounts[it.id] ?: 0 }
+            "fewest_items" -> visibleAlbums.sortedBy { albumMediaData.albumCounts[it.id] ?: 0 }
+            else -> visibleAlbums.sortedBy { it.fullPath.lowercase(Locale.getDefault()) }
+        }
+    }
+    val albumSections = remember(sortedAlbums, groupBy, latestMediaByAlbum) {
+        if (groupBy == "none" || sortedAlbums.isEmpty()) {
+            listOf(AlbumCatalogSection("all", null, sortedAlbums))
+        } else {
+            val grouped = sortedAlbums.groupBy { album ->
+                when (groupBy) {
+                    "folder" -> album.parentPath.ifBlank { "Albums" }
+                    "initial" -> album.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                    "day" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy-MM-dd")
+                    "month" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy-MM")
+                    "year" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy")
+                    else -> ""
+                }
+            }
+            grouped.entries.sortedByDescending { it.key }.map { (key, entries) ->
+                val title = when (groupBy) {
+                    "day" -> formatAlbumCatalogDate(latestMediaByAlbum[entries.first().id] ?: 0L, "EEE, d MMM yyyy")
+                    "month" -> formatAlbumCatalogDate(latestMediaByAlbum[entries.first().id] ?: 0L, "MMMM yyyy")
+                    "year", "initial", "folder" -> key
+                    else -> key
+                }
+                AlbumCatalogSection(key, title, entries)
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Spacer(Modifier.statusBarsPadding())
+        CollectionBrowserSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = "Search albums…",
+            onBack = onBack,
+            onOpenViewOptions = onOpenViewOptions,
+            focusRequester = searchFocusRequester,
+            optionsIcon = Icons.Default.MoreVert,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("album_catalogue_search_bar")
+        )
         Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding()
-                .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back to albums")
-            }
-            Column(Modifier.weight(1f)) {
-                Text("Albums", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "${albums.size} ${if (albums.size == 1) "album" else "albums"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            FilledTonalButton(onClick = { onCreateAlbum("") }) {
+            Text(
+                "${sortedAlbums.size} ${if (sortedAlbums.size == 1) "album" else "albums"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { onCreateAlbum("") }) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("New album")
             }
         }
+
         val hapticFeedback = LocalHapticFeedback.current
         val pullRefreshState = rememberPullToRefreshState()
-
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -116,85 +188,177 @@ fun AlbumCatalogScreen(
             }
         ) {
             if (sortedAlbums.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(
-                    modifier = Modifier.padding(28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(14.dp))
-                    Text("No albums yet", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Create an album to collect and organise your favourite photos and videos.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    Button(onClick = { onCreateAlbum("") }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Create album")
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(modifier = Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            if (albums.isEmpty()) "No albums yet" else "No matching albums",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (albums.isEmpty()) {
+                                "Create an album to collect and organise your favourite photos and videos."
+                            } else {
+                                "Try another album name or parent folder."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Button(onClick = { onCreateAlbum("") }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Create album")
+                        }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(sortedAlbums, key = { it.id }) { album ->
-                    val cover = albumMediaData.albumPreviews[album.id]?.firstOrNull()
-                    val albumItemCount = albumMediaData.albumCounts[album.id] ?: 0
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenAlbum(album) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier.size(76.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
-                                if (cover != null) {
-                                    val context = LocalContext.current
-                                    AsyncImage(
-                                        model = remember(cover.uri, context) {
-                                            ThumbnailUtils.buildThumbnailRequest(context, cover.uri, 240, 240)
-                                        },
-                                        contentDescription = album.name,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.align(Alignment.Center))
-                                }
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(album.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (album.parentPath.isNotBlank()) {
-                                    Text(album.parentPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Spacer(Modifier.height(4.dp))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().testTag("album_catalogue_list"),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    albumSections.forEachIndexed { sectionIndex, section ->
+                        if (section.title != null) {
+                            item(key = "album_section_${sectionIndex}_${section.key}") {
                                 Text(
-                                    "$albumItemCount ${if (albumItemCount == 1) "item" else "items"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    section.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp)
                                 )
                             }
-                            Icon(Icons.Default.ChevronRight, contentDescription = "Open album", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (listViewSelected) {
+                            items(section.albums, key = { it.id }) { album ->
+                                AlbumCatalogListCard(
+                                    album = album,
+                                    cover = albumMediaData.albumPreviews[album.id]?.firstOrNull(),
+                                    count = albumMediaData.albumCounts[album.id] ?: 0,
+                                    onClick = { onOpenAlbum(album) }
+                                )
+                            }
+                        } else {
+                            items(
+                                section.albums.chunked(gridColumns.coerceIn(1, 6)),
+                                key = { row -> "album_grid_${row.firstOrNull()?.id.orEmpty()}" }
+                            ) { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    row.forEach { album ->
+                                        Box(Modifier.weight(1f)) {
+                                            AlbumCatalogGridCard(
+                                                album = album,
+                                                cover = albumMediaData.albumPreviews[album.id]?.firstOrNull(),
+                                                count = albumMediaData.albumCounts[album.id] ?: 0,
+                                                masonry = gridStyle == "masonry",
+                                                onClick = { onOpenAlbum(album) }
+                                            )
+                                        }
+                                    }
+                                    repeat(gridColumns.coerceIn(1, 6) - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private data class AlbumCatalogSection(
+    val key: String,
+    val title: String?,
+    val albums: List<CustomAlbum>
+)
+
+@Composable
+private fun AlbumCatalogListCard(
+    album: CustomAlbum,
+    cover: MediaItem?,
+    count: Int,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .testTag("album_catalogue_row_${album.id}"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            AlbumCatalogCover(cover, Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(album.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (album.parentPath.isNotBlank()) {
+                    Text(album.parentPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("$count ${if (count == 1) "item" else "items"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Open album", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
+}
+
+@Composable
+private fun AlbumCatalogGridCard(
+    album: CustomAlbum,
+    cover: MediaItem?,
+    count: Int,
+    masonry: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .testTag("album_catalogue_grid_${album.id}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.padding(8.dp)) {
+            AlbumCatalogCover(
+                cover,
+                Modifier.fillMaxWidth().aspectRatio(if (masonry) 0.88f else 1f).clip(RoundedCornerShape(10.dp))
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$count items", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AlbumCatalogCover(cover: MediaItem?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        if (cover != null) {
+            AsyncImage(
+                model = remember(cover.uri, context) {
+                    ThumbnailUtils.buildThumbnailRequest(context, cover.uri, 240, 240)
+                },
+                contentDescription = "Album cover",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Icon(Icons.Default.PhotoAlbum, contentDescription = null, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+private fun formatAlbumCatalogDate(timestampMillis: Long, pattern: String): String {
+    if (timestampMillis <= 0L) return "Unknown date"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+}
+
 }

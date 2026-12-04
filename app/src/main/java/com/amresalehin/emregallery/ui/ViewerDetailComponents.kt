@@ -1980,10 +1980,21 @@ private fun resolveViewerLocalPath(context: Context, item: MediaItem): String? {
         else -> null
     }
 
-    return providerPath?.takeIf { it.isNotBlank() }
+    val providerDirectory = providerPath
+        ?.trim()
+        ?.trimEnd('/')
+        ?.takeIf { it.isNotBlank() }
+        ?.let { path ->
+            val separator = path.lastIndexOf('/')
+            when {
+                separator > 0 -> path.substring(0, separator)
+                separator == 0 -> "/"
+                else -> null
+            }
+        }
+
+    return providerDirectory
         ?: item.relativePath.trim().trim('/').takeIf { it.isNotBlank() }
-            ?.let { "$it/${item.name}" }
-        ?: item.name.takeIf { it.isNotBlank() }
 }
 private fun buildMetadataRows(
     item: MediaItem,

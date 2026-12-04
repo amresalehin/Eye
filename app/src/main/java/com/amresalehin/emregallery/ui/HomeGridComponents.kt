@@ -1013,10 +1013,13 @@ class HomeSlideSelectionController {
     )
 
     private val positionedMedia = linkedMapOf<String, PositionedMedia>()
+    private var orderedMedia: List<MediaItem> = emptyList()
+    private var orderedIndexByUri: Map<String, Int> = emptyMap()
     private var selectedUris: Set<String> = emptySet()
     private var selectionCallback: ((Set<String>) -> Unit)? = null
     private var tapCallback: (MediaItem) -> Unit = {}
     private var gestureSelection: MutableSet<String>? = null
+    private var gestureAnchorUri: String? = null
     private var previousGesturePosition: Offset? = null
     private var viewportBounds: Rect? = null
     private var edgeZonePx: Float = 0f
@@ -1058,11 +1061,16 @@ class HomeSlideSelectionController {
     fun updateSelection(
         selectedUris: Set<String>,
         onSelectionChange: (Set<String>) -> Unit,
-        onTap: (MediaItem) -> Unit
+        onTap: (MediaItem) -> Unit,
+        orderedMedia: List<MediaItem>
     ) {
         this.selectedUris = selectedUris
         selectionCallback = onSelectionChange
         tapCallback = onTap
+        if (this.orderedMedia !== orderedMedia) {
+            this.orderedMedia = orderedMedia
+            orderedIndexByUri = orderedMedia.mapIndexed { index, item -> item.uri to index }.toMap()
+        }
     }
 
     fun tap(item: MediaItem) {
@@ -1079,19 +1087,21 @@ class HomeSlideSelectionController {
 
     fun begin(item: MediaItem) {
         gestureSelection = selectedUris.toMutableSet()
+        gestureAnchorUri = item.uri
         previousGesturePosition = null
         addToGesture(item)
     }
 
     /**
-     * Select every thumbnail rectangle intersected by the segment from the previous
-     * finger position to the current one. This avoids skipping tiles when pointer
-     * events arrive sparsely during fast or diagonal drags.
+     * Extend selection from the first touched media to every item through each
+     * newly reached media in the current display order. Segment intersection still
+     * catches tiles crossed between sparse pointer samples; range selection fills
+     * every item between those endpoints, including off-screen items during autoscroll.
      */
     fun selectAt(positionInRoot: Offset) {
         val previous = previousGesturePosition
-        if (previous == null) {
-            itemAt(positionInRoot)?.let(::addToGesture)
+        val crossedItems = if (previous == null) {
+            listOfNotNull(itemAt(positionInRoot))
         } else {
             positionedMedia.values
                 .mapNotNull { positioned ->
@@ -1099,24 +1109,53 @@ class HomeSlideSelectionController {
                         ?.let { fraction -> fraction to positioned.item }
                 }
                 .sortedBy { it.first }
-                .forEach { (_, item) -> addToGesture(item) }
+                .map { it.second }
         }
+        crossedItems.forEach(::addRangeToGesture)
+        itemAt(positionInRoot)?.let(::addRangeToGesture)
         previousGesturePosition = positionInRoot
     }
 
     fun end() {
         gestureSelection = null
+        gestureAnchorUri = null
         previousGesturePosition = null
+    }
+
+    private fun addRangeToGesture(item: MediaItem) {
+        val selection = gestureSelection ?: return
+        val anchorIndex = gestureAnchorUri?.let(orderedIndexByUri::get)
+        val targetIndex = orderedIndexByUri[item.uri]
+        if (anchorIndex == null || targetIndex == null) {
+            addToGesture(item)
+            return
+        }
+
+        val range = inclusiveSelectionRange(anchorIndex, targetIndex, orderedMedia.size)
+            ?: return
+        range.forEach { index -> selection.add(orderedMedia[index].uri) }
+        publishGestureSelection(selection)
     }
 
     private fun addToGesture(item: MediaItem) {
         val selection = gestureSelection ?: return
-        if (selection.add(item.uri)) {
-            val updatedSelection = selection.toSet()
+        if (selection.add(item.uri)) publishGestureSelection(selection)
+    }
+
+    private fun publishGestureSelection(selection: Set<String>) {
+        val updatedSelection = selection.toSet()
+        if (updatedSelection != selectedUris) {
             selectedUris = updatedSelection
             selectionCallback?.invoke(updatedSelection)
         }
     }
+}
+
+internal fun inclusiveSelectionRange(firstIndex: Int, lastIndex: Int, itemCount: Int): IntRange? {
+    if (itemCount <= 0 || firstIndex !in 0 until itemCount || lastIndex !in 0 until itemCount) {
+        return null
+    }
+    return minOf(firstIndex, lastIndex)..maxOf(firstIndex, lastIndex)
 }
 
 /**

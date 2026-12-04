@@ -344,6 +344,11 @@ class CustomAiFeatureTest {
             assertTrue(retryReqBody.contains("1–3 distinct collections"))
             assertTrue(retryReqBody.contains("broad, general categories"))
             assertTrue(retryReqBody.contains("detailed description of the image"))
+            assertTrue(retryReqBody.contains("File Name - receipt_sample.jpg"))
+            assertTrue(retryReqBody.contains("Local Path - ${tempImage.absolutePath}"))
+            assertTrue(retryReqBody.contains("Date and Time - "))
+            assertFalse(retryReqBody.contains("Location - "))
+            assertFalse(retryReqBody.contains("People - "))
             assertFalse(retryReqBody.contains("no fixed maximum"))
             assertTrue(retryReqBody.contains("Title Case"))
             assertTrue(retryReqBody.contains("Format every tag in Title Case"))
@@ -370,6 +375,37 @@ class CustomAiFeatureTest {
         } finally {
             tempImage.delete()
         }
+    }
+
+    @Test
+    fun analysisPrompt_includesGpsAndNamedPeopleOnlyWhenAvailable() {
+        val prompt = client.buildAnalysisPrompt(
+            AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            com.amresalehin.emregallery.ai.AiPromptMediaMetadata(
+                fileName = "family.jpg",
+                localPath = "/storage/emulated/0/DCIM/Camera/family.jpg",
+                dateTime = "2026-12-04 09:30:00 IST",
+                location = "22.572600, 88.363900",
+                people = listOf("Person Alpha", "Person Beta", "Person Alpha", "Unknown")
+            )
+        )
+
+        assertTrue(prompt.contains("File Name - family.jpg"))
+        assertTrue(prompt.contains("Local Path - /storage/emulated/0/DCIM/Camera/family.jpg"))
+        assertTrue(prompt.contains("Date and Time - 2026-12-04 09:30:00 IST"))
+        assertTrue(prompt.contains("Location - 22.572600, 88.363900"))
+        assertTrue(prompt.contains("People - Person Alpha, Person Beta"))
+
+        val promptWithoutOptionalMetadata = client.buildAnalysisPrompt(
+            AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            com.amresalehin.emregallery.ai.AiPromptMediaMetadata(
+                fileName = "plain.jpg",
+                localPath = "Pictures/plain.jpg",
+                dateTime = "Not available"
+            )
+        )
+        assertFalse(promptWithoutOptionalMetadata.contains("Location - "))
+        assertFalse(promptWithoutOptionalMetadata.contains("People - "))
     }
 
     @Test

@@ -13,7 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,13 +37,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private data class DeviceFolderEntry(
     val path: String,
-    val items: List<MediaItem>
+    val items: List<MediaItem>,
+    val creationTimestampMillis: Long
 ) {
     val name: String
         get() = path.substringAfterLast('/').ifBlank { "Internal storage" }
@@ -80,11 +90,29 @@ fun DeviceFoldersScreen(
     var searchQuery by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
 
-    val folders = remember(media) {
+    val context = LocalContext.current
+    val folderMediaGroups = remember(media) {
         media.groupBy { item ->
             item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
-        }.map { (path, items) ->
-            DeviceFolderEntry(path = path, items = items)
+        }
+    }
+    var folderCreationTimestamps by remember(media) { mutableStateOf<Map<String, Long>>(emptyMap()) }
+
+    LaunchedEffect(folderMediaGroups, context) {
+        folderCreationTimestamps = withContext(Dispatchers.IO) {
+            folderMediaGroups.mapValues { (_, items) ->
+                resolveDeviceFolderCreationTimestamp(context, items)
+            }
+        }
+    }
+
+    val folders = remember(folderMediaGroups, folderCreationTimestamps) {
+        folderMediaGroups.map { (path, items) ->
+            DeviceFolderEntry(
+                path = path,
+                items = items,
+                creationTimestampMillis = folderCreationTimestamps[path] ?: 0L
+            )
         }
     }
     val sortedFolders = remember(folders, folderSortOrder) {
@@ -115,9 +143,9 @@ fun DeviceFoldersScreen(
                 when (groupBy) {
                     "folder" -> folder.parentPath.ifBlank { "Device root" }
                     "initial" -> folder.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
-                    "day" -> formatDeviceFolderDate(folder.latestTimestampMillis, "yyyy-MM-dd")
-                    "month" -> formatDeviceFolderDate(folder.latestTimestampMillis, "yyyy-MM")
-                    "year" -> formatDeviceFolderDate(folder.latestTimestampMillis, "yyyy")
+                    "day" -> formatDeviceFolderDate(folder.creationTimestampMillis, "yyyy-MM-dd")
+                    "month" -> formatDeviceFolderDate(folder.creationTimestampMillis, "yyyy-MM")
+                    "year" -> formatDeviceFolderDate(folder.creationTimestampMillis, "yyyy")
                     else -> ""
                 }
             }
@@ -125,8 +153,8 @@ fun DeviceFoldersScreen(
                 .sortedByDescending { it.key }
                 .map { (key, entries) ->
                     val label = when (groupBy) {
-                        "day" -> formatDeviceFolderDate(entries.firstOrNull()?.latestTimestampMillis ?: 0L, "EEE, d MMM yyyy")
-                        "month" -> formatDeviceFolderDate(entries.firstOrNull()?.latestTimestampMillis ?: 0L, "MMMM yyyy")
+                        "day" -> formatDeviceFolderDate(entries.firstOrNull()?.creationTimestampMillis ?: 0L, "EEE, d MMM yyyy")
+                        "month" -> formatDeviceFolderDate(entries.firstOrNull()?.creationTimestampMillis ?: 0L, "MMMM yyyy")
                         "year" -> key
                         "initial" -> key
                         "folder" -> key.substringAfterLast('/').ifBlank { "Device root" }
@@ -366,6 +394,61 @@ private fun DeviceFolderCover(
             Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(28.dp))
         }
     }
+}
+
+private fun resolveDeviceFolderCreationTimestamp(
+    context: Context,
+    items: List<MediaItem>
+): Long {
+    val firstItem = items.firstOrNull() ?: return 0L
+    val volumeName = Uri.parse(firstItem.uri).pathSegments.firstOrNull()
+    val storageRoot = resolveDeviceStorageRoot(context, volumeName)
+    val relativePath = firstItem.relativePath.trim().trim('/')
+    val directory = if (relativePath.isBlank()) storageRoot else File(storageRoot, relativePath)
+
+    val filesystemCreationTime = runCatching {
+        if (!directory.isDirectory) return@runCatching 0L
+        Files.readAttributes(directory.toPath(), BasicFileAttributes::class.java)
+            .creationTime()
+            .toMillis()
+    }.getOrDefault(0L)
+
+    if (filesystemCreationTime > 0L) return filesystemCreationTime
+
+    // MediaStore does not expose a directory DATE_ADDED value. Use the earliest
+    // contained media DATE_ADDED value when filesystem creation metadata is unavailable.
+    return items.asSequence()
+        .map { it.dateAddedSeconds }
+        .filter { it > 0L }
+        .minOrNull()
+        ?.times(1_000L)
+        ?: 0L
+}
+
+private fun resolveDeviceStorageRoot(context: Context, volumeName: String?): File {
+    if (volumeName.isNullOrBlank() ||
+        volumeName == "external" ||
+        volumeName == "external_primary"
+    ) {
+        return Environment.getExternalStorageDirectory()
+    }
+
+    val volumeFilesDirectory = context.getExternalFilesDirs(null)
+        .filterNotNull()
+        .firstOrNull { directory ->
+            directory.absolutePath.split(File.separator)
+                .any { segment -> segment.equals(volumeName, ignoreCase = true) }
+        }
+
+    if (volumeFilesDirectory != null) {
+        val marker = "${File.separator}Android${File.separator}data${File.separator}"
+        val markerIndex = volumeFilesDirectory.absolutePath.indexOf(marker)
+        if (markerIndex > 0) {
+            return File(volumeFilesDirectory.absolutePath.substring(0, markerIndex))
+        }
+    }
+
+    return File("/storage", volumeName)
 }
 
 private fun formatDeviceFolderDate(timestampMillis: Long, pattern: String): String {

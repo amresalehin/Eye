@@ -487,7 +487,8 @@ fun HomeScreen(
                     selectionMode -> onSelectionChange(selectedUris + item.uri)
                     else -> onOpen(item, viewerOrderedMedia)
                 }
-            }
+            },
+            orderedMedia = viewerOrderedMedia
         )
     }
 

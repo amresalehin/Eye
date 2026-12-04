@@ -2658,7 +2658,7 @@ fun GalleryApp(
                         snackbarHostState.showSnackbar("Removed from ${album.name}", duration = SnackbarDuration.Short)
                     } else {
                         prefs.addMediaToCustomAlbum(album.id, mediaItem.uri)
-                        snackbarHostState.showSnackbar("Moved to ${album.name}", duration = SnackbarDuration.Short)
+                        snackbarHostState.showSnackbar("Added to ${album.name}", duration = SnackbarDuration.Short)
                     }
                 }
             },

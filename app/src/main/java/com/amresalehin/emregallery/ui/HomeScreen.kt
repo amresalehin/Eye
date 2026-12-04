@@ -680,9 +680,9 @@ fun HomeScreen(
                             rows = rowsSnapshot,
                             visibleRowIndices = visibleRows,
                             direction = direction,
-                            ramAheadRows = if (fastScrollJump) 1 else DEFAULT_RAM_LOOK_AHEAD_ROWS,
-                            ramBehindRows = if (fastScrollJump) 0 else DEFAULT_RAM_LOOK_BEHIND_ROWS,
-                            ramMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_RAM_MAX_ITEMS,
+                            ramAheadRows = rowsSnapshot.size,
+                            ramBehindRows = 0,
+                            ramMaxItems = DEFAULT_RAM_PREFETCH_ITEMS,
                             microBatchSize = DEFAULT_RAM_MICRO_BATCH_SIZE,
                             diskAheadRows = if (fastScrollJump) 1 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
                             diskMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_DISK_MAX_ITEMS

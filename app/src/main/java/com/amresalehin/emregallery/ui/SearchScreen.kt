@@ -1467,6 +1467,7 @@ private fun SubmittedResultsContent(
     var resultsListCoordinates by remember(resultsListState) {
         mutableStateOf<LayoutCoordinates?>(null)
     }
+    val latestResultsListCoordinates = rememberUpdatedState(resultsListCoordinates)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1496,7 +1497,7 @@ private fun SubmittedResultsContent(
                                 requireUnconsumed = false,
                                 pass = PointerEventPass.Initial
                             )
-                            val startCoordinates = resultsListCoordinates
+                            val startCoordinates = latestResultsListCoordinates.value
                                 ?: return@awaitEachGesture
                             val startPositionInRoot = startCoordinates.localToRoot(down.position)
                             val startItem = slideSelectionController.itemAt(startPositionInRoot)
@@ -1553,7 +1554,7 @@ private fun SubmittedResultsContent(
                                         if (!change.pressed) break
                                         if (event.changes.any { it.id != down.id && it.pressed }) break
 
-                                        val coordinates = resultsListCoordinates ?: break
+                                        val coordinates = latestResultsListCoordinates.value ?: break
                                         pointerPositionInRoot = coordinates.localToRoot(change.position)
                                         change.consume()
                                         slideSelectionController.selectAt(pointerPositionInRoot)

@@ -83,20 +83,16 @@ private data class FastScrollbarMetrics(
 internal const val FAST_SCROLLBAR_REVEAL_DISTANCE_DP = 240f
 
 internal fun hasReachedFastScrollbarRevealDistance(
-    startItemIndex: Int,
-    startScrollOffset: Int,
-    currentItemIndex: Int,
-    currentScrollOffset: Int,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
     estimatedItemHeightPx: Float,
     revealDistancePx: Float
 ): Boolean {
     if (revealDistancePx <= 0f) return true
-    val itemHeight = estimatedItemHeightPx.coerceAtLeast(1f)
-    val startPositionPx =
-        startItemIndex.coerceAtLeast(0) * itemHeight + startScrollOffset.coerceAtLeast(0)
-    val currentPositionPx =
-        currentItemIndex.coerceAtLeast(0) * itemHeight + currentScrollOffset.coerceAtLeast(0)
-    return abs(currentPositionPx - startPositionPx) >= revealDistancePx
+    val estimatedDistancePx =
+        firstVisibleItemIndex.coerceAtLeast(0) * estimatedItemHeightPx.coerceAtLeast(1f) +
+            firstVisibleItemScrollOffset.coerceAtLeast(0)
+    return estimatedDistancePx >= revealDistancePx
 }
 
 internal fun shouldDrawFastScrollMarker(
@@ -313,23 +309,23 @@ internal fun HomeFastScrollbar(
 
     // Reveal the thumb only after a meaningful scroll distance. Keep it visible
     // through short fling gaps, then hide it after the existing idle delay.
-    LaunchedEffect(dragging, listState, hasScrolledPastRevealDistance) {
+    LaunchedEffect(dragging, listState) {
         if (dragging) {
             scrollbarVisible = true
             return@LaunchedEffect
         }
-        snapshotFlow {
-            listState.isScrollInProgress to hasScrolledPastRevealDistance
-        }.distinctUntilChanged().collectLatest { (scrolling, passedRevealDistance) ->
-            if (scrolling) {
-                scrollbarVisible = passedRevealDistance
-            } else {
-                delay(650)
-                if (!dragging && !listState.isScrollInProgress) {
-                    scrollbarVisible = false
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    scrollbarVisible = true
+                } else {
+                    delay(650)
+                    if (!dragging && !listState.isScrollInProgress) {
+                        scrollbarVisible = false
+                    }
                 }
             }
-        }
     }
 
     // The sort-value pill is a fast-scroll affordance, not a normal-scroll
@@ -377,30 +373,15 @@ internal fun HomeFastScrollbar(
             }
             val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
             LaunchedEffect(listState, scrollbarGeometry.firstVisibleItemSizePx, scrollbarRevealDistancePx) {
-                var sessionStartPosition: Pair<Int, Int>? = null
                 snapshotFlow {
-                    Triple(
-                        listState.isScrollInProgress,
-                        listState.firstVisibleItemIndex,
-                        listState.firstVisibleItemScrollOffset
+                    hasReachedFastScrollbarRevealDistance(
+                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                        firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                        estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
+                        revealDistancePx = scrollbarRevealDistancePx
                     )
-                }.collect { (scrolling, itemIndex, scrollOffset) ->
-                    if (!scrolling) {
-                        sessionStartPosition = null
-                        hasScrolledPastRevealDistance = false
-                    } else {
-                        val start = sessionStartPosition ?: (itemIndex to scrollOffset).also {
-                            sessionStartPosition = it
-                        }
-                        hasScrolledPastRevealDistance = hasReachedFastScrollbarRevealDistance(
-                            startItemIndex = start.first,
-                            startScrollOffset = start.second,
-                            currentItemIndex = itemIndex,
-                            currentScrollOffset = scrollOffset,
-                            estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
-                            revealDistancePx = scrollbarRevealDistancePx
-                        )
-                    }
+                }.distinctUntilChanged().collect { passedRevealDistance ->
+                    hasScrolledPastRevealDistance = passedRevealDistance
                 }
             }
             LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
@@ -484,7 +465,7 @@ internal fun HomeFastScrollbar(
                 Canvas(
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = scrollbarAlpha }
+                        .graphicsLayer { alpha = if (hasScrolledPastRevealDistance) scrollbarAlpha else 0f }
                 ) {
                     val geometry = scrollbarGeometry
                     val metrics = scrollbarMetricsState.value

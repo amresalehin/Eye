@@ -88,4 +88,24 @@ class MediaPaginationTest {
         relativePath = "Pictures/",
         isVideo = false
     )
+
+    @Test
+    fun keysetSelectionCastsEveryNumericArgumentSoTextBindingsCompareNumerically() {
+        // ContentResolver binds selection args as TEXT; the timestamp CASE expression has no
+        // column affinity, so uncast args can prevent the keyset cursor from advancing.
+        val cursor = MediaPageCursor(1_000L, 50L, "external_primary")
+        val selection = buildMediaPageSelection(cursor, includeVolumeTieBreak = true)
+
+        assertEquals(4, "CAST(? AS INTEGER)".toRegex().findAll(selection).count())
+        // The two media-type arguments and the volume-name tie-break remain TEXT.
+        assertEquals(7, selection.count { it == '?' })
+        assertTrue(selection.contains("volume_name > ?"))
+    }
+
+    @Test
+    fun firstPageSelectionHasNoKeysetPredicate() {
+        val selection = buildMediaPageSelection(null, includeVolumeTieBreak = true)
+        assertFalse(selection.contains("CAST"))
+        assertEquals(2, selection.count { it == '?' })
+    }
 }

@@ -1435,6 +1435,11 @@ private fun SubmittedResultsContent(
             )
         }
     }
+    val selectionOrderedMedia = remember(groupedRows, listView) {
+        groupedRows.flatMap { (group, rows) ->
+            if (listView) group.items else rows.flatten()
+        }
+    }
     val viewMode = when {
         listView -> SearchViewMode.LIST
         gridStyle == "square" -> SearchViewMode.GRID
@@ -1458,9 +1463,7 @@ private fun SubmittedResultsContent(
                     else -> onOpenMedia(item)
                 }
             },
-            orderedMedia = groupedRows.flatMap { (group, rows) ->
-                if (listView) group.items else rows.flatten()
-            }
+            orderedMedia = selectionOrderedMedia
         )
     }
 

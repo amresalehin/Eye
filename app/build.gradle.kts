@@ -35,7 +35,7 @@ android {
         // Stable debug-only signing identity shared by local and CI builds.
         create("ciDebug") {
             storeFile = file("ci-debug.keystore")
-            storeType = "PKCS12"
+            storeType = "JKS"
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"

@@ -890,6 +890,7 @@ fun HomeGroupHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun rememberSlideSelectionGestureModifier(
     controller: HomeSlideSelectionController,

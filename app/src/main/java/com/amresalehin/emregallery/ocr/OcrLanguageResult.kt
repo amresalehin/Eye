@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.ocr
 
+import java.util.Locale
+
 /** One independent OCR output from a single recognizer and language model. */
 enum class OcrResultStatus {
     PENDING,
@@ -18,7 +20,7 @@ data class OcrLanguageResult(
     val modelId: String = ""
 ) {
     val id: String
-        get() = "${engine.lowercase()}:${modelId.lowercase()}:${languageCode.lowercase()}"
+        get() = "${engine.lowercase(Locale.ROOT)}:${modelId.lowercase(Locale.ROOT)}:${languageCode.lowercase(Locale.ROOT)}"
 
     val hasText: Boolean
         get() = status == OcrResultStatus.SUCCESS && text.isNotBlank()

@@ -1330,6 +1330,38 @@ class FaceClusterStore(context: Context) :
         return result
     }
 
+    /**
+     * Returns only user-named people already assigned to faces in this media item.
+     * This lookup is read-only and avoids loading face embeddings during AI analysis.
+     */
+    @Synchronized
+    fun namedPeopleForMedia(
+        mediaUri: String,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): List<String> {
+        val names = linkedSetOf<String>()
+        readableDatabase.rawQuery(
+            """SELECT DISTINCT TRIM(p.name)
+               FROM faces f
+               LEFT JOIN clusters c ON f.cluster_id = c.id AND f.engine_id = c.engine_id
+               INNER JOIN people p
+                   ON COALESCE(f.person_id, c.person_id, NULLIF(f.cluster_id, '')) = p.id
+                  AND f.engine_id = p.engine_id
+               WHERE f.media_uri = ? AND f.engine_id = ?
+                 AND p.name IS NOT NULL AND TRIM(p.name) <> ''
+               ORDER BY TRIM(p.name) COLLATE NOCASE""".trimIndent(),
+            arrayOf(mediaUri, engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(0)?.trim().orEmpty()
+                if (name.isNotBlank() && !name.equals("Unknown", ignoreCase = true)) {
+                    names.add(name)
+                }
+            }
+        }
+        return names.toList()
+    }
+
     @Synchronized
     fun facesForMedia(mediaUri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<DetectedMediaFace> {
         ensurePersonCovers(engineId)

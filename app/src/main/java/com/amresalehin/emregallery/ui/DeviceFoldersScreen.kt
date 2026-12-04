@@ -278,12 +278,12 @@ private fun DeviceFolderListCard(
             DeviceFolderCover(folder = folder, modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    folder.name,
+                MiddleEllipsizedText(
+                    text = folder.name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                    fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     "In ${folder.parentName}",
@@ -325,12 +325,12 @@ private fun DeviceFolderGridCard(
                     .clip(RoundedCornerShape(10.dp))
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                folder.name,
+            MiddleEllipsizedText(
+                text = folder.name,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth(),
+                fontWeight = FontWeight.SemiBold
             )
             Text(
                 "${folder.items.size} items",

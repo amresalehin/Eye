@@ -21,7 +21,7 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
 ) {
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        runCatching { db.execSQL("PRAGMA busy_timeout = 5000") }
+        runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
     }
 
     override fun onCreate(db: SQLiteDatabase) {

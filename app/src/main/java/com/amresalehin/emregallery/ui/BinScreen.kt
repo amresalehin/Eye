@@ -96,7 +96,7 @@ fun sortBinItems(items: List<MediaItem>, sortOrder: String): List<MediaItem> = w
     else -> items.sortedWith(compareByDescending<MediaItem> { binItemTimestamp(it) }.thenBy { it.id })
 }
 
-fun groupBinItems(items: List<MediaItem>, groupBy: String): List<BinItemSection> {
+internal fun groupBinItems(items: List<MediaItem>, groupBy: String): List<BinItemSection> {
     if (items.isEmpty()) return emptyList()
     if (groupBy == "none") {
         return listOf(BinItemSection("all", null, items, items.maxOfOrNull(::binItemTimestamp) ?: 0L))

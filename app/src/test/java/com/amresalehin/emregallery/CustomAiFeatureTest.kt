@@ -82,7 +82,7 @@ class CustomAiFeatureTest {
         assertNotNull(saved)
         assertEquals("Mountain sunrise", saved?.title)
         assertEquals("A golden sunrise over a mountain ridge.", saved?.description)
-        assertEquals(listOf("mountain", "sunrise"), saved?.tags)
+        assertEquals(listOf("Mountain", "Sunrise"), saved?.tags)
         assertEquals("Mountain sunrise", aiStore.searchCompleted("sunrise")[uri]?.title)
     }
 

@@ -392,7 +392,7 @@ fun HomeViewOptionsBottomSheet(
                 Triple("day", "Day", Icons.Default.CalendarToday),
                 Triple("month", "Month", Icons.Default.CalendarMonth),
                 Triple("year", "Year", Icons.Default.DateRange),
-                Triple("folder", "Device folder", Icons.Default.Folder),
+                Triple("folder", "Folder", Icons.Default.Folder),
                 Triple("initial", "Initial", Icons.Default.TextFields)
             )
 

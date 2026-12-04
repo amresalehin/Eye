@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
@@ -122,7 +123,7 @@ fun DeviceFoldersScreen(
                 }
             }
             grouped.entries
-                .sortedByDescending { it.key.takeIf { key -> groupBy in setOf("day", "month", "year") } ?: it.key }
+                .sortedByDescending { it.key }
                 .map { (key, entries) ->
                     val label = when (groupBy) {
                         "day" -> formatDeviceFolderDate(entries.firstOrNull()?.latestTimestampMillis ?: 0L, "EEE, d MMM yyyy")
@@ -264,7 +265,6 @@ private fun DeviceFolderListCard(
     folder: DeviceFolderEntry,
     onClick: () -> Unit
 ) {
-    val context = LocalContext.current
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
             .testTag("device_folder_row_${folder.path.hashCode()}"),
@@ -311,7 +311,6 @@ private fun DeviceFolderGridCard(
     masonry: Boolean,
     onClick: () -> Unit
 ) {
-    val context = LocalContext.current
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
             .testTag("device_folder_grid_${folder.path.hashCode()}"),

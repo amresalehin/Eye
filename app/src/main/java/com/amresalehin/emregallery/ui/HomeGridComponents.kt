@@ -302,7 +302,6 @@ internal fun HomeFastScrollbar(
     var hasScrolledPastRevealDistance by remember(listState) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
-    val sectionSnapshot by rememberUpdatedState(sections)
 
     // Show the scrollbar immediately when scrolling starts. Keep it visible
     // through short fling gaps, then hide it after the existing idle delay.
@@ -607,7 +606,7 @@ internal fun HomeFastScrollbar(
                                                     (totalItems - visibleCount).coerceAtLeast(1)
                                                 val targetItemPosition =
                                                     desiredThumbTop / maxThumbTravel * maxItemIndex
-                                                var targetIndex = targetItemPosition
+                                                val targetIndex = targetItemPosition
                                                     .toInt()
                                                     .coerceIn(0, totalItems - 1)
                                                 var targetOffsetPx = (

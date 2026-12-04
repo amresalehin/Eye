@@ -374,18 +374,39 @@ internal fun HomeFastScrollbar(
                 scrollbarGeometry.firstVisibleItemSizePx,
                 viewportHeightPx
             ) {
+                val itemHeightPx = scrollbarGeometry.firstVisibleItemSizePx
+                    .coerceAtLeast(1f)
                 val revealDistancePx =
                     viewportHeightPx * FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER
-                snapshotFlow {
-                    hasReachedFastScrollbarRevealDistance(
-                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                        firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                        estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
-                        revealDistancePx = revealDistancePx
-                    )
-                }.distinctUntilChanged().collect { passedRevealDistance ->
-                    hasScrolledPastRevealDistance = passedRevealDistance
-                }
+                var scrollSessionStartPx: Float? = null
+
+                snapshotFlow { listState.isScrollInProgress }
+                    .distinctUntilChanged()
+                    .collectLatest { scrolling ->
+                        if (scrolling) {
+                            if (scrollSessionStartPx == null) {
+                                scrollSessionStartPx =
+                                    listState.firstVisibleItemIndex * itemHeightPx +
+                                        listState.firstVisibleItemScrollOffset
+                                hasScrolledPastRevealDistance = false
+                            }
+
+                            val sessionStartPx = scrollSessionStartPx ?: 0f
+                            snapshotFlow {
+                                listState.firstVisibleItemIndex * itemHeightPx +
+                                    listState.firstVisibleItemScrollOffset
+                            }.collect { currentPositionPx ->
+                                hasScrolledPastRevealDistance =
+                                    abs(currentPositionPx - sessionStartPx) >= revealDistancePx
+                            }
+                        } else {
+                            // Match the scrollbar's idle timeout. Brief fling gaps retain
+                            // the current session; a sustained pause resets the reveal trigger.
+                            delay(650)
+                            scrollSessionStartPx = null
+                            hasScrolledPastRevealDistance = false
+                        }
+                    }
             }
             LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
                 // Visible-item count and first-row height can fluctuate as partially clipped

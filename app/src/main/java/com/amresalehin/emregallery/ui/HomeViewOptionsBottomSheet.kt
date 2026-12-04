@@ -47,7 +47,8 @@ fun HomeViewOptionsBottomSheet(
     hideDayAndYearGroupOptions: Boolean = false,
     hideDayMonthYearAndFolderGroupOptions: Boolean = false,
     sortSectionTitle: String = "Sort Media",
-    hideFolderSortSection: Boolean = false
+    hideFolderSortSection: Boolean = false,
+    resetGridColumns: Int = 3
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -615,7 +616,7 @@ fun HomeViewOptionsBottomSheet(
                 Surface(
                     onClick = {
                         tempGridStyle = "square"
-                        tempGridColumns = 3
+                        tempGridColumns = resetGridColumns.coerceIn(1, 6)
                         tempSortField = "date_taken"
                         tempSortDirection = "desc"
                         tempGroupBy = "none"

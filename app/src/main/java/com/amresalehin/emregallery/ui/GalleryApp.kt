@@ -168,7 +168,7 @@ fun GalleryApp(
     val folderContentGridStylePref by prefs.folderContentGridStyle.collectAsStateWithLifecycle(initialValue = "masonry")
     val folderContentListViewPref by prefs.folderContentListView.collectAsStateWithLifecycle(initialValue = false)
     val binSortOrderPref by prefs.binSortOrder.collectAsStateWithLifecycle(initialValue = "date_taken_desc")
-    val binGroupByPref by prefs.binGroupBy.collectAsStateWithLifecycle(initialValue = "day")
+    val binGroupByPref by prefs.binGroupBy.collectAsStateWithLifecycle(initialValue = "none")
     val binGridColumnsPref by prefs.binGridColumns.collectAsStateWithLifecycle(initialValue = 2)
     val binGridStylePref by prefs.binGridStyle.collectAsStateWithLifecycle(initialValue = "square")
     val binListViewPref by prefs.binListView.collectAsStateWithLifecycle(initialValue = false)
@@ -2740,7 +2740,8 @@ fun GalleryApp(
             hideDayAndYearGroupOptions = destination == Destination.DEVICE_FOLDERS,
             hideDayMonthYearAndFolderGroupOptions = destination == Destination.ALBUM_CATALOG,
             sortSectionTitle = if (isBinScreen) "Sort Bin" else "Sort Media",
-            hideFolderSortSection = isBinScreen
+            hideFolderSortSection = isBinScreen,
+            resetGridColumns = if (isBinScreen) 2 else 3
         )
     }
 }

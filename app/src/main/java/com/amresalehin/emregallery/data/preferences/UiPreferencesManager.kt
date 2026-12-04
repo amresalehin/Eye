@@ -351,7 +351,7 @@ class UiPreferencesManager(private val context: Context) {
     val binGroupBy: Flow<String> = context.galleryDataStore.data.map {
         it[binGroupByKey]?.takeIf { value ->
             value in setOf("none", "day", "month", "year", "folder", "initial")
-        } ?: "day"
+        } ?: "none"
     }.distinctUntilChanged()
 
     suspend fun setBinGroupBy(value: String) {

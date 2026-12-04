@@ -38,7 +38,6 @@ import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
 @Composable
@@ -74,19 +73,33 @@ fun AiSettingsScreen(
     var isModelMenuExpanded by remember { mutableStateOf(false) }
     var modelFetchError by remember { mutableStateOf<String?>(null) }
     var promptInput by remember(config.analysisPromptTemplate) { mutableStateOf(config.analysisPromptTemplate) }
-    LaunchedEffect(promptInput, config.analysisPromptTemplate) {
-        if (promptInput != config.analysisPromptTemplate) {
-            delay(600)
-            prefs.setAiAnalysisPromptTemplate(promptInput)
-        }
-    }
     var outputRequirementsInput by remember(config.analysisOutputRequirements) {
         mutableStateOf(config.analysisOutputRequirements)
     }
-    LaunchedEffect(outputRequirementsInput, config.analysisOutputRequirements) {
-        if (outputRequirementsInput != config.analysisOutputRequirements) {
-            delay(600)
-            prefs.setAnalysisOutputRequirements(outputRequirementsInput)
+    var isSavingPrompt by remember { mutableStateOf(false) }
+    var promptSaveMessage by remember { mutableStateOf<String?>(null) }
+    var promptSaveError by remember { mutableStateOf<String?>(null) }
+
+    fun savePromptSettings(
+        template: String,
+        requirements: String,
+        successMessage: String
+    ) {
+        if (isSavingPrompt) return
+        keyboardController?.hide()
+        scope.launch {
+            isSavingPrompt = true
+            promptSaveMessage = null
+            promptSaveError = null
+            try {
+                prefs.setAiAnalysisPromptTemplate(template)
+                prefs.setAnalysisOutputRequirements(requirements)
+                promptSaveMessage = successMessage
+            } catch (error: Exception) {
+                promptSaveError = error.message ?: "Could not save custom prompt"
+            } finally {
+                isSavingPrompt = false
+            }
         }
     }
     fun formatDelaySeconds(delayMs: Long): String {
@@ -1215,7 +1228,11 @@ fun AiSettingsScreen(
                     )
                     OutlinedTextField(
                         value = promptInput,
-                        onValueChange = { promptInput = it },
+                        onValueChange = {
+                            promptInput = it
+                            promptSaveMessage = null
+                            promptSaveError = null
+                        },
                         label = { Text("Editable prompt") },
                         minLines = 12,
                         maxLines = 20,
@@ -1225,7 +1242,7 @@ fun AiSettingsScreen(
                             .testTag("ai_custom_prompt_input")
                     )
                     Text(
-                        text = "Customize the prompt and the output rules sent with it. Both are saved automatically.",
+                        text = "Edit the prompt and output rules, then save both together. Reset restores the built-in defaults.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1247,7 +1264,11 @@ fun AiSettingsScreen(
                         )
                         OutlinedTextField(
                             value = outputRequirementsInput,
-                            onValueChange = { outputRequirementsInput = it },
+                            onValueChange = {
+                                outputRequirementsInput = it
+                                promptSaveMessage = null
+                                promptSaveError = null
+                            },
                             label = { Text("Output requirements sent to API") },
                             minLines = 8,
                             maxLines = 18,
@@ -1255,6 +1276,62 @@ fun AiSettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("ai_prompt_mandatory_output_requirements_input")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                promptInput = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE
+                                outputRequirementsInput = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS
+                                savePromptSettings(
+                                    template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+                                    requirements = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+                                    successMessage = "Default prompt restored"
+                                )
+                            },
+                            enabled = !isSavingPrompt,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_custom_prompt_reset_button")
+                        ) {
+                            Text("Reset to Default")
+                        }
+                        Button(
+                            onClick = {
+                                savePromptSettings(
+                                    template = promptInput,
+                                    requirements = outputRequirementsInput,
+                                    successMessage = "Custom prompt saved"
+                                )
+                            },
+                            enabled = !isSavingPrompt,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_custom_prompt_save_button")
+                        ) {
+                            if (isSavingPrompt) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isSavingPrompt) "Saving…" else "Save")
+                        }
+                    }
+                    (promptSaveError ?: promptSaveMessage)?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (promptSaveError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.testTag("ai_custom_prompt_save_feedback")
                         )
                     }
 

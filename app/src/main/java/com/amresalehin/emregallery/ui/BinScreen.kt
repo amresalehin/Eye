@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +52,9 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
 import com.amresalehin.emregallery.data.MediaItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Filters Bin contents by filename, path, URI, MIME type, and media kind.
@@ -71,6 +75,70 @@ fun filterBinItems(items: List<MediaItem>, query: String): List<MediaItem> {
     }
 }
 
+internal data class BinItemSection(
+    val key: String,
+    val title: String?,
+    val items: List<MediaItem>,
+    val latestTimestampMillis: Long
+)
+
+private fun binItemTimestamp(item: MediaItem): Long =
+    item.dateTakenMillis.takeIf { it > 0L } ?: item.dateAddedSeconds * 1_000L
+
+fun sortBinItems(items: List<MediaItem>, sortOrder: String): List<MediaItem> = when (sortOrder) {
+    "date_taken_asc" -> items.sortedWith(compareBy<MediaItem> { binItemTimestamp(it) }.thenBy { it.id })
+    "date_added_asc" -> items.sortedWith(compareBy<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "name_asc" -> items.sortedWith(compareBy<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "date_added_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    else -> items.sortedWith(compareByDescending<MediaItem> { binItemTimestamp(it) }.thenBy { it.id })
+}
+
+fun groupBinItems(items: List<MediaItem>, groupBy: String): List<BinItemSection> {
+    if (items.isEmpty()) return emptyList()
+    if (groupBy == "none") {
+        return listOf(BinItemSection("all", null, items, items.maxOfOrNull(::binItemTimestamp) ?: 0L))
+    }
+
+    val grouped = items.groupBy { item ->
+        when (groupBy) {
+            "day" -> formatBinTimestamp(binItemTimestamp(item), "yyyy-MM-dd")
+            "month" -> formatBinTimestamp(binItemTimestamp(item), "yyyy-MM")
+            "year" -> formatBinTimestamp(binItemTimestamp(item), "yyyy")
+            "folder" -> item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
+            "initial" -> item.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+            else -> "all"
+        }
+    }
+    val sections = grouped.map { (key, sectionItems) ->
+        val latest = sectionItems.maxOfOrNull(::binItemTimestamp) ?: 0L
+        val title = when (groupBy) {
+            "day" -> if (latest > 0L) formatBinTimestamp(latest, "EEE, d MMM yyyy") else "Unknown date"
+            "month" -> if (latest > 0L) formatBinTimestamp(latest, "MMMM yyyy") else "Unknown date"
+            "year" -> key
+            "folder" -> key.substringAfterLast('/').ifBlank { "Internal storage" }
+            "initial" -> key
+            else -> null
+        }
+        BinItemSection(key, title, sectionItems, latest)
+    }
+    return if (groupBy in setOf("day", "month", "year")) {
+        sections.sortedWith(
+            compareByDescending<BinItemSection> { it.latestTimestampMillis > 0L }
+                .thenByDescending { it.latestTimestampMillis }
+        )
+    } else {
+        sections.sortedBy { it.key.lowercase(Locale.ROOT) }
+    }
+}
+
+private fun formatBinTimestamp(timestampMillis: Long, pattern: String): String {
+    if (timestampMillis <= 0L) return "Unknown date"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BinScreen(
@@ -83,7 +151,13 @@ fun BinScreen(
     onRestoreBatch: (Set<String>) -> Unit,
     onDeletePermanently: (MediaItem) -> Unit,
     onDeletePermanentlyBatch: (List<MediaItem>) -> Unit,
-    onEmptyBin: (List<MediaItem>) -> Unit
+    onEmptyBin: (List<MediaItem>) -> Unit,
+    sortOrder: String = "date_taken_desc",
+    groupBy: String = "day",
+    gridColumns: Int = 2,
+    gridStyle: String = "square",
+    listViewSelected: Boolean = false,
+    onOpenViewOptions: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -94,7 +168,9 @@ fun BinScreen(
     var confirmBatchDeletePermanently by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedUris.isNotEmpty()
-    val visibleItems = remember(items, searchQuery) { filterBinItems(items, searchQuery) }
+    val sortedItems = remember(items, sortOrder) { sortBinItems(items, sortOrder) }
+    val visibleItems = remember(sortedItems, searchQuery) { filterBinItems(sortedItems, searchQuery) }
+    val sections = remember(visibleItems, groupBy) { groupBinItems(visibleItems, groupBy) }
     val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
 
@@ -213,6 +289,19 @@ fun BinScreen(
                                 modifier = Modifier.size(17.dp)
                             )
                         }
+                    }
+
+                    IconButton(
+                        onClick = onOpenViewOptions,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("bin_view_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Sort, group and view options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
 
                     IconButton(
@@ -387,39 +476,55 @@ fun BinScreen(
 
                 else -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier.fillMaxSize(),
+                        columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("bin_items_grid"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        gridItems(visibleItems, key = { it.uri }) { item ->
-                            val isSelected = item.uri in selectedUris
-                            BinItemCard(
-                                item = item,
-                                isSelected = isSelected,
-                                selectionMode = selectionMode,
-                                onOpen = {
-                                    if (selectionMode) {
-                                        selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
-                                    } else {
-                                        onOpen(item)
-                                    }
-                                },
-                                onLongPress = {
-                                    selectedUris = selectedUris + item.uri
-                                },
-                                onRestore = { onRestore(item) },
-                                onDeletePermanently = { itemToPermanentlyDelete = item }
-                            )
+                        sections.forEachIndexed { sectionIndex, section ->
+                            section.title?.let { title ->
+                                item(
+                                    key = "bin_section_${section.key}_$sectionIndex",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Text(
+                                        title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp, bottom = 2.dp)
+                                            .testTag("bin_group_header_$sectionIndex")
+                                    )
+                                }
+                            }
+                            gridItems(section.items, key = { it.uri }) { item ->
+                                val isSelected = item.uri in selectedUris
+                                BinItemCard(
+                                    item = item,
+                                    isSelected = isSelected,
+                                    selectionMode = selectionMode,
+                                    listViewSelected = listViewSelected,
+                                    gridStyle = gridStyle,
+                                    onOpen = {
+                                        if (selectionMode) {
+                                            selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
+                                        } else {
+                                            onOpen(item)
+                                        }
+                                    },
+                                    onLongPress = { selectedUris = selectedUris + item.uri },
+                                    onRestore = { onRestore(item) },
+                                    onDeletePermanently = { itemToPermanentlyDelete = item }
+                                )
+                            }
                         }
                     }
-                }
-            }
-        }
-    }
 
-    // Confirmation dialog: Empty entire bin
     if (confirmEmptyBin) {
         AlertDialog(
             onDismissRequest = { confirmEmptyBin = false },
@@ -505,6 +610,8 @@ private fun BinItemCard(
     item: MediaItem,
     isSelected: Boolean,
     selectionMode: Boolean,
+    listViewSelected: Boolean,
+    gridStyle: String,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onRestore: () -> Unit,
@@ -519,95 +626,146 @@ private fun BinItemCard(
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .trackThumbnailBounds(item.uri)
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .combinedClickable(
-                        onClick = onOpen,
-                        onLongClick = onLongPress
-                    )
+        if (listViewSelected) {
+            Row(
+                modifier = Modifier.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val context = LocalContext.current
-                AsyncImage(
-                    model = remember(item.uri, context) {
-                        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                    },
-                    contentDescription = item.name,
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                    },
-                    contentScale = ContentScale.Crop
+                BinItemThumbnail(
+                    item = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    onOpen = onOpen,
+                    onLongPress = onLongPress,
+                    modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp))
                 )
-                if (item.isVideo) {
-                    Icon(
-                        Icons.Default.PlayCircle,
-                        contentDescription = "Video",
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(36.dp)
-                            .graphicsLayer {
-                                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                            },
-                        tint = Color.White
-                    )
-                }
-
-                if (selectionMode) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                            contentDescription = if (isSelected) "Selected" else "Not selected",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(18.dp)
-                        )
-                    }
-                }
+                Spacer(Modifier.width(10.dp))
+                BinItemDetails(
+                    item = item,
+                    onRestore = onRestore,
+                    onDeletePermanently = onDeletePermanently,
+                    modifier = Modifier.weight(1f)
+                )
             }
-
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-                Text(
-                    item.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalButton(
-                        onClick = onRestore,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) {
-                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Restore", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                    IconButton(
-                        onClick = onDeletePermanently,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.DeleteForever,
-                            contentDescription = "Delete ${item.name} permanently",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+        } else {
+            Column {
+                val aspectRatio = if (gridStyle == "masonry" && item.width > 0 && item.height > 0) {
+                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
+                } else {
+                    1f
                 }
+                BinItemThumbnail(
+                    item = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    onOpen = onOpen,
+                    onLongPress = onLongPress,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
+                )
+                BinItemDetails(
+                    item = item,
+                    onRestore = onRestore,
+                    onDeletePermanently = onDeletePermanently,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BinItemThumbnail(
+    item: MediaItem,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .trackThumbnailBounds(item.uri)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+    ) {
+        AsyncImage(
+            model = remember(item.uri, context) {
+                ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+            },
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+            },
+            contentScale = ContentScale.Crop
+        )
+        if (item.isVideo) {
+            Icon(
+                Icons.Default.PlayCircle,
+                contentDescription = "Video",
+                modifier = Modifier.align(Alignment.Center).size(36.dp).graphicsLayer {
+                    alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+                },
+                tint = Color.White
+            )
+        }
+        if (selectionMode) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                shape = CircleShape,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
+            ) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    tint = Color.White,
+                    modifier = Modifier.padding(4.dp).size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BinItemDetails(
+    item: MediaItem,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        Text(
+            item.name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            item.relativePath.trimEnd('/').ifBlank { "Internal storage" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilledTonalButton(
+                onClick = onRestore,
+                modifier = Modifier.weight(1f).height(36.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) {
+                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Restore", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+            IconButton(onClick = onDeletePermanently, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Default.DeleteForever,
+                    contentDescription = "Delete ${item.name} permanently",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }

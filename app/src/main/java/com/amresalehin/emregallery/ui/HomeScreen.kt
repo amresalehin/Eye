@@ -249,10 +249,6 @@ fun HomeScreen(
         if (enableSlideSelection) HomeSlideSelectionController() else null
     }
     var lazyListCoordinates by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
-    SideEffect {
-        slideSelectionController?.updateSelection(selectedUris, onSelectionChange)
-    }
-
     // Each grouped section can be collapsed independently. Stable labels survive list
     // reordering; changing the grouping or collection intentionally resets this state.
     var collapsedGroupLabels by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
@@ -479,6 +475,20 @@ fun HomeScreen(
     val sortedMedia = gridData.sortedMedia
     val viewerOrderedMedia = gridData.viewerOrderedMedia
     val groupedRows = gridData.groupedRows
+
+    SideEffect {
+        slideSelectionController?.updateSelection(
+            selectedUris = selectedUris,
+            onSelectionChange = onSelectionChange,
+            onTap = { item ->
+                when {
+                    item.uri in selectedUris -> onSelectionChange(selectedUris - item.uri)
+                    selectionMode -> onSelectionChange(selectedUris + item.uri)
+                    else -> onOpen(item, viewerOrderedMedia)
+                }
+            }
+        )
+    }
 
     // Fetch another SQLite page only when the user approaches the end of the
     // currently rendered window. The page-size state restarts this observer after
@@ -785,7 +795,18 @@ fun HomeScreen(
                                 ?: return@awaitEachGesture
 
                             val longPress = awaitLongPressOrCancellation(down.id)
-                                ?: return@awaitEachGesture
+                            if (longPress == null) {
+                                val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                                if (upChange != null && !upChange.pressed && !upChange.isConsumed) {
+                                    val delta = upChange.position - down.position
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    val distanceSquared = delta.x * delta.x + delta.y * delta.y
+                                    if (distanceSquared <= touchSlop * touchSlop) {
+                                        controller.tap(startItem)
+                                    }
+                                }
+                                return@awaitEachGesture
+                            }
 
                             controller.begin(startItem)
                             try {

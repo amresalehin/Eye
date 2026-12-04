@@ -65,6 +65,10 @@ fun AiSettingsScreen(
     var baseUrlInput by remember { mutableStateOf("") }
     var apiKeyInput by remember { mutableStateOf("") }
     var modelInput by remember { mutableStateOf("") }
+    var isProviderNameFocused by remember { mutableStateOf(false) }
+    var isBaseUrlFocused by remember { mutableStateOf(false) }
+    var isApiKeyFocused by remember { mutableStateOf(false) }
+    var isModelFocused by remember { mutableStateOf(false) }
     var availableModels by remember(config.providerId, config.baseUrl, config.apiKey) { mutableStateOf(emptyList<String>()) }
     var isFetchingModels by remember { mutableStateOf(false) }
     var isModelMenuExpanded by remember { mutableStateOf(false) }
@@ -444,7 +448,7 @@ fun AiSettingsScreen(
                                                 label = { Text("Name") },
                                                 singleLine = true,
                                                 trailingIcon = {
-                                                    if (providerNameInput.isNotEmpty()) IconButton(onClick = {
+                                                    if (providerNameInput.isNotEmpty() && isProviderNameFocused) IconButton(onClick = {
                                             providerNameInput = ""; actionFeedback = null; saveError = null
                                             nameFocusRequester.requestFocus()
                                             keyboardController?.show()
@@ -454,6 +458,7 @@ fun AiSettingsScreen(
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(nameFocusRequester)
+                                                .onFocusChanged { isProviderNameFocused = it.isFocused }
                                                 .testTag("ai_inline_provider_name_input")
                                             )
                                             OutlinedTextField(
@@ -469,7 +474,7 @@ fun AiSettingsScreen(
                                                 label = { Text("Base URL") },
                                                 singleLine = true,
                                                 trailingIcon = {
-                                                    if (baseUrlInput.isNotEmpty()) IconButton(onClick = {
+                                                    if (baseUrlInput.isNotEmpty() && isBaseUrlFocused) IconButton(onClick = {
                                                         baseUrlInput = ""; capabilityReport = null; testError = null
                                                         actionFeedback = null; saveError = null; testedEndpointSignature = null
                                                         baseUrlFocusRequester.requestFocus(); keyboardController?.show()
@@ -477,6 +482,7 @@ fun AiSettingsScreen(
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(baseUrlFocusRequester)
+                                                .onFocusChanged { isBaseUrlFocused = it.isFocused }
                                                 .testTag("ai_inline_base_url_input")
                                             )
                                             OutlinedTextField(
@@ -492,7 +498,7 @@ fun AiSettingsScreen(
                                                 label = { Text("API Key") },
                                                 singleLine = true,
                                                 trailingIcon = {
-                                                    if (apiKeyInput.isNotEmpty()) IconButton(onClick = {
+                                                    if (apiKeyInput.isNotEmpty() && isApiKeyFocused) IconButton(onClick = {
                                                         apiKeyInput = ""; capabilityReport = null; testError = null
                                                         actionFeedback = null; saveError = null; testedEndpointSignature = null
                                                         apiKeyFocusRequester.requestFocus(); keyboardController?.show()
@@ -500,6 +506,7 @@ fun AiSettingsScreen(
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(apiKeyFocusRequester)
+                                                .onFocusChanged { isApiKeyFocused = it.isFocused }
                                                 .testTag("ai_inline_api_key_input")
                                             )
                                             OutlinedTextField(
@@ -515,7 +522,7 @@ fun AiSettingsScreen(
                                                 label = { Text("Model") },
                                                 singleLine = true,
                                                 trailingIcon = {
-                                                    if (modelInput.isNotEmpty()) IconButton(onClick = {
+                                                    if (modelInput.isNotEmpty() && isModelFocused) IconButton(onClick = {
                                                         modelInput = ""; capabilityReport = null; testError = null
                                                         actionFeedback = null; saveError = null; testedEndpointSignature = null
                                                         modelFocusRequester.requestFocus(); keyboardController?.show()
@@ -523,6 +530,7 @@ fun AiSettingsScreen(
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(modelFocusRequester)
+                                                .onFocusChanged { isModelFocused = it.isFocused }
                                                 .testTag("ai_inline_model_id_input")
                                             )
                                             (testError ?: saveError)?.let { message ->
@@ -657,7 +665,7 @@ fun AiSettingsScreen(
                                 label = { Text("Name") },
                                 singleLine = true,
                                 trailingIcon = {
-                                    if (providerNameInput.isNotEmpty()) {
+                                    if (providerNameInput.isNotEmpty() && isProviderNameFocused) {
                                         IconButton(onClick = {
                                                             providerNameInput = ""; actionFeedback = null; saveError = null
                                                             nameFocusRequester.requestFocus()
@@ -671,6 +679,7 @@ fun AiSettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(nameFocusRequester)
+                                                .onFocusChanged { isProviderNameFocused = it.isFocused }
                                                 .testTag("ai_provider_name_input")
                             )
     
@@ -689,7 +698,7 @@ fun AiSettingsScreen(
                                 label = { Text("Base URL") },
                                 singleLine = true,
                                 trailingIcon = {
-                                    if (baseUrlInput.isNotEmpty()) {
+                                    if (baseUrlInput.isNotEmpty() && isBaseUrlFocused) {
                                         IconButton(onClick = {
                                             baseUrlInput = ""
                                             baseUrlFocusRequester.requestFocus()
@@ -709,6 +718,7 @@ fun AiSettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(baseUrlFocusRequester)
+                                                .onFocusChanged { isBaseUrlFocused = it.isFocused }
                                                 .testTag("ai_base_url_input")
                             )
     
@@ -727,7 +737,7 @@ fun AiSettingsScreen(
                                 label = { Text("API Key") },
                                 singleLine = true,
                                 trailingIcon = {
-                                    if (apiKeyInput.isNotEmpty()) {
+                                    if (apiKeyInput.isNotEmpty() && isApiKeyFocused) {
                                         IconButton(onClick = {
                                             apiKeyInput = ""
                                             apiKeyFocusRequester.requestFocus()
@@ -747,6 +757,7 @@ fun AiSettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(apiKeyFocusRequester)
+                                                .onFocusChanged { isApiKeyFocused = it.isFocused }
                                                 .testTag("ai_api_key_input")
                             )
     
@@ -766,7 +777,7 @@ fun AiSettingsScreen(
                                     placeholder = { Text("Enter or select model") },
                                     trailingIcon = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (modelInput.isNotEmpty()) {
+                                            if (modelInput.isNotEmpty() && isModelFocused) {
                                                 IconButton(onClick = {
                                                     modelInput = ""
                                                     modelFocusRequester.requestFocus()
@@ -842,6 +853,7 @@ fun AiSettingsScreen(
                                         .fillMaxWidth()
                                         .height(56.dp)
                                         .focusRequester(modelFocusRequester)
+                                                .onFocusChanged { isModelFocused = it.isFocused }
                                                 .testTag("ai_model_id_input")
                                 )
                                 DropdownMenu(

@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import android.Manifest
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -133,6 +135,36 @@ fun SearchScreen(
 
     // Search & Filter State
     var filterState by remember { mutableStateOf(initialFilter ?: SearchFilterState()) }
+    var pendingLocationFilter by remember { mutableStateOf<SearchFilterState?>(null) }
+    val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val requestedFilter = pendingLocationFilter
+        pendingLocationFilter = null
+        if (granted && PhotoMapLocationCache.hasMediaLocationPermission(context)) {
+            requestedFilter?.let { filterState = it }
+        } else if (requestedFilter != null) {
+            Toast.makeText(
+                context,
+                "Allow media location access to use location filters.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun applyFilter(newFilter: SearchFilterState) {
+        if (
+            newFilter.gpsFilter != GpsFilter.ALL &&
+            !PhotoMapLocationCache.hasMediaLocationPermission(context)
+        ) {
+            pendingLocationFilter = newFilter
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        } else {
+            pendingLocationFilter = null
+            filterState = newFilter
+        }
+    }
+
     var showViewOptionsSheet by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
@@ -143,7 +175,7 @@ fun SearchScreen(
 
     LaunchedEffect(initialFilter) {
         if (initialFilter != null) {
-            filterState = initialFilter
+            applyFilter(initialFilter)
             onConsumeInitialFilter()
         }
     }
@@ -420,7 +452,7 @@ fun SearchScreen(
                     Spacer(Modifier.height(8.dp))
                     SearchFilterChipsRow(
                         filterState = filterState,
-                        onFilterChange = { newFilter -> filterState = newFilter },
+                        onFilterChange = { newFilter -> applyFilter(newFilter) },
                         dynamicChips = if (stage == SearchStage.RESULTS) searchResultsData.dynamicChips else emptyList(),
                         onToggleDynamicChip = { chip ->
                             // Toggle active dynamic entity chip
@@ -633,7 +665,7 @@ fun SearchScreen(
     if (showFilterSheet) {
         SearchAdvancedFilterSheet(
             filterState = filterState,
-            onApplyFilter = { newFilter -> filterState = newFilter },
+            onApplyFilter = { newFilter -> applyFilter(newFilter) },
             onDismiss = { showFilterSheet = false },
             onRequestCustomDatePicker = {
                 showFilterSheet = false

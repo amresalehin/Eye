@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
@@ -19,6 +21,7 @@ import org.junit.Test
 import org.osmdroid.util.GeoPoint
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -109,6 +112,11 @@ class SearchEngineTest {
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
+        context.deleteDatabase("photo_map_locations.db")
+        context.getSharedPreferences("photo_map_location_permission_state", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
         TesseractOcr.clearCachedResults(context)
         context.deleteDatabase(FaceClusterStore.DATABASE_NAME)
         searchEngine = SearchEngine(context)
@@ -597,7 +605,9 @@ class SearchEngineTest {
 
     @Test
     fun testSearchMedia_gpsFilters() = runBlocking {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION)
         val locationCache = PhotoMapLocationCache(context)
+        locationCache.prepareForMediaLocationPermission(context)
         locationCache.save("content://media/external/images/media/1", GeoPoint(27.9881, 86.9250))
         locationCache.save("content://media/external/images/media/3", null)
 
@@ -625,7 +635,42 @@ class SearchEngineTest {
             favourites = emptySet()
         )
         assertTrue(noGpsResults.items.any { it.uri == "content://media/external/images/media/3" })
+        assertTrue(noGpsResults.items.any { it.uri == "content://media/external/images/media/2" })
         assertFalse(noGpsResults.items.any { it.uri == "content://media/external/images/media/1" })
+    }
+
+    @Test
+    fun gpsFiltersDoNotClassifyRedactedMetadataWithoutPermission() = runBlocking {
+        shadowOf(context as Application).denyPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        val locationCache = PhotoMapLocationCache(context)
+        locationCache.save("content://media/external/images/media/3", null)
+
+        val results = searchEngine.searchMedia(
+            query = "",
+            media = sampleMedia,
+            filter = SearchFilterState(gpsFilter = GpsFilter.NO_GPS),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+
+        assertEquals(sampleMedia.size, results.items.size)
+        assertTrue(locationCache.loadAll().containsKey("content://media/external/images/media/3"))
+    }
+
+    @Test
+    fun grantingMediaLocationPermissionInvalidatesOldNegativeCacheEntries() {
+        val locationCache = PhotoMapLocationCache(context)
+        val uri = "content://media/external/images/media/3"
+        locationCache.save(uri, null)
+        assertTrue(locationCache.loadAll().containsKey(uri))
+
+        shadowOf(context as Application).grantPermissions(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        assertTrue(locationCache.prepareForMediaLocationPermission(context))
+
+        assertFalse(locationCache.loadAll().containsKey(uri))
     }
 
     @Test

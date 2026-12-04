@@ -1,14 +1,17 @@
 package com.amresalehin.emregallery.data
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import org.osmdroid.util.GeoPoint
 import java.io.File
@@ -103,6 +106,40 @@ class PhotoMapLocationCache(context: Context) :
     }
 
     /**
+     * Removes negative location results so they can be re-read after media-location
+     * permission becomes available. Older app versions could cache redacted EXIF data
+     * as "no GPS", which is not a reliable result.
+     */
+    @Synchronized
+    fun clearUnlocatedEntries() {
+        writableDatabase.delete(
+            "photo_locations",
+            "latitude IS NULL OR longitude IS NULL",
+            null
+        )
+    }
+
+    /**
+     * Invalidates old negative results exactly once when the runtime permission changes
+     * from denied to granted. Permission revocation is remembered so a later grant also
+     * triggers a clean re-read.
+     */
+    @Synchronized
+    fun prepareForMediaLocationPermission(context: Context): Boolean {
+        val granted = hasMediaLocationPermission(context)
+        val preferences = context.getSharedPreferences(
+            LOCATION_PERMISSION_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val wasGranted = preferences.getBoolean(LOCATION_PERMISSION_GRANTED, false)
+        if (granted && !wasGranted) {
+            clearUnlocatedEntries()
+        }
+        preferences.edit().putBoolean(LOCATION_PERMISSION_GRANTED, granted).apply()
+        return granted
+    }
+
+    /**
      * Scans a batch of media items, caching GPS coordinates to the database.
      * Can be safely called from background services or foreground screens.
      */
@@ -117,6 +154,13 @@ class PhotoMapLocationCache(context: Context) :
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
         }
         val items = media
+        val hasLocationPermission = prepareForMediaLocationPermission(context)
+        val containsMediaStoreItems = items.any {
+            Uri.parse(it.uri).scheme == ContentResolver.SCHEME_CONTENT
+        }
+        if (!hasLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && containsMediaStoreItems) {
+            return 0
+        }
         if (forceRescan) {
             clearAll()
         }
@@ -192,6 +236,17 @@ class PhotoMapLocationCache(context: Context) :
     }
 
     companion object {
+        private const val LOCATION_PERMISSION_PREFS = "photo_map_location_permission_state"
+        private const val LOCATION_PERMISSION_GRANTED = "access_media_location_granted"
+
+        fun hasMediaLocationPermission(context: Context): Boolean {
+            return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_MEDIA_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+        }
+
         private val ISO_6709_REGEX = Regex("([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)")
         /**
          * Safely extracts latitude and longitude from an image URI's EXIF data or video metadata.

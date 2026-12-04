@@ -82,8 +82,8 @@ enum class MediaTypeFilter(val label: String) {
 
 enum class GpsFilter(val label: String) {
     ALL("All"),
-    HAS_GPS("GPS"),
-    NO_GPS("No GPS")
+    HAS_GPS("With Location"),
+    NO_GPS("Without Location")
 }
 
 enum class OcrTextFilter(val label: String) {
@@ -928,33 +928,25 @@ class SearchEngine(private val context: Context) {
             candidateList = candidateList.filter { customTagsMap[it.uri]?.contains(filter.selectedTag) == true }
         }
 
-        // Filter by GPS
-        candidateList = when (filter.gpsFilter) {
-            GpsFilter.ALL -> candidateList
-            GpsFilter.HAS_GPS -> {
-                val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
-                candidateList.filter { item ->
-                    val cached = cachedLocations[item.uri]
-                    if (cached != null) {
-                        cached.point != null
-                    } else {
-                        val pt = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
-                        runCatching { locationCache.save(item.uri, pt) }
-                        pt != null
-                    }
-                }
+        // Filter by location. Resolve uncached candidates through the same batched
+        // metadata scanner used by the map, then classify images and videos from one
+        // consistent cache snapshot. Without ACCESS_MEDIA_LOCATION, leave candidates
+        // untouched instead of treating redacted metadata as "no location".
+        if (
+            filter.gpsFilter != GpsFilter.ALL &&
+            PhotoMapLocationCache.hasMediaLocationPermission(context)
+        ) {
+            val cachedLocations = withContext(Dispatchers.IO) {
+                locationCache.prepareForMediaLocationPermission(context)
+                locationCache.scanMediaBatch(context, candidateList)
+                locationCache.loadAll()
             }
-            GpsFilter.NO_GPS -> {
-                val cachedLocations = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
-                candidateList.filter { item ->
-                    val cached = cachedLocations[item.uri]
-                    if (cached != null) {
-                        cached.point == null
-                    } else {
-                        val pt = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
-                        runCatching { locationCache.save(item.uri, pt) }
-                        pt == null
-                    }
+            candidateList = candidateList.filter { item ->
+                val hasLocation = cachedLocations[item.uri]?.point != null
+                when (filter.gpsFilter) {
+                    GpsFilter.ALL -> true
+                    GpsFilter.HAS_GPS -> hasLocation
+                    GpsFilter.NO_GPS -> !hasLocation
                 }
             }
         }

@@ -382,7 +382,7 @@ fun SearchFilterChipsRow(
         // 5. GPS Pill (Icon only)
         val isGpsSelected = filterState.gpsFilter == GpsFilter.HAS_GPS
         SearchFilterPill(
-            label = "GPS",
+            label = "With Location",
             isSelected = isGpsSelected,
             onToggle = {
                 onFilterChange(
@@ -392,7 +392,7 @@ fun SearchFilterChipsRow(
                 )
             },
             icon = Icons.Default.LocationOn,
-            contentDescription = "GPS",
+            contentDescription = "With Location",
             showLabel = false,
             testTag = "filter_pill_gps",
             textColor = textColor,
@@ -405,7 +405,7 @@ fun SearchFilterChipsRow(
         // 6. NO GPS Pill (Icon only)
         val isNoGpsSelected = filterState.gpsFilter == GpsFilter.NO_GPS
         SearchFilterPill(
-            label = "No GPS",
+            label = "Without Location",
             isSelected = isNoGpsSelected,
             onToggle = {
                 onFilterChange(
@@ -415,7 +415,7 @@ fun SearchFilterChipsRow(
                 )
             },
             icon = Icons.Default.LocationOff,
-            contentDescription = "No GPS",
+            contentDescription = "Without Location",
             showLabel = false,
             testTag = "filter_pill_no_gps",
             textColor = textColor,
@@ -943,7 +943,7 @@ fun SearchAdvancedFilterSheet(
             // GPS Location Filter
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "GPS Location",
+                    text = "Location",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = textColor
                 )

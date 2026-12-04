@@ -2199,6 +2199,21 @@ fun GalleryApp(
                                     else -> Unit
                                 }
                             },
+                            onShareSelected = { selectedItems ->
+                                shareMultipleMediaItems(context, selectedItems)
+                            },
+                            onMoveSelectedToLocked = { selectedItems ->
+                                moveItemsToLocked(selectedItems.map { it.uri }.toSet())
+                            },
+                            onMoveSelectedToBin = { selectedItems ->
+                                moveToDeviceTrash(selectedItems)
+                            },
+                            onAddSelectedToAlbum = { selectedItems ->
+                                selectedItems.firstOrNull()?.let { first ->
+                                    mediaForAddToAlbum = first
+                                    showAddToAlbumSheet = true
+                                }
+                            },
                             initialFilter = pendingSearchFilter,
                             onConsumeInitialFilter = { pendingSearchFilter = null }
                         )

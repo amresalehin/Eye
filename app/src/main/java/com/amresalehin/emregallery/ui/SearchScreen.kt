@@ -134,7 +134,7 @@ fun SearchScreen(
     var faceStoreUpdateTick by remember { mutableIntStateOf(0) }
 
     // Search & Filter State
-    var filterState by remember { mutableStateOf(initialFilter ?: SearchFilterState()) }
+    var filterState by remember { mutableStateOf(SearchFilterState()) }
     var pendingLocationFilter by remember { mutableStateOf<SearchFilterState?>(null) }
     val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -158,6 +158,7 @@ fun SearchScreen(
             !PhotoMapLocationCache.hasMediaLocationPermission(context)
         ) {
             pendingLocationFilter = newFilter
+            filterState = newFilter.copy(gpsFilter = GpsFilter.ALL)
             locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
         } else {
             pendingLocationFilter = null

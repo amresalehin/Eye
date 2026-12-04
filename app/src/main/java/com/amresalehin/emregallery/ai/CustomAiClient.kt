@@ -880,15 +880,17 @@ class CustomAiClient(
 
         if (uri.scheme == "content") {
             runCatching {
-                val projection = arrayOf(
-                    MediaStore.MediaColumns.DISPLAY_NAME,
-                    MediaStore.MediaColumns.RELATIVE_PATH,
-                    MediaStore.MediaColumns.DATA,
-                    MediaStore.Images.ImageColumns.DATE_TAKEN,
-                    MediaStore.MediaColumns.DATE_ADDED,
-                    MediaStore.MediaColumns.DATE_MODIFIED,
-                    MediaStore.MediaColumns.MIME_TYPE
-                )
+                val projection = buildList {
+                    add(MediaStore.MediaColumns.DISPLAY_NAME)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        add(MediaStore.MediaColumns.RELATIVE_PATH)
+                    }
+                    add(MediaStore.MediaColumns.DATA)
+                    add(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                    add(MediaStore.MediaColumns.DATE_ADDED)
+                    add(MediaStore.MediaColumns.DATE_MODIFIED)
+                    add(MediaStore.MediaColumns.MIME_TYPE)
+                }.toTypedArray()
                 context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         fun stringValue(column: String): String? {

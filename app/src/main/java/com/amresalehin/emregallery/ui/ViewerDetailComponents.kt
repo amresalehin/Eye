@@ -1408,6 +1408,54 @@ fun OverviewFacePortrait(
  */
 
 @Composable
+private fun OcrSavedResultSelector(
+    results: List<OcrLanguageResult>,
+    selectedResultId: String?,
+    onSelect: (String) -> Unit
+) {
+    if (results.size < 2) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Saved OCR outputs",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            results.forEach { result ->
+                val engineLabel = when (result.engine.lowercase()) {
+                    "google_mlkit" -> "ML Kit"
+                    "tesseract" -> {
+                        val modelLabel = result.modelId.takeIf { it.isNotBlank() }
+                            ?.replaceFirstChar { it.uppercase() }
+                        if (modelLabel == null) "Tesseract" else "Tesseract $modelLabel"
+                    }
+                    else -> result.engine
+                }
+                FilterChip(
+                    selected = result.id == selectedResultId,
+                    onClick = { onSelect(result.id) },
+                    label = {
+                        Text(
+                            "$engineLabel · \${result.languageName}",
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier.testTag("viewer_ocr_result_\${result.id}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExtractedTextCard(
     result: OcrLanguageResult?,
     onCopy: () -> Unit,
@@ -1796,12 +1844,17 @@ fun ActionsTabContent(
                 }
 
                 if (detailsState.ocrResults.isNotEmpty()) {
-                ExtractedTextCard(
-                    result = detailsState.selectedOcrResult,
-                    onCopy = { detailsState.copyOcrText() },
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
+                    OcrSavedResultSelector(
+                        results = detailsState.ocrResults,
+                        selectedResultId = detailsState.selectedOcrResultId,
+                        onSelect = { detailsState.selectedOcrResultId = it }
+                    )
+                    ExtractedTextCard(
+                        result = detailsState.selectedOcrResult,
+                        onCopy = { detailsState.copyOcrText() },
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
             }
         }
     }

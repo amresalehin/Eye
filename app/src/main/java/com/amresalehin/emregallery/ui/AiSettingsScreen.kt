@@ -1252,11 +1252,6 @@ fun AiSettingsScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = "These instructions are appended after your editable prompt and sent to the model. Edit or remove any rule.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         OutlinedTextField(
                             value = outputRequirementsInput,
                             onValueChange = {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -127,6 +128,7 @@ fun GalleryApp(
     var mapFocusItem by remember { mutableStateOf<MediaItem?>(null) }
     val backStack = remember { mutableStateListOf<NavBackStackEntry>() }
     val viewerTransitionProgress = remember { Animatable(0f) }
+    val viewerSaveableStateHolder = rememberSaveableStateHolder()
     var showViewerControls by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     var searchStage by remember { mutableStateOf(SearchStage.DISCOVERY) }
@@ -2232,7 +2234,8 @@ fun GalleryApp(
             val itemsForViewer = remember(viewerMediaList, currentItem) {
                 if (viewerMediaList.any { it.uri == currentItem.uri }) viewerMediaList else listOf(currentItem)
             }
-            ViewerScreen(
+            viewerSaveableStateHolder.SaveableStateProvider(key = "viewer:${currentItem.uri}") {
+                ViewerScreen(
                 item = currentItem,
                 items = itemsForViewer,
                 storyTitle = viewerStoryTitle,
@@ -2253,7 +2256,6 @@ fun GalleryApp(
                 onAddTag = { tag -> scope.launch { prefs.addTagForMedia(currentItem.uri, tag) } },
                 onAddTags = { tags -> scope.launch { prefs.addTagsForMedia(currentItem.uri, tags) } },
                 onOpenTag = { tag ->
-                    showDetails = false
                     returnToViewerOnSearchFilterBack = true
                     searchQuery = ""
                     searchStage = SearchStage.DISCOVERY
@@ -2265,7 +2267,6 @@ fun GalleryApp(
                     )
                 },
                 onOpenAlbum = { albumId ->
-                    showDetails = false
                     openCollection(albumId, Destination.VIEWER)
                 },
                 onAddToNamedAlbum = { albumNames ->
@@ -2372,7 +2373,8 @@ fun GalleryApp(
                     navigateTo(Destination.PEOPLE)
                 },
                 transitionProgress = viewerTransitionProgress
-            )
+                )
+            }
         }
 
         val showEdgeBlurs by remember(destination) {

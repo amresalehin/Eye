@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -187,11 +188,11 @@ fun ViewerDetailsDrawer(
     val coroutineScope = rememberCoroutineScope()
     val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages)
 
-    var selectedTab by remember { mutableStateOf(DetailDrawerTab.OVERVIEW) }
+    var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
     val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
     val activeEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
-    var selectedDrawerEngineId by remember(activeEngineId) { mutableStateOf(activeEngineId) }
+    var selectedDrawerEngineId by rememberSaveable(activeEngineId) { mutableStateOf(activeEngineId) }
     val factory = remember(selectedDrawerEngineId) {
         FaceEngineRegistry.getFactory(selectedDrawerEngineId) ?: BuffaloLFaceEngineFactory
     }

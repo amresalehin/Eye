@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -828,7 +829,7 @@ fun OverviewTabContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var metadataExpanded by remember { mutableStateOf(true) }
+    var metadataExpanded by rememberSaveable(item.uri) { mutableStateOf(true) }
 
     val hasTags = customTags.isNotEmpty()
     val hasPeople = detectedFaces.isNotEmpty()
@@ -1511,7 +1512,7 @@ private fun ExtractedTextCard(
     onCopy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isExpanded by remember(result) { mutableStateOf(false) }
+    var isExpanded by rememberSaveable { mutableStateOf(false) }
     var textOverflows by remember(result) { mutableStateOf(false) }
 
     DetailCard(modifier = modifier) {

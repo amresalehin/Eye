@@ -2221,32 +2221,6 @@ fun VideoPlayerControlsBar(
                         )
                     }
                     DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (videoState.decoderPreference == PlaybackDecoderPreference.HARDWARE) {
-                                    "✓  Hardware decoding"
-                                } else "Hardware decoding"
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            videoState.selectDecoderPreference(PlaybackDecoderPreference.HARDWARE)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (videoState.decoderPreference == PlaybackDecoderPreference.SOFTWARE) {
-                                    "✓  Software decoding"
-                                } else "Software decoding"
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            videoState.selectDecoderPreference(PlaybackDecoderPreference.SOFTWARE)
-                        }
-                    )
-                    DropdownMenuItem(
                         text = { Text("Audio track") },
                         onClick = {
                             menuExpanded = false

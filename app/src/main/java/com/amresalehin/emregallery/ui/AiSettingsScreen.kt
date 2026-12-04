@@ -112,6 +112,28 @@ fun AiSettingsScreen(
     var providerToDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isAddingProvider by remember { mutableStateOf(false) }
     var editingProviderId by remember { mutableStateOf<String?>(null) }
+
+    fun resetProviderForm() {
+        isAddingProvider = false
+        editingProviderId = null
+        providerNameInput = ""
+        baseUrlInput = ""
+        apiKeyInput = ""
+        modelInput = ""
+        availableModels = emptyList()
+        isModelMenuExpanded = false
+        modelFetchError = null
+        capabilityReport = null
+        testError = null
+        actionFeedback = null
+        saveError = null
+        testedEndpointSignature = null
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { resetProviderForm() }
+    }
+
     val configuredProviders = providers.filter { it.isConfigured }
     val isCreatingProvider = shouldShowNewAiProviderForm(
         providersLoaded = providersLoaded,
@@ -1190,7 +1212,10 @@ fun AiSettingsScreen(
 
         // Back navigation only; the page title/header is intentionally removed.
         Surface(
-            onClick = onBack,
+            onClick = {
+                resetProviderForm()
+                onBack()
+            },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             tonalElevation = 6.dp,

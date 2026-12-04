@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -805,6 +806,7 @@ class HomeSlideSelectionController {
     private val positionedMedia = linkedMapOf<String, PositionedMedia>()
     private var selectedUris: Set<String> = emptySet()
     private var selectionCallback: ((Set<String>) -> Unit)? = null
+    private var tapCallback: (MediaItem) -> Unit = {}
     private var gestureSelection: MutableSet<String>? = null
     private var viewportBounds: Rect? = null
     private var edgeZonePx: Float = 0f
@@ -845,10 +847,16 @@ class HomeSlideSelectionController {
 
     fun updateSelection(
         selectedUris: Set<String>,
-        onSelectionChange: (Set<String>) -> Unit
+        onSelectionChange: (Set<String>) -> Unit,
+        onTap: (MediaItem) -> Unit
     ) {
         this.selectedUris = selectedUris
         selectionCallback = onSelectionChange
+        tapCallback = onTap
+    }
+
+    fun tap(item: MediaItem) {
+        tapCallback(item)
     }
 
     fun register(item: MediaItem, bounds: Rect) {
@@ -1001,11 +1009,22 @@ fun MosaicMediaItem(
             .onGloballyPositioned { coordinates ->
                 dragSelectionController?.register(item, coordinates.boundsInRoot())
             }
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                onClick = { if (selected) onToggleSelection() else onOpen(item) },
-                onLongClick = if (dragSelectionController == null) onLongPress else null
+            .then(
+                if (dragSelectionController == null) {
+                    Modifier.combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        onClick = { if (selected) onToggleSelection() else onOpen(item) },
+                        onLongClick = onLongPress
+                    )
+                } else {
+                    Modifier.semantics {
+                        onClick {
+                            if (selected) onToggleSelection() else onOpen(item)
+                            true
+                        }
+                    }
+                }
             )
     ) {
         if (!thumbnailLoaded && !videoPreviewUnavailable) {

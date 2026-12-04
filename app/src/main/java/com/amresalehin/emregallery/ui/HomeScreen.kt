@@ -681,12 +681,15 @@ fun HomeScreen(
                             rows = rowsSnapshot,
                             visibleRowIndices = visibleRows,
                             direction = direction,
-                            ramAheadRows = rowsSnapshot.size,
+                            // During scrollbar scrubbing or a fast fling, speculative
+                            // look-ahead must stay close to the landing viewport. The previous
+                            // policy still warmed up to 120 RAM thumbnails on every large jump.
+                            ramAheadRows = if (fastScrollJump) 1 else rowsSnapshot.size,
                             ramBehindRows = 0,
-                            ramMaxItems = DEFAULT_RAM_PREFETCH_ITEMS,
+                            ramMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_RAM_PREFETCH_ITEMS,
                             microBatchSize = DEFAULT_RAM_MICRO_BATCH_SIZE,
-                            diskAheadRows = if (fastScrollJump) 1 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
-                            diskMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_DISK_MAX_ITEMS
+                            diskAheadRows = if (fastScrollJump) 0 else DEFAULT_DISK_LOOK_AHEAD_ROWS,
+                            diskMaxItems = if (fastScrollJump) 0 else DEFAULT_DISK_MAX_ITEMS
                         )
                     }
                     ThumbnailPrewarmManager.prioritize(appContext, plan.diskItems)

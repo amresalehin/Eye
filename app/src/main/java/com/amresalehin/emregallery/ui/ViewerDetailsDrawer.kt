@@ -49,9 +49,22 @@ class ViewerDetailsState(
 ) {
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
-    var selectedOcrResultId by mutableStateOf<String?>(null)
+    var ocrEngine by mutableStateOf("tesseract")
+    var selectedOcrResults: List<OcrLanguageResult>
+        get() {
+            val isMlKit = ocrEngine.equals("google_mlkit", ignoreCase = true)
+            val engine = if (isMlKit) "google_mlkit" else "tesseract"
+            val model = if (isMlKit) "" else ocrModel
+            val languages = if (isMlKit) mlKitLanguages.toSet() else ocrLanguages.toSet()
+            return ocrResults.filter { result ->
+                result.engine.equals(engine, ignoreCase = true) &&
+                    result.modelId.equals(model, ignoreCase = true) &&
+                    languages.any { it.equals(result.languageCode, ignoreCase = true) }
+            }
+        }
     val selectedOcrResult: OcrLanguageResult?
-        get() = ocrResults.firstOrNull { it.id == selectedOcrResultId }
+        get() = selectedOcrResults.lastOrNull { it.hasText }
+            ?: selectedOcrResults.lastOrNull()
             ?: ocrResults.lastOrNull { it.hasText }
             ?: ocrResults.lastOrNull()
     val ocrText: String
@@ -73,12 +86,12 @@ class ViewerDetailsState(
         ocrResults = withContext(Dispatchers.IO) {
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
-        selectedOcrResultId = ocrResults.lastOrNull { it.hasText }?.id ?: ocrResults.lastOrNull()?.id
         ocrError = null
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
         val isMlKit = engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true)
+        ocrEngine = if (isMlKit) "google_mlkit" else "tesseract"
         if (item.isVideo || ocrBusy || (!isMlKit && ocrLanguages.isEmpty()) || (isMlKit && mlKitLanguages.isEmpty())) return
         ocrBusy = true
         ocrError = null
@@ -97,9 +110,6 @@ class ViewerDetailsState(
         }
         outcome.onSuccess { (recognized, cached) ->
             ocrResults = cached
-            selectedOcrResultId = recognized.lastOrNull { it.hasText }?.id
-                ?: recognized.lastOrNull()?.id
-                ?: cached.lastOrNull()?.id
             if (recognized.isNotEmpty() && recognized.all { it.status == OcrResultStatus.FAILED }) {
                 ocrError = "All selected OCR recognizers failed. Individual errors are shown below."
             }
@@ -109,8 +119,8 @@ class ViewerDetailsState(
         ocrBusy = false
     }
 
-    fun copyOcrText() {
-        val selectedText = selectedOcrResult?.takeIf { it.hasText }?.text ?: return
+    fun copyOcrText(result: OcrLanguageResult? = selectedOcrResult) {
+        val selectedText = result?.takeIf { it.hasText }?.text ?: return
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText("Recognized text", selectedText))
     }

@@ -200,6 +200,7 @@ fun GalleryApp(
         remember { HomeScreenGridState() }
     }
     var showHomeViewOptionsSheet by remember { mutableStateOf(false) }
+    var deviceFoldersListView by remember { mutableStateOf(true) }
     var showSidePanel by remember { mutableStateOf(false) }
     val lockedFolderPinHash by prefs.lockedFolderPinHash.collectAsStateWithLifecycle(initialValue = null)
     var isLockedFolderUnlocked by remember { mutableStateOf(false) }
@@ -1855,7 +1856,14 @@ fun GalleryApp(
                         isRefreshing = isRefreshing,
                         onRefresh = { refreshMedia(userInitiated = true) },
                         onBack = { performBackNavigation() },
-                        onOpenFolder = { folderPath -> openDeviceFolder(folderPath, Destination.DEVICE_FOLDERS) }
+                        onOpenFolder = { folderPath -> openDeviceFolder(folderPath, Destination.DEVICE_FOLDERS) },
+                        folderSortOrder = folderSortOrderPref,
+                        groupBy = groupByPref,
+                        gridColumns = gridColumnsPref,
+                        gridStyle = gridStylePref,
+                        listViewSelected = deviceFoldersListView,
+                        onListViewSelected = { deviceFoldersListView = it },
+                        onOpenViewOptions = { showHomeViewOptionsSheet = true }
                     )
                     Destination.ALBUM_CATALOG -> AlbumCatalogScreen(
                         albums = customAlbums,
@@ -2630,7 +2638,11 @@ fun GalleryApp(
             onFolderSortOrderChange = { scope.launch { prefs.setFolderSortOrder(it) } },
             onGridColumnsChange = { scope.launch { prefs.setGridColumns(it) } },
             onGridStyleChange = { scope.launch { prefs.setGridStyle(it) } },
-            onDismiss = { showHomeViewOptionsSheet = false }
+            onDismiss = { showHomeViewOptionsSheet = false },
+            showListOption = destination == Destination.DEVICE_FOLDERS,
+            listViewSelected = deviceFoldersListView,
+            onListViewSelected = { deviceFoldersListView = it },
+            folderCatalogueMode = destination == Destination.DEVICE_FOLDERS
         )
     }
 }

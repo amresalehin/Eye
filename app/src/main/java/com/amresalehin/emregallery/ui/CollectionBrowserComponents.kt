@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -50,6 +51,7 @@ fun CollectionBrowserSearchBar(
     onOpenViewOptions: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    optionsIcon: ImageVector = Icons.Default.Tune,
     onAdd: (() -> Unit)? = null,
     addDescription: String = "Add photos"
 ) {
@@ -101,7 +103,7 @@ fun CollectionBrowserSearchBar(
                 }
             }
             IconButton(onClick = onOpenViewOptions, modifier = Modifier.size(40.dp).testTag("collection_media_view_options")) {
-                Icon(Icons.Default.Tune, contentDescription = "View and sort options", tint = textColor, modifier = Modifier.size(20.dp))
+                Icon(optionsIcon, contentDescription = "View, sort and group options", tint = textColor, modifier = Modifier.size(20.dp))
             }
             if (onAdd != null) {
                 IconButton(onClick = onAdd, modifier = Modifier.size(40.dp).testTag("collection_media_add")) {

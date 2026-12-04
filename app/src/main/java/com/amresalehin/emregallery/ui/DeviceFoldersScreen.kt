@@ -8,28 +8,58 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+private data class DeviceFolderEntry(
+    val path: String,
+    val items: List<MediaItem>
+) {
+    val name: String
+        get() = path.substringAfterLast('/').ifBlank { "Internal storage" }
+
+    val parentPath: String
+        get() = path.substringBeforeLast('/', "")
+
+    val parentName: String
+        get() = parentPath.substringAfterLast('/').ifBlank { "Device root" }
+
+    val latestTimestampMillis: Long
+        get() = items.maxOfOrNull {
+            if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1_000L
+        } ?: 0L
+}
+
+private data class DeviceFolderSection(
+    val key: String,
+    val title: String?,
+    val folders: List<DeviceFolderEntry>
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,35 +68,97 @@ fun DeviceFoldersScreen(
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onBack: () -> Unit,
-    onOpenFolder: (String) -> Unit
+    onOpenFolder: (String) -> Unit,
+    folderSortOrder: String = "name_asc",
+    groupBy: String = "none",
+    gridColumns: Int = 3,
+    gridStyle: String = "square",
+    listViewSelected: Boolean = true,
+    onListViewSelected: (Boolean) -> Unit = {},
+    onOpenViewOptions: () -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+
     val folders = remember(media) {
         media.groupBy { item ->
             item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
-        }.toList().sortedBy { it.first.lowercase(Locale.getDefault()) }
+        }.map { (path, items) ->
+            DeviceFolderEntry(path = path, items = items)
+        }
+    }
+    val sortedFolders = remember(folders, folderSortOrder) {
+        when (folderSortOrder) {
+            "name_desc" -> folders.sortedByDescending { it.name.lowercase(Locale.getDefault()) }
+            "newest" -> folders.sortedByDescending { it.latestTimestampMillis }
+            "oldest" -> folders.sortedBy { it.latestTimestampMillis }
+            "most_items" -> folders.sortedByDescending { it.items.size }
+            "fewest_items" -> folders.sortedBy { it.items.size }
+            else -> folders.sortedBy { it.name.lowercase(Locale.getDefault()) }
+        }
+    }
+    val filteredFolders = remember(sortedFolders, searchQuery) {
+        val query = searchQuery.trim()
+        if (query.isBlank()) sortedFolders
+        else sortedFolders.filter { folder ->
+            folder.path.contains(query, ignoreCase = true) ||
+                folder.name.contains(query, ignoreCase = true) ||
+                folder.parentName.contains(query, ignoreCase = true)
+        }
+    }
+    val columns = gridColumns.coerceIn(1, 6)
+    val sections = remember(filteredFolders, groupBy) {
+        if (groupBy == "none" || filteredFolders.isEmpty()) {
+            listOf(DeviceFolderSection(key = "all", title = null, folders = filteredFolders))
+        } else {
+            val grouped = filteredFolders.groupBy { folder ->
+                when (groupBy) {
+                    "folder" -> folder.parentPath.ifBlank { "Device root" }
+                    "initial" -> folder.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                    "day" -> formatDeviceFolderDate(folder.latestTimestampMillis, "yyyy-MM-dd")
+                    "month" -> formatDeviceFolderDate(folder.latestTimestampMillis, "yyyy-MM")
+                    "year" -> formatDeviceFolderDate(folder.latestTimestampMillis, "yyyy")
+                    else -> ""
+                }
+            }
+            grouped.entries
+                .sortedByDescending { it.key.takeIf { key -> groupBy in setOf("day", "month", "year") } ?: it.key }
+                .map { (key, entries) ->
+                    val label = when (groupBy) {
+                        "day" -> formatDeviceFolderDate(entries.firstOrNull()?.latestTimestampMillis ?: 0L, "EEE, d MMM yyyy")
+                        "month" -> formatDeviceFolderDate(entries.firstOrNull()?.latestTimestampMillis ?: 0L, "MMMM yyyy")
+                        "year" -> key
+                        "initial" -> key
+                        "folder" -> key.substringAfterLast('/').ifBlank { "Device root" }
+                        else -> key
+                    }
+                    DeviceFolderSection(key = key, title = label, folders = entries)
+                }
+        }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding()
-                .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to albums")
-            }
-            Column(Modifier.weight(1f)) {
-                Text("Device folders", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "${folders.size} folders · ${media.size} media items",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        Spacer(Modifier.statusBarsPadding())
+        CollectionBrowserSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = "Search folders…",
+            onBack = onBack,
+            onOpenViewOptions = onOpenViewOptions,
+            focusRequester = searchFocusRequester,
+            optionsIcon = Icons.Default.MoreVert,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("device_folder_catalogue_search_bar")
+        )
+        Text(
+            text = "${filteredFolders.size} folders · ${media.size} media items",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
+        )
+
         val hapticFeedback = LocalHapticFeedback.current
         val pullRefreshState = rememberPullToRefreshState()
-
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -83,7 +175,7 @@ fun DeviceFoldersScreen(
                 )
             }
         ) {
-            if (folders.isEmpty()) {
+            if (filteredFolders.isEmpty()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(24.dp),
@@ -91,87 +183,73 @@ fun DeviceFoldersScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     item {
-                        Icon(Icons.Default.FolderOff, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(
+                            Icons.Default.FolderOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(Modifier.height(12.dp))
-                        Text("No device folders found", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (folders.isEmpty()) "No device folders found" else "No matching folders",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Spacer(Modifier.height(4.dp))
-                        Text("Folders appear here when accessible photos or videos are found on your device.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (folders.isEmpty()) {
+                                "Folders appear here when accessible photos or videos are found on your device."
+                            } else {
+                                "Try another folder name or path."
+                            },
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("device_folder_catalogue_list"),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(folders, key = { it.first }) { (folderPath, itemsInFolder) ->
-                        val cover = itemsInFolder.firstOrNull()
-                        val isInternalStorage = folderPath == "Internal storage"
-                        val folderName = if (isInternalStorage) {
-                            "Internal storage"
-                        } else {
-                            folderPath.substringAfterLast('/')
+                    sections.forEachIndexed { sectionIndex, section ->
+                        if (section.title != null) {
+                            item(key = "folder_section_${sectionIndex}_${section.key}") {
+                                Text(
+                                    section.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp)
+                                )
+                            }
                         }
-                        val parentName = if (isInternalStorage) {
-                            "Device"
+                        if (listViewSelected) {
+                            items(section.folders, key = { "folder_${it.path}" }) { folder ->
+                                DeviceFolderListCard(folder = folder, onClick = { onOpenFolder(folder.path) })
+                            }
                         } else {
-                            folderPath.substringBeforeLast('/', "")
-                                .substringAfterLast('/')
-                                .ifBlank { "Device root" }
-                        }
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clickable { onOpenFolder(folderPath) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                            items(
+                                section.folders.chunked(columns),
+                                key = { row -> "folder_grid_${row.firstOrNull()?.path.orEmpty()}" }
+                            ) { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (cover != null) {
-                                        val context = LocalContext.current
-                                        AsyncImage(
-                                            model = remember(cover.uri, context) {
-                                                ThumbnailUtils.buildThumbnailRequest(context, cover.uri, 240, 240)
-                                            },
-                                            contentDescription = "Folder preview",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.align(Alignment.Center))
+                                    row.forEach { folder ->
+                                        Box(Modifier.weight(1f)) {
+                                            DeviceFolderGridCard(
+                                                folder = folder,
+                                                masonry = gridStyle == "masonry",
+                                                onClick = { onOpenFolder(folder.path) }
+                                            )
+                                        }
                                     }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
-                                Spacer(Modifier.width(14.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        folderName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        "In $parentName",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "${itemsInFolder.size} ${if (itemsInFolder.size == 1) "item" else "items"} · ${itemsInFolder.count { it.isVideo }} videos",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(Icons.Default.ChevronRight, contentDescription = "Open folder", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -179,4 +257,120 @@ fun DeviceFoldersScreen(
             }
         }
     }
+}
+
+@Composable
+private fun DeviceFolderListCard(
+    folder: DeviceFolderEntry,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .testTag("device_folder_row_${folder.path.hashCode()}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeviceFolderCover(folder = folder, modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    folder.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "In ${folder.parentName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${folder.items.size} ${if (folder.items.size == 1) "item" else "items"} · ${folder.items.count { it.isVideo }} videos",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Open folder", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun DeviceFolderGridCard(
+    folder: DeviceFolderEntry,
+    masonry: Boolean,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .testTag("device_folder_grid_${folder.path.hashCode()}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.padding(8.dp)) {
+            DeviceFolderCover(
+                folder = folder,
+                modifier = Modifier.fillMaxWidth()
+                    .aspectRatio(if (masonry) 0.88f else 1f)
+                    .clip(RoundedCornerShape(10.dp))
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                folder.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${folder.items.size} items",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceFolderCover(
+    folder: DeviceFolderEntry,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val cover = remember(folder.items) { folder.items.firstOrNull() }
+    Box(
+        modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        if (cover != null) {
+            AsyncImage(
+                model = remember(cover.uri, context) {
+                    ThumbnailUtils.buildThumbnailRequest(context, cover.uri, 240, 240)
+                },
+                contentDescription = "Folder preview",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+private fun formatDeviceFolderDate(timestampMillis: Long, pattern: String): String {
+    if (timestampMillis <= 0L) return "Unknown date"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
 }

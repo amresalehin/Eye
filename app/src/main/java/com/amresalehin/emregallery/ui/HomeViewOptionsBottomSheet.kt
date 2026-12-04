@@ -41,7 +41,8 @@ fun HomeViewOptionsBottomSheet(
     onDismiss: () -> Unit,
     showListOption: Boolean = false,
     listViewSelected: Boolean = false,
-    onListViewSelected: (Boolean) -> Unit = {}
+    onListViewSelected: (Boolean) -> Unit = {},
+    folderCatalogueMode: Boolean = false
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -71,7 +72,7 @@ fun HomeViewOptionsBottomSheet(
             "size" -> if (tempSortDirection == "asc") "size_asc" else "size_desc"
             else -> "date_taken_desc"
         }
-        onSortOrderChange(mappedSortOrder)
+        if (!folderCatalogueMode) onSortOrderChange(mappedSortOrder)
         onGroupByChange(tempGroupBy)
         onFolderSortOrderChange(tempFolderSortOrder)
         onDismiss()
@@ -265,9 +266,10 @@ fun HomeViewOptionsBottomSheet(
                 )
             }
 
-            // 3. Sort by section
-            Text(
-                text = "Sort Media",
+            if (!folderCatalogueMode) {
+                // 3. Sort by section
+                Text(
+                    text = "Sort Media",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -378,6 +380,7 @@ fun HomeViewOptionsBottomSheet(
                     }
                 }
             }
+            }
 
             // 4. Group by section
             Text(
@@ -446,9 +449,9 @@ fun HomeViewOptionsBottomSheet(
                 }
             }
 
-            if (tempGroupBy == "folder") {
+            if (tempGroupBy == "folder" || folderCatalogueMode) {
                 Text(
-                    text = "Sort Folder",
+                    text = if (folderCatalogueMode) "Sort Folders" else "Sort Folder",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface

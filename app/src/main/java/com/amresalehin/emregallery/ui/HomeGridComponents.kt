@@ -80,7 +80,7 @@ private data class FastScrollbarMetrics(
     val canScroll: Boolean = false
 )
 
-internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 2.5f
+internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 1.5f
 
 internal fun hasReachedFastScrollbarRevealDistance(
     firstVisibleItemIndex: Int,
@@ -634,7 +634,7 @@ internal fun HomeFastScrollbar(
                             .size(22.dp)
                             // Apply the layer before the draw modifiers so the surface fill,
                             // outline and icon all fade together when the scrollbar is idle.
-                            .graphicsLayer { alpha = scrollbarAlpha }
+                            .graphicsLayer { alpha = if (hasScrolledPastRevealDistance) scrollbarAlpha else 0f }
                             .background(
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 shape = RoundedCornerShape(6.dp)

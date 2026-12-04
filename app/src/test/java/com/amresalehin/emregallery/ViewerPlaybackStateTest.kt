@@ -8,6 +8,7 @@ import com.amresalehin.emregallery.ui.transitionContentScale
 import com.amresalehin.emregallery.ui.ViewerVideoState
 import com.amresalehin.emregallery.ui.VideoSeekTapSequence
 import com.amresalehin.emregallery.ui.nextSeekFeedbackAmountMs
+import com.amresalehin.emregallery.ui.videoTapSeekDirection
 import com.amresalehin.emregallery.ui.isHighResolutionVideo
 import com.amresalehin.emregallery.ui.shouldUseAudioOnlyFallbackForHighResolutionVideo
 import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
@@ -247,6 +248,20 @@ class ViewerPlaybackStateTest {
             onPlayIntentChange = { intentCalls.add(it) }
         )
         assertFalse("Next video must initialize as paused", video2State.isPlaying)
+    }
+
+    @Test
+    fun videoSeekGesturesUseOuterQuartersAndLeaveTheCenterForPlayPause() {
+        val width = 1_000f
+
+        assertEquals(-1, videoTapSeekDirection(0f, width))
+        assertEquals(-1, videoTapSeekDirection(249f, width))
+        assertEquals(0, videoTapSeekDirection(250f, width))
+        assertEquals(0, videoTapSeekDirection(500f, width))
+        assertEquals(0, videoTapSeekDirection(750f, width))
+        assertEquals(1, videoTapSeekDirection(751f, width))
+        assertEquals(1, videoTapSeekDirection(1_000f, width))
+        assertEquals(0, videoTapSeekDirection(100f, 0f))
     }
 
     @Test

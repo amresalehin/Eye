@@ -304,7 +304,7 @@ internal fun HomeFastScrollbar(
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
     val sectionSnapshot by rememberUpdatedState(sections)
 
-    // Reveal the thumb only after a meaningful scroll distance. Keep it visible
+    // Show the scrollbar immediately when scrolling starts. Keep it visible
     // through short fling gaps, then hide it after the existing idle delay.
     LaunchedEffect(dragging, listState) {
         if (dragging) {
@@ -334,7 +334,7 @@ internal fun HomeFastScrollbar(
 
     val scrollbarAlpha by animateFloatAsState(
         targetValue = if (scrollbarVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = if (scrollbarVisible) 0 else 180),
         label = "fast scrollbar visibility"
     )
     // The large highlighted dot belongs to the active Group by section.
@@ -468,7 +468,7 @@ internal fun HomeFastScrollbar(
                 Canvas(
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (hasScrolledPastRevealDistance) scrollbarAlpha else 0f }
+                        .graphicsLayer { alpha = scrollbarAlpha }
                 ) {
                     val geometry = scrollbarGeometry
                     val metrics = scrollbarMetricsState.value

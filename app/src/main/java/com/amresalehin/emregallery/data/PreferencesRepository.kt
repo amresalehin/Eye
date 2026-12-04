@@ -68,6 +68,8 @@ class PreferencesRepository(context: Context) {
     suspend fun setDeviceFoldersCatalogueGroupBy(value: String) = uiPrefs.setDeviceFoldersCatalogueGroupBy(value)
     val albumCatalogueGroupBy: Flow<String> get() = uiPrefs.albumCatalogueGroupBy
     suspend fun setAlbumCatalogueGroupBy(value: String) = uiPrefs.setAlbumCatalogueGroupBy(value)
+    val albumCatalogueSortOrder: Flow<String> get() = uiPrefs.albumCatalogueSortOrder
+    suspend fun setAlbumCatalogueSortOrder(value: String) = uiPrefs.setAlbumCatalogueSortOrder(value)
     val deviceFoldersCatalogueGridColumns: Flow<Int> get() = uiPrefs.deviceFoldersCatalogueGridColumns
     suspend fun setDeviceFoldersCatalogueGridColumns(value: Int) = uiPrefs.setDeviceFoldersCatalogueGridColumns(value)
     val deviceFoldersCatalogueGridStyle: Flow<String> get() = uiPrefs.deviceFoldersCatalogueGridStyle

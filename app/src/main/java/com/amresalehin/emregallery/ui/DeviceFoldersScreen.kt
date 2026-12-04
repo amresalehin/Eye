@@ -81,7 +81,7 @@ fun DeviceFoldersScreen(
     onBack: () -> Unit,
     onOpenFolder: (String) -> Unit,
     folderSortOrder: String = "name_asc",
-    groupBy: String = "none",
+    groupBy: String = "initial",
     gridColumns: Int = 3,
     gridStyle: String = "square",
     listViewSelected: Boolean = true,

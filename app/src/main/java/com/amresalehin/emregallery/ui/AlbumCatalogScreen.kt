@@ -58,7 +58,7 @@ fun AlbumCatalogScreen(
     onCreateAlbum: (String) -> Unit,
     onOpenAlbum: (CustomAlbum) -> Unit,
     folderSortOrder: String = "name_asc",
-    groupBy: String = "none",
+    groupBy: String = "initial",
     gridColumns: Int = 3,
     gridStyle: String = "masonry",
     listViewSelected: Boolean = true,

@@ -146,8 +146,9 @@ fun GalleryApp(
     val gridColumnsPref by prefs.gridColumns.collectAsStateWithLifecycle(initialValue = 3)
     val gridStylePref by prefs.gridStyle.collectAsStateWithLifecycle(initialValue = "masonry")
     val deviceFoldersCatalogueSortOrderPref by prefs.deviceFoldersCatalogueSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
-    val deviceFoldersCatalogueGroupByPref by prefs.deviceFoldersCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "day")
+    val deviceFoldersCatalogueGroupByPref by prefs.deviceFoldersCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "initial")
     val albumCatalogueGroupByPref by prefs.albumCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "none")
+    val albumCatalogueSortOrderPref by prefs.albumCatalogueSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
     val deviceFoldersCatalogueGridColumnsPref by prefs.deviceFoldersCatalogueGridColumns.collectAsStateWithLifecycle(initialValue = 3)
     val deviceFoldersCatalogueGridStylePref by prefs.deviceFoldersCatalogueGridStyle.collectAsStateWithLifecycle(initialValue = "square")
     val deviceFoldersCatalogueListViewPref by prefs.deviceFoldersCatalogueListView.collectAsStateWithLifecycle(initialValue = true)
@@ -1886,7 +1887,7 @@ fun GalleryApp(
                         onOpenAlbum = { album ->
                             openCollection(album.id, Destination.ALBUM_CATALOG)
                         },
-                        folderSortOrder = folderSortOrderPref,
+                        folderSortOrder = albumCatalogueSortOrderPref,
                         groupBy = albumCatalogueGroupByPref,
                         gridColumns = gridColumnsPref,
                         gridStyle = gridStylePref,
@@ -2647,7 +2648,11 @@ fun GalleryApp(
                 isAlbumCatalogue -> albumCatalogueGroupByPref
                 else -> groupByPref
             },
-            folderSortOrder = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueSortOrderPref else folderSortOrderPref,
+            folderSortOrder = when {
+                isDeviceFoldersCatalogue -> deviceFoldersCatalogueSortOrderPref
+                isAlbumCatalogue -> albumCatalogueSortOrderPref
+                else -> folderSortOrderPref
+            },
             gridColumns = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGridColumnsPref else gridColumnsPref,
             gridStyle = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGridStylePref else gridStylePref,
             onSortOrderChange = { scope.launch { prefs.setSortOrder(it) } },
@@ -2662,8 +2667,11 @@ fun GalleryApp(
             },
             onFolderSortOrderChange = { value ->
                 scope.launch {
-                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueSortOrder(value)
-                    else prefs.setFolderSortOrder(value)
+                    when {
+                        isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueSortOrder(value)
+                        isAlbumCatalogue -> prefs.setAlbumCatalogueSortOrder(value)
+                        else -> prefs.setFolderSortOrder(value)
+                    }
                 }
             },
             onGridColumnsChange = { value ->

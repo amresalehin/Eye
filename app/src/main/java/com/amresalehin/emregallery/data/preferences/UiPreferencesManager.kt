@@ -31,6 +31,7 @@ class UiPreferencesManager(private val context: Context) {
     private val deviceFoldersCatalogueSortOrderKey = stringPreferencesKey("device_folders_catalogue_sort_order")
     private val deviceFoldersCatalogueGroupByKey = stringPreferencesKey("device_folders_catalogue_group_by")
     private val albumCatalogueGroupByKey = stringPreferencesKey("album_catalogue_group_by")
+    private val albumCatalogueSortOrderKey = stringPreferencesKey("album_catalogue_sort_order")
     private val deviceFoldersCatalogueGridColumnsKey = intPreferencesKey("device_folders_catalogue_grid_columns")
     private val deviceFoldersCatalogueGridStyleKey = stringPreferencesKey("device_folders_catalogue_grid_style")
     private val deviceFoldersCatalogueListViewKey = booleanPreferencesKey("device_folders_catalogue_list_view")
@@ -150,7 +151,7 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val deviceFoldersCatalogueGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        normalizeGroupByPreference(it[deviceFoldersCatalogueGroupByKey] ?: "day")
+        normalizeGroupByPreference(it[deviceFoldersCatalogueGroupByKey] ?: "initial")
     }.distinctUntilChanged()
 
     suspend fun setDeviceFoldersCatalogueGroupBy(value: String) {
@@ -160,13 +161,24 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val albumCatalogueGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        it[albumCatalogueGroupByKey]?.takeIf { value -> value in setOf("none", "initial") } ?: "none"
+        it[albumCatalogueGroupByKey]?.takeIf { value -> value in setOf("none", "initial") } ?: "initial"
     }.distinctUntilChanged()
 
     suspend fun setAlbumCatalogueGroupBy(value: String) {
-        val normalized = value.takeIf { it in setOf("none", "initial") } ?: "none"
+        val normalized = value.takeIf { it in setOf("none", "initial") } ?: "initial"
         context.galleryDataStore.edit {
             it[albumCatalogueGroupByKey] = normalized
+        }
+    }
+
+    val albumCatalogueSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[albumCatalogueSortOrderKey] ?: "name_asc"
+    }.distinctUntilChanged()
+
+    suspend fun setAlbumCatalogueSortOrder(value: String) {
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        context.galleryDataStore.edit {
+            it[albumCatalogueSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
         }
     }
 

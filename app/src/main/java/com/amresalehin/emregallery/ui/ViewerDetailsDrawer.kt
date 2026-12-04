@@ -50,7 +50,7 @@ class ViewerDetailsState(
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
     var ocrEngine by mutableStateOf("tesseract")
-    var selectedOcrResults: List<OcrLanguageResult>
+    val selectedOcrResults: List<OcrLanguageResult>
         get() {
             val isMlKit = ocrEngine.equals("google_mlkit", ignoreCase = true)
             val engine = if (isMlKit) "google_mlkit" else "tesseract"

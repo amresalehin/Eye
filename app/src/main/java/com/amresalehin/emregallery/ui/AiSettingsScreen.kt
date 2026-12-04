@@ -1225,48 +1225,40 @@ fun AiSettingsScreen(
                             .testTag("ai_custom_prompt_input")
                     )
                     Text(
-                        text = "Both prompt sections below are editable and saved automatically.",
+                        text = "Customize the prompt and the output rules sent with it. Both are saved automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        ),
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("ai_prompt_output_requirements_editor")
+                            .testTag("ai_prompt_output_requirements_editor"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Output requirements",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "These instructions are appended after your editable prompt and sent to the model. Edit or remove any rule.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedTextField(
-                                value = outputRequirementsInput,
-                                onValueChange = { outputRequirementsInput = it },
-                                label = { Text("Output requirements sent to API") },
-                                minLines = 8,
-                                maxLines = 18,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ai_prompt_mandatory_output_requirements_input")
-                            )
-                        }
+                        Text(
+                            text = "Output requirements",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "These instructions are appended after your editable prompt and sent to the model. Edit or remove any rule.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = outputRequirementsInput,
+                            onValueChange = { outputRequirementsInput = it },
+                            label = { Text("Output requirements sent to API") },
+                            minLines = 8,
+                            maxLines = 18,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_prompt_mandatory_output_requirements_input")
+                        )
                     }
 
                 }

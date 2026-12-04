@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -173,6 +176,26 @@ fun BinScreen(
     val sections = remember(visibleItems, groupBy) { groupBinItems(visibleItems, groupBy) }
     val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
+    val gridState = rememberLazyGridState()
+    val slideSelectionController = remember { HomeSlideSelectionController() }
+
+    SideEffect {
+        slideSelectionController.updateSelection(
+            selectedUris = selectedUris,
+            onSelectionChange = { selectedUris = it },
+            onTap = { item ->
+                if (selectedUris.isNotEmpty()) {
+                    selectedUris = if (item.uri in selectedUris) {
+                        selectedUris - item.uri
+                    } else {
+                        selectedUris + item.uri
+                    }
+                } else {
+                    onOpen(item)
+                }
+            }
+        )
+    }
 
     fun handleBack() {
         when {
@@ -476,9 +499,11 @@ fun BinScreen(
 
                 else -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(rememberSlideSelectionGestureModifier(slideSelectionController, gridState))
                             .testTag("bin_items_grid"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -510,6 +535,7 @@ fun BinScreen(
                                     selectionMode = selectionMode,
                                     listViewSelected = listViewSelected,
                                     gridStyle = gridStyle,
+                                    dragSelectionController = slideSelectionController,
                                     onOpen = {
                                         if (selectionMode) {
                                             selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
@@ -616,6 +642,7 @@ private fun BinItemCard(
     selectionMode: Boolean,
     listViewSelected: Boolean,
     gridStyle: String,
+    dragSelectionController: HomeSlideSelectionController? = null,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onRestore: () -> Unit,
@@ -641,6 +668,7 @@ private fun BinItemCard(
                     selectionMode = selectionMode,
                     onOpen = onOpen,
                     onLongPress = onLongPress,
+                    dragSelectionController = dragSelectionController,
                     modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp))
                 )
                 Spacer(Modifier.width(10.dp))
@@ -664,6 +692,7 @@ private fun BinItemCard(
                     selectionMode = selectionMode,
                     onOpen = onOpen,
                     onLongPress = onLongPress,
+                    dragSelectionController = dragSelectionController,
                     modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
                 )
                 BinItemDetails(
@@ -685,14 +714,22 @@ private fun BinItemThumbnail(
     selectionMode: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
+    dragSelectionController: HomeSlideSelectionController? = null,
     modifier: Modifier
 ) {
     val context = LocalContext.current
     Box(
         modifier = modifier
             .trackThumbnailBounds(item.uri)
+            .then(rememberSlideSelectionTargetModifier(item, dragSelectionController))
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .then(
+                if (dragSelectionController == null) {
+                    Modifier.combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+                } else {
+                    Modifier.semantics { onClick { onOpen(); true } }
+                }
+            )
     ) {
         AsyncImage(
             model = remember(item.uri, context) {

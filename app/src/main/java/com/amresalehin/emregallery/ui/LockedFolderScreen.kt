@@ -12,6 +12,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +54,9 @@ import coil.size.Size
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Filters private Locked Folder media by filename, path, URI, MIME type, and media kind.
@@ -70,6 +74,67 @@ fun filterLockedFolderItems(items: List<MediaItem>, query: String): List<MediaIt
             (if (item.isVideo) "video" else "image").contains(normalizedQuery, ignoreCase = true)
     }
 }
+
+private fun lockedFolderItemTimestamp(item: MediaItem): Long =
+    item.dateTakenMillis.takeIf { it > 0L } ?: item.dateAddedSeconds * 1_000L
+
+fun sortLockedFolderItems(items: List<MediaItem>, sortOrder: String): List<MediaItem> = when (sortOrder) {
+    "date_taken_asc" -> items.sortedWith(compareBy<MediaItem> { lockedFolderItemTimestamp(it) }.thenBy { it.id })
+    "date_added_asc" -> items.sortedWith(compareBy<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "date_added_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "name_asc" -> items.sortedWith(compareBy<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    else -> items.sortedWith(compareByDescending<MediaItem> { lockedFolderItemTimestamp(it) }.thenBy { it.id })
+}
+
+internal data class LockedFolderItemSection(
+    val key: String,
+    val title: String?,
+    val items: List<MediaItem>,
+    val latestTimestampMillis: Long
+)
+
+internal fun groupLockedFolderItems(items: List<MediaItem>, groupBy: String): List<LockedFolderItemSection> {
+    if (items.isEmpty()) return emptyList()
+    if (groupBy == "none") {
+        return listOf(LockedFolderItemSection("all", null, items, items.maxOfOrNull(::lockedFolderItemTimestamp) ?: 0L))
+    }
+    val grouped = items.groupBy { item ->
+        when (groupBy) {
+            "day" -> formatLockedFolderTimestamp(lockedFolderItemTimestamp(item), "yyyy-MM-dd")
+            "month" -> formatLockedFolderTimestamp(lockedFolderItemTimestamp(item), "yyyy-MM")
+            "year" -> formatLockedFolderTimestamp(lockedFolderItemTimestamp(item), "yyyy")
+            "folder" -> item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
+            "initial" -> item.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+            else -> "all"
+        }
+    }
+    val sections = grouped.map { (key, sectionItems) ->
+        val latest = sectionItems.maxOfOrNull(::lockedFolderItemTimestamp) ?: 0L
+        val title = when (groupBy) {
+            "day" -> if (latest > 0L) formatLockedFolderTimestamp(latest, "EEE, d MMM yyyy") else "Unknown date"
+            "month" -> if (latest > 0L) formatLockedFolderTimestamp(latest, "MMMM yyyy") else "Unknown date"
+            "year" -> key
+            "folder" -> key.substringAfterLast('/').ifBlank { "Internal storage" }
+            "initial" -> key
+            else -> null
+        }
+        LockedFolderItemSection(key, title, sectionItems, latest)
+    }
+    return if (groupBy in setOf("day", "month", "year")) {
+        sections.sortedWith(compareByDescending<LockedFolderItemSection> { it.latestTimestampMillis }.thenBy { it.key })
+    } else {
+        sections.sortedBy { it.key.lowercase(Locale.ROOT) }
+    }
+}
+
+private fun formatLockedFolderTimestamp(timestampMillis: Long, pattern: String): String {
+    if (timestampMillis <= 0L) return "Unknown date"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LockedFolderScreen(
@@ -86,7 +151,13 @@ fun LockedFolderScreen(
     onSetPin: (String) -> Unit,
     onVerifyPin: suspend (String) -> Boolean,
     onUnlockSuccess: () -> Unit,
-    onLockAgain: () -> Unit
+    onLockAgain: () -> Unit,
+    sortOrder: String = "date_taken_desc",
+    groupBy: String = "none",
+    gridColumns: Int = 2,
+    gridStyle: String = "square",
+    listViewSelected: Boolean = false,
+    onOpenViewOptions: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -97,9 +168,11 @@ fun LockedFolderScreen(
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showAddPhotosSheet by remember { mutableStateOf(false) }
     var confirmBatchMoveToBin by remember { mutableStateOf(false) }
-    val visibleItems = remember(items, searchQuery) {
-        filterLockedFolderItems(items, searchQuery)
+    val sortedItems = remember(items, sortOrder) { sortLockedFolderItems(items, sortOrder) }
+    val visibleItems = remember(sortedItems, searchQuery) {
+        filterLockedFolderItems(sortedItems, searchQuery)
     }
+    val sections = remember(visibleItems, groupBy) { groupLockedFolderItems(visibleItems, groupBy) }
 
     fun handleBack() {
         when {
@@ -222,6 +295,17 @@ fun LockedFolderScreen(
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
+                        }
+
+                        IconButton(
+                            onClick = onOpenViewOptions,
+                            modifier = Modifier.size(36.dp).testTag("locked_folder_view_options_button")
+                        ) {
+                            Icon(
+                                Icons.Default.MoreVert,
+                                contentDescription = "Sort, group and view options",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
 
                         IconButton(
@@ -356,28 +440,49 @@ fun LockedFolderScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize(),
+                    columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
+                    modifier = Modifier.fillMaxSize().testTag("locked_folder_items_grid"),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    gridItems(visibleItems, key = { it.uri }) { item ->
-                        val isSelected = item.uri in selectedUris
-                        LockedMediaCard(
-                            item = item,
-                            isSelected = isSelected,
-                            selectionMode = selectedUris.isNotEmpty(),
-                            onOpen = {
-                                if (selectedUris.isNotEmpty()) {
-                                    selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
-                                } else {
-                                    onOpen(item)
-                                }
-                            },
-                            onLongPress = { selectedUris = selectedUris + item.uri },
-                            onUnlock = { onUnlockItem(item) }
-                        )
+                    sections.forEachIndexed { sectionIndex, section ->
+                        section.title?.let { title ->
+                            item(
+                                key = "locked_folder_section_${section.key}_$sectionIndex",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Text(
+                                    title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp, bottom = 2.dp)
+                                        .testTag("locked_folder_group_header_$sectionIndex")
+                                )
+                            }
+                        }
+                        gridItems(section.items, key = { it.uri }) { item ->
+                            val isSelected = item.uri in selectedUris
+                            LockedMediaCard(
+                                item = item,
+                                isSelected = isSelected,
+                                selectionMode = selectedUris.isNotEmpty(),
+                                listViewSelected = listViewSelected,
+                                gridStyle = gridStyle,
+                                onOpen = {
+                                    if (selectedUris.isNotEmpty()) {
+                                        selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
+                                    } else {
+                                        onOpen(item)
+                                    }
+                                },
+                                onLongPress = { selectedUris = selectedUris + item.uri },
+                                onUnlock = { onUnlockItem(item) }
+                            )
+                        }
                     }
                 }
             }
@@ -404,6 +509,8 @@ private fun LockedMediaCard(
     item: MediaItem,
     isSelected: Boolean,
     selectionMode: Boolean,
+    listViewSelected: Boolean,
+    gridStyle: String,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onUnlock: () -> Unit
@@ -417,98 +524,144 @@ private fun LockedMediaCard(
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .combinedClickable(
-                        onClick = onOpen,
-                        onLongClick = onLongPress
-                    )
+        if (listViewSelected) {
+            Row(
+                modifier = Modifier.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val context = LocalContext.current
-                AsyncImage(
-                    model = remember(item.uri, context) {
-                        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                    },
-                    contentDescription = item.name,
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
-                        alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                    },
-                    contentScale = ContentScale.Crop
+                LockedMediaThumbnail(
+                    item = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    onOpen = onOpen,
+                    onLongPress = onLongPress,
+                    modifier = Modifier.size(76.dp)
                 )
-                if (item.isVideo) {
-                    Icon(
-                        Icons.Default.PlayCircle,
-                        contentDescription = "Video",
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(36.dp),
-                        tint = Color.White
-                    )
-                }
-
-                // Lock badge
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.65f)
-                ) {
-                    Icon(
-                        Icons.Default.Lock,
-                        contentDescription = "In locked folder",
-                        modifier = Modifier
-                            .padding(6.dp)
-                            .size(14.dp),
-                        tint = Color.White
-                    )
-                }
-
-                if (selectionMode) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                            contentDescription = if (isSelected) "Selected" else "Not selected",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Text(
-                    item.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Spacer(Modifier.width(10.dp))
+                LockedMediaDetails(
+                    item = item,
+                    onUnlock = onUnlock,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = onUnlock,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) {
-                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Move out", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
             }
+        } else {
+            Column {
+                val aspectRatio = if (gridStyle == "masonry" && item.width > 0 && item.height > 0) {
+                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
+                } else {
+                    1f
+                }
+                LockedMediaThumbnail(
+                    item = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    onOpen = onOpen,
+                    onLongPress = onLongPress,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
+                )
+                LockedMediaDetails(
+                    item = item,
+                    onUnlock = onUnlock,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LockedMediaThumbnail(
+    item: MediaItem,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+    ) {
+        AsyncImage(
+            model = remember(item.uri, context) {
+                ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+            },
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+            },
+            contentScale = ContentScale.Crop
+        )
+        if (item.isVideo) {
+            Icon(
+                Icons.Default.PlayCircle,
+                contentDescription = "Video",
+                modifier = Modifier.align(Alignment.Center).size(36.dp),
+                tint = Color.White
+            )
+        }
+        Surface(
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.65f)
+        ) {
+            Icon(
+                Icons.Default.Lock,
+                contentDescription = "In locked folder",
+                modifier = Modifier.padding(6.dp).size(14.dp),
+                tint = Color.White
+            )
+        }
+        if (selectionMode) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                shape = CircleShape,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
+            ) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    tint = Color.White,
+                    modifier = Modifier.padding(4.dp).size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockedMediaDetails(
+    item: MediaItem,
+    onUnlock: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        Text(
+            item.name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            item.relativePath.trimEnd('/').ifBlank { "Internal storage" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onUnlock,
+            modifier = Modifier.fillMaxWidth().height(34.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp)
+        ) {
+            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Move out", style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
     }
 }

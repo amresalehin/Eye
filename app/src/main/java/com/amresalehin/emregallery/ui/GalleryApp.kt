@@ -172,6 +172,11 @@ fun GalleryApp(
     val binGridColumnsPref by prefs.binGridColumns.collectAsStateWithLifecycle(initialValue = 2)
     val binGridStylePref by prefs.binGridStyle.collectAsStateWithLifecycle(initialValue = "square")
     val binListViewPref by prefs.binListView.collectAsStateWithLifecycle(initialValue = false)
+    val lockedFolderSortOrderPref by prefs.lockedFolderSortOrder.collectAsStateWithLifecycle(initialValue = "date_taken_desc")
+    val lockedFolderGroupByPref by prefs.lockedFolderGroupBy.collectAsStateWithLifecycle(initialValue = "none")
+    val lockedFolderGridColumnsPref by prefs.lockedFolderGridColumns.collectAsStateWithLifecycle(initialValue = 2)
+    val lockedFolderGridStylePref by prefs.lockedFolderGridStyle.collectAsStateWithLifecycle(initialValue = "square")
+    val lockedFolderListViewPref by prefs.lockedFolderListView.collectAsStateWithLifecycle(initialValue = false)
     val favouritesSortOrderPref by prefs.favouritesSortOrder.collectAsStateWithLifecycle(initialValue = "date_taken_desc")
     val favouritesGroupByPref by prefs.favouritesGroupBy.collectAsStateWithLifecycle(initialValue = "none")
     val favouritesGridColumnsPref by prefs.favouritesGridColumns.collectAsStateWithLifecycle(initialValue = 2)
@@ -1130,6 +1135,7 @@ fun GalleryApp(
         scope.launch { viewerTransitionProgress.snapTo(0f) }
         if (destination == Destination.LOCKED_FOLDER) {
             isLockedFolderUnlocked = false
+            showHomeViewOptionsSheet = false
         }
         when {
             showSidePanel -> {
@@ -1850,7 +1856,16 @@ fun GalleryApp(
                             onSetPin = { newPin -> scope.launch { prefs.setLockedFolderPin(newPin) } },
                             onVerifyPin = { pin -> prefs.verifyLockedFolderPin(pin) },
                             onUnlockSuccess = { isLockedFolderUnlocked = true },
-                            onLockAgain = { isLockedFolderUnlocked = false }
+                            onLockAgain = {
+                                isLockedFolderUnlocked = false
+                                showHomeViewOptionsSheet = false
+                            },
+                            sortOrder = lockedFolderSortOrderPref,
+                            groupBy = lockedFolderGroupByPref,
+                            gridColumns = lockedFolderGridColumnsPref,
+                            gridStyle = lockedFolderGridStylePref,
+                            listViewSelected = lockedFolderListViewPref,
+                            onOpenViewOptions = { showHomeViewOptionsSheet = true }
                         )
                     }
                     Destination.ARCHIVE -> {
@@ -2660,15 +2675,19 @@ fun GalleryApp(
         )
     }
 
-    if (showHomeViewOptionsSheet && !isInPipMode) {
+    if (showHomeViewOptionsSheet && !isInPipMode &&
+        (destination != Destination.LOCKED_FOLDER || isLockedFolderUnlocked)
+    ) {
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
         val isBinScreen = destination == Destination.BIN
         val isFavouritesScreen = destination == Destination.FAVOURITES
+        val isLockedFolderScreen = destination == Destination.LOCKED_FOLDER
         HomeViewOptionsBottomSheet(
             sortOrder = when {
                 isBinScreen -> binSortOrderPref
                 isFavouritesScreen -> favouritesSortOrderPref
+                isLockedFolderScreen -> lockedFolderSortOrderPref
                 else -> sortOrderPref
             },
             groupBy = when {
@@ -2676,6 +2695,7 @@ fun GalleryApp(
                 isAlbumCatalogue -> albumCatalogueGroupByPref
                 isBinScreen -> binGroupByPref
                 isFavouritesScreen -> favouritesGroupByPref
+                isLockedFolderScreen -> lockedFolderGroupByPref
                 else -> groupByPref
             },
             folderSortOrder = when {
@@ -2687,12 +2707,14 @@ fun GalleryApp(
                 isDeviceFoldersCatalogue -> deviceFoldersCatalogueGridColumnsPref
                 isBinScreen -> binGridColumnsPref
                 isFavouritesScreen -> favouritesGridColumnsPref
+                isLockedFolderScreen -> lockedFolderGridColumnsPref
                 else -> gridColumnsPref
             },
             gridStyle = when {
                 isDeviceFoldersCatalogue -> deviceFoldersCatalogueGridStylePref
                 isBinScreen -> binGridStylePref
                 isFavouritesScreen -> favouritesGridStylePref
+                isLockedFolderScreen -> lockedFolderGridStylePref
                 else -> gridStylePref
             },
             onSortOrderChange = {
@@ -2700,6 +2722,7 @@ fun GalleryApp(
                     when {
                         isBinScreen -> prefs.setBinSortOrder(it)
                         isFavouritesScreen -> prefs.setFavouritesSortOrder(it)
+                        isLockedFolderScreen -> prefs.setLockedFolderSortOrder(it)
                         else -> prefs.setSortOrder(it)
                     }
                 }
@@ -2711,6 +2734,7 @@ fun GalleryApp(
                         isAlbumCatalogue -> prefs.setAlbumCatalogueGroupBy(value)
                         isBinScreen -> prefs.setBinGroupBy(value)
                         isFavouritesScreen -> prefs.setFavouritesGroupBy(value)
+                        isLockedFolderScreen -> prefs.setLockedFolderGroupBy(value)
                         else -> prefs.setGroupBy(value)
                     }
                 }
@@ -2730,6 +2754,7 @@ fun GalleryApp(
                         isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGridColumns(value)
                         isBinScreen -> prefs.setBinGridColumns(value)
                         isFavouritesScreen -> prefs.setFavouritesGridColumns(value)
+                        isLockedFolderScreen -> prefs.setLockedFolderGridColumns(value)
                         else -> prefs.setGridColumns(value)
                     }
                 }
@@ -2740,15 +2765,17 @@ fun GalleryApp(
                         isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGridStyle(value)
                         isBinScreen -> prefs.setBinGridStyle(value)
                         isFavouritesScreen -> prefs.setFavouritesGridStyle(value)
+                        isLockedFolderScreen -> prefs.setLockedFolderGridStyle(value)
                         else -> prefs.setGridStyle(value)
                     }
                 }
             },
             onDismiss = { showHomeViewOptionsSheet = false },
-            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG, Destination.BIN, Destination.FAVOURITES),
+            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG, Destination.BIN, Destination.FAVOURITES, Destination.LOCKED_FOLDER),
             listViewSelected = when {
                 isBinScreen -> binListViewPref
                 isFavouritesScreen -> favouritesListViewPref
+                isLockedFolderScreen -> lockedFolderListViewPref
                 destination == Destination.ALBUM_CATALOG -> albumCatalogListView
                 else -> deviceFoldersCatalogueListViewPref
             },
@@ -2756,6 +2783,7 @@ fun GalleryApp(
                 when {
                     isBinScreen -> scope.launch { prefs.setBinListView(it) }
                     isFavouritesScreen -> scope.launch { prefs.setFavouritesListView(it) }
+                    isLockedFolderScreen -> scope.launch { prefs.setLockedFolderListView(it) }
                     destination == Destination.ALBUM_CATALOG -> albumCatalogListView = it
                     else -> scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
                 }
@@ -2767,10 +2795,11 @@ fun GalleryApp(
             sortSectionTitle = when {
                 isBinScreen -> "Sort Bin"
                 isFavouritesScreen -> "Sort Favourites"
+                isLockedFolderScreen -> "Sort Locked Folder"
                 else -> "Sort Media"
             },
-            hideFolderSortSection = isBinScreen || isFavouritesScreen,
-            resetGridColumns = if (isBinScreen || isFavouritesScreen) 2 else 3
+            hideFolderSortSection = isBinScreen || isFavouritesScreen || isLockedFolderScreen,
+            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen) 2 else 3
         )
     }
 }

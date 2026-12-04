@@ -60,6 +60,11 @@ class UiPreferencesManager(private val context: Context) {
     private val favouritesGridColumnsKey = intPreferencesKey("favourites_grid_columns")
     private val favouritesGridStyleKey = stringPreferencesKey("favourites_grid_style")
     private val favouritesListViewKey = booleanPreferencesKey("favourites_list_view")
+    private val lockedFolderSortOrderKey = stringPreferencesKey("locked_folder_sort_order")
+    private val lockedFolderGroupByKey = stringPreferencesKey("locked_folder_group_by")
+    private val lockedFolderGridColumnsKey = intPreferencesKey("locked_folder_grid_columns")
+    private val lockedFolderGridStyleKey = stringPreferencesKey("locked_folder_grid_style")
+    private val lockedFolderListViewKey = booleanPreferencesKey("locked_folder_list_view")
     private val homeScrollIndexKey = intPreferencesKey("home_scroll_index")
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
@@ -453,5 +458,68 @@ class UiPreferencesManager(private val context: Context) {
 
     suspend fun setFavouritesListView(value: Boolean) {
         context.galleryDataStore.edit { it[favouritesListViewKey] = value }
+    }
+
+    // Locked Folder layout settings are isolated and never exposed before authentication.
+    val lockedFolderSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[lockedFolderSortOrderKey]?.takeIf { value ->
+            value in setOf(
+                "date_taken_asc", "date_taken_desc",
+                "date_added_asc", "date_added_desc",
+                "name_asc", "name_desc",
+                "size_asc", "size_desc"
+            )
+        } ?: "date_taken_desc"
+    }.distinctUntilChanged()
+
+    suspend fun setLockedFolderSortOrder(value: String) {
+        val allowed = setOf(
+            "date_taken_asc", "date_taken_desc",
+            "date_added_asc", "date_added_desc",
+            "name_asc", "name_desc",
+            "size_asc", "size_desc"
+        )
+        context.galleryDataStore.edit {
+            it[lockedFolderSortOrderKey] = value.takeIf(allowed::contains) ?: "date_taken_desc"
+        }
+    }
+
+    val lockedFolderGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        it[lockedFolderGroupByKey]?.takeIf { value ->
+            value in setOf("none", "day", "month", "year", "folder", "initial")
+        } ?: "none"
+    }.distinctUntilChanged()
+
+    suspend fun setLockedFolderGroupBy(value: String) {
+        val allowed = setOf("none", "day", "month", "year", "folder", "initial")
+        context.galleryDataStore.edit {
+            it[lockedFolderGroupByKey] = value.takeIf(allowed::contains) ?: "none"
+        }
+    }
+
+    val lockedFolderGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        (it[lockedFolderGridColumnsKey] ?: 2).coerceIn(1, 6)
+    }.distinctUntilChanged()
+
+    suspend fun setLockedFolderGridColumns(value: Int) {
+        context.galleryDataStore.edit { it[lockedFolderGridColumnsKey] = value.coerceIn(1, 6) }
+    }
+
+    val lockedFolderGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[lockedFolderGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setLockedFolderGridStyle(value: String) {
+        context.galleryDataStore.edit {
+            it[lockedFolderGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+        }
+    }
+
+    val lockedFolderListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[lockedFolderListViewKey] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setLockedFolderListView(value: Boolean) {
+        context.galleryDataStore.edit { it[lockedFolderListViewKey] = value }
     }
 }

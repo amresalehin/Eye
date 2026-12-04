@@ -75,7 +75,6 @@ fun DeviceFoldersScreen(
     gridColumns: Int = 3,
     gridStyle: String = "square",
     listViewSelected: Boolean = true,
-    onListViewSelected: (Boolean) -> Unit = {},
     onOpenViewOptions: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }

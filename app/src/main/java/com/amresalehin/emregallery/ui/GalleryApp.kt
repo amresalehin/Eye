@@ -1862,7 +1862,6 @@ fun GalleryApp(
                         gridColumns = gridColumnsPref,
                         gridStyle = gridStylePref,
                         listViewSelected = deviceFoldersListView,
-                        onListViewSelected = { deviceFoldersListView = it },
                         onOpenViewOptions = { showHomeViewOptionsSheet = true }
                     )
                     Destination.ALBUM_CATALOG -> AlbumCatalogScreen(

@@ -2213,7 +2213,7 @@ fun VideoPlayerControlsBar(
                 ) {
                     if (videoState.isVideo) {
                         DropdownMenuItem(
-                            text = { Text(if (videoState.isAudioOnly) "Play as video" else "Play as audio") },
+                            text = { Text(if (videoState.isAudioOnly) "Play as video" else "Play as Audio") },
                             onClick = {
                                 menuExpanded = false
                                 videoState.setAudioOnlyMode(!videoState.isAudioOnly)

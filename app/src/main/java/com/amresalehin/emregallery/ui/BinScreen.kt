@@ -126,8 +126,8 @@ fun groupBinItems(items: List<MediaItem>, groupBy: String): List<BinItemSection>
     }
     return if (groupBy in setOf("day", "month", "year")) {
         sections.sortedWith(
-            compareByDescending<BinItemSection> { it.latestTimestampMillis > 0L }
-                .thenByDescending { it.latestTimestampMillis }
+            compareByDescending<BinItemSection> { it.latestTimestampMillis }
+                .thenBy { it.key }
         )
     } else {
         sections.sortedBy { it.key.lowercase(Locale.ROOT) }
@@ -524,6 +524,10 @@ fun BinScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
 
     if (confirmEmptyBin) {
         AlertDialog(

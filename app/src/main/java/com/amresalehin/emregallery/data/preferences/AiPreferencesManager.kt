@@ -66,6 +66,7 @@ Rules:
 - Format every collection name in Title Case; keep short connecting words lowercase and preserve standard acronyms and established brand casing.
 - Make the collection context aware. Prefer collection names that covered both broad, generic, catch-all categories and also specific context aware.
 - Return an empty collections array only when no meaningful collection can be identified.
+- Use the verified media metadata context appended to this prompt when it is relevant to the image. Never invent missing metadata or treat a filename, folder, location, date, or person name as something visibly present in the image.
 """
 
         const val LEGACY_PREVIOUS_DEFAULT_ANALYSIS_PROMPT_TEMPLATE = """Analyze this image for a media organizer app.

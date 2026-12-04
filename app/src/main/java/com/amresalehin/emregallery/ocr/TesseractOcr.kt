@@ -92,15 +92,11 @@ object TesseractOcr {
     private fun cacheResultsFile(context: Context, uri: Uri): File =
         File(cacheDirectory(context), "${cacheKey(uri)}.json")
 
-    fun hasCachedResult(context: Context, uri: Uri): Boolean =
-        runCatching { cacheResultsFile(context, uri).isFile || cacheFile(context, uri).isFile }
-            .getOrDefault(false)
-
-    /** Reads structured results, with a migration fallback for the old merged text cache. */
-    fun readCachedResults(context: Context, uri: Uri): List<OcrLanguageResult> {
+    private fun importLegacyCacheFiles(context: Context, uri: Uri) {
+        val store = OcrResultStore(context)
         val structuredFile = runCatching { cacheResultsFile(context, uri) }.getOrNull()
         if (structuredFile?.isFile == true) {
-            val parsed = runCatching {
+            val imported = runCatching {
                 val root = JSONObject(structuredFile.readText(Charsets.UTF_8))
                 val array = root.optJSONArray("results") ?: JSONArray()
                 buildList {
@@ -121,19 +117,34 @@ object TesseractOcr {
                     }
                 }
             }.getOrNull()
-            if (parsed != null) return parsed
+            if (imported != null) {
+                store.importIfAbsent(uri.toString(), imported)
+                structuredFile.delete()
+            }
         }
+
         val legacyFile = runCatching { cacheFile(context, uri) }.getOrNull()
-        if (legacyFile?.isFile != true) return emptyList()
-        val text = runCatching { legacyFile.readText(Charsets.UTF_8) }.getOrDefault("")
-        return listOf(OcrLanguageResult(
-            languageCode = "legacy",
-            languageName = "Previous OCR result",
-            engine = "legacy",
-            status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
-            text = text,
-            modelId = "legacy"
-        ))
+        if (legacyFile?.isFile == true) {
+            val text = runCatching { legacyFile.readText(Charsets.UTF_8) }.getOrDefault("")
+            store.importIfAbsent(uri.toString(), listOf(OcrLanguageResult(
+                languageCode = "legacy",
+                languageName = "Previous OCR result",
+                engine = "legacy",
+                status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                text = text,
+                modelId = "legacy"
+            )))
+            legacyFile.delete()
+        }
+    }
+
+    fun hasCachedResult(context: Context, uri: Uri): Boolean =
+        readCachedResults(context, uri).isNotEmpty()
+
+    /** Reads all independent engine/model/language records, migrating old cache files once. */
+    fun readCachedResults(context: Context, uri: Uri): List<OcrLanguageResult> {
+        importLegacyCacheFiles(context, uri)
+        return OcrResultStore(context).readForMedia(uri.toString())
     }
 
     /** Compatibility accessor used by document search and older call sites. */
@@ -162,41 +173,54 @@ object TesseractOcr {
         }
     }
 
-    /** Saves separate outputs, preserving results from other engines and model choices. */
+    /** Upserts only matching engine/model/language keys; all other OCR results are retained. */
     fun saveCachedResults(context: Context, uri: Uri, results: List<OcrLanguageResult>) {
         if (results.isEmpty()) return
-        val existing = readCachedResults(context, uri)
-        val replacedIds = results.mapTo(HashSet()) { it.id }
-        val merged = existing.filterNot { it.id in replacedIds } + results
-        val target = cacheResultsFile(context, uri)
-        val temporary = File(target.parentFile, "${target.name}.tmp")
-        try {
-            val array = JSONArray()
-            merged.forEach { result ->
-                array.put(JSONObject()
-                    .put("languageCode", result.languageCode)
-                    .put("languageName", result.languageName)
-                    .put("engine", result.engine)
-                    .put("status", result.status.name)
-                    .put("text", result.text)
-                    .put("errorMessage", result.errorMessage)
-                    .put("modelId", result.modelId))
-            }
-            temporary.writeText(JSONObject().put("version", 2).put("results", array).toString(), Charsets.UTF_8)
-            if (!temporary.renameTo(target)) {
-                temporary.copyTo(target, overwrite = true)
-                temporary.delete()
-            }
-            cacheFile(context, uri).delete()
-        } finally {
-            temporary.delete()
+        importLegacyCacheFiles(context, uri)
+        OcrResultStore(context).upsert(uri.toString(), results)
+        refreshSearchIndex(context, listOf(uri.toString()))
+    }
+
+    /**
+     * Clears only the selected OCR engine, model, and languages across the supplied media set.
+     * Legacy per-image files are migrated first so their unrelated OCR records are preserved.
+     */
+    fun clearCachedResultsForSelection(
+        context: Context,
+        mediaUris: Collection<String>,
+        engine: String,
+        modelId: String,
+        languageCodes: Collection<String>
+    ): Int {
+        if (mediaUris.isEmpty() || languageCodes.isEmpty()) return 0
+        mediaUris.distinct().forEach { mediaUri ->
+            runCatching { importLegacyCacheFiles(context, Uri.parse(mediaUri)) }
         }
-        val searchableText = merged
-            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
-            .joinToString("\n\n") { it.text }
+        val (deleted, affectedUris) = OcrResultStore(context).deleteSelection(
+            engine,
+            modelId,
+            languageCodes
+        )
+        refreshSearchIndex(context, affectedUris)
+        return deleted
+    }
+
+    private fun refreshSearchIndex(context: Context, mediaUris: Collection<String>) {
+        if (mediaUris.isEmpty()) return
         runCatching {
+            val store = OcrResultStore(context)
             val index = OcrSearchIndex(context)
-            try { index.save(uri.toString(), searchableText) } finally { index.close() }
+            try {
+                mediaUris.distinct().forEach { mediaUri ->
+                    val searchableText = store.readForMedia(mediaUri)
+                        .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+                        .joinToString("\n\n") { it.text }
+                    index.save(mediaUri, searchableText)
+                }
+            } finally {
+                index.close()
+                store.close()
+            }
         }
     }
 
@@ -355,23 +379,24 @@ object TesseractOcr {
         }
     }
 
-    fun cachedResultCount(context: Context): Int =
-        File(context.filesDir, "ocr-results").listFiles()
-            ?.mapNotNull { file -> if (file.extension == "txt" || file.extension == "json") file.nameWithoutExtension else null }
-            ?.distinct()?.size ?: 0
+    fun cachedResultCount(context: Context): Int {
+        val databaseCount = runCatching { OcrResultStore(context).cachedMediaCount() }.getOrDefault(0)
+        val legacyFileCount = File(context.filesDir, "ocr-results").listFiles()
+            ?.count { it.isFile && (it.extension == "txt" || it.extension == "json") } ?: 0
+        return databaseCount + legacyFileCount
+    }
 
     fun clearCachedResults(context: Context): Int {
+        val deletedMediaCount = runCatching { OcrResultStore(context).clearAll() }.getOrDefault(0)
         val directory = File(context.filesDir, "ocr-results")
-        val files = directory.listFiles()?.filter {
+        directory.listFiles()?.filter {
             it.isFile && (it.extension == "txt" || it.extension == "json")
-        }.orEmpty()
-        var deleted = 0
-        files.forEach { if (it.delete()) deleted++ }
+        }?.forEach { it.delete() }
         runCatching {
             val index = OcrSearchIndex(context)
             try { index.clear() } finally { index.close() }
         }
-        return deleted
+        return deletedMediaCount
     }
 
     fun deleteModelStorage(context: Context, model: TesseractModel): Boolean =

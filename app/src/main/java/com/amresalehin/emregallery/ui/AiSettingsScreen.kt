@@ -1273,3 +1273,106 @@ fun AiSettingsScreen(
             }
 
             Spacer(Modifier.navigationBarsPadding())
+            Spacer(Modifier.height(16.dp))
+        }
+
+        // Back navigation only; the page title/header is intentionally removed.
+        Surface(
+            onClick = {
+                resetProviderForm()
+                onBack()
+            },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 16.dp, top = 8.dp)
+                .size(48.dp)
+                .testTag("ai_settings_back_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+
+    providerToDelete?.let { (providerId, providerName) ->
+        AlertDialog(
+            onDismissRequest = { providerToDelete = null },
+            title = { Text("Delete model?") },
+            text = { Text("Delete $providerName and its saved API key? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        providerToDelete = null
+                        if (editingProviderId == providerId) editingProviderId = null
+                        if (configuredProviders.size <= 1) {
+                            isAddingProvider = false
+                            providerNameInput = ""
+                            baseUrlInput = ""
+                            apiKeyInput = ""
+                            modelInput = ""
+                        }
+                        scope.launch {
+                            prefs.deleteAiProvider(providerId)
+                            capabilityReport = null
+                            testError = null
+                            actionFeedback = null
+                            saveError = null
+                            testedEndpointSignature = null
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { providerToDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+}
+@Composable
+private fun CapabilityResultRow(
+    label: String,
+    result: CapabilityCheckResult,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = if (result.supported) Icons.Default.CheckCircle else Icons.Default.Cancel,
+            contentDescription = if (result.supported) "$label supported" else "$label failed",
+            tint = if (result.supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.widthIn(min = 48.dp)
+        )
+        Text(
+            text = result.detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}

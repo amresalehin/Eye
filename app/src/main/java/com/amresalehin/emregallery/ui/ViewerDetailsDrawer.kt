@@ -77,10 +77,6 @@ class ViewerDetailsState(
         ocrError = null
     }
 
-    fun selectOcrResult(resultId: String) {
-        if (ocrResults.any { it.id == resultId }) selectedOcrResultId = resultId
-    }
-
     suspend fun runOcr(engine: String = "tesseract") {
         val isMlKit = engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true)
         if (item.isVideo || ocrBusy || (!isMlKit && ocrLanguages.isEmpty()) || (isMlKit && mlKitLanguages.isEmpty())) return

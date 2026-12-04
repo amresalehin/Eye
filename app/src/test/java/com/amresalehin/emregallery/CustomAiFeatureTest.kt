@@ -64,6 +64,29 @@ class CustomAiFeatureTest {
     }
 
     @Test
+    fun clearingAiCache_preservesGeneratedTitlesDescriptionsAndSearchability() {
+        val uri = "content://media/external/images/media/ai-cache-preservation"
+        aiStore.saveAnalysis(
+            AiMediaAnalysis(
+                mediaUri = uri,
+                title = "Mountain sunrise",
+                description = "A golden sunrise over a mountain ridge.",
+                tags = listOf("mountain", "sunrise"),
+                suggestedCollection = "Travel"
+            )
+        )
+
+        aiStore.clearSearchIndexCache()
+
+        val saved = aiStore.getAnalysis(uri)
+        assertNotNull(saved)
+        assertEquals("Mountain sunrise", saved?.title)
+        assertEquals("A golden sunrise over a mountain ridge.", saved?.description)
+        assertEquals(listOf("mountain", "sunrise"), saved?.tags)
+        assertEquals("Mountain sunrise", aiStore.searchCompleted("sunrise")[uri]?.title)
+    }
+
+    @Test
     fun fetchAvailableModels_resolvesChatCompletionsBaseUrlAndParsesOpenAiModelList() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(

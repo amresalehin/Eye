@@ -271,9 +271,9 @@ fun GalleryApp(
                     if (requestGeneration != mediaPaginationGeneration) return@launch
                     if (!page.successful) {
                         // A failed query is not an end-of-library marker. Keep the last
-                        // successful cursor so a later near-end event can retry this page.
+                        // successful cursor; once hydration ends, the Home near-end observer
+                        // can retry this page through loadMoreMedia().
                         hasMore = true
-                        mediaPaginationAutoLoadBlockedDestination = destination
                         break
                     }
                     val nextCursor = page.nextCursor

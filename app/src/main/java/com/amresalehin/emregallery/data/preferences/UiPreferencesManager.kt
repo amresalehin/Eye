@@ -30,6 +30,7 @@ class UiPreferencesManager(private val context: Context) {
     private val gridStyleKey = stringPreferencesKey("grid_style")
     private val deviceFoldersCatalogueSortOrderKey = stringPreferencesKey("device_folders_catalogue_sort_order")
     private val deviceFoldersCatalogueGroupByKey = stringPreferencesKey("device_folders_catalogue_group_by")
+    private val albumCatalogueGroupByKey = stringPreferencesKey("album_catalogue_group_by")
     private val deviceFoldersCatalogueGridColumnsKey = intPreferencesKey("device_folders_catalogue_grid_columns")
     private val deviceFoldersCatalogueGridStyleKey = stringPreferencesKey("device_folders_catalogue_grid_style")
     private val deviceFoldersCatalogueListViewKey = booleanPreferencesKey("device_folders_catalogue_list_view")
@@ -155,6 +156,17 @@ class UiPreferencesManager(private val context: Context) {
     suspend fun setDeviceFoldersCatalogueGroupBy(value: String) {
         context.galleryDataStore.edit {
             it[deviceFoldersCatalogueGroupByKey] = normalizeGroupByPreference(value)
+        }
+    }
+
+    val albumCatalogueGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        it[albumCatalogueGroupByKey]?.takeIf { value -> value in setOf("none", "initial") } ?: "none"
+    }.distinctUntilChanged()
+
+    suspend fun setAlbumCatalogueGroupBy(value: String) {
+        val normalized = value.takeIf { it in setOf("none", "initial") } ?: "none"
+        context.galleryDataStore.edit {
+            it[albumCatalogueGroupByKey] = normalized
         }
     }
 

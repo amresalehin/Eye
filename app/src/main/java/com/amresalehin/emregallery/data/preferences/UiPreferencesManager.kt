@@ -65,6 +65,11 @@ class UiPreferencesManager(private val context: Context) {
     private val lockedFolderGridColumnsKey = intPreferencesKey("locked_folder_grid_columns")
     private val lockedFolderGridStyleKey = stringPreferencesKey("locked_folder_grid_style")
     private val lockedFolderListViewKey = booleanPreferencesKey("locked_folder_list_view")
+    private val archiveSortOrderKey = stringPreferencesKey("archive_sort_order")
+    private val archiveGroupByKey = stringPreferencesKey("archive_group_by")
+    private val archiveGridColumnsKey = intPreferencesKey("archive_grid_columns")
+    private val archiveGridStyleKey = stringPreferencesKey("archive_grid_style")
+    private val archiveListViewKey = booleanPreferencesKey("archive_list_view")
     private val homeScrollIndexKey = intPreferencesKey("home_scroll_index")
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
@@ -521,5 +526,68 @@ class UiPreferencesManager(private val context: Context) {
 
     suspend fun setLockedFolderListView(value: Boolean) {
         context.galleryDataStore.edit { it[lockedFolderListViewKey] = value }
+    }
+
+    // Archive presentation preferences are isolated from every other screen.
+    val archiveSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[archiveSortOrderKey]?.takeIf { value ->
+            value in setOf(
+                "date_taken_asc", "date_taken_desc",
+                "date_added_asc", "date_added_desc",
+                "name_asc", "name_desc",
+                "size_asc", "size_desc"
+            )
+        } ?: "date_taken_desc"
+    }.distinctUntilChanged()
+
+    suspend fun setArchiveSortOrder(value: String) {
+        val allowed = setOf(
+            "date_taken_asc", "date_taken_desc",
+            "date_added_asc", "date_added_desc",
+            "name_asc", "name_desc",
+            "size_asc", "size_desc"
+        )
+        context.galleryDataStore.edit {
+            it[archiveSortOrderKey] = value.takeIf(allowed::contains) ?: "date_taken_desc"
+        }
+    }
+
+    val archiveGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        it[archiveGroupByKey]?.takeIf { value ->
+            value in setOf("none", "day", "month", "year", "folder", "initial")
+        } ?: "none"
+    }.distinctUntilChanged()
+
+    suspend fun setArchiveGroupBy(value: String) {
+        val allowed = setOf("none", "day", "month", "year", "folder", "initial")
+        context.galleryDataStore.edit {
+            it[archiveGroupByKey] = value.takeIf(allowed::contains) ?: "none"
+        }
+    }
+
+    val archiveGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        (it[archiveGridColumnsKey] ?: 2).coerceIn(1, 6)
+    }.distinctUntilChanged()
+
+    suspend fun setArchiveGridColumns(value: Int) {
+        context.galleryDataStore.edit { it[archiveGridColumnsKey] = value.coerceIn(1, 6) }
+    }
+
+    val archiveGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[archiveGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setArchiveGridStyle(value: String) {
+        context.galleryDataStore.edit {
+            it[archiveGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+        }
+    }
+
+    val archiveListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[archiveListViewKey] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setArchiveListView(value: Boolean) {
+        context.galleryDataStore.edit { it[archiveListViewKey] = value }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Filters archived media by filename, path, URI, MIME type, and media kind.
@@ -63,6 +67,66 @@ fun filterArchiveItems(items: List<MediaItem>, query: String): List<MediaItem> {
     }
 }
 
+private fun archiveItemTimestamp(item: MediaItem): Long =
+    item.dateTakenMillis.takeIf { it > 0L } ?: item.dateAddedSeconds * 1_000L
+
+fun sortArchiveItems(items: List<MediaItem>, sortOrder: String): List<MediaItem> = when (sortOrder) {
+    "date_taken_asc" -> items.sortedWith(compareBy<MediaItem> { archiveItemTimestamp(it) }.thenBy { it.id })
+    "date_added_asc" -> items.sortedWith(compareBy<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "date_added_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "name_asc" -> items.sortedWith(compareBy<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    else -> items.sortedWith(compareByDescending<MediaItem> { archiveItemTimestamp(it) }.thenBy { it.id })
+}
+
+internal data class ArchiveItemSection(
+    val key: String,
+    val title: String?,
+    val items: List<MediaItem>,
+    val latestTimestampMillis: Long
+)
+
+internal fun groupArchiveItems(items: List<MediaItem>, groupBy: String): List<ArchiveItemSection> {
+    if (items.isEmpty()) return emptyList()
+    if (groupBy == "none") {
+        return listOf(ArchiveItemSection("all", null, items, items.maxOfOrNull(::archiveItemTimestamp) ?: 0L))
+    }
+    val grouped = items.groupBy { item ->
+        when (groupBy) {
+            "day" -> formatArchiveTimestamp(archiveItemTimestamp(item), "yyyy-MM-dd")
+            "month" -> formatArchiveTimestamp(archiveItemTimestamp(item), "yyyy-MM")
+            "year" -> formatArchiveTimestamp(archiveItemTimestamp(item), "yyyy")
+            "folder" -> item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
+            "initial" -> item.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+            else -> "all"
+        }
+    }
+    val sections = grouped.map { (key, sectionItems) ->
+        val latest = sectionItems.maxOfOrNull(::archiveItemTimestamp) ?: 0L
+        val title = when (groupBy) {
+            "day" -> if (latest > 0L) formatArchiveTimestamp(latest, "EEE, d MMM yyyy") else "Unknown date"
+            "month" -> if (latest > 0L) formatArchiveTimestamp(latest, "MMMM yyyy") else "Unknown date"
+            "year" -> key
+            "folder" -> key.substringAfterLast('/').ifBlank { "Internal storage" }
+            "initial" -> key
+            else -> null
+        }
+        ArchiveItemSection(key, title, sectionItems, latest)
+    }
+    return if (groupBy in setOf("day", "month", "year")) {
+        sections.sortedWith(compareByDescending<ArchiveItemSection> { it.latestTimestampMillis }.thenBy { it.key })
+    } else {
+        sections.sortedBy { it.key.lowercase(Locale.ROOT) }
+    }
+}
+
+private fun formatArchiveTimestamp(timestampMillis: Long, pattern: String): String {
+    if (timestampMillis <= 0L) return "Unknown date"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArchiveScreen(
@@ -71,13 +135,21 @@ fun ArchiveScreen(
     onRefresh: (() -> Unit)? = null,
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
-    onUnarchive: (MediaItem) -> Unit
+    onUnarchive: (MediaItem) -> Unit,
+    sortOrder: String = "date_taken_desc",
+    groupBy: String = "none",
+    gridColumns: Int = 2,
+    gridStyle: String = "square",
+    listViewSelected: Boolean = false,
+    onOpenViewOptions: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
-    val visibleItems = remember(items, searchQuery) { filterArchiveItems(items, searchQuery) }
+    val sortedItems = remember(items, sortOrder) { sortArchiveItems(items, sortOrder) }
+    val visibleItems = remember(sortedItems, searchQuery) { filterArchiveItems(sortedItems, searchQuery) }
+    val sections = remember(visibleItems, groupBy) { groupArchiveItems(visibleItems, groupBy) }
 
     fun handleBack() {
         if (isSearchFocused || searchQuery.isNotEmpty()) {
@@ -189,6 +261,17 @@ fun ArchiveScreen(
                             )
                         }
                     }
+
+                    IconButton(
+                        onClick = onOpenViewOptions,
+                        modifier = Modifier.size(36.dp).testTag("archive_view_options_button")
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Sort, group and view options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -266,83 +349,178 @@ fun ArchiveScreen(
 
                 else -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier.fillMaxSize(),
+                        columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
+                        modifier = Modifier.fillMaxSize().testTag("archive_items_grid"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 28.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        gridItems(visibleItems, key = { it.uri }) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                            ) {
-                                Column {
-                                    Box(modifier = Modifier.trackThumbnailBounds(item.uri)) {
-                                        val context = LocalContext.current
-                                        AsyncImage(
-                                            model = remember(item.uri, context) {
-                                                ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                                            },
-                                            contentDescription = item.name,
-                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                                                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                                                .clickable { onOpen(item) }
-                                                .graphicsLayer {
-                                                    alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                                                },
-                                            contentScale = ContentScale.Crop
-                                        )
-                                        if (item.isVideo) {
-                                            Icon(
-                                                Icons.Default.PlayCircle,
-                                                contentDescription = "Video",
-                                                modifier = Modifier.align(Alignment.Center).size(36.dp)
-                                                    .graphicsLayer {
-                                                        alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                                                    },
-                                                tint = Color.White
-                                            )
-                                        }
-                                        Surface(
-                                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                                            shape = CircleShape,
-                                            color = Color.Black.copy(alpha = 0.55f)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Archive,
-                                                contentDescription = "Archived",
-                                                modifier = Modifier.padding(6.dp).size(16.dp),
-                                                tint = Color.White
-                                            )
-                                        }
-                                    }
-                                    Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-                                        Text(
-                                            item.name,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        FilledTonalButton(
-                                            onClick = { onUnarchive(item) },
-                                            modifier = Modifier.fillMaxWidth().height(36.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp)
-                                        ) {
-                                            Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Unarchive", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                        }
-                                    }
+                        sections.forEachIndexed { sectionIndex, section ->
+                            section.title?.let { title ->
+                                item(
+                                    key = "archive_section_${section.key}_$sectionIndex",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Text(
+                                        title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp, bottom = 2.dp)
+                                            .testTag("archive_group_header_$sectionIndex")
+                                    )
                                 }
+                            }
+                            gridItems(section.items, key = { it.uri }) { item ->
+                                ArchiveMediaCard(
+                                    item = item,
+                                    gridStyle = gridStyle,
+                                    listViewSelected = listViewSelected,
+                                    onOpen = { onOpen(item) },
+                                    onUnarchive = { onUnarchive(item) }
+                                )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveMediaCard(
+    item: MediaItem,
+    gridStyle: String,
+    listViewSelected: Boolean,
+    onOpen: () -> Unit,
+    onUnarchive: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (listViewSelected) {
+            Row(
+                modifier = Modifier.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArchiveMediaThumbnail(
+                    item = item,
+                    onOpen = onOpen,
+                    modifier = Modifier.size(76.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                ArchiveMediaDetails(
+                    item = item,
+                    onUnarchive = onUnarchive,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Column {
+                val aspectRatio = if (gridStyle == "masonry" && item.width > 0 && item.height > 0) {
+                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
+                } else {
+                    1f
+                }
+                ArchiveMediaThumbnail(
+                    item = item,
+                    onOpen = onOpen,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
+                )
+                ArchiveMediaDetails(
+                    item = item,
+                    onUnarchive = onUnarchive,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveMediaThumbnail(
+    item: MediaItem,
+    onOpen: () -> Unit,
+    modifier: Modifier
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .trackThumbnailBounds(item.uri)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen)
+    ) {
+        AsyncImage(
+            model = remember(item.uri, context) {
+                ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+            },
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+            },
+            contentScale = ContentScale.Crop
+        )
+        if (item.isVideo) {
+            Icon(
+                Icons.Default.PlayCircle,
+                contentDescription = "Video",
+                modifier = Modifier.align(Alignment.Center).size(36.dp).graphicsLayer {
+                    alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+                },
+                tint = Color.White
+            )
+        }
+        Surface(
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.55f)
+        ) {
+            Icon(
+                Icons.Default.Archive,
+                contentDescription = "Archived",
+                modifier = Modifier.padding(6.dp).size(16.dp),
+                tint = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArchiveMediaDetails(
+    item: MediaItem,
+    onUnarchive: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        Text(
+            item.name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            item.relativePath.trimEnd('/').ifBlank { "Internal storage" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(8.dp))
+        FilledTonalButton(
+            onClick = onUnarchive,
+            modifier = Modifier.fillMaxWidth().height(36.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp)
+        ) {
+            Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Unarchive", style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

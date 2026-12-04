@@ -1511,6 +1511,9 @@ private fun ExtractedTextCard(
     onCopy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var isExpanded by remember(result) { mutableStateOf(false) }
+    var textOverflows by remember(result) { mutableStateOf(false) }
+
     DetailCard(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1519,12 +1522,47 @@ private fun ExtractedTextCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 when (result?.status) {
-                    com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ->
+                    com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS -> {
                         Text(
-                            result.text,
+                            text = result.text,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = if (isExpanded) Int.MAX_VALUE else 5,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { layoutResult ->
+                                if (!isExpanded) {
+                                    textOverflows = layoutResult.hasVisualOverflow
+                                }
+                            }
                         )
+                        if (textOverflows || isExpanded) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { isExpanded = !isExpanded }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isExpanded) "Show less" else "Show more",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Icon(
+                                    imageVector = if (isExpanded) {
+                                        Icons.Default.KeyboardArrowUp
+                                    } else {
+                                        Icons.Default.KeyboardArrowDown
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                     com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY ->
                         Text(
                             "No text detected by ${result.languageName}.",
@@ -1561,7 +1599,6 @@ private fun ExtractedTextCard(
         }
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActionsTabContent(

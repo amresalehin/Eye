@@ -201,6 +201,7 @@ fun GalleryApp(
     }
     var showHomeViewOptionsSheet by remember { mutableStateOf(false) }
     var deviceFoldersListView by remember { mutableStateOf(true) }
+    var albumCatalogListView by remember { mutableStateOf(true) }
     var showSidePanel by remember { mutableStateOf(false) }
     val lockedFolderPinHash by prefs.lockedFolderPinHash.collectAsStateWithLifecycle(initialValue = null)
     var isLockedFolderUnlocked by remember { mutableStateOf(false) }
@@ -1879,7 +1880,13 @@ fun GalleryApp(
                         },
                         onOpenAlbum = { album ->
                             openCollection(album.id, Destination.ALBUM_CATALOG)
-                        }
+                        },
+                        folderSortOrder = folderSortOrderPref,
+                        groupBy = groupByPref,
+                        gridColumns = gridColumnsPref,
+                        gridStyle = gridStylePref,
+                        listViewSelected = albumCatalogListView,
+                        onOpenViewOptions = { showHomeViewOptionsSheet = true }
                     )
                     Destination.SETTINGS -> SettingsScreen(
                         total = media.size,
@@ -2638,10 +2645,14 @@ fun GalleryApp(
             onGridColumnsChange = { scope.launch { prefs.setGridColumns(it) } },
             onGridStyleChange = { scope.launch { prefs.setGridStyle(it) } },
             onDismiss = { showHomeViewOptionsSheet = false },
-            showListOption = destination == Destination.DEVICE_FOLDERS,
-            listViewSelected = deviceFoldersListView,
-            onListViewSelected = { deviceFoldersListView = it },
-            folderCatalogueMode = destination == Destination.DEVICE_FOLDERS
+            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
+            listViewSelected = if (destination == Destination.ALBUM_CATALOG) albumCatalogListView else deviceFoldersListView,
+            onListViewSelected = {
+                if (destination == Destination.ALBUM_CATALOG) albumCatalogListView = it
+                else deviceFoldersListView = it
+            },
+            folderCatalogueMode = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
+            catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder"
         )
     }
 }

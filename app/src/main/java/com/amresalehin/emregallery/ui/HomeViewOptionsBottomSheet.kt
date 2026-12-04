@@ -42,7 +42,8 @@ fun HomeViewOptionsBottomSheet(
     showListOption: Boolean = false,
     listViewSelected: Boolean = false,
     onListViewSelected: (Boolean) -> Unit = {},
-    folderCatalogueMode: Boolean = false
+    folderCatalogueMode: Boolean = false,
+    catalogueSortLabel: String = "Folder"
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -451,7 +452,7 @@ fun HomeViewOptionsBottomSheet(
 
             if (tempGroupBy == "folder" || folderCatalogueMode) {
                 Text(
-                    text = if (folderCatalogueMode) "Sort Folders" else "Sort Folder",
+                    text = if (folderCatalogueMode) "Sort ${catalogueSortLabel}s" else "Sort Folder",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -466,7 +467,7 @@ fun HomeViewOptionsBottomSheet(
                     else -> "desc"
                 }
                 val folderSortFields = listOf(
-                    Triple("name", "Folder name", Icons.Default.Folder),
+                    Triple("name", "${catalogueSortLabel} name", Icons.Default.Folder),
                     Triple("date", "Item date", Icons.Default.CalendarMonth),
                     Triple("count", "Item count", Icons.Default.Collections)
                 )

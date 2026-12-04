@@ -1457,6 +1457,9 @@ private fun SubmittedResultsContent(
                         selectedResultUris = selectedResultUris + item.uri
                     else -> onOpenMedia(item)
                 }
+            },
+            orderedMedia = groupedRows.flatMap { (group, rows) ->
+                if (listView) group.items else rows.flatten()
             }
         )
     }

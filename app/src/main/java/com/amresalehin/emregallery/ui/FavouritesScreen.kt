@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +25,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +42,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -149,12 +154,38 @@ fun FavouritesScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionMode = selectedUris.isNotEmpty()
     val sortedItems = remember(items, sortOrder) { sortFavouriteItems(items, sortOrder) }
     val visibleItems = remember(sortedItems, searchQuery) { filterFavouriteItems(sortedItems, searchQuery) }
     val sections = remember(visibleItems, groupBy) { groupFavouriteItems(visibleItems, groupBy) }
+    val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
+    val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
+    val gridState = rememberLazyGridState()
+    val slideSelectionController = remember { HomeSlideSelectionController() }
+
+    SideEffect {
+        slideSelectionController.updateSelection(
+            selectedUris = selectedUris,
+            onSelectionChange = { selectedUris = it },
+            onTap = { item ->
+                if (selectedUris.isNotEmpty()) {
+                    selectedUris = if (item.uri in selectedUris) {
+                        selectedUris - item.uri
+                    } else {
+                        selectedUris + item.uri
+                    }
+                } else {
+                    onOpen(item)
+                }
+            }
+        )
+    }
 
     fun handleBack() {
-        if (isSearchFocused || searchQuery.isNotEmpty()) {
+        if (selectionMode) {
+            selectedUris = emptySet()
+        } else if (isSearchFocused || searchQuery.isNotEmpty()) {
             searchQuery = ""
             isSearchFocused = false
             focusManager.clearFocus()
@@ -164,7 +195,7 @@ fun FavouritesScreen(
         }
     }
 
-    BackHandler(enabled = isSearchFocused || searchQuery.isNotEmpty()) {
+    BackHandler(enabled = selectionMode || isSearchFocused || searchQuery.isNotEmpty()) {
         handleBack()
     }
 
@@ -200,7 +231,7 @@ fun FavouritesScreen(
                     ) {
                         Icon(
                             Icons.Default.ArrowBack,
-                            contentDescription = "Back to Albums",
+                            contentDescription = if (selectionMode) "Exit selection" else "Back to Albums",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -268,6 +299,65 @@ fun FavouritesScreen(
             }
         }
 
+        AnimatedVisibility(
+            visible = selectionMode,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { selectedUris = emptySet() },
+                        modifier = Modifier.testTag("favourites_selection_close")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Exit selection")
+                    }
+                    Text(
+                        "${selectedUris.size} selected",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedUris = if (allVisibleItemsSelected) {
+                                selectedUris - visibleUris
+                            } else {
+                                selectedUris + visibleUris
+                            }
+                        },
+                        enabled = visibleUris.isNotEmpty(),
+                        modifier = Modifier.testTag("favourites_select_all")
+                    ) {
+                        Text(if (allVisibleItemsSelected) "Deselect all" else "Select all")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            val targets = visibleItems.filter { it.uri in selectedUris }
+                            selectedUris = emptySet()
+                            targets.forEach(onRemoveFavourite)
+                        },
+                        enabled = selectedUris.isNotEmpty(),
+                        modifier = Modifier.testTag("favourites_remove_selected"),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Remove")
+                    }
+                }
+            }
+        }
+
         val hapticFeedback = LocalHapticFeedback.current
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
@@ -328,8 +418,12 @@ fun FavouritesScreen(
                 }
                 else -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
-                        modifier = Modifier.fillMaxSize().testTag("favourites_items_grid"),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(rememberSlideSelectionGestureModifier(slideSelectionController, gridState))
+                            .testTag("favourites_items_grid"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 28.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -353,11 +447,21 @@ fun FavouritesScreen(
                                 }
                             }
                             gridItems(section.items, key = { it.uri }) { item ->
+                                val isSelected = item.uri in selectedUris
                                 FavouriteItemCard(
                                     item = item,
+                                    isSelected = isSelected,
+                                    selectionMode = selectionMode,
+                                    dragSelectionController = slideSelectionController,
                                     gridStyle = gridStyle,
                                     listViewSelected = listViewSelected,
-                                    onOpen = { onOpen(item) },
+                                    onOpen = {
+                                        if (selectionMode) {
+                                            selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
+                                        } else {
+                                            onOpen(item)
+                                        }
+                                    },
                                     onRemoveFavourite = { onRemoveFavourite(item) }
                                 )
                             }
@@ -372,6 +476,9 @@ fun FavouritesScreen(
 @Composable
 private fun FavouriteItemCard(
     item: MediaItem,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    dragSelectionController: HomeSlideSelectionController?,
     gridStyle: String,
     listViewSelected: Boolean,
     onOpen: () -> Unit,
@@ -380,7 +487,10 @@ private fun FavouriteItemCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         if (listViewSelected) {
@@ -390,6 +500,9 @@ private fun FavouriteItemCard(
             ) {
                 FavouriteItemThumbnail(
                     item = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    dragSelectionController = dragSelectionController,
                     onOpen = onOpen,
                     modifier = Modifier.size(76.dp)
                 )
@@ -409,6 +522,9 @@ private fun FavouriteItemCard(
                 }
                 FavouriteItemThumbnail(
                     item = item,
+                    isSelected = isSelected,
+                    selectionMode = selectionMode,
+                    dragSelectionController = dragSelectionController,
                     onOpen = onOpen,
                     modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
                 )
@@ -425,6 +541,9 @@ private fun FavouriteItemCard(
 @Composable
 private fun FavouriteItemThumbnail(
     item: MediaItem,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    dragSelectionController: HomeSlideSelectionController?,
     onOpen: () -> Unit,
     modifier: Modifier
 ) {
@@ -432,8 +551,15 @@ private fun FavouriteItemThumbnail(
     Box(
         modifier = modifier
             .trackThumbnailBounds(item.uri)
+            .then(rememberSlideSelectionTargetModifier(item, dragSelectionController))
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen)
+            .then(
+                if (dragSelectionController == null) {
+                    Modifier.clickable(onClick = onOpen)
+                } else {
+                    Modifier.semantics { onClick { onOpen(); true } }
+                }
+            )
     ) {
         AsyncImage(
             model = remember(item.uri, context) {
@@ -466,6 +592,20 @@ private fun FavouriteItemThumbnail(
                 modifier = Modifier.padding(6.dp).size(16.dp),
                 tint = Color.White
             )
+        }
+        if (selectionMode) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                shape = CircleShape,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
+            ) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    modifier = Modifier.padding(4.dp).size(18.dp),
+                    tint = Color.White
+                )
+            }
         }
     }
 }

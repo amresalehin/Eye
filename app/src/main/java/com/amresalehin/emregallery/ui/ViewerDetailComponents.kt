@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -854,9 +855,16 @@ fun OverviewTabContent(
         }
     }
 
+    var localPath by remember(item.uri) { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.uri, item.relativePath, item.name) {
+        localPath = withContext(Dispatchers.IO) {
+            resolveViewerLocalPath(context.applicationContext, item)
+        }
+    }
+
     // Filter metadata to avoid duplicating header/location/tags
-    val metadataRows = remember(metadata, item) {
-        buildMetadataRows(item, metadata)
+    val metadataRows = remember(metadata, item, localPath) {
+        buildMetadataRows(item, metadata, localPath)
     }
 
     val aiStore = remember(context) { AiMetadataStore(context.applicationContext) }
@@ -1948,7 +1956,40 @@ fun ActionFacePortrait(
     }
 }
 
-private fun buildMetadataRows(item: MediaItem, metadata: Map<String, String>): List<Pair<String, String>> {
+@Suppress("DEPRECATION")
+private fun resolveViewerLocalPath(context: Context, item: MediaItem): String? {
+    val uri = runCatching { Uri.parse(item.uri) }.getOrNull()
+    val providerPath = when (uri?.scheme) {
+        "file" -> uri.path
+        "content" -> runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val column = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                if (column >= 0 && cursor.moveToFirst() && !cursor.isNull(column)) {
+                    cursor.getString(column)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+        else -> null
+    }
+
+    return providerPath?.takeIf { it.isNotBlank() }
+        ?: item.relativePath.trim().trim('/').takeIf { it.isNotBlank() }
+            ?.let { "$it/${item.name}" }
+        ?: item.name.takeIf { it.isNotBlank() }
+}
+private fun buildMetadataRows(
+    item: MediaItem,
+    metadata: Map<String, String>,
+    localPath: String?
+): List<Pair<String, String>> {
     val videoWidth = metadata["video_width"]?.toIntOrNull() ?: 0
     val videoHeight = metadata["video_height"]?.toIntOrNull() ?: 0
     val width = item.width.takeIf { it > 0 } ?: videoWidth
@@ -2007,6 +2048,7 @@ private fun buildMetadataRows(item: MediaItem, metadata: Map<String, String>): L
     } else null
 
     val rawRows = listOf(
+        "Local Path" to localPath,
         "Media type" to if (item.isVideo) "Video" else "Image",
         "File format" to formatString,
         "Dimensions" to dimensions,

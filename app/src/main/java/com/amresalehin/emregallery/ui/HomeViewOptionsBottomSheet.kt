@@ -45,7 +45,9 @@ fun HomeViewOptionsBottomSheet(
     folderCatalogueMode: Boolean = false,
     catalogueSortLabel: String = "Folder",
     hideDayAndYearGroupOptions: Boolean = false,
-    hideDayMonthYearAndFolderGroupOptions: Boolean = false
+    hideDayMonthYearAndFolderGroupOptions: Boolean = false,
+    sortSectionTitle: String = "Sort Media",
+    hideFolderSortSection: Boolean = false
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -86,7 +88,9 @@ fun HomeViewOptionsBottomSheet(
         }
         if (!folderCatalogueMode) onSortOrderChange(mappedSortOrder)
         onGroupByChange(tempGroupBy)
-        onFolderSortOrderChange(tempFolderSortOrder)
+        if (!hideFolderSortSection && (tempGroupBy == "folder" || folderCatalogueMode)) {
+            onFolderSortOrderChange(tempFolderSortOrder)
+        }
         onDismiss()
     }
 
@@ -281,7 +285,7 @@ fun HomeViewOptionsBottomSheet(
             if (!folderCatalogueMode) {
                 // 3. Sort by section
                 Text(
-                    text = "Sort Media",
+                    text = sortSectionTitle,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -464,7 +468,7 @@ fun HomeViewOptionsBottomSheet(
                 }
             }
 
-            if (tempGroupBy == "folder" || folderCatalogueMode) {
+            if (!hideFolderSortSection && (tempGroupBy == "folder" || folderCatalogueMode)) {
                 Text(
                     text = if (folderCatalogueMode) "Sort ${catalogueSortLabel}s" else "Sort Folder",
                     style = MaterialTheme.typography.titleMedium,

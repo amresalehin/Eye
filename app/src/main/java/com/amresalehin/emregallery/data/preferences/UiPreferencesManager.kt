@@ -50,6 +50,11 @@ class UiPreferencesManager(private val context: Context) {
     private val folderContentGridColumnsKey = intPreferencesKey("folder_content_grid_columns")
     private val folderContentGridStyleKey = stringPreferencesKey("folder_content_grid_style")
     private val folderContentListViewKey = booleanPreferencesKey("folder_content_list_view")
+    private val binSortOrderKey = stringPreferencesKey("bin_sort_order")
+    private val binGroupByKey = stringPreferencesKey("bin_group_by")
+    private val binGridColumnsKey = intPreferencesKey("bin_grid_columns")
+    private val binGridStyleKey = stringPreferencesKey("bin_grid_style")
+    private val binListViewKey = booleanPreferencesKey("bin_list_view")
     private val homeScrollIndexKey = intPreferencesKey("home_scroll_index")
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
@@ -324,5 +329,61 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
     suspend fun setFolderContentListView(value: Boolean) {
         context.galleryDataStore.edit { it[folderContentListViewKey] = value }
+    }
+
+    // Bin presentation preferences are isolated from every other screen.
+    val binSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[binSortOrderKey] ?: "date_taken_desc"
+    }.distinctUntilChanged()
+
+    suspend fun setBinSortOrder(value: String) {
+        val allowed = setOf(
+            "date_taken_asc", "date_taken_desc",
+            "date_added_asc", "date_added_desc",
+            "name_asc", "name_desc",
+            "size_asc", "size_desc"
+        )
+        context.galleryDataStore.edit {
+            it[binSortOrderKey] = value.takeIf(allowed::contains) ?: "date_taken_desc"
+        }
+    }
+
+    val binGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        it[binGroupByKey]?.takeIf { value ->
+            value in setOf("none", "day", "month", "year", "folder", "initial")
+        } ?: "day"
+    }.distinctUntilChanged()
+
+    suspend fun setBinGroupBy(value: String) {
+        val allowed = setOf("none", "day", "month", "year", "folder", "initial")
+        context.galleryDataStore.edit {
+            it[binGroupByKey] = value.takeIf(allowed::contains) ?: "day"
+        }
+    }
+
+    val binGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        (it[binGridColumnsKey] ?: 2).coerceIn(1, 6)
+    }.distinctUntilChanged()
+
+    suspend fun setBinGridColumns(value: Int) {
+        context.galleryDataStore.edit { it[binGridColumnsKey] = value.coerceIn(1, 6) }
+    }
+
+    val binGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[binGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setBinGridStyle(value: String) {
+        context.galleryDataStore.edit {
+            it[binGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+        }
+    }
+
+    val binListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[binListViewKey] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setBinListView(value: Boolean) {
+        context.galleryDataStore.edit { it[binListViewKey] = value }
     }
 }

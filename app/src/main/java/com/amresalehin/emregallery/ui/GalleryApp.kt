@@ -167,6 +167,11 @@ fun GalleryApp(
     val folderContentGridColumnsPref by prefs.folderContentGridColumns.collectAsStateWithLifecycle(initialValue = 3)
     val folderContentGridStylePref by prefs.folderContentGridStyle.collectAsStateWithLifecycle(initialValue = "masonry")
     val folderContentListViewPref by prefs.folderContentListView.collectAsStateWithLifecycle(initialValue = false)
+    val binSortOrderPref by prefs.binSortOrder.collectAsStateWithLifecycle(initialValue = "date_taken_desc")
+    val binGroupByPref by prefs.binGroupBy.collectAsStateWithLifecycle(initialValue = "day")
+    val binGridColumnsPref by prefs.binGridColumns.collectAsStateWithLifecycle(initialValue = 2)
+    val binGridStylePref by prefs.binGridStyle.collectAsStateWithLifecycle(initialValue = "square")
+    val binListViewPref by prefs.binListView.collectAsStateWithLifecycle(initialValue = false)
     val ocrLanguagesPref by prefs.ocrLanguages.collectAsStateWithLifecycle(initialValue = setOf("eng"))
     val mlKitLanguagesPref by prefs.mlKitLanguages.collectAsStateWithLifecycle(initialValue = setOf("latin"))
     val ocrModelPref by prefs.ocrModel.collectAsStateWithLifecycle(initialValue = "fast")
@@ -1708,7 +1713,13 @@ fun GalleryApp(
                             onRestoreBatch = { uris -> restoreFromDeviceTrash(media.filter { it.uri in uris }) },
                             onDeletePermanently = { item -> permanentlyDelete(listOf(item)) },
                             onDeletePermanentlyBatch = { items -> permanentlyDelete(items) },
-                            onEmptyBin = { items -> permanentlyDelete(items) }
+                            onEmptyBin = { items -> permanentlyDelete(items) },
+                            sortOrder = binSortOrderPref,
+                            groupBy = binGroupByPref,
+                            gridColumns = binGridColumnsPref,
+                            gridStyle = binGridStylePref,
+                            listViewSelected = binListViewPref,
+                            onOpenViewOptions = { showHomeViewOptionsSheet = true }
                         )
                     }
                     Destination.VIDEOS -> {
@@ -2641,11 +2652,16 @@ fun GalleryApp(
     if (showHomeViewOptionsSheet && !isInPipMode) {
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
+        val isBinScreen = destination == Destination.BIN
         HomeViewOptionsBottomSheet(
-            sortOrder = sortOrderPref,
+            sortOrder = when {
+                isBinScreen -> binSortOrderPref
+                else -> sortOrderPref
+            },
             groupBy = when {
                 isDeviceFoldersCatalogue -> deviceFoldersCatalogueGroupByPref
                 isAlbumCatalogue -> albumCatalogueGroupByPref
+                isBinScreen -> binGroupByPref
                 else -> groupByPref
             },
             folderSortOrder = when {
@@ -2653,14 +2669,27 @@ fun GalleryApp(
                 isAlbumCatalogue -> albumCatalogueSortOrderPref
                 else -> folderSortOrderPref
             },
-            gridColumns = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGridColumnsPref else gridColumnsPref,
-            gridStyle = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGridStylePref else gridStylePref,
-            onSortOrderChange = { scope.launch { prefs.setSortOrder(it) } },
+            gridColumns = when {
+                isDeviceFoldersCatalogue -> deviceFoldersCatalogueGridColumnsPref
+                isBinScreen -> binGridColumnsPref
+                else -> gridColumnsPref
+            },
+            gridStyle = when {
+                isDeviceFoldersCatalogue -> deviceFoldersCatalogueGridStylePref
+                isBinScreen -> binGridStylePref
+                else -> gridStylePref
+            },
+            onSortOrderChange = {
+                scope.launch {
+                    if (isBinScreen) prefs.setBinSortOrder(it) else prefs.setSortOrder(it)
+                }
+            },
             onGroupByChange = { value ->
                 scope.launch {
                     when {
                         isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGroupBy(value)
                         isAlbumCatalogue -> prefs.setAlbumCatalogueGroupBy(value)
+                        isBinScreen -> prefs.setBinGroupBy(value)
                         else -> prefs.setGroupBy(value)
                     }
                 }
@@ -2676,27 +2705,42 @@ fun GalleryApp(
             },
             onGridColumnsChange = { value ->
                 scope.launch {
-                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueGridColumns(value)
-                    else prefs.setGridColumns(value)
+                    when {
+                        isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGridColumns(value)
+                        isBinScreen -> prefs.setBinGridColumns(value)
+                        else -> prefs.setGridColumns(value)
+                    }
                 }
             },
             onGridStyleChange = { value ->
                 scope.launch {
-                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueGridStyle(value)
-                    else prefs.setGridStyle(value)
+                    when {
+                        isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGridStyle(value)
+                        isBinScreen -> prefs.setBinGridStyle(value)
+                        else -> prefs.setGridStyle(value)
+                    }
                 }
             },
             onDismiss = { showHomeViewOptionsSheet = false },
-            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
-            listViewSelected = if (destination == Destination.ALBUM_CATALOG) albumCatalogListView else deviceFoldersCatalogueListViewPref,
+            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG, Destination.BIN),
+            listViewSelected = when {
+                isBinScreen -> binListViewPref
+                destination == Destination.ALBUM_CATALOG -> albumCatalogListView
+                else -> deviceFoldersCatalogueListViewPref
+            },
             onListViewSelected = {
-                if (destination == Destination.ALBUM_CATALOG) albumCatalogListView = it
-                else scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
+                when {
+                    isBinScreen -> scope.launch { prefs.setBinListView(it) }
+                    destination == Destination.ALBUM_CATALOG -> albumCatalogListView = it
+                    else -> scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
+                }
             },
             folderCatalogueMode = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
             catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder",
             hideDayAndYearGroupOptions = destination == Destination.DEVICE_FOLDERS,
-            hideDayMonthYearAndFolderGroupOptions = destination == Destination.ALBUM_CATALOG
+            hideDayMonthYearAndFolderGroupOptions = destination == Destination.ALBUM_CATALOG,
+            sortSectionTitle = if (isBinScreen) "Sort Bin" else "Sort Media",
+            hideFolderSortSection = isBinScreen
         )
     }
 }

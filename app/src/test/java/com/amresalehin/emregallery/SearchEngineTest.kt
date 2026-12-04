@@ -109,6 +109,7 @@ class SearchEngineTest {
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
+        TesseractOcr.clearCachedResults(context)
         context.deleteDatabase(FaceClusterStore.DATABASE_NAME)
         searchEngine = SearchEngine(context)
     }

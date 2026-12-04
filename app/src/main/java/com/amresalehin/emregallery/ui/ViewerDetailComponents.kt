@@ -1993,7 +1993,15 @@ private fun resolveViewerLocalPath(context: Context, item: MediaItem): String? {
             }
         }
 
-    return providerDirectory
+    val displayDirectory = providerDirectory
+        ?.replace(
+            Regex("^/?storage/emulated/0(?:/|$)", RegexOption.IGNORE_CASE),
+            ""
+        )
+        ?.trim('/')
+        ?.takeIf { it.isNotBlank() }
+
+    return displayDirectory
         ?: item.relativePath.trim().trim('/').takeIf { it.isNotBlank() }
 }
 private fun buildMetadataRows(

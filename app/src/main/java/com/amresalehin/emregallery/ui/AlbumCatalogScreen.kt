@@ -149,25 +149,11 @@ fun AlbumCatalogScreen(
             onOpenViewOptions = onOpenViewOptions,
             focusRequester = searchFocusRequester,
             optionsIcon = Icons.Default.MoreVert,
+            onAdd = { onCreateAlbum("") },
+            addDescription = "New album",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("album_catalogue_search_bar")
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "${sortedAlbums.size} ${if (sortedAlbums.size == 1) "album" else "albums"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = { onCreateAlbum("") }) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("New album")
-            }
-        }
 
         val hapticFeedback = LocalHapticFeedback.current
         val pullRefreshState = rememberPullToRefreshState()

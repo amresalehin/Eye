@@ -774,7 +774,7 @@ fun HomeScreen(
                     lazyListCoordinates = coordinates
                     slideSelectionController?.updateViewport(
                         bounds = coordinates.boundsInRoot(),
-                        edgeZonePx = with(density) { 104.dp.toPx() },
+                        edgeZonePx = with(density) { 160.dp.toPx() },
                         maxEdgeVelocityPxPerSecond = with(density) { 1_350.dp.toPx() }
                     )
                 }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,9 +36,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +71,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
@@ -241,6 +249,7 @@ fun HomeScreen(
     val slideSelectionController = remember(enableSlideSelection) {
         if (enableSlideSelection) HomeSlideSelectionController() else null
     }
+    var lazyListCoordinates by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
     SideEffect {
         slideSelectionController?.updateSelection(selectedUris, onSelectionChange)
     }
@@ -752,6 +761,83 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    lazyListCoordinates = coordinates
+                    slideSelectionController?.updateViewport(
+                        bounds = coordinates.boundsInRoot(),
+                        edgeZonePx = with(density) { 104.dp.toPx() },
+                        maxEdgeVelocityPxPerSecond = with(density) { 1_350.dp.toPx() }
+                    )
+                }
+                .pointerInput(slideSelectionController, listState) {
+                    val controller = slideSelectionController
+                        ?: return@pointerInput
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        val startCoordinates = lazyListCoordinates
+                            ?: return@awaitEachGesture
+                        val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                        val startItem = controller.itemAt(startPositionInRoot)
+                            ?: return@awaitEachGesture
+
+                        val longPress = awaitLongPressOrCancellation(
+                            pointerId = down.id,
+                            pass = PointerEventPass.Initial
+                        ) ?: return@awaitEachGesture
+
+                        controller.begin(startItem)
+                        try {
+                            longPress.consume()
+                            var pointerPositionInRoot = startCoordinates.localToRoot(longPress.position)
+                            controller.selectAt(pointerPositionInRoot)
+
+                            coroutineScope {
+                                val autoScrollJob = launch {
+                                    var previousFrameNanos = 0L
+                                    while (isActive) {
+                                        val frameNanos = withFrameNanos { it }
+                                        val previous = previousFrameNanos
+                                        previousFrameNanos = frameNanos
+                                        val velocity = controller.edgeScrollVelocity(pointerPositionInRoot)
+                                        if (previous == 0L || velocity == 0f) continue
+
+                                        val frameSeconds = (
+                                            (frameNanos - previous).coerceAtLeast(0L) / 1_000_000_000f
+                                        ).coerceAtMost(0.05f)
+                                        val scrollDelta = velocity * frameSeconds
+                                        if (kotlin.math.abs(scrollDelta) >= 0.25f) {
+                                            listState.scrollBy(scrollDelta)
+                                            controller.selectAt(pointerPositionInRoot)
+                                        }
+                                    }
+                                }
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
+                                        if (!change.pressed) break
+                                        if (event.changes.any { it.id != down.id && it.pressed }) break
+
+                                        val coordinates = lazyListCoordinates ?: break
+                                        pointerPositionInRoot = coordinates.localToRoot(change.position)
+                                        change.consume()
+                                        controller.selectAt(pointerPositionInRoot)
+                                    }
+                                } finally {
+                                    autoScrollJob.cancelAndJoin()
+                                }
+                            }
+                        } finally {
+                            controller.end()
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)

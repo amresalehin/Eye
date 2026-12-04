@@ -103,6 +103,12 @@ fun AiViewerInsightsCard(
     if (item.isVideo) return
 
     val currentAnalysis = analysis?.takeIf { it.isCompleted }
+    var descriptionExpanded by remember(item.uri, currentAnalysis?.description) {
+        mutableStateOf(false)
+    }
+    var descriptionOverflows by remember(item.uri, currentAnalysis?.description) {
+        mutableStateOf(false)
+    }
 
     Column(
         modifier = modifier
@@ -308,11 +314,47 @@ fun AiViewerInsightsCard(
             if (currentAnalysis != null) {
                 if (currentAnalysis.description.isNotBlank()) {
                     DetailCard {
-                        Text(
-                            text = currentAnalysis.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = currentAnalysis.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 5,
+                                overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { layoutResult ->
+                                    val hasOverflow = layoutResult.hasVisualOverflow
+                                    if (descriptionOverflows != hasOverflow) {
+                                        descriptionOverflows = hasOverflow
+                                    }
+                                }
+                            )
+                            if (descriptionOverflows || descriptionExpanded) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { descriptionExpanded = !descriptionExpanded }
+                                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (descriptionExpanded) "Show less" else "Show more",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        imageVector = if (descriptionExpanded) {
+                                            Icons.Default.KeyboardArrowUp
+                                        } else {
+                                            Icons.Default.KeyboardArrowDown
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

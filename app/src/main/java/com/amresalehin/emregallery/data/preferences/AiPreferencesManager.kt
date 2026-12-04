@@ -44,6 +44,7 @@ data class AiConfig(
     val autoOrganizeCollections: Boolean = true,
     val customPromptInstructions: String = "",
     val analysisPromptTemplate: String = DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+    val analysisOutputRequirements: String = MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
     val batchDelayMs: Long = 500L,
     val providerId: String = "legacy",
     val providerName: String = "Default provider"
@@ -182,6 +183,7 @@ class AiPreferencesManager(private val context: Context) {
     private val aiAutoOrganizeCollectionsKey = booleanPreferencesKey("ai_auto_organize_collections")
     private val aiCustomPromptKey = stringPreferencesKey("ai_custom_prompt_instructions")
     private val aiAnalysisPromptTemplateKey = stringPreferencesKey("ai_analysis_prompt_template")
+    private val aiAnalysisOutputRequirementsKey = stringPreferencesKey("ai_analysis_output_requirements")
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
 
     /**
@@ -306,6 +308,8 @@ class AiPreferencesManager(private val context: Context) {
                 storedTemplate = prefs[aiAnalysisPromptTemplateKey],
                 legacyInstructions = prefs[aiCustomPromptKey]
             ),
+            analysisOutputRequirements = prefs[aiAnalysisOutputRequirementsKey]
+                ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
             providerName = selected?.name ?: "No provider selected"
@@ -435,6 +439,10 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun setAnalysisPromptTemplate(template: String) {
         context.galleryDataStore.edit { it[aiAnalysisPromptTemplateKey] = template }
+    }
+
+    suspend fun setAnalysisOutputRequirements(requirements: String) {
+        context.galleryDataStore.edit { it[aiAnalysisOutputRequirementsKey] = requirements }
     }
 
     suspend fun setBatchDelayMs(delayMs: Long) {

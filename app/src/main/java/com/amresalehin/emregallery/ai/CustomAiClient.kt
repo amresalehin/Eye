@@ -301,7 +301,8 @@ class CustomAiClient(
             val mediaMetadata = readMediaPromptMetadata(context.applicationContext, mediaUri)
             val prompt = buildAnalysisPrompt(
                 template = config.analysisPromptTemplate,
-                mediaMetadata = mediaMetadata
+                mediaMetadata = mediaMetadata,
+                outputRequirements = config.analysisOutputRequirements
             )
             val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
                 ?: error("Could not decode image for AI analysis.")
@@ -812,7 +813,8 @@ class CustomAiClient(
 
     internal fun buildAnalysisPrompt(
         template: String,
-        mediaMetadata: AiPromptMediaMetadata = AiPromptMediaMetadata()
+        mediaMetadata: AiPromptMediaMetadata = AiPromptMediaMetadata(),
+        outputRequirements: String = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS
     ): String {
         val editablePrompt = template.ifBlank { AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE }
             .replace(
@@ -835,7 +837,7 @@ class CustomAiClient(
         return buildString {
             append(editablePrompt.trim())
             append("\n\n")
-            append(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS)
+            append(outputRequirements.trim())
 
             append("\n\nMedia metadata context (verified file and app metadata):\n")
             append("File Name - ").append(mediaMetadata.fileName.ifBlank { "Not available" }).append('\n')

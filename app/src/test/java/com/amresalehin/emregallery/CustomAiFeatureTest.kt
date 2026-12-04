@@ -388,6 +388,18 @@ class CustomAiFeatureTest {
     }
 
     @Test
+    fun analysisPrompt_usesUserEditableOutputRequirements() {
+        val customRequirements = "Return exactly two tags. Do not generate collections."
+        val prompt = client.buildAnalysisPrompt(
+            template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            outputRequirements = customRequirements
+        )
+
+        assertTrue(prompt.contains(customRequirements))
+        assertFalse(prompt.contains(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS))
+    }
+
+    @Test
     fun analysisPrompt_includesGpsAndNamedPeopleOnlyWhenAvailable() {
         val prompt = client.buildAnalysisPrompt(
             AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,

@@ -80,6 +80,15 @@ fun AiSettingsScreen(
             prefs.setAiAnalysisPromptTemplate(promptInput)
         }
     }
+    var outputRequirementsInput by remember(config.analysisOutputRequirements) {
+        mutableStateOf(config.analysisOutputRequirements)
+    }
+    LaunchedEffect(outputRequirementsInput, config.analysisOutputRequirements) {
+        if (outputRequirementsInput != config.analysisOutputRequirements) {
+            delay(600)
+            prefs.setAnalysisOutputRequirements(outputRequirementsInput)
+        }
+    }
     fun formatDelaySeconds(delayMs: Long): String {
         val wholeSeconds = delayMs / 1000L
         val remainderMs = delayMs % 1000L
@@ -1216,7 +1225,7 @@ fun AiSettingsScreen(
                             .testTag("ai_custom_prompt_input")
                     )
                     Text(
-                        text = "Your editable prompt is followed by the fixed output requirements and automatic media metadata below. Both are appended to the image-analysis request.",
+                        text = "Both prompt sections below are editable and saved automatically. The automatic media metadata is appended separately from each image.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1230,22 +1239,32 @@ fun AiSettingsScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("ai_prompt_output_requirements_preview")
+                            .testTag("ai_prompt_output_requirements_editor")
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Automatically appended output requirements",
+                                text = "Output requirements",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
+                                text = "These instructions are appended after your editable prompt and sent to the model. Edit or remove any rule.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("ai_prompt_mandatory_output_requirements")
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = outputRequirementsInput,
+                                onValueChange = { outputRequirementsInput = it },
+                                label = { Text("Output requirements sent to API") },
+                                minLines = 8,
+                                maxLines = 18,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_prompt_mandatory_output_requirements_input")
                             )
                         }
                     }

@@ -798,7 +798,7 @@ fun HomeGroupHeader(
     }
 }
 
-internal class HomeSlideSelectionController {
+class HomeSlideSelectionController {
     private data class PositionedMedia(
         val item: MediaItem,
         val bounds: Rect

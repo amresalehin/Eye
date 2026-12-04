@@ -169,10 +169,20 @@ class IndexingForegroundService : Service() {
         val isMlKit = engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true)
         val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
         val photos = loadPhotos()
-        if (rescanAll) withContext(Dispatchers.IO) { TesseractOcr.clearCachedResults(this@IndexingForegroundService) }
         val selectedCodes = if (isMlKit) mlKitLanguages else languages
         val selectedEngineId = if (isMlKit) "google_mlkit" else "tesseract"
         val selectedModelId = if (isMlKit) "" else model.id
+        if (rescanAll) {
+            withContext(Dispatchers.IO) {
+                TesseractOcr.clearCachedResultsForSelection(
+                    context = this@IndexingForegroundService,
+                    mediaUris = photos.map { it.uri },
+                    engine = selectedEngineId,
+                    modelId = selectedModelId,
+                    languageCodes = selectedCodes
+                )
+            }
+        }
         val pending = photos.filterNot { item ->
             TesseractOcr.hasCachedResultsForSelection(
                 this, Uri.parse(item.uri), selectedEngineId, selectedCodes, selectedModelId

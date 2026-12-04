@@ -56,7 +56,7 @@ import coil.size.Size
 import coil.size.Precision
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.collect
@@ -550,7 +550,6 @@ internal fun HomeFastScrollbar(
                         .height(thumbHeightDp)
                         .pointerInput(listState, sections, viewportHeightPx, scrollbarVisible) {
                             var grabOffsetPx = 0f
-                            var scrollJob: Job? = null
 
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -572,6 +571,12 @@ internal fun HomeFastScrollbar(
                                     dragging = true
                                     var currentThumbTop = initialMetrics.thumbTopPx
                                     dragThumbTopState.floatValue = currentThumbTop
+                                    val scrollTargets = Channel<Pair<Int, Int>>(Channel.CONFLATED)
+                                    val scrollJob = scope.launch {
+                                        for ((targetIndex, targetOffsetPx) in scrollTargets) {
+                                            listState.scrollToItem(targetIndex, targetOffsetPx)
+                                        }
+                                    }
                                     try {
                                         verticalDrag(down.id) { change ->
                                             change.consume()
@@ -610,34 +615,18 @@ internal fun HomeFastScrollbar(
                                                         geometry.firstVisibleItemSizePx
                                                 ).roundToInt().coerceAtLeast(0)
 
-                                                // Magnetic landing: gently pull list landing onto nearby section starts.
-                                                val magnetRadiusPx = with(density) { 22.dp.toPx() }
-                                                val nearestSection = findNearestFastScrollSection(
-                                                    sectionSnapshot,
-                                                    targetItemPosition
-                                                )
-                                                if (nearestSection != null) {
-                                                    val sectionTop = (
-                                                        nearestSection.itemIndex.toFloat() /
-                                                            maxItemIndex.toFloat()
-                                                    ).coerceIn(0f, 1f) * maxThumbTravel
-                                                    if (abs(sectionTop - desiredThumbTop) <= magnetRadiusPx) {
-                                                        targetIndex = nearestSection.itemIndex
-                                                            .coerceIn(0, totalItems - 1)
-                                                        targetOffsetPx = 0
-                                                    }
-                                                }
-
-                                                scrollJob?.cancel()
-                                                scrollJob = scope.launch {
-                                                    listState.scrollToItem(targetIndex, targetOffsetPx)
-                                                }
+                                                // Keep one conflated scroll command consumer for the whole
+                                                // gesture. If layout takes longer than a pointer frame,
+                                                // intermediate targets are discarded and the newest finger
+                                                // position is applied next; commands never queue up.
+                                                scrollTargets.trySend(targetIndex to targetOffsetPx)
                                             }
                                         }
                                     } finally {
+                                        scrollTargets.close()
+                                        scrollJob.cancel()
                                         dragging = false
                                         dragThumbTopState.floatValue = Float.NaN
-                                        scrollJob?.cancel()
                                     }
                                 }
                             }

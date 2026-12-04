@@ -773,7 +773,8 @@ fun HomeScreen(
                     val controller = slideSelectionController
                         ?: return@pointerInput
 
-                    awaitEachGesture {
+                    coroutineScope {
+                        awaitEachGesture {
                         val down = awaitFirstDown(
                             requireUnconsumed = false,
                             pass = PointerEventPass.Initial
@@ -793,8 +794,7 @@ fun HomeScreen(
                             var pointerPositionInRoot = startCoordinates.localToRoot(longPress.position)
                             controller.selectAt(pointerPositionInRoot)
 
-                            coroutineScope {
-                                val autoScrollJob = launch {
+                            val autoScrollJob = launch {
                                     var previousFrameNanos = 0L
                                     while (isActive) {
                                         val frameNanos = withFrameNanos { it }
@@ -827,13 +827,13 @@ fun HomeScreen(
                                         change.consume()
                                         controller.selectAt(pointerPositionInRoot)
                                     }
-                                } finally {
-                                    autoScrollJob.cancelAndJoin()
-                                }
+                            } finally {
+                                autoScrollJob.cancelAndJoin()
                             }
                         } finally {
                             controller.end()
                         }
+                    }
                     }
                 }
                 .pointerInput(Unit) {

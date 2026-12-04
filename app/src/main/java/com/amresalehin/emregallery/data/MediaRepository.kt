@@ -66,6 +66,33 @@ internal fun mediaPageCursorFor(item: MediaItem): MediaPageCursor {
     val volumeName = android.net.Uri.parse(item.uri).pathSegments.firstOrNull().orEmpty()
     return MediaPageCursor(mediaDisplayTimestamp(item), item.id, volumeName)
 }
+/**
+ * Builds the keyset WHERE clause for one MediaStore page.
+ *
+ * ContentResolver binds selection arguments as TEXT. The timestamp CASE expression has no
+ * column affinity, so numeric cursor values must be explicitly cast before comparison.
+ * Without these casts, SQLite can compare the numeric expression against a TEXT parameter
+ * by storage class rather than numeric value, causing paging to repeat rows instead of advance.
+ */
+internal fun buildMediaPageSelection(
+    after: MediaPageCursor?,
+    includeVolumeTieBreak: Boolean
+): String {
+    val ts = "(CASE WHEN ${MediaStore.MediaColumns.DATE_TAKEN} > 0 " +
+        "THEN ${MediaStore.MediaColumns.DATE_TAKEN} " +
+        "ELSE ${MediaStore.MediaColumns.DATE_ADDED} * 1000 END)"
+    val idCol = MediaStore.MediaColumns._ID
+    return buildString {
+        append("${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)")
+        if (after != null) {
+            append(" AND ($ts < CAST(? AS INTEGER) OR ($ts = CAST(? AS INTEGER) AND ($idCol < CAST(? AS INTEGER)")
+            if (includeVolumeTieBreak && after.volumeName.isNotBlank()) {
+                append(" OR ($idCol = CAST(? AS INTEGER) AND ${MediaStore.MediaColumns.VOLUME_NAME} > ?)")
+            }
+            append(")))")
+        }
+    }
+}
 
 /**
  * MediaStore is the sole catalogue for device photos and videos. No local database mirrors
@@ -150,17 +177,10 @@ class MediaRepository(
             "(CASE WHEN ${MediaStore.MediaColumns.DATE_TAKEN} > 0 " +
                 "THEN ${MediaStore.MediaColumns.DATE_TAKEN} " +
                 "ELSE ${MediaStore.MediaColumns.DATE_ADDED} * 1000 END)"
-        val selection = buildString {
-            append("${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)")
-            if (after != null) {
-                append(" AND (").append(timestampExpression).append(" < ? OR (")
-                    .append(timestampExpression).append(" = ? AND (${MediaStore.MediaColumns._ID} < ?")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && after.volumeName.isNotBlank()) {
-                    append(" OR (${MediaStore.MediaColumns._ID} = ? AND ${MediaStore.MediaColumns.VOLUME_NAME} > ?)")
-                }
-                append(")))")
-            }
-        }
+        val selection = buildMediaPageSelection(
+            after = after,
+            includeVolumeTieBreak = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        )
         val args = buildList {
             add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString())
             add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString())

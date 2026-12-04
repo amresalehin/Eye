@@ -104,30 +104,22 @@ fun AlbumCatalogScreen(
         }
     }
     val sortedAlbums = remember(visibleAlbums, folderSortOrder, latestMediaByAlbum, albumMediaData.albumCounts) {
-        when (folderSortOrder) {
-            "name_desc" -> visibleAlbums.sortedByDescending { it.fullPath.lowercase(Locale.getDefault()) }
-            "newest" -> visibleAlbums.sortedByDescending { latestMediaByAlbum[it.id] ?: 0L }
-            "oldest" -> visibleAlbums.sortedBy { latestMediaByAlbum[it.id] ?: 0L }
-            "most_items" -> visibleAlbums.sortedByDescending { albumMediaData.albumCounts[it.id] ?: 0 }
-            "fewest_items" -> visibleAlbums.sortedBy { albumMediaData.albumCounts[it.id] ?: 0 }
-            else -> visibleAlbums.sortedBy { it.fullPath.lowercase(Locale.getDefault()) }
-        }
+        sortAlbumCatalogItems(
+            albums = visibleAlbums,
+            sortOrder = folderSortOrder,
+            latestMediaByAlbum = latestMediaByAlbum,
+            albumCounts = albumMediaData.albumCounts
+        )
     }
     val albumSections = remember(sortedAlbums, groupBy, latestMediaByAlbum) {
         if (groupBy == "none" || sortedAlbums.isEmpty()) {
             listOf(AlbumCatalogSection("all", null, sortedAlbums))
         } else {
-            val grouped = sortedAlbums.groupBy { album ->
-                when (groupBy) {
-                    "folder" -> album.parentPath.ifBlank { "Albums" }
-                    "initial" -> album.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
-                    "day" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy-MM-dd")
-                    "month" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy-MM")
-                    "year" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy")
-                    else -> ""
-                }
-            }
-            grouped.entries.sortedByDescending { it.key }.map { (key, entries) ->
+            groupAlbumsInDisplayOrder(
+                albums = sortedAlbums,
+                groupBy = groupBy,
+                latestMediaByAlbum = latestMediaByAlbum
+            ).map { (key, entries) ->
                 val title = when (groupBy) {
                     "day" -> formatAlbumCatalogDate(latestMediaByAlbum[entries.first().id] ?: 0L, "EEE, d MMM yyyy")
                     "month" -> formatAlbumCatalogDate(latestMediaByAlbum[entries.first().id] ?: 0L, "MMMM yyyy")
@@ -258,6 +250,67 @@ fun AlbumCatalogScreen(
             }
         }
     }
+}
+
+internal fun sortAlbumCatalogItems(
+    albums: List<CustomAlbum>,
+    sortOrder: String,
+    latestMediaByAlbum: Map<String, Long>,
+    albumCounts: Map<String, Int>
+): List<CustomAlbum> {
+    val byNameAscending = compareBy<CustomAlbum> { it.name.lowercase(Locale.ROOT) }
+        .thenBy { it.parentPath.lowercase(Locale.ROOT) }
+        .thenBy { it.id }
+
+    return when (sortOrder) {
+        "name_desc" -> albums.sortedWith(
+            compareByDescending<CustomAlbum> { it.name.lowercase(Locale.ROOT) }
+                .thenBy { it.parentPath.lowercase(Locale.ROOT) }
+                .thenBy { it.id }
+        )
+        "newest" -> albums.sortedWith(
+            compareByDescending<CustomAlbum> { latestMediaByAlbum[it.id] ?: 0L }
+                .then(byNameAscending)
+        )
+        "oldest" -> albums.sortedWith(
+            compareBy<CustomAlbum> { latestMediaByAlbum[it.id] ?: 0L }
+                .then(byNameAscending)
+        )
+        "most_items" -> albums.sortedWith(
+            compareByDescending<CustomAlbum> { albumCounts[it.id] ?: 0 }
+                .then(byNameAscending)
+        )
+        "fewest_items" -> albums.sortedWith(
+            compareBy<CustomAlbum> { albumCounts[it.id] ?: 0 }
+                .then(byNameAscending)
+        )
+        else -> albums.sortedWith(byNameAscending)
+    }
+}
+
+/**
+ * Builds sections in the order their first album appears in the already-sorted
+ * catalogue. Sorting section keys separately would override the selected album
+ * sort order and only leave the sort effective inside each section.
+ */
+internal fun groupAlbumsInDisplayOrder(
+    albums: List<CustomAlbum>,
+    groupBy: String,
+    latestMediaByAlbum: Map<String, Long>
+): List<Pair<String, List<CustomAlbum>>> {
+    val groups = linkedMapOf<String, MutableList<CustomAlbum>>()
+    albums.forEach { album ->
+        val key = when (groupBy) {
+            "folder" -> album.parentPath.ifBlank { "Albums" }
+            "initial" -> album.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+            "day" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy-MM-dd")
+            "month" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy-MM")
+            "year" -> formatAlbumCatalogDate(latestMediaByAlbum[album.id] ?: 0L, "yyyy")
+            else -> ""
+        }
+        groups.getOrPut(key) { mutableListOf() }.add(album)
+    }
+    return groups.map { (key, entries) -> key to entries.toList() }
 }
 
 private data class AlbumCatalogSection(

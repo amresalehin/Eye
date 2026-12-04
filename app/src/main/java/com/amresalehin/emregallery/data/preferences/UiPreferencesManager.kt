@@ -28,6 +28,11 @@ class UiPreferencesManager(private val context: Context) {
     private val folderSortOrderKey = stringPreferencesKey("folder_sort_order")
     private val gridColumnsKey = stringPreferencesKey("grid_columns")
     private val gridStyleKey = stringPreferencesKey("grid_style")
+    private val deviceFoldersCatalogueSortOrderKey = stringPreferencesKey("device_folders_catalogue_sort_order")
+    private val deviceFoldersCatalogueGroupByKey = stringPreferencesKey("device_folders_catalogue_group_by")
+    private val deviceFoldersCatalogueGridColumnsKey = intPreferencesKey("device_folders_catalogue_grid_columns")
+    private val deviceFoldersCatalogueGridStyleKey = stringPreferencesKey("device_folders_catalogue_grid_style")
+    private val deviceFoldersCatalogueListViewKey = booleanPreferencesKey("device_folders_catalogue_list_view")
     private val searchSortOrderKey = stringPreferencesKey("search_sort_order")
     private val searchGroupByKey = stringPreferencesKey("search_group_by")
     private val searchGridColumnsKey = intPreferencesKey("search_grid_columns")
@@ -130,6 +135,58 @@ class UiPreferencesManager(private val context: Context) {
 
     suspend fun setGridStyle(value: String) {
         context.galleryDataStore.edit { it[gridStyleKey] = value }
+    }
+
+    val deviceFoldersCatalogueSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[deviceFoldersCatalogueSortOrderKey] ?: "name_asc"
+    }.distinctUntilChanged()
+
+    suspend fun setDeviceFoldersCatalogueSortOrder(value: String) {
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        context.galleryDataStore.edit {
+            it[deviceFoldersCatalogueSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
+        }
+    }
+
+    val deviceFoldersCatalogueGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        normalizeGroupByPreference(it[deviceFoldersCatalogueGroupByKey] ?: "day")
+    }.distinctUntilChanged()
+
+    suspend fun setDeviceFoldersCatalogueGroupBy(value: String) {
+        context.galleryDataStore.edit {
+            it[deviceFoldersCatalogueGroupByKey] = normalizeGroupByPreference(value)
+        }
+    }
+
+    val deviceFoldersCatalogueGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        it[deviceFoldersCatalogueGridColumnsKey] ?: 3
+    }.distinctUntilChanged()
+
+    suspend fun setDeviceFoldersCatalogueGridColumns(value: Int) {
+        context.galleryDataStore.edit {
+            it[deviceFoldersCatalogueGridColumnsKey] = value.coerceIn(1, 6)
+        }
+    }
+
+    val deviceFoldersCatalogueGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[deviceFoldersCatalogueGridStyleKey] ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setDeviceFoldersCatalogueGridStyle(value: String) {
+        val allowed = setOf("square", "masonry")
+        context.galleryDataStore.edit {
+            it[deviceFoldersCatalogueGridStyleKey] = value.takeIf(allowed::contains) ?: "square"
+        }
+    }
+
+    val deviceFoldersCatalogueListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[deviceFoldersCatalogueListViewKey] ?: true
+    }.distinctUntilChanged()
+
+    suspend fun setDeviceFoldersCatalogueListView(value: Boolean) {
+        context.galleryDataStore.edit {
+            it[deviceFoldersCatalogueListViewKey] = value
+        }
     }
 
     // Search presentation settings are independent from Home presentation settings.

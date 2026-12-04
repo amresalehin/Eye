@@ -360,5 +360,3 @@ private fun formatAlbumCatalogDate(timestampMillis: Long, pattern: String): Stri
     if (timestampMillis <= 0L) return "Unknown date"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
 }
-
-}

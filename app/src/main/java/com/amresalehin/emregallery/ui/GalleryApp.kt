@@ -145,6 +145,11 @@ fun GalleryApp(
     val folderSortOrderPref by prefs.folderSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
     val gridColumnsPref by prefs.gridColumns.collectAsStateWithLifecycle(initialValue = 3)
     val gridStylePref by prefs.gridStyle.collectAsStateWithLifecycle(initialValue = "masonry")
+    val deviceFoldersCatalogueSortOrderPref by prefs.deviceFoldersCatalogueSortOrder.collectAsStateWithLifecycle(initialValue = "name_asc")
+    val deviceFoldersCatalogueGroupByPref by prefs.deviceFoldersCatalogueGroupBy.collectAsStateWithLifecycle(initialValue = "day")
+    val deviceFoldersCatalogueGridColumnsPref by prefs.deviceFoldersCatalogueGridColumns.collectAsStateWithLifecycle(initialValue = 3)
+    val deviceFoldersCatalogueGridStylePref by prefs.deviceFoldersCatalogueGridStyle.collectAsStateWithLifecycle(initialValue = "square")
+    val deviceFoldersCatalogueListViewPref by prefs.deviceFoldersCatalogueListView.collectAsStateWithLifecycle(initialValue = true)
     val searchSortOrderPref by prefs.searchSortOrder.collectAsStateWithLifecycle(initialValue = "date_desc")
     val searchGroupByPref by prefs.searchGroupBy.collectAsStateWithLifecycle(initialValue = "day")
     val searchGridColumnsPref by prefs.searchGridColumns.collectAsStateWithLifecycle(initialValue = 3)
@@ -200,7 +205,6 @@ fun GalleryApp(
         remember { HomeScreenGridState() }
     }
     var showHomeViewOptionsSheet by remember { mutableStateOf(false) }
-    var deviceFoldersListView by remember { mutableStateOf(true) }
     var albumCatalogListView by remember { mutableStateOf(true) }
     var showSidePanel by remember { mutableStateOf(false) }
     val lockedFolderPinHash by prefs.lockedFolderPinHash.collectAsStateWithLifecycle(initialValue = null)
@@ -1858,11 +1862,11 @@ fun GalleryApp(
                         onRefresh = { refreshMedia(userInitiated = true) },
                         onBack = { performBackNavigation() },
                         onOpenFolder = { folderPath -> openDeviceFolder(folderPath, Destination.DEVICE_FOLDERS) },
-                        folderSortOrder = folderSortOrderPref,
-                        groupBy = groupByPref,
-                        gridColumns = gridColumnsPref,
-                        gridStyle = gridStylePref,
-                        listViewSelected = deviceFoldersListView,
+                        folderSortOrder = deviceFoldersCatalogueSortOrderPref,
+                        groupBy = deviceFoldersCatalogueGroupByPref,
+                        gridColumns = deviceFoldersCatalogueGridColumnsPref,
+                        gridStyle = deviceFoldersCatalogueGridStylePref,
+                        listViewSelected = deviceFoldersCatalogueListViewPref,
                         onOpenViewOptions = { showHomeViewOptionsSheet = true }
                     )
                     Destination.ALBUM_CATALOG -> AlbumCatalogScreen(
@@ -2633,23 +2637,44 @@ fun GalleryApp(
     }
 
     if (showHomeViewOptionsSheet && !isInPipMode) {
+        val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         HomeViewOptionsBottomSheet(
             sortOrder = sortOrderPref,
-            groupBy = groupByPref,
-            folderSortOrder = folderSortOrderPref,
-            gridColumns = gridColumnsPref,
-            gridStyle = gridStylePref,
+            groupBy = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGroupByPref else groupByPref,
+            folderSortOrder = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueSortOrderPref else folderSortOrderPref,
+            gridColumns = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGridColumnsPref else gridColumnsPref,
+            gridStyle = if (isDeviceFoldersCatalogue) deviceFoldersCatalogueGridStylePref else gridStylePref,
             onSortOrderChange = { scope.launch { prefs.setSortOrder(it) } },
-            onGroupByChange = { scope.launch { prefs.setGroupBy(it) } },
-            onFolderSortOrderChange = { scope.launch { prefs.setFolderSortOrder(it) } },
-            onGridColumnsChange = { scope.launch { prefs.setGridColumns(it) } },
-            onGridStyleChange = { scope.launch { prefs.setGridStyle(it) } },
+            onGroupByChange = { value ->
+                scope.launch {
+                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueGroupBy(value)
+                    else prefs.setGroupBy(value)
+                }
+            },
+            onFolderSortOrderChange = { value ->
+                scope.launch {
+                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueSortOrder(value)
+                    else prefs.setFolderSortOrder(value)
+                }
+            },
+            onGridColumnsChange = { value ->
+                scope.launch {
+                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueGridColumns(value)
+                    else prefs.setGridColumns(value)
+                }
+            },
+            onGridStyleChange = { value ->
+                scope.launch {
+                    if (isDeviceFoldersCatalogue) prefs.setDeviceFoldersCatalogueGridStyle(value)
+                    else prefs.setGridStyle(value)
+                }
+            },
             onDismiss = { showHomeViewOptionsSheet = false },
             showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
-            listViewSelected = if (destination == Destination.ALBUM_CATALOG) albumCatalogListView else deviceFoldersListView,
+            listViewSelected = if (destination == Destination.ALBUM_CATALOG) albumCatalogListView else deviceFoldersCatalogueListViewPref,
             onListViewSelected = {
                 if (destination == Destination.ALBUM_CATALOG) albumCatalogListView = it
-                else deviceFoldersListView = it
+                else scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
             },
             folderCatalogueMode = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
             catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder"

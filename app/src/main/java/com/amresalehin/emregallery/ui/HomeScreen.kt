@@ -71,7 +71,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -775,37 +774,40 @@ fun HomeScreen(
 
                     coroutineScope {
                         awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial
-                        )
-                        val startCoordinates = lazyListCoordinates
-                            ?: return@awaitEachGesture
-                        val startPositionInRoot = startCoordinates.localToRoot(down.position)
-                        val startItem = controller.itemAt(startPositionInRoot)
-                            ?: return@awaitEachGesture
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            val startCoordinates = lazyListCoordinates
+                                ?: return@awaitEachGesture
+                            val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                            val startItem = controller.itemAt(startPositionInRoot)
+                                ?: return@awaitEachGesture
 
-                        val longPress = awaitLongPressOrCancellation(down.id)
-                            ?: return@awaitEachGesture
+                            val longPress = awaitLongPressOrCancellation(down.id)
+                                ?: return@awaitEachGesture
 
-                        controller.begin(startItem)
-                        try {
-                            longPress.consume()
-                            var pointerPositionInRoot = startCoordinates.localToRoot(longPress.position)
-                            controller.selectAt(pointerPositionInRoot)
+                            controller.begin(startItem)
+                            try {
+                                longPress.consume()
+                                var pointerPositionInRoot =
+                                    startCoordinates.localToRoot(longPress.position)
+                                controller.selectAt(pointerPositionInRoot)
 
-                            val autoScrollJob = launch {
+                                val autoScrollJob = launch {
                                     var previousFrameNanos = 0L
                                     while (isActive) {
                                         val frameNanos = withFrameNanos { it }
                                         val previous = previousFrameNanos
                                         previousFrameNanos = frameNanos
-                                        val velocity = controller.edgeScrollVelocity(pointerPositionInRoot)
+                                        val velocity =
+                                            controller.edgeScrollVelocity(pointerPositionInRoot)
                                         if (previous == 0L || velocity == 0f) continue
 
                                         val frameSeconds = (
-                                            (frameNanos - previous).coerceAtLeast(0L) / 1_000_000_000f
-                                        ).coerceAtMost(0.05f)
+                                            (frameNanos - previous).coerceAtLeast(0L) /
+                                                1_000_000_000f
+                                            ).coerceAtMost(0.05f)
                                         val scrollDelta = velocity * frameSeconds
                                         if (kotlin.math.abs(scrollDelta) >= 0.25f) {
                                             listState.scrollBy(scrollDelta)
@@ -827,13 +829,13 @@ fun HomeScreen(
                                         change.consume()
                                         controller.selectAt(pointerPositionInRoot)
                                     }
+                                } finally {
+                                    autoScrollJob.cancel()
+                                }
                             } finally {
-                                autoScrollJob.cancelAndJoin()
+                                controller.end()
                             }
-                        } finally {
-                            controller.end()
                         }
-                    }
                     }
                 }
                 .pointerInput(Unit) {

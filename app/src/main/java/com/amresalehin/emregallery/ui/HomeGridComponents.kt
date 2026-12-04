@@ -605,6 +605,7 @@ internal fun HomeFastScrollbar(
                                             listState.scrollToItem(targetIndex, targetOffsetPx)
                                         }
                                     }
+                                    var deferScrollCleanup = false
                                     try {
                                         val dragCompleted = verticalDrag(down.id) { change ->
                                             change.consume()
@@ -651,13 +652,10 @@ internal fun HomeFastScrollbar(
                                             }
                                         }
 
-                                        scrollTargets.close()
                                         if (dragCompleted) {
-                                            // Drain the final finger position before considering a magnetic
-                                            // landing. While the finger is down, every scroll target remains
-                                            // an exact linear mapping from the thumb position.
-                                            scrollJob.join()
-
+                                            // Only evaluate magnetic landing after the finger is released.
+                                            // The final section target is sent through the same worker after
+                                            // the last direct finger-position target.
                                             val geometry = currentScrollbarGeometry
                                             val totalItems = geometry.totalItemsCount
                                             val visibleCount = geometry.visibleItemsCount
@@ -690,24 +688,33 @@ internal fun HomeFastScrollbar(
                                                     dragThumbTopState.floatValue = (
                                                         sectionIndex.toFloat() / maxItemIndex.toFloat()
                                                     ).coerceIn(0f, 1f) * maxThumbTravel
-                                                    listState.scrollToItem(sectionIndex)
+                                                    scrollTargets.trySend(sectionIndex to 0)
                                                 }
                                             }
+                                        }
 
-                                            // Synchronize the cached thumb before handing it back to
-                                            // the scroll-state collector, preventing a release-time jump.
+                                        scrollTargets.close()
+                                        deferScrollCleanup = true
+                                        scope.launch {
+                                            // Let the worker drain the final direct or magnetic target before
+                                            // restoring the thumb to its LazyGrid/LazyList-derived position.
+                                            scrollJob.join()
                                             val settledGeometry = currentScrollbarGeometry
                                             scrollbarMetricsState.value = fastScrollbarMetrics(
                                                 settledGeometry,
                                                 listState.firstVisibleItemIndex,
                                                 listState.firstVisibleItemScrollOffset
                                             )
+                                            dragging = false
+                                            dragThumbTopState.floatValue = Float.NaN
                                         }
                                     } finally {
-                                        scrollTargets.close()
-                                        scrollJob.cancel()
-                                        dragging = false
-                                        dragThumbTopState.floatValue = Float.NaN
+                                        if (!deferScrollCleanup) {
+                                            scrollTargets.close()
+                                            scrollJob.cancel()
+                                            dragging = false
+                                            dragThumbTopState.floatValue = Float.NaN
+                                        }
                                     }
                                 }
                             }

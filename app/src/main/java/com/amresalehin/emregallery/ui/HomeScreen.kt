@@ -784,10 +784,8 @@ fun HomeScreen(
                         val startItem = controller.itemAt(startPositionInRoot)
                             ?: return@awaitEachGesture
 
-                        val longPress = awaitLongPressOrCancellation(
-                            pointerId = down.id,
-                            pass = PointerEventPass.Initial
-                        ) ?: return@awaitEachGesture
+                        val longPress = awaitLongPressOrCancellation(down.id)
+                            ?: return@awaitEachGesture
 
                         controller.begin(startItem)
                         try {

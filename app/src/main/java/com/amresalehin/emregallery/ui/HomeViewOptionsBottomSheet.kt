@@ -43,7 +43,8 @@ fun HomeViewOptionsBottomSheet(
     listViewSelected: Boolean = false,
     onListViewSelected: (Boolean) -> Unit = {},
     folderCatalogueMode: Boolean = false,
-    catalogueSortLabel: String = "Folder"
+    catalogueSortLabel: String = "Folder",
+    hideDayAndYearGroupOptions: Boolean = false
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -59,7 +60,15 @@ fun HomeViewOptionsBottomSheet(
 
     var tempSortField by remember(sortOrder) { mutableStateOf(initialField) }
     var tempSortDirection by remember(sortOrder) { mutableStateOf(initialDirection) }
-    var tempGroupBy by remember(groupBy) { mutableStateOf(groupBy.ifBlank { "none" }) }
+    var tempGroupBy by remember(groupBy, hideDayAndYearGroupOptions) {
+        mutableStateOf(
+            when {
+                groupBy.isBlank() -> "none"
+                hideDayAndYearGroupOptions && groupBy in setOf("day", "year") -> "month"
+                else -> groupBy
+            }
+        )
+    }
     var tempFolderSortOrder by remember(folderSortOrder) { mutableStateOf(folderSortOrder) }
 
     val applySelections = {
@@ -398,7 +407,9 @@ fun HomeViewOptionsBottomSheet(
                 Triple("year", "Year", Icons.Default.DateRange),
                 Triple("folder", "Folder", Icons.Default.Folder),
                 Triple("initial", "Initial", Icons.Default.TextFields)
-            )
+            ).filterNot { (key, _, _) ->
+                hideDayAndYearGroupOptions && key in setOf("day", "year")
+            }
 
             Row(
                 modifier = Modifier

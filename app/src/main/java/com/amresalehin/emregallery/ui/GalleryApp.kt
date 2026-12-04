@@ -2677,7 +2677,8 @@ fun GalleryApp(
                 else scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
             },
             folderCatalogueMode = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
-            catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder"
+            catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder",
+            hideDayAndYearGroupOptions = destination == Destination.DEVICE_FOLDERS
         )
     }
 }

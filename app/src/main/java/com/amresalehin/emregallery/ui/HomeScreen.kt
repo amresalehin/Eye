@@ -228,6 +228,7 @@ fun HomeScreen(
     onAddToAlbum: ((Set<String>) -> Unit)? = null,
     selectedUris: Set<String> = emptySet(),
     onSelectionChange: (Set<String>) -> Unit = {},
+    enableSlideSelection: Boolean = false,
     onOpen: (MediaItem, List<MediaItem>) -> Unit,
     isVisible: Boolean = true
 ) {
@@ -237,6 +238,12 @@ fun HomeScreen(
     var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
+    val slideSelectionController = remember(enableSlideSelection) {
+        if (enableSlideSelection) HomeSlideSelectionController() else null
+    }
+    SideEffect {
+        slideSelectionController?.updateSelection(selectedUris, onSelectionChange)
+    }
 
     // Each grouped section can be collapsed independently. Stable labels survive list
     // reordering; changing the grouping or collection intentionally resets this state.
@@ -947,6 +954,7 @@ fun HomeScreen(
                                 rowIndex = rowIndex,
                                 isSquare = (gridStyle == "square"),
                                 selectedUris = selectedUris,
+                                dragSelectionController = slideSelectionController,
                                 onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
                                 onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
                                 onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }

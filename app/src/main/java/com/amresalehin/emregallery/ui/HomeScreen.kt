@@ -249,6 +249,7 @@ fun HomeScreen(
         if (enableSlideSelection) HomeSlideSelectionController() else null
     }
     var lazyListCoordinates by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestLazyListCoordinates = rememberUpdatedState(lazyListCoordinates)
     // Each grouped section can be collapsed independently. Stable labels survive list
     // reordering; changing the grouping or collection intentionally resets this state.
     var collapsedGroupLabels by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
@@ -788,7 +789,7 @@ fun HomeScreen(
                                 requireUnconsumed = false,
                                 pass = PointerEventPass.Initial
                             )
-                            val startCoordinates = lazyListCoordinates
+                            val startCoordinates = latestLazyListCoordinates.value
                                 ?: return@awaitEachGesture
                             val startPositionInRoot = startCoordinates.localToRoot(down.position)
                             val startItem = controller.itemAt(startPositionInRoot)
@@ -845,7 +846,7 @@ fun HomeScreen(
                                         if (!change.pressed) break
                                         if (event.changes.any { it.id != down.id && it.pressed }) break
 
-                                        val coordinates = lazyListCoordinates ?: break
+                                        val coordinates = latestLazyListCoordinates.value ?: break
                                         pointerPositionInRoot = coordinates.localToRoot(change.position)
                                         change.consume()
                                         controller.selectAt(pointerPositionInRoot)

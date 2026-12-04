@@ -96,6 +96,27 @@ class ThumbnailPrewarmPolicyTest {
     }
 
     @Test
+    fun homeStyleRamLookAheadIncludesUpTo120ForwardItems() {
+        val rows = sampleRows(rowCount = 60, perRow = 3)
+        val plan = buildGranularLookAheadPlan(
+            rows = rows,
+            visibleRowIndices = listOf(0),
+            direction = 1,
+            ramAheadRows = rows.size,
+            ramBehindRows = 0,
+            ramMaxItems = DEFAULT_RAM_PREFETCH_ITEMS,
+            microBatchSize = DEFAULT_RAM_MICRO_BATCH_SIZE,
+            diskAheadRows = 0,
+            diskMaxItems = 0
+        )
+
+        val prefetched = plan.ramMicroBatches.flatten()
+        assertEquals(120, prefetched.size)
+        assertEquals((4L..123L).toList(), prefetched.map { it.id })
+        assertTrue(prefetched.none { it.uri in rows[0].second.map(MediaItem::uri) })
+    }
+
+    @Test
     fun granularLookAheadFollowsBackwardScrollDirection() {
         val rows = sampleRows(rowCount = 12, perRow = 3)
         // Visible rows: 8 and 9. Backward (-1) RAM window should be rows 7, 6, 5 then behind row 10.

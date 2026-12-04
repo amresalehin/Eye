@@ -80,7 +80,7 @@ private data class FastScrollbarMetrics(
     val canScroll: Boolean = false
 )
 
-internal const val FAST_SCROLLBAR_REVEAL_DISTANCE_DP = 240f
+internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 2.5f
 
 internal fun hasReachedFastScrollbarRevealDistance(
     firstVisibleItemIndex: Int,
@@ -302,9 +302,6 @@ internal fun HomeFastScrollbar(
     var hasScrolledPastRevealDistance by remember(listState) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
-    val scrollbarRevealDistancePx = with(density) {
-        FAST_SCROLLBAR_REVEAL_DISTANCE_DP.dp.toPx()
-    }
     val sectionSnapshot by rememberUpdatedState(sections)
 
     // Reveal the thumb only after a meaningful scroll distance. Keep it visible
@@ -372,13 +369,19 @@ internal fun HomeFastScrollbar(
                 mutableStateOf(FastScrollbarGeometry())
             }
             val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
-            LaunchedEffect(listState, scrollbarGeometry.firstVisibleItemSizePx, scrollbarRevealDistancePx) {
+            LaunchedEffect(
+                listState,
+                scrollbarGeometry.firstVisibleItemSizePx,
+                viewportHeightPx
+            ) {
+                val revealDistancePx =
+                    viewportHeightPx * FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER
                 snapshotFlow {
                     hasReachedFastScrollbarRevealDistance(
                         firstVisibleItemIndex = listState.firstVisibleItemIndex,
                         firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
                         estimatedItemHeightPx = scrollbarGeometry.firstVisibleItemSizePx,
-                        revealDistancePx = scrollbarRevealDistancePx
+                        revealDistancePx = revealDistancePx
                     )
                 }.distinctUntilChanged().collect { passedRevealDistance ->
                     hasScrolledPastRevealDistance = passedRevealDistance

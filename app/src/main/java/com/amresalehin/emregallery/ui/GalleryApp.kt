@@ -2678,7 +2678,8 @@ fun GalleryApp(
             },
             folderCatalogueMode = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),
             catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder",
-            hideDayAndYearGroupOptions = destination == Destination.DEVICE_FOLDERS
+            hideDayAndYearGroupOptions = destination == Destination.DEVICE_FOLDERS,
+            hideDayMonthYearAndFolderGroupOptions = destination == Destination.ALBUM_CATALOG
         )
     }
 }

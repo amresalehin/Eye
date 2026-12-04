@@ -44,7 +44,8 @@ fun HomeViewOptionsBottomSheet(
     onListViewSelected: (Boolean) -> Unit = {},
     folderCatalogueMode: Boolean = false,
     catalogueSortLabel: String = "Folder",
-    hideDayAndYearGroupOptions: Boolean = false
+    hideDayAndYearGroupOptions: Boolean = false,
+    hideDayMonthYearAndFolderGroupOptions: Boolean = false
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(gridStyle) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -60,10 +61,11 @@ fun HomeViewOptionsBottomSheet(
 
     var tempSortField by remember(sortOrder) { mutableStateOf(initialField) }
     var tempSortDirection by remember(sortOrder) { mutableStateOf(initialDirection) }
-    var tempGroupBy by remember(groupBy, hideDayAndYearGroupOptions) {
+    var tempGroupBy by remember(groupBy, hideDayAndYearGroupOptions, hideDayMonthYearAndFolderGroupOptions) {
         mutableStateOf(
             when {
                 groupBy.isBlank() -> "none"
+                hideDayMonthYearAndFolderGroupOptions && groupBy in setOf("day", "month", "year", "folder") -> "none"
                 hideDayAndYearGroupOptions && groupBy in setOf("day", "year") -> "month"
                 else -> groupBy
             }
@@ -408,7 +410,8 @@ fun HomeViewOptionsBottomSheet(
                 Triple("folder", "Folder", Icons.Default.Folder),
                 Triple("initial", "Initial", Icons.Default.TextFields)
             ).filterNot { (key, _, _) ->
-                hideDayAndYearGroupOptions && key in setOf("day", "year")
+                (hideDayAndYearGroupOptions && key in setOf("day", "year")) ||
+                    (hideDayMonthYearAndFolderGroupOptions && key in setOf("day", "month", "year", "folder"))
             }
 
             Row(

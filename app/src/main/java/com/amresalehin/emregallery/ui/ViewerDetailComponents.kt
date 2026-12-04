@@ -9,6 +9,7 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -1342,14 +1343,22 @@ fun OverviewTabContent(
                                             modifier = Modifier.weight(1.1f)
                                         )
                                         Text(
-                                            text = if (label == "Local Path") value.replace("/", "/\u200B") else value,
+                                            text = value,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface,
-                                            softWrap = true,
-                                            maxLines = Int.MAX_VALUE,
+                                            softWrap = label != "Local Path",
+                                            maxLines = if (label == "Local Path") 1 else Int.MAX_VALUE,
                                             overflow = TextOverflow.Clip,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .then(
+                                                    if (label == "Local Path") {
+                                                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
                                         )
                                     }
                                 }

@@ -1484,8 +1484,6 @@ fun ActionsTabContent(
     val coroutineScope = rememberCoroutineScope()
     val hasPeople = detectedFaces.isNotEmpty()
 
-    var selectedEngine by remember { mutableStateOf("Tesseract") }
-
     val context = LocalContext.current
     val viewerTesseractModel = if (detailsState.ocrModel.equals("best", ignoreCase = true)) {
         TesseractModel.BEST
@@ -1585,7 +1583,7 @@ fun ActionsTabContent(
         // 3. OCR Section
         item(key = "actions_ocr") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val isMlKit = selectedEngine == "Google ML Kit"
+                val isMlKit = detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
                 val isPreparingLanguage = preparingViewerTesseractLanguage != null
                 val canRunOcr = !item.isVideo && !detailsState.ocrBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
@@ -1629,7 +1627,7 @@ fun ActionsTabContent(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
                             )
-                            detailsState.ocrResults.isNotEmpty() -> Icon(
+                            detailsState.selectedOcrResults.isNotEmpty() -> Icon(
                                 Icons.Default.Refresh,
                                 contentDescription = "Re-run OCR",
                                 modifier = Modifier.size(18.dp)
@@ -1665,7 +1663,7 @@ fun ActionsTabContent(
                         SegmentOption(
                             text = "ML Kit",
                             isSelected = isMlKit,
-                            onClick = { if (!detailsState.ocrBusy) selectedEngine = "Google ML Kit" },
+                            onClick = { if (!detailsState.ocrBusy) detailsState.ocrEngine = "google_mlkit" },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("viewer_ocr_engine_mlkit")
@@ -1681,7 +1679,7 @@ fun ActionsTabContent(
                             isSelected = !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
                             onClick = {
                                 if (!detailsState.ocrBusy) {
-                                    selectedEngine = "Tesseract"
+                                    detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "best"
                                 }
                             },
@@ -1700,7 +1698,7 @@ fun ActionsTabContent(
                             isSelected = !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
                             onClick = {
                                 if (!detailsState.ocrBusy) {
-                                    selectedEngine = "Tesseract"
+                                    detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "fast"
                                 }
                             },
@@ -1795,10 +1793,10 @@ fun ActionsTabContent(
                     )
                 }
 
-                if (detailsState.ocrResults.isNotEmpty()) {
+                detailsState.selectedOcrResults.forEach { result ->
                     ExtractedTextCard(
-                        result = detailsState.selectedOcrResult,
-                        onCopy = { detailsState.copyOcrText() },
+                        result = result,
+                        onCopy = { detailsState.copyOcrText(result) },
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }

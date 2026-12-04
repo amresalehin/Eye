@@ -381,14 +381,20 @@ fun ViewerScreen(
         }
     }
 
-    // Synchronize pager page settlement with parent selected media only when page has completely settled
+    // Keep the pager collector alive while reading the latest parent selection.
+    // Capturing item.uri directly here leaves the initial URI in the collector after
+    // the first swipe, so returning to that item can fail to restore its playback state.
+    val selectedItemUri by rememberUpdatedState(item.uri)
+    val currentOnOpenNeighbor by rememberUpdatedState(onOpenNeighbor)
+
+    // Synchronize pager page settlement with parent selected media only when the page has settled.
     LaunchedEffect(pagerState, currentStoryItems) {
         snapshotFlow { pagerState.settledPage }.collect { settledPage ->
             storyProgress = 0f
             val activeList = if (isStoryMode) currentStoryItems else items
             val current = activeList.getOrNull(settledPage)
-            if (current != null && current.uri != item.uri) {
-                onOpenNeighbor(current)
+            if (current != null && current.uri != selectedItemUri) {
+                currentOnOpenNeighbor(current)
                 ThumbnailBoundsTracker.activeViewerUri = current.uri
             }
         }

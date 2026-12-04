@@ -185,13 +185,6 @@ fun DeviceFoldersScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("device_folder_catalogue_search_bar")
         )
-        Text(
-            text = "${filteredFolders.size} folders · ${media.size} media items",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
-        )
-
         val hapticFeedback = LocalHapticFeedback.current
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(

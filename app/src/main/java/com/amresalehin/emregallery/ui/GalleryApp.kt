@@ -1693,6 +1693,7 @@ fun GalleryApp(
                         },
                         selectedUris = homeSelectedUris,
                         onSelectionChange = { homeSelectedUris = it },
+                        enableSlideSelection = baseDestination == Destination.HOME && activeCollectionMediaType == null,
                         onOpen = { item, orderedItems -> openMediaInViewer(item, orderedItems) }
                         )
                         }

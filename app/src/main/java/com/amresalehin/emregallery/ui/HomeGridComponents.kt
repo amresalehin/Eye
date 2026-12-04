@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.draggable
@@ -37,6 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -794,6 +798,58 @@ fun HomeGroupHeader(
     }
 }
 
+internal class HomeSlideSelectionController {
+    private data class PositionedMedia(
+        val item: MediaItem,
+        val bounds: Rect
+    )
+
+    private val positionedMedia = linkedMapOf<String, PositionedMedia>()
+    private var selectedUris: Set<String> = emptySet()
+    private var selectionCallback: ((Set<String>) -> Unit)? = null
+    private var gestureSelection: MutableSet<String>? = null
+
+    fun updateSelection(
+        selectedUris: Set<String>,
+        onSelectionChange: (Set<String>) -> Unit
+    ) {
+        this.selectedUris = selectedUris
+        selectionCallback = onSelectionChange
+    }
+
+    fun register(item: MediaItem, bounds: Rect) {
+        positionedMedia[item.uri] = PositionedMedia(item, bounds)
+    }
+
+    fun unregister(uri: String) {
+        positionedMedia.remove(uri)
+    }
+
+    fun begin(item: MediaItem) {
+        gestureSelection = selectedUris.toMutableSet()
+        addToGesture(item)
+    }
+
+    fun selectAt(positionInRoot: Offset) {
+        val item = positionedMedia.values.lastOrNull { it.bounds.contains(positionInRoot) }?.item
+            ?: return
+        addToGesture(item)
+    }
+
+    fun end() {
+        gestureSelection = null
+    }
+
+    private fun addToGesture(item: MediaItem) {
+        val selection = gestureSelection ?: return
+        if (selection.add(item.uri)) {
+            val updatedSelection = selection.toSet()
+            selectedUris = updatedSelection
+            selectionCallback?.invoke(updatedSelection)
+        }
+    }
+}
+
 @Composable
 fun JustifiedMosaicRow(
     items: List<MediaItem>,
@@ -801,6 +857,7 @@ fun JustifiedMosaicRow(
     rowIndex: Int,
     isSquare: Boolean,
     selectedUris: Set<String> = emptySet(),
+    dragSelectionController: HomeSlideSelectionController? = null,
     onLongPress: (MediaItem) -> Unit = {},
     onToggleSelection: (MediaItem) -> Unit = {},
     onOpen: (MediaItem) -> Unit
@@ -828,6 +885,7 @@ fun JustifiedMosaicRow(
                     .weight(aspects[index])
                     .height(rowHeight),
                 selected = item.uri in selectedUris,
+                dragSelectionController = dragSelectionController,
                 onLongPress = { onLongPress(item) },
                 onToggleSelection = { onToggleSelection(item) },
                 onOpen = onOpen
@@ -845,6 +903,7 @@ fun MosaicMediaItem(
     item: MediaItem,
     modifier: Modifier,
     selected: Boolean = false,
+    dragSelectionController: HomeSlideSelectionController? = null,
     onLongPress: () -> Unit = {},
     onToggleSelection: () -> Unit = {},
     onOpen: (MediaItem) -> Unit
@@ -882,6 +941,12 @@ fun MosaicMediaItem(
     }
 
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    var tileCoordinates by remember(item.uri, dragSelectionController) {
+        mutableStateOf<LayoutCoordinates?>(null)
+    }
+    DisposableEffect(item.uri, dragSelectionController) {
+        onDispose { dragSelectionController?.unregister(item.uri) }
+    }
 
     Box(
         modifier = modifier
@@ -903,11 +968,45 @@ fun MosaicMediaItem(
                 },
                 shape = MosaicTileShape
             )
+            .onGloballyPositioned { coordinates ->
+                tileCoordinates = coordinates
+                dragSelectionController?.register(item, coordinates.boundsInRoot())
+            }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 onClick = { if (selected) onToggleSelection() else onOpen(item) },
-                onLongClick = { onLongPress() }
+                onLongClick = if (dragSelectionController == null) onLongPress else null
+            )
+            .then(
+                dragSelectionController?.let { controller ->
+                    Modifier.pointerInput(item.uri, controller) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val longPress = awaitLongPressOrCancellation(down.id)
+                                ?: return@awaitEachGesture
+
+                            controller.begin(item)
+                            try {
+                                longPress.consume()
+                                tileCoordinates?.localToRoot(longPress.position)
+                                    ?.let(controller::selectAt)
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    if (!change.pressed) break
+                                    change.consume()
+                                    tileCoordinates?.localToRoot(change.position)
+                                        ?.let(controller::selectAt)
+                                }
+                            } finally {
+                                controller.end()
+                            }
+                        }
+                    }
+                } ?: Modifier
             )
     ) {
         if (!thumbnailLoaded && !videoPreviewUnavailable) {

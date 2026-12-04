@@ -2221,7 +2221,7 @@ fun VideoPlayerControlsBar(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Audio track") },
+                        text = { Text("Audio Track") },
                         onClick = {
                             menuExpanded = false
                             videoState.refreshTrackOptions()
@@ -2252,7 +2252,7 @@ fun VideoPlayerControlsBar(
         AlertDialog(
             onDismissRequest = { trackDialog = null },
             title = {
-                Text(if (activeDialogType == PlaybackTrackType.AUDIO) "Audio track" else "Subtitles")
+                Text(if (activeDialogType == PlaybackTrackType.AUDIO) "Audio Track" else "Subtitles")
             },
             text = {
                 if (availableTrackCount == 0) {

@@ -126,6 +126,17 @@ class PreferencesRepository(context: Context) {
     val binListView: Flow<Boolean> get() = uiPrefs.binListView
     suspend fun setBinListView(value: Boolean) = uiPrefs.setBinListView(value)
 
+    val favouritesSortOrder: Flow<String> get() = uiPrefs.favouritesSortOrder
+    suspend fun setFavouritesSortOrder(value: String) = uiPrefs.setFavouritesSortOrder(value)
+    val favouritesGroupBy: Flow<String> get() = uiPrefs.favouritesGroupBy
+    suspend fun setFavouritesGroupBy(value: String) = uiPrefs.setFavouritesGroupBy(value)
+    val favouritesGridColumns: Flow<Int> get() = uiPrefs.favouritesGridColumns
+    suspend fun setFavouritesGridColumns(value: Int) = uiPrefs.setFavouritesGridColumns(value)
+    val favouritesGridStyle: Flow<String> get() = uiPrefs.favouritesGridStyle
+    suspend fun setFavouritesGridStyle(value: String) = uiPrefs.setFavouritesGridStyle(value)
+    val favouritesListView: Flow<Boolean> get() = uiPrefs.favouritesListView
+    suspend fun setFavouritesListView(value: Boolean) = uiPrefs.setFavouritesListView(value)
+
     // --- Vault & Security ---
     val lockedFolderPinHash: Flow<String?> get() = vaultPrefs.lockedFolderPinHash
     val lockedFolderBiometricEnabled: Flow<Boolean> get() = vaultPrefs.lockedFolderBiometricEnabled

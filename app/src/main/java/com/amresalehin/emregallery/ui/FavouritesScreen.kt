@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
@@ -28,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,10 +45,89 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Precision
-import coil.size.Size
 import com.amresalehin.emregallery.data.MediaItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+fun filterFavouriteItems(items: List<MediaItem>, query: String): List<MediaItem> {
+    val normalizedQuery = query.trim()
+    if (normalizedQuery.isEmpty()) return items
+
+    return items.filter { item ->
+        listOf(
+            item.name,
+            item.relativePath,
+            item.uri,
+            item.mimeType.orEmpty(),
+            if (item.isVideo) "video" else "image"
+        ).any { value -> value.contains(normalizedQuery, ignoreCase = true) }
+    }
+}
+
+private fun favouriteItemTimestamp(item: MediaItem): Long =
+    item.dateTakenMillis.takeIf { it > 0L } ?: item.dateAddedSeconds * 1_000L
+
+fun sortFavouriteItems(items: List<MediaItem>, sortOrder: String): List<MediaItem> = when (sortOrder) {
+    "date_taken_asc" -> items.sortedWith(compareBy<MediaItem> { favouriteItemTimestamp(it) }.thenBy { it.id })
+    "date_added_asc" -> items.sortedWith(compareBy<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "date_added_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+    "name_asc" -> items.sortedWith(compareBy<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
+    "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    else -> items.sortedWith(compareByDescending<MediaItem> { favouriteItemTimestamp(it) }.thenBy { it.id })
+}
+
+internal data class FavouriteItemSection(
+    val key: String,
+    val title: String?,
+    val items: List<MediaItem>,
+    val latestTimestampMillis: Long
+)
+
+internal fun groupFavouriteItems(items: List<MediaItem>, groupBy: String): List<FavouriteItemSection> {
+    if (items.isEmpty()) return emptyList()
+    if (groupBy == "none") {
+        return listOf(FavouriteItemSection("all", null, items, items.maxOfOrNull(::favouriteItemTimestamp) ?: 0L))
+    }
+
+    val grouped = items.groupBy { item ->
+        when (groupBy) {
+            "day" -> formatFavouriteTimestamp(favouriteItemTimestamp(item), "yyyy-MM-dd")
+            "month" -> formatFavouriteTimestamp(favouriteItemTimestamp(item), "yyyy-MM")
+            "year" -> formatFavouriteTimestamp(favouriteItemTimestamp(item), "yyyy")
+            "folder" -> item.relativePath.trim().trim('/').ifBlank { "Internal storage" }
+            "initial" -> item.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+            else -> "all"
+        }
+    }
+    val sections = grouped.map { (key, sectionItems) ->
+        val latest = sectionItems.maxOfOrNull(::favouriteItemTimestamp) ?: 0L
+        val title = when (groupBy) {
+            "day" -> if (latest > 0L) formatFavouriteTimestamp(latest, "EEE, d MMM yyyy") else "Unknown date"
+            "month" -> if (latest > 0L) formatFavouriteTimestamp(latest, "MMMM yyyy") else "Unknown date"
+            "year" -> key
+            "folder" -> key.substringAfterLast('/').ifBlank { "Internal storage" }
+            "initial" -> key
+            else -> null
+        }
+        FavouriteItemSection(key, title, sectionItems, latest)
+    }
+    return if (groupBy in setOf("day", "month", "year")) {
+        sections.sortedWith(
+            compareByDescending<FavouriteItemSection> { it.latestTimestampMillis }
+                .thenBy { it.key }
+        )
+    } else {
+        sections.sortedBy { it.key.lowercase(Locale.ROOT) }
+    }
+}
+
+private fun formatFavouriteTimestamp(timestampMillis: Long, pattern: String): String {
+    if (timestampMillis <= 0L) return "Unknown date"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,24 +137,21 @@ fun FavouritesScreen(
     onRefresh: (() -> Unit)? = null,
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
-    onRemoveFavourite: (MediaItem) -> Unit
+    onRemoveFavourite: (MediaItem) -> Unit,
+    sortOrder: String = "date_taken_desc",
+    groupBy: String = "none",
+    gridColumns: Int = 2,
+    gridStyle: String = "square",
+    listViewSelected: Boolean = false,
+    onOpenViewOptions: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
-    val visibleItems = remember(items, searchQuery) {
-        val query = searchQuery.trim()
-        if (query.isEmpty()) items else items.filter { item ->
-            listOf(
-                item.name,
-                item.relativePath,
-                item.uri,
-                item.mimeType.orEmpty(),
-                if (item.isVideo) "video" else "image"
-            ).any { value -> value.contains(query, ignoreCase = true) }
-        }
-    }
+    val sortedItems = remember(items, sortOrder) { sortFavouriteItems(items, sortOrder) }
+    val visibleItems = remember(sortedItems, searchQuery) { filterFavouriteItems(sortedItems, searchQuery) }
+    val sections = remember(visibleItems, groupBy) { groupFavouriteItems(visibleItems, groupBy) }
 
     fun handleBack() {
         if (isSearchFocused || searchQuery.isNotEmpty()) {
@@ -115,33 +191,27 @@ fun FavouritesScreen(
                     .testTag("favourites_search_bar")
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = ::handleBack,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("favourites_back_button")
+                        modifier = Modifier.size(40.dp).testTag("favourites_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ArrowBack,
+                            Icons.Default.ArrowBack,
                             contentDescription = "Back to Albums",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 4.dp),
+                        modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Search favourites",
+                                "Search favourites",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -165,9 +235,7 @@ fun FavouritesScreen(
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .onFocusChanged { focusState ->
-                                    isSearchFocused = focusState.isFocused
-                                }
+                                .onFocusChanged { isSearchFocused = it.isFocused }
                                 .testTag("favourites_search_input")
                         )
                     }
@@ -175,17 +243,26 @@ fun FavouritesScreen(
                     if (searchQuery.isNotEmpty()) {
                         IconButton(
                             onClick = { searchQuery = "" },
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("favourites_search_clear_button")
+                            modifier = Modifier.size(32.dp).testTag("favourites_search_clear_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
+                                Icons.Default.Close,
                                 contentDescription = "Clear search",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
+                    }
+
+                    IconButton(
+                        onClick = onOpenViewOptions,
+                        modifier = Modifier.size(36.dp).testTag("favourites_view_options_button")
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Sort, group and view options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -193,7 +270,6 @@ fun FavouritesScreen(
 
         val hapticFeedback = LocalHapticFeedback.current
         val pullRefreshState = rememberPullToRefreshState()
-
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -252,76 +328,38 @@ fun FavouritesScreen(
                 }
                 else -> {
                     LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                gridItems(visibleItems, key = { it.uri }) { item ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
+                        modifier = Modifier.fillMaxSize().testTag("favourites_items_grid"),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 28.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column {
-                            Box(modifier = Modifier.trackThumbnailBounds(item.uri)) {
-                                val context = LocalContext.current
-                                AsyncImage(
-                                    model = remember(item.uri, context) {
-                                        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                                    },
-                                    contentDescription = item.name,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                                        .clickable { onOpen(item) }
-                                        .graphicsLayer {
-                                            alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                                        },
-                                    contentScale = ContentScale.Crop
-                                )
-                                if (item.isVideo) {
-                                    Icon(
-                                        Icons.Default.PlayCircle,
-                                        contentDescription = "Video",
-                                        modifier = Modifier.align(Alignment.Center).size(36.dp)
-                                            .graphicsLayer {
-                                                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
-                                            },
-                                        tint = Color.White
-                                    )
-                                }
-                                Surface(
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.55f)
+                        sections.forEachIndexed { sectionIndex, section ->
+                            section.title?.let { title ->
+                                item(
+                                    key = "favourites_section_${section.key}_$sectionIndex",
+                                    span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    Icon(
-                                        Icons.Default.Favorite,
-                                        contentDescription = "Favourite",
-                                        modifier = Modifier.padding(6.dp).size(16.dp),
-                                        tint = Color.White
+                                    Text(
+                                        title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp, bottom = 2.dp)
+                                            .testTag("favourites_group_header_$sectionIndex")
                                     )
                                 }
                             }
-                            Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-                                Text(
-                                    item.name,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            gridItems(section.items, key = { it.uri }) { item ->
+                                FavouriteItemCard(
+                                    item = item,
+                                    gridStyle = gridStyle,
+                                    listViewSelected = listViewSelected,
+                                    onOpen = { onOpen(item) },
+                                    onRemoveFavourite = { onRemoveFavourite(item) }
                                 )
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = { onRemoveFavourite(item) },
-                                    modifier = Modifier.fillMaxWidth().height(36.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp)
-                                ) {
-                                    Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Remove", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                }
                             }
                         }
                     }
@@ -329,6 +367,139 @@ fun FavouritesScreen(
             }
         }
     }
+}
+
+@Composable
+private fun FavouriteItemCard(
+    item: MediaItem,
+    gridStyle: String,
+    listViewSelected: Boolean,
+    onOpen: () -> Unit,
+    onRemoveFavourite: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (listViewSelected) {
+            Row(
+                modifier = Modifier.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FavouriteItemThumbnail(
+                    item = item,
+                    onOpen = onOpen,
+                    modifier = Modifier.size(76.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                FavouriteItemDetails(
+                    item = item,
+                    onRemoveFavourite = onRemoveFavourite,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Column {
+                val aspectRatio = if (gridStyle == "masonry" && item.width > 0 && item.height > 0) {
+                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
+                } else {
+                    1f
+                }
+                FavouriteItemThumbnail(
+                    item = item,
+                    onOpen = onOpen,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
+                )
+                FavouriteItemDetails(
+                    item = item,
+                    onRemoveFavourite = onRemoveFavourite,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                )
+            }
+        }
     }
 }
+
+@Composable
+private fun FavouriteItemThumbnail(
+    item: MediaItem,
+    onOpen: () -> Unit,
+    modifier: Modifier
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .trackThumbnailBounds(item.uri)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen)
+    ) {
+        AsyncImage(
+            model = remember(item.uri, context) {
+                ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+            },
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+            },
+            contentScale = ContentScale.Crop
+        )
+        if (item.isVideo) {
+            Icon(
+                Icons.Default.PlayCircle,
+                contentDescription = "Video",
+                modifier = Modifier.align(Alignment.Center).size(36.dp).graphicsLayer {
+                    alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+                },
+                tint = Color.White
+            )
+        }
+        Surface(
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.55f)
+        ) {
+            Icon(
+                Icons.Default.Favorite,
+                contentDescription = "Favourite",
+                modifier = Modifier.padding(6.dp).size(16.dp),
+                tint = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavouriteItemDetails(
+    item: MediaItem,
+    onRemoveFavourite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        Text(
+            item.name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            item.relativePath.trimEnd('/').ifBlank { "Internal storage" },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onRemoveFavourite,
+            modifier = Modifier.fillMaxWidth().height(36.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp)
+        ) {
+            Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Remove", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
 }

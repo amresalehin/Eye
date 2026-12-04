@@ -55,6 +55,11 @@ class UiPreferencesManager(private val context: Context) {
     private val binGridColumnsKey = intPreferencesKey("bin_grid_columns")
     private val binGridStyleKey = stringPreferencesKey("bin_grid_style")
     private val binListViewKey = booleanPreferencesKey("bin_list_view")
+    private val favouritesSortOrderKey = stringPreferencesKey("favourites_sort_order")
+    private val favouritesGroupByKey = stringPreferencesKey("favourites_group_by")
+    private val favouritesGridColumnsKey = intPreferencesKey("favourites_grid_columns")
+    private val favouritesGridStyleKey = stringPreferencesKey("favourites_grid_style")
+    private val favouritesListViewKey = booleanPreferencesKey("favourites_list_view")
     private val homeScrollIndexKey = intPreferencesKey("home_scroll_index")
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
@@ -385,5 +390,68 @@ class UiPreferencesManager(private val context: Context) {
 
     suspend fun setBinListView(value: Boolean) {
         context.galleryDataStore.edit { it[binListViewKey] = value }
+    }
+
+    // Favourites presentation preferences are independent from Home, Bin and catalogues.
+    val favouritesSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[favouritesSortOrderKey]?.takeIf { value ->
+            value in setOf(
+                "date_taken_asc", "date_taken_desc",
+                "date_added_asc", "date_added_desc",
+                "name_asc", "name_desc",
+                "size_asc", "size_desc"
+            )
+        } ?: "date_taken_desc"
+    }.distinctUntilChanged()
+
+    suspend fun setFavouritesSortOrder(value: String) {
+        val allowed = setOf(
+            "date_taken_asc", "date_taken_desc",
+            "date_added_asc", "date_added_desc",
+            "name_asc", "name_desc",
+            "size_asc", "size_desc"
+        )
+        context.galleryDataStore.edit {
+            it[favouritesSortOrderKey] = value.takeIf(allowed::contains) ?: "date_taken_desc"
+        }
+    }
+
+    val favouritesGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        it[favouritesGroupByKey]?.takeIf { value ->
+            value in setOf("none", "day", "month", "year", "folder", "initial")
+        } ?: "none"
+    }.distinctUntilChanged()
+
+    suspend fun setFavouritesGroupBy(value: String) {
+        val allowed = setOf("none", "day", "month", "year", "folder", "initial")
+        context.galleryDataStore.edit {
+            it[favouritesGroupByKey] = value.takeIf(allowed::contains) ?: "none"
+        }
+    }
+
+    val favouritesGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        (it[favouritesGridColumnsKey] ?: 2).coerceIn(1, 6)
+    }.distinctUntilChanged()
+
+    suspend fun setFavouritesGridColumns(value: Int) {
+        context.galleryDataStore.edit { it[favouritesGridColumnsKey] = value.coerceIn(1, 6) }
+    }
+
+    val favouritesGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[favouritesGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setFavouritesGridStyle(value: String) {
+        context.galleryDataStore.edit {
+            it[favouritesGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+        }
+    }
+
+    val favouritesListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[favouritesListViewKey] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setFavouritesListView(value: Boolean) {
+        context.galleryDataStore.edit { it[favouritesListViewKey] = value }
     }
 }

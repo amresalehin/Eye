@@ -172,6 +172,11 @@ fun GalleryApp(
     val binGridColumnsPref by prefs.binGridColumns.collectAsStateWithLifecycle(initialValue = 2)
     val binGridStylePref by prefs.binGridStyle.collectAsStateWithLifecycle(initialValue = "square")
     val binListViewPref by prefs.binListView.collectAsStateWithLifecycle(initialValue = false)
+    val favouritesSortOrderPref by prefs.favouritesSortOrder.collectAsStateWithLifecycle(initialValue = "date_taken_desc")
+    val favouritesGroupByPref by prefs.favouritesGroupBy.collectAsStateWithLifecycle(initialValue = "none")
+    val favouritesGridColumnsPref by prefs.favouritesGridColumns.collectAsStateWithLifecycle(initialValue = 2)
+    val favouritesGridStylePref by prefs.favouritesGridStyle.collectAsStateWithLifecycle(initialValue = "square")
+    val favouritesListViewPref by prefs.favouritesListView.collectAsStateWithLifecycle(initialValue = false)
     val ocrLanguagesPref by prefs.ocrLanguages.collectAsStateWithLifecycle(initialValue = setOf("eng"))
     val mlKitLanguagesPref by prefs.mlKitLanguages.collectAsStateWithLifecycle(initialValue = setOf("latin"))
     val ocrModelPref by prefs.ocrModel.collectAsStateWithLifecycle(initialValue = "fast")
@@ -1696,7 +1701,13 @@ fun GalleryApp(
                             onRefresh = { refreshMedia(userInitiated = true) },
                             onBack = { performBackNavigation() },
                             onOpen = { openMediaInViewer(it, favouriteItems) },
-                            onRemoveFavourite = { item -> scope.launch { prefs.toggleFavourite(item.uri) } }
+                            onRemoveFavourite = { item -> scope.launch { prefs.toggleFavourite(item.uri) } },
+                            sortOrder = favouritesSortOrderPref,
+                            groupBy = favouritesGroupByPref,
+                            gridColumns = favouritesGridColumnsPref,
+                            gridStyle = favouritesGridStylePref,
+                            listViewSelected = favouritesListViewPref,
+                            onOpenViewOptions = { showHomeViewOptionsSheet = true }
                         )
                     }
                     Destination.BIN -> {
@@ -2653,15 +2664,18 @@ fun GalleryApp(
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
         val isBinScreen = destination == Destination.BIN
+        val isFavouritesScreen = destination == Destination.FAVOURITES
         HomeViewOptionsBottomSheet(
             sortOrder = when {
                 isBinScreen -> binSortOrderPref
+                isFavouritesScreen -> favouritesSortOrderPref
                 else -> sortOrderPref
             },
             groupBy = when {
                 isDeviceFoldersCatalogue -> deviceFoldersCatalogueGroupByPref
                 isAlbumCatalogue -> albumCatalogueGroupByPref
                 isBinScreen -> binGroupByPref
+                isFavouritesScreen -> favouritesGroupByPref
                 else -> groupByPref
             },
             folderSortOrder = when {
@@ -2672,16 +2686,22 @@ fun GalleryApp(
             gridColumns = when {
                 isDeviceFoldersCatalogue -> deviceFoldersCatalogueGridColumnsPref
                 isBinScreen -> binGridColumnsPref
+                isFavouritesScreen -> favouritesGridColumnsPref
                 else -> gridColumnsPref
             },
             gridStyle = when {
                 isDeviceFoldersCatalogue -> deviceFoldersCatalogueGridStylePref
                 isBinScreen -> binGridStylePref
+                isFavouritesScreen -> favouritesGridStylePref
                 else -> gridStylePref
             },
             onSortOrderChange = {
                 scope.launch {
-                    if (isBinScreen) prefs.setBinSortOrder(it) else prefs.setSortOrder(it)
+                    when {
+                        isBinScreen -> prefs.setBinSortOrder(it)
+                        isFavouritesScreen -> prefs.setFavouritesSortOrder(it)
+                        else -> prefs.setSortOrder(it)
+                    }
                 }
             },
             onGroupByChange = { value ->
@@ -2690,6 +2710,7 @@ fun GalleryApp(
                         isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGroupBy(value)
                         isAlbumCatalogue -> prefs.setAlbumCatalogueGroupBy(value)
                         isBinScreen -> prefs.setBinGroupBy(value)
+                        isFavouritesScreen -> prefs.setFavouritesGroupBy(value)
                         else -> prefs.setGroupBy(value)
                     }
                 }
@@ -2708,6 +2729,7 @@ fun GalleryApp(
                     when {
                         isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGridColumns(value)
                         isBinScreen -> prefs.setBinGridColumns(value)
+                        isFavouritesScreen -> prefs.setFavouritesGridColumns(value)
                         else -> prefs.setGridColumns(value)
                     }
                 }
@@ -2717,20 +2739,23 @@ fun GalleryApp(
                     when {
                         isDeviceFoldersCatalogue -> prefs.setDeviceFoldersCatalogueGridStyle(value)
                         isBinScreen -> prefs.setBinGridStyle(value)
+                        isFavouritesScreen -> prefs.setFavouritesGridStyle(value)
                         else -> prefs.setGridStyle(value)
                     }
                 }
             },
             onDismiss = { showHomeViewOptionsSheet = false },
-            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG, Destination.BIN),
+            showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG, Destination.BIN, Destination.FAVOURITES),
             listViewSelected = when {
                 isBinScreen -> binListViewPref
+                isFavouritesScreen -> favouritesListViewPref
                 destination == Destination.ALBUM_CATALOG -> albumCatalogListView
                 else -> deviceFoldersCatalogueListViewPref
             },
             onListViewSelected = {
                 when {
                     isBinScreen -> scope.launch { prefs.setBinListView(it) }
+                    isFavouritesScreen -> scope.launch { prefs.setFavouritesListView(it) }
                     destination == Destination.ALBUM_CATALOG -> albumCatalogListView = it
                     else -> scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
                 }
@@ -2739,9 +2764,13 @@ fun GalleryApp(
             catalogueSortLabel = if (destination == Destination.ALBUM_CATALOG) "Album" else "Folder",
             hideDayAndYearGroupOptions = destination == Destination.DEVICE_FOLDERS,
             hideDayMonthYearAndFolderGroupOptions = destination == Destination.ALBUM_CATALOG,
-            sortSectionTitle = if (isBinScreen) "Sort Bin" else "Sort Media",
-            hideFolderSortSection = isBinScreen,
-            resetGridColumns = if (isBinScreen) 2 else 3
+            sortSectionTitle = when {
+                isBinScreen -> "Sort Bin"
+                isFavouritesScreen -> "Sort Favourites"
+                else -> "Sort Media"
+            },
+            hideFolderSortSection = isBinScreen || isFavouritesScreen,
+            resetGridColumns = if (isBinScreen || isFavouritesScreen) 2 else 3
         )
     }
 }

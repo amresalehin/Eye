@@ -10,6 +10,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -27,6 +31,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -50,6 +59,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
@@ -85,7 +96,11 @@ fun SearchScreen(
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     onOpenSuggestion: (SearchSuggestion) -> Unit,
     initialFilter: SearchFilterState? = null,
-    onConsumeInitialFilter: () -> Unit = {}
+    onConsumeInitialFilter: () -> Unit = {},
+    onShareSelected: (List<MediaItem>) -> Unit = {},
+    onMoveSelectedToLocked: (List<MediaItem>) -> Unit = {},
+    onMoveSelectedToBin: (List<MediaItem>) -> Unit = {},
+    onAddSelectedToAlbum: (List<MediaItem>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -461,6 +476,10 @@ fun SearchScreen(
                             onOpenMedia = { item ->
                                 onOpenMedia(item, searchResultsData.items)
                             },
+                            onShareSelected = onShareSelected,
+                            onMoveSelectedToLocked = onMoveSelectedToLocked,
+                            onMoveSelectedToBin = onMoveSelectedToBin,
+                            onAddSelectedToAlbum = onAddSelectedToAlbum,
                             isDark = isDark
                         )
                     }
@@ -1308,6 +1327,10 @@ private fun SubmittedResultsContent(
     collapsedGroups: Map<Long, Boolean>,
     onToggleGroupCollapse: (Long) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
+    onShareSelected: (List<MediaItem>) -> Unit,
+    onMoveSelectedToLocked: (List<MediaItem>) -> Unit,
+    onMoveSelectedToBin: (List<MediaItem>) -> Unit,
+    onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
     isDark: Boolean = false
 ) {
     // Keep the results surface completely blank until the current request completes.
@@ -1329,6 +1352,9 @@ private fun SubmittedResultsContent(
     // Share the same lazy-list state and fast scrollbar behaviour as Home.
     val resultsListState = rememberLazyListState()
     val resultsScope = rememberCoroutineScope()
+    var selectedResultUris by remember(results) { mutableStateOf<Set<String>>(emptySet()) }
+    val slideSelectionController = remember(results) { HomeSlideSelectionController() }
+    val selectionMode = selectedResultUris.isNotEmpty()
     val showResultsBackToTop by remember(resultsListState) {
         derivedStateOf {
             resultsListState.firstVisibleItemIndex > 4 ||
@@ -1415,9 +1441,32 @@ private fun SubmittedResultsContent(
         else -> SearchViewMode.MASONRY
     }
 
+    BackHandler(enabled = selectionMode) {
+        selectedResultUris = emptySet()
+    }
+
+    SideEffect {
+        slideSelectionController.updateSelection(
+            selectedUris = selectedResultUris,
+            onSelectionChange = { selectedResultUris = it },
+            onTap = { item ->
+                when {
+                    item.uri in selectedResultUris ->
+                        selectedResultUris = selectedResultUris - item.uri
+                    selectionMode ->
+                        selectedResultUris = selectedResultUris + item.uri
+                    else -> onOpenMedia(item)
+                }
+            }
+        )
+    }
+
     val density = LocalDensity.current
     val initialWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
     var containerWidth by remember(initialWidth) { mutableStateOf(initialWidth) }
+    var resultsListCoordinates by remember(resultsListState) {
+        mutableStateOf<LayoutCoordinates?>(null)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1430,7 +1479,94 @@ private fun SubmittedResultsContent(
 
         LazyColumn(
             state = resultsListState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    resultsListCoordinates = coordinates
+                    slideSelectionController.updateViewport(
+                        bounds = coordinates.boundsInRoot(),
+                        edgeZonePx = with(density) { 104.dp.toPx() },
+                        maxEdgeVelocityPxPerSecond = with(density) { 1_350.dp.toPx() }
+                    )
+                }
+                .pointerInput(slideSelectionController, resultsListState) {
+                    coroutineScope {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            val startCoordinates = resultsListCoordinates
+                                ?: return@awaitEachGesture
+                            val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                            val startItem = slideSelectionController.itemAt(startPositionInRoot)
+                                ?: return@awaitEachGesture
+
+                            val longPress = awaitLongPressOrCancellation(down.id)
+                            if (longPress == null) {
+                                val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                                if (upChange != null && !upChange.pressed && !upChange.isConsumed) {
+                                    val delta = upChange.position - down.position
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    val distanceSquared = delta.x * delta.x + delta.y * delta.y
+                                    if (distanceSquared <= touchSlop * touchSlop) {
+                                        slideSelectionController.tap(startItem)
+                                    }
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            slideSelectionController.begin(startItem)
+                            try {
+                                longPress.consume()
+                                var pointerPositionInRoot =
+                                    startCoordinates.localToRoot(longPress.position)
+                                slideSelectionController.selectAt(pointerPositionInRoot)
+
+                                val autoScrollJob = launch {
+                                    var previousFrameNanos = 0L
+                                    while (isActive) {
+                                        val frameNanos = withFrameNanos { it }
+                                        val previous = previousFrameNanos
+                                        previousFrameNanos = frameNanos
+                                        val velocity =
+                                            slideSelectionController.edgeScrollVelocity(pointerPositionInRoot)
+                                        if (previous == 0L || velocity == 0f) continue
+
+                                        val frameSeconds = (
+                                            (frameNanos - previous).coerceAtLeast(0L) /
+                                                1_000_000_000f
+                                            ).coerceAtMost(0.05f)
+                                        val scrollDelta = velocity * frameSeconds
+                                        if (kotlin.math.abs(scrollDelta) >= 0.25f) {
+                                            resultsListState.scrollBy(scrollDelta)
+                                            slideSelectionController.selectAt(pointerPositionInRoot)
+                                        }
+                                    }
+                                }
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
+                                        if (!change.pressed) break
+                                        if (event.changes.any { it.id != down.id && it.pressed }) break
+
+                                        val coordinates = resultsListCoordinates ?: break
+                                        pointerPositionInRoot = coordinates.localToRoot(change.position)
+                                        change.consume()
+                                        slideSelectionController.selectAt(pointerPositionInRoot)
+                                    }
+                                } finally {
+                                    autoScrollJob.cancel()
+                                }
+                            } finally {
+                                slideSelectionController.end()
+                            }
+                        }
+                    }
+                },
             contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -1491,6 +1627,15 @@ private fun SubmittedResultsContent(
                                     containerWidth = containerWidth,
                                     rowIndex = rowIndex,
                                     isSquare = false,
+                                    selectedUris = selectedResultUris,
+                                    dragSelectionController = slideSelectionController,
+                                    onToggleSelection = { item ->
+                                        selectedResultUris = if (item.uri in selectedResultUris) {
+                                            selectedResultUris - item.uri
+                                        } else {
+                                            selectedResultUris + item.uri
+                                        }
+                                    },
                                     onOpen = onOpenMedia
                                 )
                             }
@@ -1512,6 +1657,15 @@ private fun SubmittedResultsContent(
                                 containerWidth = containerWidth,
                                 rowIndex = rowIndex,
                                 isSquare = true,
+                                selectedUris = selectedResultUris,
+                                dragSelectionController = slideSelectionController,
+                                onToggleSelection = { item ->
+                                    selectedResultUris = if (item.uri in selectedResultUris) {
+                                        selectedResultUris - item.uri
+                                    } else {
+                                        selectedResultUris + item.uri
+                                    }
+                                },
                                 onOpen = onOpenMedia
                             )
                         }
@@ -1558,7 +1712,7 @@ private fun SubmittedResultsContent(
         }
 
         AnimatedVisibility(
-            visible = showResultsBackToTop,
+            visible = showResultsBackToTop && !selectionMode,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 16.dp),
@@ -1584,6 +1738,47 @@ private fun SubmittedResultsContent(
                     contentDescription = "Back to top"
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = selectionMode,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
+        ) {
+            HomeSelectionToolbar(
+                selectedUris = selectedResultUris,
+                totalCount = results.size,
+                onClose = { selectedResultUris = emptySet() },
+                onSelectAllToggle = {
+                    selectedResultUris = if (selectedResultUris.size == results.size) {
+                        emptySet()
+                    } else {
+                        results.map { it.uri }.toSet()
+                    }
+                },
+                onShare = {
+                    onShareSelected(results.filter { it.uri in selectedResultUris })
+                },
+                onMoveToLocked = {
+                    val selectedItems = results.filter { it.uri in selectedResultUris }
+                    selectedResultUris = emptySet()
+                    onMoveSelectedToLocked(selectedItems)
+                },
+                onMoveToBin = {
+                    val selectedItems = results.filter { it.uri in selectedResultUris }
+                    selectedResultUris = emptySet()
+                    onMoveSelectedToBin(selectedItems)
+                },
+                onAddToAlbum = {
+                    val selectedItems = results.filter { it.uri in selectedResultUris }
+                    selectedResultUris = emptySet()
+                    onAddSelectedToAlbum(selectedItems)
+                }
+            )
         }
     }
 }

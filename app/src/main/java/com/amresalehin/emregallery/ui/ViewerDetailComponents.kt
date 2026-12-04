@@ -35,9 +35,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.alpha
@@ -162,6 +166,83 @@ fun DetailCard(
     }
 }
 
+@Composable
+private fun MiddleEllipsisText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val availableWidthPx = with(density) { maxWidth.roundToPx() }
+        val displayedText = remember(text, availableWidthPx, style, textMeasurer) {
+            middleEllipsizeToFit(
+                text = text,
+                maxWidthPx = availableWidthPx,
+                style = style,
+                textMeasurer = textMeasurer
+            )
+        }
+
+        Text(
+            text = displayedText,
+            style = style,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip
+        )
+    }
+}
+
+private fun middleEllipsizeToFit(
+    text: String,
+    maxWidthPx: Int,
+    style: TextStyle,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer
+): String {
+    if (text.isEmpty() || maxWidthPx <= 0) return ""
+
+    val constraints = Constraints(maxWidth = maxWidthPx)
+    fun fits(candidate: String): Boolean {
+        return !textMeasurer.measure(
+            text = candidate,
+            style = style,
+            overflow = TextOverflow.Clip,
+            softWrap = false,
+            maxLines = 1,
+            constraints = constraints
+        ).hasVisualOverflow
+    }
+
+    if (fits(text)) return text
+
+    val ellipsis = "..."
+    if (!fits(ellipsis)) return ""
+
+    var retainedCharacters = 0
+    var upperBound = text.length
+    while (retainedCharacters < upperBound) {
+        val candidateCount = (retainedCharacters + upperBound + 1) / 2
+        val prefixCount = (candidateCount + 1) / 2
+        val suffixCount = candidateCount / 2
+        val candidate = text.take(prefixCount) + ellipsis + text.takeLast(suffixCount)
+
+        if (fits(candidate)) {
+            retainedCharacters = candidateCount
+        } else {
+            upperBound = candidateCount - 1
+        }
+    }
+
+    val prefixCount = (retainedCharacters + 1) / 2
+    val suffixCount = retainedCharacters / 2
+    return text.take(prefixCount) + ellipsis + text.takeLast(suffixCount)
+}
+
 /**
  * Top header displaying:
  * - Line 1: Filename
@@ -181,13 +262,10 @@ fun DetailDrawerHeader(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        Text(
+        MiddleEllipsisText(
             text = item.name,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(2.dp))
         Text(

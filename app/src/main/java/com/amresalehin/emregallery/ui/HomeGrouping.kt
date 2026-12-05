@@ -116,6 +116,31 @@ internal fun buildFastScrollSections(
 internal fun fastScrollSortLabel(item: MediaItem, sortOrder: String): String =
     fastScrollSortLabel(item, sortOrder, SimpleDateFormat("d MMM yyyy", Locale.getDefault()))
 
+/**
+ * Builds sort-preview anchors for a LazyVerticalGrid. Group dots use separate
+ * group-header anchors; this list contains one sort-value anchor per media cell.
+ */
+internal fun buildGroupedGridSortPreviewSections(
+    groups: List<Pair<String?, List<MediaItem>>>,
+    sortOrder: String,
+    leadingItemCount: Int = 0
+): List<FastScrollSection> {
+    val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+    val sections = ArrayList<FastScrollSection>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+
+    groups.forEach { (groupLabel, items) ->
+        if (!groupLabel.isNullOrBlank()) itemIndex += 1 // Full-span group header.
+        items.forEach { item ->
+            sections += FastScrollSection(
+                itemIndex = itemIndex++,
+                label = fastScrollSortLabel(item, sortOrder, dateFormat)
+            )
+        }
+    }
+    return sections
+}
+
 private fun fastScrollSortLabel(
     item: MediaItem,
     sortOrder: String,

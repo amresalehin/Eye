@@ -90,7 +90,27 @@ private data class FastScrollbarMetrics(
     val canScroll: Boolean = false
 )
 
+internal const val FAST_SCROLLBAR_THUMB_HEIGHT_DP = 56f
 internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 1.5f
+
+/**
+ * Returns the fixed 56 dp thumb height in pixels, capped to the available track.
+ * Content size affects thumb travel, never its visual length.
+ */
+internal fun calculateFixedFastScrollbarThumbHeightPx(
+    viewportHeightPx: Float,
+    density: Float
+): Float {
+    if (
+        !viewportHeightPx.isFinite() ||
+        viewportHeightPx <= 0f ||
+        !density.isFinite() ||
+        density <= 0f
+    ) {
+        return 0f
+    }
+    return (FAST_SCROLLBAR_THUMB_HEIGHT_DP * density).coerceAtMost(viewportHeightPx)
+}
 
 /** Converts the grid's cell-based LazyGrid index into an estimated pixel scroll position. */
 internal fun gridFastScrollbarPositionPx(
@@ -155,7 +175,7 @@ private data class FastScrollbarGeometry(
 private fun calculateFastScrollbarGeometry(
     snapshot: FastScrollbarLayoutSnapshot,
     viewportHeightPx: Float,
-    minThumbPx: Float
+    density: Float
 ): FastScrollbarGeometry {
     if (
         snapshot.totalItemsCount <= 0 ||
@@ -169,9 +189,11 @@ private fun calculateFastScrollbarGeometry(
         )
     }
 
-    val thumbHeight = (
-        viewportHeightPx * snapshot.visibleItemsCount / snapshot.totalItemsCount.toFloat()
-    ).coerceIn(minThumbPx, viewportHeightPx)
+    // Keep the draggable thumb visually consistent; only its available travel changes.
+    val thumbHeight = calculateFixedFastScrollbarThumbHeightPx(
+        viewportHeightPx = viewportHeightPx,
+        density = density
+    )
 
     return FastScrollbarGeometry(
         totalItemsCount = snapshot.totalItemsCount,
@@ -350,7 +372,7 @@ internal fun HomeFastScrollbar(
     var normalScrollPillVisible by remember(listState) { mutableStateOf(false) }
     var hasScrolledPastRevealDistance by remember(listState) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
+
 
     // Show the scrollbar immediately when scrolling starts. Keep it visible
     // through short fling gaps, then hide it after the existing idle delay.
@@ -456,7 +478,7 @@ internal fun HomeFastScrollbar(
                         }
                     }
             }
-            LaunchedEffect(listState, viewportHeightPx, minThumbPx) {
+            LaunchedEffect(listState, viewportHeightPx, density.density) {
                 // Visible-item count and first-row height can fluctuate as partially clipped
                 // variable-height rows cross the viewport. Do not feed those pixel-by-pixel
                 // layout changes, or top/bottom edge transitions, back into thumb dimensions.
@@ -475,7 +497,7 @@ internal fun HomeFastScrollbar(
                     scrollbarGeometry = calculateFastScrollbarGeometry(
                         snapshot = snapshot,
                         viewportHeightPx = viewportHeightPx,
-                        minThumbPx = minThumbPx
+                        density = density.density
                     )
                 }
             }
@@ -639,7 +661,7 @@ internal fun HomeFastScrollbar(
                                                 trackHeight > 0f
                                             ) {
                                                 val thumbHeight = geometry.thumbHeightPx
-                                                    .coerceIn(minThumbPx, trackHeight)
+                                                    .coerceAtMost(trackHeight).coerceAtLeast(1f)
                                                 val maxThumbTravel =
                                                     (trackHeight - thumbHeight).coerceAtLeast(1f)
 
@@ -686,7 +708,7 @@ internal fun HomeFastScrollbar(
                                                 trackHeight > 0f
                                             ) {
                                                 val thumbHeight = geometry.thumbHeightPx
-                                                    .coerceIn(minThumbPx, trackHeight)
+                                                    .coerceAtMost(trackHeight).coerceAtLeast(1f)
                                                 val maxThumbTravel =
                                                     (trackHeight - thumbHeight).coerceAtLeast(1f)
                                                 val maxItemIndex =
@@ -829,7 +851,7 @@ internal fun HomeFastGridScrollbar(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
+
     var dragging by remember(gridState) { mutableStateOf(false) }
     var scrollbarVisible by remember(gridState) { mutableStateOf(false) }
     var viewportHeightPx by remember(gridState) { mutableFloatStateOf(0f) }
@@ -909,7 +931,7 @@ internal fun HomeFastGridScrollbar(
             }
     }
 
-    LaunchedEffect(gridState, viewportHeightPx, minThumbPx) {
+    LaunchedEffect(gridState, viewportHeightPx, density.density) {
         snapshotFlow {
             val layout = gridState.layoutInfo
             val visible = layout.visibleItemsInfo
@@ -931,7 +953,7 @@ internal fun HomeFastGridScrollbar(
             scrollbarGeometry = calculateFastScrollbarGeometry(
                 snapshot = snapshot,
                 viewportHeightPx = viewportHeightPx,
-                minThumbPx = minThumbPx
+                density = density.density
             )
         }
     }
@@ -1089,7 +1111,7 @@ internal fun HomeFastGridScrollbar(
                                             trackHeight > 0f
                                         ) {
                                             val thumbHeight = geometry.thumbHeightPx
-                                                .coerceIn(minThumbPx, trackHeight)
+                                                .coerceAtMost(trackHeight).coerceAtLeast(1f)
                                             val maxThumbTravel =
                                                 (trackHeight - thumbHeight).coerceAtLeast(1f)
                                             val pointerYInTrack = currentThumbTop + change.position.y

@@ -492,8 +492,8 @@ fun PeopleScreen(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         if (peopleGroupByInitials) {
                             peopleInitialGroups.forEach { (initial, people) ->
@@ -1392,7 +1392,7 @@ private fun PeopleGridItem(
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        PersonAvatar(person = person, size = 96.dp)
+        PersonAvatar(person = person, size = 108.dp)
         if (person.isNamed && person.displayName.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(

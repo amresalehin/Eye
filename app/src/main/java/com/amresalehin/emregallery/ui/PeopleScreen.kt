@@ -503,8 +503,7 @@ fun PeopleScreen(
                         }
                     }
                 }
-
-        }
+            }
         } else {
             // Selected Person Own Page (Matching Image 2)
             Row(

@@ -1023,6 +1023,7 @@ fun ViewerScreen(
                     defaultOcrModel = defaultOcrModel,
                     defaultMlKitLanguages = defaultMlKitLanguages,
                     defaultPpOcrScriptPacks = defaultPpOcrScriptPacks,
+                    defaultOcrEngine = defaultOcrEngine,
                     onOpenPerson = onOpenPerson,
                     onAddTags = onAddTags,
                     onAddToNamedAlbum = onAddToNamedAlbum,

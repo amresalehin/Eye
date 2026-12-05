@@ -47,11 +47,12 @@ class ViewerDetailsState(
     defaultOcrLanguages: Set<String>,
     initialOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
-    defaultPpOcrScriptPacks: Set<String> = setOf("latin")
+    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultOcrEngine: String = "tesseract"
 ) {
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
-    var ocrEngine by mutableStateOf("tesseract")
+    var ocrEngine by mutableStateOf(defaultOcrEngine)
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
             val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
@@ -162,14 +163,15 @@ fun rememberViewerDetailsState(
     defaultOcrLanguages: Set<String>,
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
-    defaultPpOcrScriptPacks: Set<String> = setOf("latin")
+    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultOcrEngine: String = "tesseract"
 ): ViewerDetailsState {
     val context = LocalContext.current
-    val state = remember(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks) {
-        ViewerDetailsState(context, item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks)
+    val state = remember(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine) {
+        ViewerDetailsState(context, item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine)
     }
 
-    LaunchedEffect(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks) {
+    LaunchedEffect(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine) {
         state.loadData()
     }
 
@@ -207,6 +209,7 @@ fun ViewerDetailsDrawer(
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
     defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultOcrEngine: String = "tesseract",
     onOpenPerson: ((personId: String, engineId: String) -> Unit)? = null,
     onAddTags: (Collection<String>) -> Unit = { tags -> tags.forEach(onAddTag) },
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
@@ -217,7 +220,7 @@ fun ViewerDetailsDrawer(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks)
+    val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine)
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
     val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }

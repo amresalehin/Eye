@@ -544,9 +544,10 @@ object PpOcrV5Engine {
             val r = ((px shr 16) and 0xFF) / 255f
             val g = ((px shr 8) and 0xFF) / 255f
             val b = (px and 0xFF) / 255f
-            output[i] = (r - mean[0]) / std[0]
+            // Standard PaddleOCR ONNX exports expect BGR channel order.
+            output[i] = (b - mean[0]) / std[0]
             output[planeSize + i] = (g - mean[1]) / std[1]
-            output[2 * planeSize + i] = (b - mean[2]) / std[2]
+            output[2 * planeSize + i] = (r - mean[2]) / std[2]
         }
         return output
     }
@@ -563,9 +564,9 @@ object PpOcrV5Engine {
             val r = (((px shr 16) and 0xFF) / 255f - 0.5f) / 0.5f
             val g = (((px shr 8) and 0xFF) / 255f - 0.5f) / 0.5f
             val b = ((px and 0xFF) / 255f - 0.5f) / 0.5f
-            output[i] = r
+            output[i] = b
             output[planeSize + i] = g
-            output[2 * planeSize + i] = b
+            output[2 * planeSize + i] = r
         }
         return output
     }
@@ -576,9 +577,13 @@ object PpOcrV5Engine {
         when (raw) {
             is Array<*> -> {
                 val batch0 = raw.firstOrNull() as? Array<*> ?: return out
-                val chan0 = batch0.firstOrNull() as? Array<*> ?: return out
-                for (y in 0 until min(height, chan0.size)) {
-                    val row = chan0[y] as? FloatArray ?: continue
+                val rows = if (batch0.firstOrNull() is FloatArray) {
+                    batch0
+                } else {
+                    batch0.firstOrNull() as? Array<*> ?: return out
+                }
+                for (y in 0 until min(height, rows.size)) {
+                    val row = rows[y] as? FloatArray ?: continue
                     System.arraycopy(row, 0, out, y * width, min(width, row.size))
                 }
             }

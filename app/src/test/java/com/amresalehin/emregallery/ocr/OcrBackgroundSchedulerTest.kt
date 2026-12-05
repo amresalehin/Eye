@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ocr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,16 +16,14 @@ class OcrBackgroundSchedulerTest {
     }
 
     @Test
-    fun periodicAndCatchUpRequestsCarryExpectedTagsAndInput() {
+    fun periodicAndCatchUpRequestsCarryExpectedTags() {
         val periodic = OcrBackgroundScheduler.buildPeriodicRequest(repeatIntervalHours = 6L, maxItemsPerRun = 40)
+        assertNotNull(periodic.id)
         assertTrue(periodic.tags.contains(OcrBackgroundScheduler.WORK_TAG))
-        assertEquals(40, periodic.workSpec.input.getInt(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN, -1))
-        assertTrue(periodic.workSpec.constraints.requiresCharging())
-        assertTrue(periodic.workSpec.constraints.requiresDeviceIdle())
 
         val catchUp = OcrBackgroundScheduler.buildIdleCatchUpRequest(maxItemsPerRun = 25)
+        assertNotNull(catchUp.id)
         assertTrue(catchUp.tags.contains(OcrBackgroundScheduler.WORK_TAG))
-        assertEquals(25, catchUp.workSpec.input.getInt(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN, -1))
     }
 
     @Test

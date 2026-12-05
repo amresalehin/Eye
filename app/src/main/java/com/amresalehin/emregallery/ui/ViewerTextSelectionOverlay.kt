@@ -2,8 +2,8 @@ package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.ocr.OcrPoint
 import com.amresalehin.emregallery.ocr.OcrTextBox
+import kotlin.math.hypot
 
 /**
  * Pixel rectangle occupied by a ContentScale.Fit image inside its host container.
@@ -111,7 +112,6 @@ object ViewerTextSelectionGeometry {
             if (pts.size < 3) continue
             val mapped = pts.map { mapNormalizedPoint(it, rect) }
             if (isPointInPolygon(x, y, mapped)) return i
-            // Small touch-friendly fallback around the polygon's axis-aligned bounds
             val minX = mapped.minOf { it.first } - paddingPx
             val maxX = mapped.maxOf { it.first } + paddingPx
             val minY = mapped.minOf { it.second } - paddingPx
@@ -146,7 +146,8 @@ object ViewerTextSelectionGeometry {
 
 /**
  * Interactive Jetpack Compose Canvas overlay drawn directly over the viewer's fitted image.
- * Supports tap-to-toggle and drag-to-select across recognized text polygons.
+ * Uses a single gesture handler supporting tap-to-toggle and single-finger drag-to-select
+ * while yielding multi-touch pinch-to-zoom gestures to the parent zoomable container.
  */
 @Composable
 fun ViewerTextSelectionOverlay(
@@ -167,34 +168,64 @@ fun ViewerTextSelectionOverlay(
             .testTag("viewer_text_selection_canvas")
             .onSizeChanged { containerSize = it }
             .pointerInput(boxes, intrinsicWidth, intrinsicHeight, containerSize) {
-                detectTapGestures { offset ->
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     val rect = ViewerTextSelectionGeometry.computeFittedImageRect(
                         containerWidth = containerSize.width.toFloat(),
                         containerHeight = containerSize.height.toFloat(),
                         imageWidth = intrinsicWidth,
                         imageHeight = intrinsicHeight
                     )
-                    val hit = ViewerTextSelectionGeometry.hitTestBoxIndex(offset.x, offset.y, boxes, rect)
-                    if (hit >= 0) onToggleBox(hit)
-                }
-            }
-            .pointerInput(boxes, intrinsicWidth, intrinsicHeight, containerSize) {
-                detectDragGestures { change, _ ->
-                    val rect = ViewerTextSelectionGeometry.computeFittedImageRect(
-                        containerWidth = containerSize.width.toFloat(),
-                        containerHeight = containerSize.height.toFloat(),
-                        imageWidth = intrinsicWidth,
-                        imageHeight = intrinsicHeight
-                    )
-                    val hit = ViewerTextSelectionGeometry.hitTestBoxIndex(
-                        change.position.x,
-                        change.position.y,
+                    val downHit = ViewerTextSelectionGeometry.hitTestBoxIndex(
+                        down.position.x,
+                        down.position.y,
                         boxes,
                         rect
                     )
-                    if (hit >= 0) {
-                        change.consume()
-                        onSelectBox(hit)
+                    var dragged = false
+                    var multiTouch = false
+                    if (downHit >= 0) {
+                        down.consume()
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedChanges = event.changes.filter { it.pressed }
+                        if (pressedChanges.size > 1) {
+                            multiTouch = true
+                            break
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (!dragged && !multiTouch && downHit >= 0) {
+                                change.consume()
+                                onToggleBox(downHit)
+                            }
+                            break
+                        }
+                        val moveDist = hypot(
+                            (change.position.x - down.position.x).toDouble(),
+                            (change.position.y - down.position.y).toDouble()
+                        ).toFloat()
+                        if (moveDist > touchSlop) {
+                            dragged = true
+                            if (downHit >= 0) onSelectBox(downHit)
+                        }
+                        if (dragged) {
+                            val moveHit = ViewerTextSelectionGeometry.hitTestBoxIndex(
+                                change.position.x,
+                                change.position.y,
+                                boxes,
+                                rect
+                            )
+                            if (moveHit >= 0) {
+                                change.consume()
+                                onSelectBox(moveHit)
+                            } else if (downHit >= 0) {
+                                change.consume()
+                            }
+                        }
                     }
                 }
             }

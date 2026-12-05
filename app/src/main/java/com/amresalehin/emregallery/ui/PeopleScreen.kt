@@ -117,7 +117,7 @@ fun PeopleScreen(
     var showAllPeople by remember { mutableStateOf(false) }
     var peopleSortBy by remember { mutableStateOf("count") }
     var peopleGroupByInitials by remember { mutableStateOf(false) }
-    var peopleViewOptionsExpanded by remember { mutableStateOf(false) }
+    var showPeopleViewOptions by remember { mutableStateOf(false) }
     var engineDropdownExpanded by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
 
@@ -415,76 +415,17 @@ fun PeopleScreen(
                     }
                 }
 
-                // People view options: independent grouping and sorting choices.
-                Box {
-                    IconButton(
-                        onClick = { peopleViewOptionsExpanded = true },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "People view options",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = peopleViewOptionsExpanded,
-                        onDismissRequest = { peopleViewOptionsExpanded = false }
-                    ) {
-                        Text(
-                            text = "Group By",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        DropdownMenuItem(
-                            text = { Text("None") },
-                            trailingIcon = if (!peopleGroupByInitials) {
-                                { Icon(Icons.Default.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                peopleGroupByInitials = false
-                                peopleViewOptionsExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Initials") },
-                            trailingIcon = if (peopleGroupByInitials) {
-                                { Icon(Icons.Default.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                peopleGroupByInitials = true
-                                peopleViewOptionsExpanded = false
-                            }
-                        )
-                        HorizontalDivider()
-                        Text(
-                            text = "Sort By",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Count") },
-                            trailingIcon = if (peopleSortBy == "count") {
-                                { Icon(Icons.Default.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                peopleSortBy = "count"
-                                peopleViewOptionsExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Initial") },
-                            trailingIcon = if (peopleSortBy == "initial") {
-                                { Icon(Icons.Default.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                peopleSortBy = "initial"
-                                peopleViewOptionsExpanded = false
-                            }
-                        )
-                    }
+                IconButton(
+                    onClick = { showPeopleViewOptions = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .then(Modifier)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "People view options",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
 
@@ -826,6 +767,20 @@ fun PeopleScreen(
         }
     }
 
+    // People view options use the same modal-sheet/card visual language as Home.
+    if (showPeopleViewOptions && selectedPersonId == null) {
+        PeopleViewOptionsBottomSheet(
+            groupByInitials = peopleGroupByInitials,
+            sortBy = peopleSortBy,
+            onApply = { groupByInitials, sortBy ->
+                peopleGroupByInitials = groupByInitials
+                peopleSortBy = sortBy
+                showPeopleViewOptions = false
+            },
+            onDismiss = { showPeopleViewOptions = false }
+        )
+    }
+
     // Avatar Picker Modal Bottom Sheet
     if (showAvatarPicker && selectedPerson != null) {
         ModalBottomSheet(
@@ -1052,6 +1007,216 @@ fun PeopleScreen(
                 TextButton(onClick = { selectedMediaForAction = null }) { Text("Close") }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PeopleViewOptionsBottomSheet(
+    groupByInitials: Boolean,
+    sortBy: String,
+    onApply: (groupByInitials: Boolean, sortBy: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var tempGroupByInitials by remember(groupByInitials) {
+        mutableStateOf(groupByInitials)
+    }
+    var tempSortBy by remember(sortBy) {
+        mutableStateOf(sortBy)
+    }
+    val applySelections = {
+        onApply(tempGroupByInitials, tempSortBy)
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = applySelections,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Text(
+                text = "Group By",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PeopleViewOptionCard(
+                    label = "None",
+                    icon = Icons.Default.Block,
+                    selected = !tempGroupByInitials,
+                    testTag = "people_group_none",
+                    modifier = Modifier.weight(1f),
+                    onClick = { tempGroupByInitials = false }
+                )
+                PeopleViewOptionCard(
+                    label = "Initials",
+                    icon = Icons.Default.TextFields,
+                    selected = tempGroupByInitials,
+                    testTag = "people_group_initials",
+                    modifier = Modifier.weight(1f),
+                    onClick = { tempGroupByInitials = true }
+                )
+            }
+
+            Text(
+                text = "Sort By",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PeopleViewOptionCard(
+                    label = "Count",
+                    icon = Icons.Default.BarChart,
+                    selected = tempSortBy == "count",
+                    testTag = "people_sort_count",
+                    modifier = Modifier.weight(1f),
+                    onClick = { tempSortBy = "count" }
+                )
+                PeopleViewOptionCard(
+                    label = "Initial",
+                    icon = Icons.Default.SortByAlpha,
+                    selected = tempSortBy == "initial",
+                    testTag = "people_sort_initial",
+                    modifier = Modifier.weight(1f),
+                    onClick = { tempSortBy = "initial" }
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        tempGroupByInitials = false
+                        tempSortBy = "count"
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("people_view_options_reset")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Default.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Reset to Default",
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeopleViewOptionCard(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = if (selected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        modifier = modifier
+            .height(82.dp)
+            .then(Modifier)
+            .semantics(mergeDescendants = true) {}
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

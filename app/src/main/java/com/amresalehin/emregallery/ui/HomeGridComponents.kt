@@ -810,7 +810,9 @@ internal fun HomeFastScrollbar(
 @Composable
 internal fun HomeFastGridScrollbar(
     gridState: LazyGridState,
-    thumbColor: Color
+    thumbColor: Color,
+    sections: List<FastScrollSection> = emptyList(),
+    previewSections: List<FastScrollSection> = sections
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -893,6 +895,36 @@ internal fun HomeFastGridScrollbar(
         animationSpec = tween(durationMillis = if (scrollbarVisible) 0 else 180),
         label = "grid fast scrollbar visibility"
     )
+    val activeGroupSection by remember(gridState, sections) {
+        derivedStateOf {
+            findActiveFastScrollSection(sections, gridState.firstVisibleItemIndex)
+        }
+    }
+    val activePreviewSection by remember(gridState, previewSections) {
+        derivedStateOf {
+            findActiveFastScrollSection(previewSections, gridState.firstVisibleItemIndex)
+        }
+    }
+    val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
+    val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
+    val markerX = remember(density) { with(density) { 32.dp.toPx() } }
+    val markerPath = remember(
+        sections,
+        scrollbarGeometry.totalItemsCount,
+        scrollbarGeometry.maxIndex,
+        scrollbarGeometry.thumbHeightPx,
+        scrollbarGeometry.maxThumbTravelPx,
+        scrollbarGeometry.canScroll,
+        markerX,
+        markerRadiusPx
+    ) {
+        buildFastScrollbarMarkerPath(
+            sections = sections,
+            geometry = scrollbarGeometry,
+            markerX = markerX,
+            markerRadius = markerRadiusPx
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -909,6 +941,25 @@ internal fun HomeFastGridScrollbar(
             val geometry = scrollbarGeometry
             val metrics = scrollbarMetricsState.value
             if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
+
+            drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
+            val activeGroup = activeGroupSection
+            if (
+                activeGroup != null &&
+                activeGroup.itemIndex in 0 until geometry.totalItemsCount
+            ) {
+                val activeMarkerTop = (
+                    activeGroup.itemIndex.toFloat() / geometry.maxIndex
+                ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                val activeMarkerY = (
+                    activeMarkerTop + geometry.thumbHeightPx / 2f
+                ).coerceIn(0f, size.height)
+                drawCircle(
+                    color = thumbColor.copy(alpha = 0.98f),
+                    radius = activeMarkerRadiusPx,
+                    center = Offset(markerX, activeMarkerY)
+                )
+            }
 
             val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
             val thumbWidth = 5.dp.toPx()
@@ -1031,6 +1082,49 @@ internal fun HomeFastGridScrollbar(
                         .width(5.dp)
                         .fillMaxHeight()
                         .background(thumbColor.copy(alpha = 0.001f), RoundedCornerShape(3.dp))
+                )
+            }
+        }
+
+        val previewSection = activePreviewSection
+        if (dragging && scrollbarGeometry.canScroll && previewSection != null) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .widthIn(min = 112.dp, max = 184.dp)
+                    .heightIn(min = 42.dp)
+                    .graphicsLayer {
+                        val metrics = scrollbarMetricsState.value
+                        val liveDragTop = dragThumbTopState.floatValue
+                        val effectiveThumbTop = if (!liveDragTop.isNaN()) {
+                            liveDragTop
+                        } else {
+                            metrics.thumbTopPx
+                        }
+                        val bubbleHeightPx = 42.dp.toPx()
+                        val bubbleTopPx = (
+                            effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                        ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                        translationX = -44.dp.toPx()
+                        translationY = bubbleTopPx
+                        alpha = scrollbarAlpha
+                    },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 4.dp
+            ) {
+                Text(
+                    text = previewSection.label,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

@@ -132,6 +132,19 @@ fun AlbumCatalogScreen(
         }
     }
 
+    val scrollbarSections = remember(albumSections, listViewSelected, gridColumns) {
+        val columns = gridColumns.coerceIn(1, 6)
+        buildGroupedFastScrollSections(
+            albumSections.map { section ->
+                section.title to if (listViewSelected) {
+                    section.albums.size
+                } else {
+                    (section.albums.size + columns - 1) / columns
+                }
+            }
+        )
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Spacer(Modifier.statusBarsPadding())
         CollectionBrowserSearchBar(
@@ -255,7 +268,9 @@ fun AlbumCatalogScreen(
                         listState = catalogueListState,
                         topContentPadding = 0.dp,
                         bottomContentPadding = 0.dp,
-                        thumbColor = MaterialTheme.colorScheme.primary
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = scrollbarSections,
+                        previewSections = scrollbarSections
                     )
                 }
             }

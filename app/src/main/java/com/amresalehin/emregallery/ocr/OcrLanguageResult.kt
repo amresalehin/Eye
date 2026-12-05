@@ -17,11 +17,15 @@ data class OcrLanguageResult(
     val status: OcrResultStatus,
     val text: String = "",
     val errorMessage: String? = null,
-    val modelId: String = ""
+    val modelId: String = "",
+    val boxes: List<OcrTextBox> = emptyList()
 ) {
     val id: String
         get() = "${engine.lowercase(Locale.ROOT)}:${modelId.lowercase(Locale.ROOT)}:${languageCode.lowercase(Locale.ROOT)}"
 
     val hasText: Boolean
         get() = status == OcrResultStatus.SUCCESS && text.isNotBlank()
+
+    val hasBoxes: Boolean
+        get() = boxes.isNotEmpty()
 }

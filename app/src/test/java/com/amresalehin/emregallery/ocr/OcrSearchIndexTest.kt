@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ocr
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,5 +43,61 @@ class OcrSearchIndexTest {
 
         assertTrue(index.searchUris("old").isEmpty())
         assertEquals(setOf(uri), index.searchUris("receipt"))
+    }
+
+    @Test
+    fun fts5RanksMoreRelevantDocumentsFirstAndSupportsMultilingualPrefix() {
+        index.save("content://media/item/10", "General note mentioning invoice once among many unrelated words")
+        index.save("content://media/item/11", "Invoice total invoice summary invoice receipt")
+        index.save("content://media/item/12", "বাংলা রসিদ মোট ৫০০ টাকা")
+
+        val ranked = index.searchUris("invoice").toList()
+        assertEquals(listOf("content://media/item/11", "content://media/item/10"), ranked)
+        assertTrue(index.searchUris("রসিদ").contains("content://media/item/12"))
+    }
+
+    @Test
+    fun upgradesV3Fts4IndexToV4Fts5AndPreservesExistingDocuments() {
+        index.close()
+        context.deleteDatabase("ocr_search.db")
+        val dbFile = context.getDatabasePath("ocr_search.db")
+        dbFile.parentFile?.mkdirs()
+
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { v3Db ->
+            v3Db.execSQL(
+                """
+                CREATE TABLE ocr_search_documents (
+                    uri TEXT PRIMARY KEY NOT NULL,
+                    text TEXT NOT NULL DEFAULT ''
+                )
+                """.trimIndent()
+            )
+            v3Db.execSQL(
+                """
+                CREATE VIRTUAL TABLE ocr_search_fts USING fts4(
+                    uri,
+                    text,
+                    notindexed=uri,
+                    tokenize=unicode61 "remove_diacritics=2",
+                    prefix='1,2,3,4,5'
+                )
+                """.trimIndent()
+            )
+            v3Db.execSQL(
+                "INSERT INTO ocr_search_documents(rowid, uri, text) VALUES (1, 'content://media/legacy/1', 'Boarding pass Kolkata to Delhi')"
+            )
+            v3Db.execSQL(
+                "INSERT INTO ocr_search_fts(rowid, uri, text) VALUES (1, 'content://media/legacy/1', 'Boarding pass Kolkata to Delhi')"
+            )
+            v3Db.version = 3
+        }
+
+        val upgraded = OcrSearchIndex(context)
+        try {
+            assertEquals(setOf("content://media/legacy/1"), upgraded.searchUris("Kolkata"))
+            assertEquals(setOf("content://media/legacy/1"), upgraded.searchUris("board"))
+        } finally {
+            upgraded.close()
+        }
     }
 }

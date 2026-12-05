@@ -3,11 +3,15 @@ package com.amresalehin.emregallery
 import com.amresalehin.emregallery.ocr.MlKitLanguage
 import com.amresalehin.emregallery.ocr.OcrEngine
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrPoint
 import com.amresalehin.emregallery.ocr.OcrResultStatus
+import com.amresalehin.emregallery.ocr.OcrTextBox
+import com.amresalehin.emregallery.ocr.OcrTextBoxCodec
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ui.OcrState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -108,8 +112,44 @@ class OcrEngineTest {
         assertTrue(latin.id != english.id)
         assertTrue(english.id != bengali.id)
         assertTrue(latin.hasText)
+        assertFalse(latin.hasBoxes)
         assertFalse(bengali.hasText)
         assertEquals(OcrResultStatus.EMPTY, bengali.status)
+    }
+
+    @Test
+    fun testOcrTextBoxValidityAndEmptyCodecBehavior() {
+        val validBox = OcrTextBox(
+            text = "Invoice #42",
+            points = listOf(
+                OcrPoint(0.05f, 0.10f),
+                OcrPoint(0.45f, 0.10f),
+                OcrPoint(0.45f, 0.16f),
+                OcrPoint(0.05f, 0.16f)
+            ),
+            confidence = 0.92f
+        )
+        val invalidBox = OcrTextBox(
+            text = "Too few points",
+            points = listOf(OcrPoint(0f, 0f), OcrPoint(1f, 1f))
+        )
+        assertTrue(validBox.isValid)
+        assertFalse(invalidBox.isValid)
+        assertNull(OcrTextBoxCodec.encode(emptyList()))
+        assertNull(OcrTextBoxCodec.encode(listOf(invalidBox)))
+        assertTrue(OcrTextBoxCodec.decode(null).isEmpty())
+        assertTrue(OcrTextBoxCodec.decode("").isEmpty())
+        assertTrue(OcrTextBoxCodec.decode("not-valid-json").isEmpty())
+
+        val resultWithBoxes = OcrLanguageResult(
+            languageCode = "latin",
+            languageName = "Latin",
+            engine = "google_mlkit",
+            status = OcrResultStatus.SUCCESS,
+            text = "Invoice #42",
+            boxes = listOf(validBox)
+        )
+        assertTrue(resultWithBoxes.hasBoxes)
     }
 
     @Test

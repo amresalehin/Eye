@@ -13,9 +13,12 @@ import java.util.Locale
  * recognizer only replaces that recognizer's record; outputs from other recognizers
  * and language models remain intact.
  */
-internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
+internal class OcrResultStore(
+    context: Context,
+    databaseName: String = DATABASE_NAME
+) : SQLiteOpenHelper(
     context.applicationContext,
-    DATABASE_NAME,
+    databaseName,
     null,
     DATABASE_VERSION
 ) {
@@ -37,6 +40,7 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
                 recognized_text TEXT NOT NULL DEFAULT '',
                 error_message TEXT,
                 updated_at INTEGER NOT NULL,
+                boxes_json TEXT,
                 PRIMARY KEY(media_uri, engine_id, model_id, language_code)
             )
             """.trimIndent()
@@ -47,14 +51,31 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            if (!hasColumn(db, "ocr_results", "boxes_json")) {
+                db.execSQL("ALTER TABLE ocr_results ADD COLUMN boxes_json TEXT")
+            }
+        }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean =
+        db.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIdx >= 0 && cursor.getString(nameIdx).equals(columnName, ignoreCase = true)) {
+                    return@use true
+                }
+            }
+            false
+        }
 
     fun readForMedia(mediaUri: String): List<OcrLanguageResult> = synchronized(DATABASE_LOCK) {
         val results = ArrayList<OcrLanguageResult>()
         readableDatabase.rawQuery(
             """
             SELECT language_code, language_name, engine_id, model_id,
-                   status, recognized_text, error_message
+                   status, recognized_text, error_message, boxes_json
             FROM ocr_results
             WHERE media_uri = ?
             ORDER BY updated_at ASC, rowid ASC
@@ -65,6 +86,7 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
                 val status = runCatching {
                     OcrResultStatus.valueOf(cursor.getString(4))
                 }.getOrDefault(OcrResultStatus.FAILED)
+                val boxesJson = if (cursor.isNull(7)) null else cursor.getString(7)
                 results += OcrLanguageResult(
                     languageCode = cursor.getString(0),
                     languageName = cursor.getString(1),
@@ -72,7 +94,8 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
                     modelId = cursor.getString(3),
                     status = status,
                     text = cursor.getString(5).orEmpty(),
-                    errorMessage = if (cursor.isNull(6)) null else cursor.getString(6)
+                    errorMessage = if (cursor.isNull(6)) null else cursor.getString(6),
+                    boxes = OcrTextBoxCodec.decode(boxesJson)
                 )
             }
         }
@@ -181,6 +204,7 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
         }
         val baseTimestamp = System.currentTimeMillis() * 1000L
         results.forEachIndexed { index, result ->
+            val encodedBoxes = OcrTextBoxCodec.encode(result.boxes)
             val values = ContentValues().apply {
                 put("media_uri", mediaUri)
                 put("engine_id", normalize(result.engine))
@@ -192,6 +216,8 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
                 if (result.errorMessage == null) putNull("error_message")
                 else put("error_message", result.errorMessage)
                 put("updated_at", baseTimestamp + index)
+                if (encodedBoxes == null) putNull("boxes_json")
+                else put("boxes_json", encodedBoxes)
             }
             db.insertWithOnConflict("ocr_results", null, values, conflict)
         }
@@ -201,7 +227,7 @@ internal class OcrResultStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "ocr_results.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private val DATABASE_LOCK = Any()
 
         @Volatile

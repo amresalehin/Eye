@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ocr
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -99,6 +100,118 @@ class OcrLanguageResultCacheTest {
         })
         assertTrue(TesseractOcr.searchCachedResults(context, "Fast English receipt").isEmpty())
         assertTrue(TesseractOcr.searchCachedResults(context, "Best Bengali").contains(uri.toString()))
+    }
+
+    @Test
+    fun persistsAndReadsBoundingBoxesAlongsideRecognizedText() {
+        val boxes = listOf(
+            OcrTextBox(
+                text = "Total ₹450",
+                points = listOf(
+                    OcrPoint(0.10f, 0.20f),
+                    OcrPoint(0.50f, 0.20f),
+                    OcrPoint(0.50f, 0.28f),
+                    OcrPoint(0.10f, 0.28f)
+                ),
+                confidence = 0.94f
+            )
+        )
+        TesseractOcr.saveCachedResults(context, uri, listOf(
+            OcrLanguageResult(
+                languageCode = "latin",
+                languageName = "Latin",
+                engine = "google_mlkit",
+                status = OcrResultStatus.SUCCESS,
+                text = "Total ₹450",
+                boxes = boxes
+            )
+        ))
+
+        val loaded = TesseractOcr.readCachedResults(context, uri).single()
+        assertTrue(loaded.hasBoxes)
+        assertEquals(1, loaded.boxes.size)
+        assertEquals("Total ₹450", loaded.boxes[0].text)
+        assertEquals(4, loaded.boxes[0].points.size)
+        assertEquals(0.10f, loaded.boxes[0].points[0].x, 0.0001f)
+        assertEquals(0.28f, loaded.boxes[0].points[2].y, 0.0001f)
+        assertEquals(0.94f, loaded.boxes[0].confidence, 0.0001f)
+    }
+
+    @Test
+    fun upgradesV1OcrResultsDatabaseToV2WithoutLosingExistingRows() {
+        val dbName = "ocr_results_v1_upgrade_test.db"
+        context.deleteDatabase(dbName)
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { v1Db ->
+            v1Db.execSQL(
+                """
+                CREATE TABLE ocr_results (
+                    media_uri TEXT NOT NULL,
+                    engine_id TEXT NOT NULL,
+                    model_id TEXT NOT NULL DEFAULT '',
+                    language_code TEXT NOT NULL,
+                    language_name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    recognized_text TEXT NOT NULL DEFAULT '',
+                    error_message TEXT,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY(media_uri, engine_id, model_id, language_code)
+                )
+                """.trimIndent()
+            )
+            v1Db.execSQL(
+                """
+                INSERT INTO ocr_results(
+                    media_uri, engine_id, model_id, language_code, language_name,
+                    status, recognized_text, error_message, updated_at
+                ) VALUES (
+                    'content://media/v1/1', 'tesseract', 'fast', 'eng', 'English',
+                    'SUCCESS', 'Legacy v1 invoice', NULL, 1000
+                )
+                """.trimIndent()
+            )
+            v1Db.version = 1
+        }
+
+        val upgradedStore = OcrResultStore(context, dbName)
+        try {
+            val legacyRows = upgradedStore.readForMedia("content://media/v1/1")
+            assertEquals(1, legacyRows.size)
+            assertEquals("Legacy v1 invoice", legacyRows[0].text)
+            assertFalse(legacyRows[0].hasBoxes)
+
+            val newBox = OcrTextBox(
+                text = "Upgraded box",
+                points = listOf(
+                    OcrPoint(0f, 0f),
+                    OcrPoint(0.4f, 0f),
+                    OcrPoint(0.4f, 0.1f),
+                    OcrPoint(0f, 0.1f)
+                ),
+                confidence = 0.99f
+            )
+            upgradedStore.upsert(
+                "content://media/v1/1",
+                listOf(
+                    OcrLanguageResult(
+                        languageCode = "latin",
+                        languageName = "Latin",
+                        engine = "google_mlkit",
+                        status = OcrResultStatus.SUCCESS,
+                        text = "Upgraded box",
+                        boxes = listOf(newBox)
+                    )
+                )
+            )
+            val allRows = upgradedStore.readForMedia("content://media/v1/1")
+            assertEquals(2, allRows.size)
+            assertEquals(1, allRows.single { it.engine == "google_mlkit" }.boxes.size)
+        } finally {
+            upgradedStore.close()
+            context.deleteDatabase(dbName)
+        }
     }
 
 }

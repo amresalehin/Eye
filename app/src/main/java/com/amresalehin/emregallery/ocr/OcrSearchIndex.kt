@@ -9,6 +9,8 @@ import java.util.Locale
 /**
  * Persistent full-text index for already-recognized OCR text.
  *
+ * Uses SQLite FTS5 (with BM25 relevance ranking) when supported by the device's
+ * SQLite build, falling back cleanly to FTS4 and then LIKE queries.
  * OCR itself is never run as part of search. Recognized text is indexed when saved,
  * and legacy text cache files are imported in the background once per media URI.
  */
@@ -32,7 +34,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 3) {
+        if (oldVersion < 4) {
             db.execSQL("DROP TABLE IF EXISTS ocr_search_fts")
             createFullTextTable(db)
             rebuildFullTextTable(db)
@@ -40,18 +42,34 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     private fun createFullTextTable(db: SQLiteDatabase) {
-        runCatching {
+        val fts5Created = runCatching {
             db.execSQL(
                 """
-                CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts4(
-                    uri,
+                CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts5(
+                    uri UNINDEXED,
                     text,
-                    notindexed=uri,
-                    tokenize=unicode61 "remove_diacritics=2",
-                    prefix='1,2,3,4,5'
+                    tokenize='unicode61 remove_diacritics 2',
+                    prefix='1 2 3 4 5'
                 )
                 """.trimIndent()
             )
+            true
+        }.getOrDefault(false)
+
+        if (!fts5Created) {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS ocr_search_fts USING fts4(
+                        uri,
+                        text,
+                        notindexed=uri,
+                        tokenize=unicode61 "remove_diacritics=2",
+                        prefix='1,2,3,4,5'
+                    )
+                    """.trimIndent()
+                )
+            }
         }
     }
 
@@ -60,6 +78,17 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ocr_search_fts' LIMIT 1",
             null
         ).use { it.moveToFirst() }
+
+    internal fun isUsingFts5(): Boolean = isFts5Table(readableDatabase)
+
+    private fun isFts5Table(db: SQLiteDatabase): Boolean =
+        db.rawQuery(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='ocr_search_fts' LIMIT 1",
+            null
+        ).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) return@use false
+            cursor.getString(0).contains("fts5", ignoreCase = true)
+        }
 
     private fun hasFullTextDocuments(db: SQLiteDatabase): Boolean =
         hasFullTextTable(db) && db.rawQuery(
@@ -139,8 +168,14 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         val matchQuery = buildMatchQuery(query)
         if (hasFullTextDocuments(db) && matchQuery != null) {
+            val useBm25 = isFts5Table(db)
             val sql = buildString {
-                append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ORDER BY rowid DESC")
+                append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ")
+                if (useBm25) {
+                    append("ORDER BY bm25(ocr_search_fts) ASC, rowid DESC")
+                } else {
+                    append("ORDER BY rowid DESC")
+                }
                 if (limit != null && limit > 0) append(" LIMIT ").append(limit)
             }
             val results = LinkedHashSet<String>()
@@ -152,7 +187,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             if (ftsSucceeded && results.isNotEmpty()) return results
         }
 
-        // Compatibility fallback for SQLite builds without FTS4 and punctuation-only input.
+        // Compatibility fallback for SQLite builds without FTS and punctuation-only input.
         return searchUrisLike(db, query, limit)
     }
 
@@ -248,6 +283,6 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "ocr_search.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
     }
 }

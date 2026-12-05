@@ -6,6 +6,7 @@ import android.net.Uri
 import com.amresalehin.emregallery.face.FaceImageDecoder
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -102,26 +103,80 @@ object MlKitOcr {
     private fun recognizeImageResults(
         inputImage: InputImage,
         languages: List<MlKitLanguage>
-    ): List<OcrLanguageResult> = languages.map { language ->
-        try {
-            val recognizer = getRecognizer(language)
-            val result = Tasks.await(recognizer.process(inputImage), 45, TimeUnit.SECONDS)
-            val text = result.text.trim()
-            OcrLanguageResult(
-                languageCode = language.code,
-                languageName = language.title,
-                engine = "google_mlkit",
-                status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
-                text = text
-            )
-        } catch (error: Exception) {
-            OcrLanguageResult(
-                languageCode = language.code,
-                languageName = language.title,
-                engine = "google_mlkit",
-                status = OcrResultStatus.FAILED,
-                errorMessage = error.localizedMessage ?: error.message ?: "ML Kit recognition failed."
-            )
+    ): List<OcrLanguageResult> {
+        val uprightWidth = if (inputImage.rotationDegrees == 90 || inputImage.rotationDegrees == 270) {
+            inputImage.height
+        } else {
+            inputImage.width
+        }
+        val uprightHeight = if (inputImage.rotationDegrees == 90 || inputImage.rotationDegrees == 270) {
+            inputImage.width
+        } else {
+            inputImage.height
+        }
+        return languages.map { language ->
+            try {
+                val recognizer = getRecognizer(language)
+                val result = Tasks.await(recognizer.process(inputImage), 45, TimeUnit.SECONDS)
+                val text = result.text.trim()
+                val boxes = extractLineBoxes(result, uprightWidth, uprightHeight)
+                OcrLanguageResult(
+                    languageCode = language.code,
+                    languageName = language.title,
+                    engine = "google_mlkit",
+                    status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                    text = text,
+                    boxes = boxes
+                )
+            } catch (error: Exception) {
+                OcrLanguageResult(
+                    languageCode = language.code,
+                    languageName = language.title,
+                    engine = "google_mlkit",
+                    status = OcrResultStatus.FAILED,
+                    errorMessage = error.localizedMessage ?: error.message ?: "ML Kit recognition failed."
+                )
+            }
+        }
+    }
+
+    internal fun extractLineBoxes(
+        result: Text,
+        uprightWidth: Int,
+        uprightHeight: Int
+    ): List<OcrTextBox> {
+        if (uprightWidth <= 0 || uprightHeight <= 0) return emptyList()
+        val w = uprightWidth.toFloat()
+        val h = uprightHeight.toFloat()
+        return buildList {
+            for (block in result.textBlocks) {
+                for (line in block.lines) {
+                    val lineText = line.text.trim()
+                    if (lineText.isEmpty()) continue
+                    val corners = line.cornerPoints
+                    val points = if (corners != null && corners.size >= 3) {
+                        corners.map { pt ->
+                            OcrPoint(
+                                x = (pt.x / w).coerceIn(0f, 1f),
+                                y = (pt.y / h).coerceIn(0f, 1f)
+                            )
+                        }
+                    } else {
+                        val rect = line.boundingBox ?: continue
+                        listOf(
+                            OcrPoint((rect.left / w).coerceIn(0f, 1f), (rect.top / h).coerceIn(0f, 1f)),
+                            OcrPoint((rect.right / w).coerceIn(0f, 1f), (rect.top / h).coerceIn(0f, 1f)),
+                            OcrPoint((rect.right / w).coerceIn(0f, 1f), (rect.bottom / h).coerceIn(0f, 1f)),
+                            OcrPoint((rect.left / w).coerceIn(0f, 1f), (rect.bottom / h).coerceIn(0f, 1f))
+                        )
+                    }
+                    val rawConfidence: Float? = line.confidence
+                    val confidence = rawConfidence
+                        ?.takeIf { it.isFinite() && it in 0f..1f }
+                        ?: 1f
+                    add(OcrTextBox(text = lineText, points = points, confidence = confidence))
+                }
+            }
         }
     }
 

@@ -173,6 +173,18 @@ fun DeviceFoldersScreen(
         }
     }
 
+    val scrollbarSections = remember(sections, listViewSelected, columns) {
+        buildGroupedFastScrollSections(
+            sections.map { section ->
+                section.title to if (listViewSelected) {
+                    section.folders.size
+                } else {
+                    (section.folders.size + columns - 1) / columns
+                }
+            }
+        )
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Spacer(Modifier.statusBarsPadding())
         CollectionBrowserSearchBar(
@@ -290,7 +302,9 @@ fun DeviceFoldersScreen(
                         listState = catalogueListState,
                         topContentPadding = 0.dp,
                         bottomContentPadding = 0.dp,
-                        thumbColor = MaterialTheme.colorScheme.primary
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = scrollbarSections,
+                        previewSections = scrollbarSections
                     )
                 }
             }

@@ -30,11 +30,11 @@ class OcrBackgroundSchedulerTest {
             tesseractModelId = "fast",
             tesseractLanguages = setOf("eng"),
             mlKitLanguages = setOf("latin"),
-            ppOcrPacks = setOf("latin", "bengali")
+            ppOcrPacks = setOf("latin", "devanagari")
         )
         assertEquals(PpOcrV5Engine.ENGINE_ID, pp.engineId)
         assertEquals(PpOcrV5Engine.MODEL_ID, pp.modelId)
-        assertEquals(listOf("latin", "bengali"), pp.codes)
+        assertEquals(listOf("latin", "devanagari"), pp.codes)
 
         val ml = OcrBackgroundWorker.resolvePartition(
             engineId = "google_mlkit",

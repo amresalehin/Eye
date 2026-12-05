@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ocr
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -280,16 +281,28 @@ object PpOcrV5Engine {
         }
     }
 
+    private fun resolveInputHW(session: OrtSession, defaultH: Int, defaultW: Int?): Pair<Int, Int?> {
+        val shape = (session.inputInfo.values.firstOrNull()?.info as? TensorInfo)?.shape
+        if (shape != null && shape.size >= 4) {
+            val h = shape[2].takeIf { it > 0L }?.toInt() ?: defaultH
+            val w = shape[3].takeIf { it > 0L }?.toInt() ?: defaultW
+            return h to w
+        }
+        return defaultH to defaultW
+    }
+
     private fun shouldFlip180(clsSession: OrtSession, crop: Bitmap): Boolean {
         val env = OrtEnvironment.getEnvironment()
-        val scaled = Bitmap.createScaledBitmap(crop, CLS_WIDTH, CLS_HEIGHT, true)
+        val (clsH, resolvedClsW) = resolveInputHW(clsSession, CLS_HEIGHT, CLS_WIDTH)
+        val clsW = resolvedClsW ?: CLS_WIDTH
+        val scaled = Bitmap.createScaledBitmap(crop, clsW, clsH, true)
         val inputData = try {
             bitmapToHalfNormNchw(scaled)
         } finally {
             if (scaled !== crop) scaled.recycle()
         }
         val inputName = clsSession.inputNames.first()
-        val shape = longArrayOf(1L, 3L, CLS_HEIGHT.toLong(), CLS_WIDTH.toLong())
+        val shape = longArrayOf(1L, 3L, clsH.toLong(), clsW.toLong())
         return runCatching {
             OnnxTensor.createTensor(env, FloatBuffer.wrap(inputData), shape).use { tensor ->
                 clsSession.run(Collections.singletonMap(inputName, tensor)).use { out ->
@@ -311,16 +324,17 @@ object PpOcrV5Engine {
         crop: Bitmap
     ): Pair<String, Float> {
         val env = OrtEnvironment.getEnvironment()
+        val (recH, fixedRecW) = resolveInputHW(recSession, REC_HEIGHT, null)
         val aspect = crop.width.toFloat() / max(1, crop.height).toFloat()
-        val targetW = (REC_HEIGHT * aspect).roundToInt().coerceIn(REC_MIN_WIDTH, REC_MAX_WIDTH)
-        val scaled = Bitmap.createScaledBitmap(crop, targetW, REC_HEIGHT, true)
+        val targetW = fixedRecW ?: (recH * aspect).roundToInt().coerceIn(REC_MIN_WIDTH, REC_MAX_WIDTH)
+        val scaled = Bitmap.createScaledBitmap(crop, targetW, recH, true)
         val inputData = try {
             bitmapToHalfNormNchw(scaled)
         } finally {
             if (scaled !== crop) scaled.recycle()
         }
         val inputName = recSession.inputNames.first()
-        val shape = longArrayOf(1L, 3L, REC_HEIGHT.toLong(), targetW.toLong())
+        val shape = longArrayOf(1L, 3L, recH.toLong(), targetW.toLong())
         OnnxTensor.createTensor(env, FloatBuffer.wrap(inputData), shape).use { tensor ->
             recSession.run(Collections.singletonMap(inputName, tensor)).use { out ->
                 val logits = extractRecLogits(out[0].value)
@@ -355,8 +369,13 @@ object PpOcrV5Engine {
             }
             if (bestIdx != 0 && bestIdx != lastIndex) {
                 val dictIdx = bestIdx - 1
-                if (dictIdx in dictionary.indices) {
-                    sb.append(dictionary[dictIdx])
+                val token = when {
+                    dictIdx in dictionary.indices -> dictionary[dictIdx]
+                    dictIdx == dictionary.size && step.size == dictionary.size + 2 -> " "
+                    else -> null
+                }
+                if (token != null) {
+                    sb.append(token)
                     val prob = if (bestVal in 0f..1f) bestVal else softmaxMaxProb(step, bestVal)
                     confSum += prob
                     charCount++
@@ -617,6 +636,13 @@ object PpOcrV5Engine {
             copy
         } else {
             oriented
+        }
+    }
+
+    internal fun invalidatePack(packCode: String) {
+        synchronized(sessionLock) {
+            runCatching { recSessions.remove(packCode)?.close() }
+            dictionaries.remove(packCode)
         }
     }
 

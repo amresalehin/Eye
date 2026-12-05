@@ -36,16 +36,6 @@ enum class PpOcrV5ScriptPack(
         description = "Dedicated Indic Devanagari script pack for Hindi, Marathi, Nepali, and Sanskrit with embedded Latin numerals.",
         coveredLanguages = listOf("Hindi", "Marathi", "Nepali", "Sanskrit", "Bhojpuri", "Konkani")
     ),
-    BENGALI(
-        code = "bengali",
-        title = "Bengali / Assamese",
-        nativeScript = "বাংলা · অসমীয়া",
-        sizeLabel = "~11 MB",
-        recModelFile = "bengali_PP-OCRv5_mobile_rec.onnx",
-        dictFile = "bengali_dict.txt",
-        description = "Dedicated Bengali-Assamese script pack (not supported by Google ML Kit).",
-        coveredLanguages = listOf("Bengali", "Assamese", "Bishnupriya Manipuri")
-    ),
     ARABIC(
         code = "arabic",
         title = "Arabic / Urdu",

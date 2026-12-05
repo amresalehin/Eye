@@ -18,12 +18,13 @@ class PpOcrV5EngineTest {
     @Test
     fun scriptPackResolutionCoversIndicAndGlobalScripts() {
         assertEquals(listOf(PpOcrV5ScriptPack.LATIN_CJK), PpOcrV5ScriptPack.resolveSelection(null))
-        val resolved = PpOcrV5ScriptPack.resolveSelection(listOf("bengali", "devanagari", "arabic", "bengali"))
+        assertEquals(listOf(PpOcrV5ScriptPack.LATIN_CJK), PpOcrV5ScriptPack.resolveSelection(listOf("bengali")))
+        val resolved = PpOcrV5ScriptPack.resolveSelection(listOf("tamil", "devanagari", "arabic", "tamil"))
         assertEquals(
-            listOf(PpOcrV5ScriptPack.BENGALI, PpOcrV5ScriptPack.DEVANAGARI, PpOcrV5ScriptPack.ARABIC),
+            listOf(PpOcrV5ScriptPack.TAMIL, PpOcrV5ScriptPack.DEVANAGARI, PpOcrV5ScriptPack.ARABIC),
             resolved
         )
-        assertEquals("Bengali / Assamese (+2)", PpOcrV5ScriptPack.getDisplayLabel(listOf("bengali", "devanagari", "arabic")))
+        assertEquals("Tamil (+2)", PpOcrV5ScriptPack.getDisplayLabel(listOf("tamil", "devanagari", "arabic")))
         assertEquals("All Packs (${PpOcrV5ScriptPack.entries.size})", PpOcrV5ScriptPack.getDisplayLabel(PpOcrV5ScriptPack.ALL_CODES))
     }
 
@@ -47,6 +48,17 @@ class PpOcrV5EngineTest {
         val (text, confidence) = PpOcrV5Engine.ctcGreedyDecode(timeSteps, dict)
         assertEquals("ABA", text)
         assertEquals(0.90f, confidence, 0.001f)
+    }
+
+    @Test
+    fun ctcGreedyDecodeSupportsTrailingUseSpaceCharSlot() {
+        val dict = listOf("H", "i")
+        fun step(hotIdx: Int): FloatArray =
+            FloatArray(dict.size + 2) { idx -> if (idx == hotIdx) 0.95f else 0.01f }
+
+        val timeSteps = arrayOf(step(1), step(3), step(2))
+        val (text, _) = PpOcrV5Engine.ctcGreedyDecode(timeSteps, dict)
+        assertEquals("H i", text)
     }
 
     @Test

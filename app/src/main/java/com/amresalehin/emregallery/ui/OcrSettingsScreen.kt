@@ -295,7 +295,7 @@ fun OcrSettingsScreen(
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("PP-OCRv5 Mobile (ONNX Runtime)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "3-stage pipeline (det → 180° orientation cls → rec) with 2-thread CPU cap, exact polygon bounding boxes, and on-demand script packs (including Bengali, Arabic/Urdu, Tamil, Telugu, and Devanagari).",
+                                "3-stage pipeline (det → 180° orientation cls → rec) with 2-thread CPU cap, exact polygon bounding boxes, and on-demand script packs (Latin/CJK, Devanagari, Arabic/Urdu, Tamil, Telugu, Cyrillic, and Korean).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

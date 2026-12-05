@@ -859,6 +859,56 @@ internal fun HomeFastGridScrollbar(
     var estimatedGridColumns by remember(gridState) { mutableIntStateOf(1) }
     val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
     val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
+    var hasScrolledPastRevealDistance by remember(gridState) { mutableStateOf(false) }
+
+    // Match Home's compact scroll affordance: reveal it after 1.5 viewports of
+    // meaningful movement, and reset it after the scrollbar's 650 ms idle period.
+    LaunchedEffect(
+        gridState,
+        viewportHeightPx,
+        estimatedGridColumns,
+        scrollbarGeometry.firstVisibleItemSizePx
+    ) {
+        if (viewportHeightPx <= 0f) return@LaunchedEffect
+        val columns = estimatedGridColumns.coerceAtLeast(1)
+        val estimatedRowHeightPx =
+            (scrollbarGeometry.firstVisibleItemSizePx * columns).coerceAtLeast(1f)
+        val revealDistancePx = viewportHeightPx * FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER
+        var scrollSessionStartPx: Float? = null
+
+        snapshotFlow { gridState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    if (scrollSessionStartPx == null) {
+                        scrollSessionStartPx = gridFastScrollbarPositionPx(
+                            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                            firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
+                            gridColumns = columns,
+                            estimatedRowHeightPx = estimatedRowHeightPx
+                        )
+                        hasScrolledPastRevealDistance = false
+                    }
+                    val sessionStartPx = scrollSessionStartPx ?: 0f
+                    snapshotFlow {
+                        gridFastScrollbarPositionPx(
+                            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                            firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
+                            gridColumns = columns,
+                            estimatedRowHeightPx = estimatedRowHeightPx
+                        )
+                    }.collect { currentPositionPx ->
+                        hasScrolledPastRevealDistance =
+                            abs(currentPositionPx - sessionStartPx) >= revealDistancePx
+                    }
+                } else {
+                    delay(650)
+                    scrollSessionStartPx = null
+                    hasScrolledPastRevealDistance = false
+                }
+            }
+    }
+
     LaunchedEffect(gridState, viewportHeightPx, minThumbPx) {
         snapshotFlow {
             val layout = gridState.layoutInfo
@@ -1097,6 +1147,35 @@ internal fun HomeFastGridScrollbar(
                         .background(thumbColor.copy(alpha = 0.001f), RoundedCornerShape(3.dp))
                 )
             }
+        }
+
+        // Same compact outlined Unfold More affordance used by Home's list scrollbar.
+        // It sits opposite the narrow thumb and fades in after a meaningful scroll distance.
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 2.dp)
+                .size(22.dp)
+                .graphicsLayer {
+                    alpha = if (hasScrolledPastRevealDistance) scrollbarAlpha else 0f
+                }
+                .background(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(6.dp)
+                )
+                .border(
+                    width = 1.dp,
+                    color = thumbColor,
+                    shape = RoundedCornerShape(6.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.UnfoldMore,
+                contentDescription = "Drag to scroll",
+                tint = thumbColor,
+                modifier = Modifier.size(16.dp)
+            )
         }
 
         val previewSection = activePreviewSection

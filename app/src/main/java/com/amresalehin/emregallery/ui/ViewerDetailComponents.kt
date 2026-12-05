@@ -1402,7 +1402,12 @@ fun FaceCropThumbnail(
                     uri = Uri.parse(mediaUri),
                     faceIndex = faceIndex,
                     engineId = engineId,
-                    providedBounds = bounds
+                    providedBounds = bounds,
+                    // Match the newer People avatar framing: include the head and
+                    // surrounding context in a square crop instead of tightly
+                    // clipping to the detector's facial-feature box.
+                    cropExpansion = 0.65f,
+                    squareCrop = true
                 )
             }
         }

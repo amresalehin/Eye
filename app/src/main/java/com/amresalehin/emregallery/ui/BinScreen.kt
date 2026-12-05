@@ -174,6 +174,9 @@ fun BinScreen(
     val sortedItems = remember(items, sortOrder) { sortBinItems(items, sortOrder) }
     val visibleItems = remember(sortedItems, searchQuery) { filterBinItems(sortedItems, searchQuery) }
     val sections = remember(visibleItems, groupBy) { groupBinItems(visibleItems, groupBy) }
+    val scrollbarSections = remember(sections) {
+        buildGroupedFastScrollSections(sections.map { section -> section.title to section.items.size })
+    }
     val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
     val gridState = rememberLazyGridState()
@@ -554,7 +557,9 @@ fun BinScreen(
                     }
                         HomeFastGridScrollbar(
                             gridState = gridState,
-                            thumbColor = MaterialTheme.colorScheme.primary
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            sections = scrollbarSections,
+                            previewSections = scrollbarSections
                         )
                     }
                 }

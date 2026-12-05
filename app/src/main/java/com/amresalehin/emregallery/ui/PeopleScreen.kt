@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
@@ -54,6 +55,41 @@ private data class PeopleScreenSnapshot(
     val mediaIndex: Map<String, com.amresalehin.emregallery.face.PersonMediaIndex>
 )
 
+/** A stable initial key for named people; unnamed/invalid names share the final # group. */
+internal fun peopleInitialKey(person: PersonSummary): String {
+    if (!person.isNamed) return "#"
+    val first = person.displayName.trim().firstOrNull { !it.isWhitespace() } ?: return "#"
+    return if (first.isLetterOrDigit()) first.uppercaseChar().toString() else "#"
+}
+
+/** Sorts the complete filtered list before optional grouping is applied. */
+internal fun sortPeopleSummaries(
+    people: List<PersonSummary>,
+    sortBy: String
+): List<PersonSummary> = when (sortBy) {
+    "initial" -> people.sortedWith(
+        compareBy<PersonSummary> { peopleInitialKey(it) == "#" }
+            .thenBy { peopleInitialKey(it) }
+            .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+            .thenByDescending { it.faceCount }
+    )
+    else -> people.sortedWith(
+        compareByDescending<PersonSummary> { it.faceCount }
+            .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+            .thenBy { it.id }
+    )
+}
+
+/** Returns alphabetically ordered initial groups, with unnamed people under # at the end. */
+internal fun groupPeopleByInitial(
+    people: List<PersonSummary>
+): List<Pair<String, List<PersonSummary>>> {
+    return people
+        .groupBy(::peopleInitialKey)
+        .toSortedMap(compareBy<String> { it == "#" }.thenBy { it })
+        .map { (initial, members) -> initial to members }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PeopleScreen(
@@ -79,7 +115,9 @@ fun PeopleScreen(
     var selectedPersonId by remember(initialPersonId) { mutableStateOf<String?>(initialPersonId) }
     var searchQuery by remember { mutableStateOf("") }
     var showAllPeople by remember { mutableStateOf(false) }
-    var isSortAscending by remember { mutableStateOf(false) }
+    var peopleSortBy by remember { mutableStateOf("count") }
+    var peopleGroupByInitials by remember { mutableStateOf(false) }
+    var peopleViewOptionsExpanded by remember { mutableStateOf(false) }
     var engineDropdownExpanded by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
 
@@ -176,13 +214,11 @@ fun PeopleScreen(
         else visiblePeople.filter { it.displayName.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
-    val sortedMatchingPeople = remember(matchingPeople, isSortAscending) {
-        if (isSortAscending) {
-            matchingPeople.sortedWith(compareBy<PersonSummary> { !it.isNamed }
-                .thenBy { it.displayName.lowercase(Locale.getDefault()) })
-        } else {
-            matchingPeople
-        }
+    val sortedMatchingPeople = remember(matchingPeople, peopleSortBy) {
+        sortPeopleSummaries(matchingPeople, peopleSortBy)
+    }
+    val peopleInitialGroups = remember(sortedMatchingPeople, peopleGroupByInitials) {
+        if (peopleGroupByInitials) groupPeopleByInitial(sortedMatchingPeople) else emptyList()
     }
 
     val detailMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
@@ -379,16 +415,76 @@ fun PeopleScreen(
                     }
                 }
 
-                // Keep the people sort control outside the search surface.
-                IconButton(
-                    onClick = { isSortAscending = !isSortAscending },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SwapVert,
-                        contentDescription = "Sort people",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                // People view options: independent grouping and sorting choices.
+                Box {
+                    IconButton(
+                        onClick = { peopleViewOptionsExpanded = true },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "People view options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = peopleViewOptionsExpanded,
+                        onDismissRequest = { peopleViewOptionsExpanded = false }
+                    ) {
+                        Text(
+                            text = "Group By",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        DropdownMenuItem(
+                            text = { Text("None") },
+                            trailingIcon = if (!peopleGroupByInitials) {
+                                { Icon(Icons.Default.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                peopleGroupByInitials = false
+                                peopleViewOptionsExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Initials") },
+                            trailingIcon = if (peopleGroupByInitials) {
+                                { Icon(Icons.Default.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                peopleGroupByInitials = true
+                                peopleViewOptionsExpanded = false
+                            }
+                        )
+                        HorizontalDivider()
+                        Text(
+                            text = "Sort By",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Count") },
+                            trailingIcon = if (peopleSortBy == "count") {
+                                { Icon(Icons.Default.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                peopleSortBy = "count"
+                                peopleViewOptionsExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Initial") },
+                            trailingIcon = if (peopleSortBy == "initial") {
+                                { Icon(Icons.Default.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                peopleSortBy = "initial"
+                                peopleViewOptionsExpanded = false
+                            }
+                        )
+                    }
                 }
             }
 
@@ -439,28 +535,32 @@ fun PeopleScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
-                    gridItems(sortedMatchingPeople, key = { it.id }) { person ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedPersonId = person.id },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            // Circular face avatar
-                            PersonAvatar(person = person, size = 96.dp)
-
-                            // Under avatar: Show name ONLY if configured. If not, show nothing!
-                            if (person.isNamed && person.displayName.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
+                    if (peopleGroupByInitials) {
+                        peopleInitialGroups.forEach { (initial, people) ->
+                            item(
+                                key = "people_initial_header_$initial",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
                                 Text(
-                                    text = person.displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = initial,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp, bottom = 2.dp),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                            gridItems(people, key = { it.id }) { person ->
+                                PeopleGridItem(person = person) {
+                                    selectedPersonId = person.id
+                                }
+                            }
+                        }
+                    } else {
+                        gridItems(sortedMatchingPeople, key = { it.id }) { person ->
+                            PeopleGridItem(person = person) {
+                                selectedPersonId = person.id
                             }
                         }
                     }
@@ -952,6 +1052,33 @@ fun PeopleScreen(
                 TextButton(onClick = { selectedMediaForAction = null }) { Text("Close") }
             }
         )
+    }
+}
+
+@Composable
+private fun PeopleGridItem(
+    person: PersonSummary,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        PersonAvatar(person = person, size = 96.dp)
+        if (person.isNamed && person.displayName.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = person.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

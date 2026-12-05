@@ -144,6 +144,45 @@ fun AlbumCatalogScreen(
             }
         )
     }
+    val scrollbarPreviewSections = remember(
+        albumSections,
+        listViewSelected,
+        gridColumns,
+        folderSortOrder,
+        latestMediaByAlbum,
+        albumMediaData.albumCounts
+    ) {
+        val result = ArrayList<FastScrollSection>()
+        val columns = gridColumns.coerceIn(1, 6)
+        var itemIndex = 0
+        albumSections.forEach { section ->
+            if (section.title != null) itemIndex += 1 // Full-span group header.
+            val rows = if (listViewSelected) {
+                section.albums.map { listOf(it) }
+            } else {
+                section.albums.chunked(columns)
+            }
+            rows.forEach { row ->
+                val album = row.firstOrNull()
+                if (album != null) {
+                    val label = when (folderSortOrder) {
+                        "newest", "oldest" -> formatAlbumCatalogDate(
+                            latestMediaByAlbum[album.id] ?: 0L,
+                            "d MMM yyyy"
+                        )
+                        "most_items", "fewest_items" -> {
+                            val count = albumMediaData.albumCounts[album.id] ?: 0
+                            count.toString() + if (count == 1) " item" else " items"
+                        }
+                        else -> album.name.ifBlank { "Unnamed album" }
+                    }
+                    result += FastScrollSection(itemIndex = itemIndex, label = label)
+                }
+                itemIndex += 1 // Each visible album or grid row is one LazyColumn item.
+            }
+        }
+        result
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Spacer(Modifier.statusBarsPadding())
@@ -270,7 +309,7 @@ fun AlbumCatalogScreen(
                         bottomContentPadding = 0.dp,
                         thumbColor = MaterialTheme.colorScheme.primary,
                         sections = scrollbarSections,
-                        previewSections = scrollbarSections
+                        previewSections = scrollbarPreviewSections
                     )
                 }
             }

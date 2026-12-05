@@ -1225,9 +1225,7 @@ class SearchEngine(private val context: Context) {
     }
 
     companion object {
-        fun isGif(item: MediaItem): Boolean =
-            item.mimeType.equals("image/gif", ignoreCase = true) ||
-            item.name.endsWith(".gif", ignoreCase = true)
+        fun isGif(item: MediaItem): Boolean = MediaClassifier.isGif(item)
     }
 }
 

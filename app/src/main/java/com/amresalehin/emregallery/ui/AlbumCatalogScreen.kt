@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -148,6 +149,7 @@ fun AlbumCatalogScreen(
         )
 
         val hapticFeedback = LocalHapticFeedback.current
+        val catalogueListState = rememberLazyListState()
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -195,7 +197,9 @@ fun AlbumCatalogScreen(
                     }
                 }
             } else {
-                LazyColumn(
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                    state = catalogueListState,
                     modifier = Modifier.fillMaxSize().testTag("album_catalogue_list"),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -246,6 +250,12 @@ fun AlbumCatalogScreen(
                             }
                         }
                     }
+                    HomeFastScrollbar(
+                        listState = catalogueListState,
+                        topContentPadding = 0.dp,
+                        bottomContentPadding = 0.dp,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }

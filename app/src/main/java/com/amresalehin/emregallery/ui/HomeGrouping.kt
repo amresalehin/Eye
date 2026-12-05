@@ -73,7 +73,7 @@ internal fun buildGroupedFastScrollSections(
 }
 
 /**
- * Builds one marker/magnetic anchor for each visible section created by the selected
+ * Builds one section-marker anchor for each visible section created by the selected
  * Group by mode. Day grouping stays daily; it is not collapsed into monthly markers.
  */
 internal fun buildFastScrollSections(

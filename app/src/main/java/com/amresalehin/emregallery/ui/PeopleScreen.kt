@@ -304,6 +304,27 @@ fun PeopleScreen(
             emptyList()
         }
     }
+    val peopleScrollbarSections = remember(peopleGroupByInitials, peopleInitialGroups) {
+        if (peopleGroupByInitials) {
+            buildPeopleGroupFastScrollSections(peopleInitialGroups)
+        } else {
+            emptyList()
+        }
+    }
+    val peopleScrollbarPreviewSections = remember(
+        sortedMatchingPeople,
+        peopleGroupByInitials,
+        peopleInitialGroups,
+        peopleSortBy
+    ) {
+        buildPeopleSortPreviewSections(
+            people = sortedMatchingPeople,
+            groupedByInitials = peopleGroupByInitials,
+            initialGroups = peopleInitialGroups,
+            sortBy = peopleSortBy
+        )
+    }
+
     val detailMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
         selectedPersonId?.let { id ->
             val urisFromIndex = personMediaIndex[id]?.mediaUris.orEmpty()
@@ -465,43 +486,51 @@ fun PeopleScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    state = peopleGridState,
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
-                ) {
-                    if (peopleGroupByInitials) {
-                        peopleInitialGroups.forEach { (initial, people) ->
-                            item(
-                                key = "people_initial_header_$initial",
-                                span = { GridItemSpan(maxLineSpan) }
-                            ) {
-                                Text(
-                                    text = initial,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 2.dp, bottom = 2.dp),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                Box(Modifier.fillMaxSize()) {
+                    LazyVerticalGrid(
+                        state = peopleGridState,
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(22.dp)
+                    ) {
+                        if (peopleGroupByInitials) {
+                            peopleInitialGroups.forEach { (initial, people) ->
+                                item(
+                                    key = "people_initial_header_$initial",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Text(
+                                        text = initial,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp, bottom = 2.dp),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                gridItems(people, key = { it.id }) { person ->
+                                    PeopleGridItem(person = person) {
+                                        selectedPersonId = person.id
+                                    }
+                                }
                             }
-                            gridItems(people, key = { it.id }) { person ->
+                        } else {
+                            gridItems(sortedMatchingPeople, key = { it.id }) { person ->
                                 PeopleGridItem(person = person) {
                                     selectedPersonId = person.id
                                 }
                             }
                         }
-                    } else {
-                        gridItems(sortedMatchingPeople, key = { it.id }) { person ->
-                            PeopleGridItem(person = person) {
-                                selectedPersonId = person.id
-                            }
-                        }
                     }
+                    HomeFastGridScrollbar(
+                        gridState = peopleGridState,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = peopleScrollbarSections,
+                        previewSections = peopleScrollbarPreviewSections
+                    )
                 }
             }
         } else {

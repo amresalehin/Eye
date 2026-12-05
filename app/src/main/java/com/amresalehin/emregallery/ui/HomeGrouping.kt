@@ -53,6 +53,26 @@ internal data class FastScrollSection(
 )
 
 /**
+ * Builds fast-scroll anchors from the exact LazyList/LazyGrid item order.
+ * Each titled group contributes one full-span header before its content items.
+ */
+internal fun buildGroupedFastScrollSections(
+    groups: List<Pair<String?, Int>>,
+    leadingItemCount: Int = 0
+): List<FastScrollSection> {
+    val sections = ArrayList<FastScrollSection>()
+    var itemIndex = leadingItemCount.coerceAtLeast(0)
+    groups.forEach { (label, contentItemCount) ->
+        if (!label.isNullOrBlank()) {
+            sections += FastScrollSection(itemIndex = itemIndex, label = label)
+            itemIndex += 1
+        }
+        itemIndex += contentItemCount.coerceAtLeast(0)
+    }
+    return sections
+}
+
+/**
  * Builds one marker/magnetic anchor for each visible section created by the selected
  * Group by mode. Day grouping stays daily; it is not collapsed into monthly markers.
  */

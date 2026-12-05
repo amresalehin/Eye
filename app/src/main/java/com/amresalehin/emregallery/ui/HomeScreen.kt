@@ -278,9 +278,9 @@ fun HomeScreen(
                     item.relativePath.contains(query, ignoreCase = true)
                 val matchesType = when (collectionFilterState.mediaType) {
                     MediaTypeFilter.ALL -> true
-                    MediaTypeFilter.PHOTOS -> !item.isVideo && !item.name.endsWith(".gif", ignoreCase = true)
+                    MediaTypeFilter.PHOTOS -> !item.isVideo && !com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
                     MediaTypeFilter.VIDEOS -> item.isVideo
-                    MediaTypeFilter.GIFS -> item.name.endsWith(".gif", ignoreCase = true)
+                    MediaTypeFilter.GIFS -> com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
                 }
                 matchesQuery && matchesType
             }

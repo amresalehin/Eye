@@ -146,4 +146,23 @@ class HomeFastScrollbarVisibilityTest {
             0.01f
         )
     }
+
+    @Test
+    fun fastScrollbarThumbCenterMatchesGroupMarkerCenterlineAtAnyDensity() {
+        val density = 3f
+        val markerCenterPx = 32f * density
+        val thumbWidthPx = FAST_SCROLLBAR_THUMB_WIDTH_DP * density
+
+        val thumbLeftPx = calculateFastScrollbarThumbLeftPx(
+            markerCenterPx = markerCenterPx,
+            thumbWidthPx = thumbWidthPx
+        )
+
+        assertEquals(29.5f * density, thumbLeftPx, 0.01f)
+        assertEquals(
+            markerCenterPx,
+            thumbLeftPx + thumbWidthPx / 2f,
+            0.01f
+        )
+    }
 }

@@ -7,6 +7,80 @@ import android.graphics.RectF
 import android.net.Uri
 import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+internal data class FaceCropRectPx(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int
+)
+
+/**
+ * Calculates a bounded crop around a detected face.
+ *
+ * Square crops are used for circular People avatars so the source image is not stretched
+ * to a square. [expansion] is the fraction of the largest face-box dimension added on
+ * each side; 0.65 therefore produces a crop about 2.3 times the face-box size.
+ */
+internal fun calculateFaceCropRectPx(
+    imageWidth: Int,
+    imageHeight: Int,
+    faceLeft: Float,
+    faceTop: Float,
+    faceRight: Float,
+    faceBottom: Float,
+    expansion: Float,
+    square: Boolean
+): FaceCropRectPx? {
+    if (imageWidth <= 0 || imageHeight <= 0) return null
+    if (
+        !faceLeft.isFinite() || !faceTop.isFinite() ||
+        !faceRight.isFinite() || !faceBottom.isFinite()
+    ) return null
+
+    val safeLeft = faceLeft.coerceIn(0f, imageWidth.toFloat())
+    val safeTop = faceTop.coerceIn(0f, imageHeight.toFloat())
+    val safeRight = faceRight.coerceIn(0f, imageWidth.toFloat())
+    val safeBottom = faceBottom.coerceIn(0f, imageHeight.toFloat())
+    val faceWidth = safeRight - safeLeft
+    val faceHeight = safeBottom - safeTop
+    if (faceWidth < 1f || faceHeight < 1f) return null
+
+    val padding = expansion.coerceIn(0f, 2f)
+    if (square) {
+        val requestedSide = max(faceWidth, faceHeight) * (1f + 2f * padding)
+        val cropSide = ceil(requestedSide)
+            .toInt()
+            .coerceIn(1, min(imageWidth, imageHeight))
+        val centerX = (safeLeft + safeRight) / 2f
+        val centerY = (safeTop + safeBottom) / 2f
+        val left = floor(centerX - cropSide / 2f)
+            .toInt()
+            .coerceIn(0, imageWidth - cropSide)
+        val top = floor(centerY - cropSide / 2f)
+            .toInt()
+            .coerceIn(0, imageHeight - cropSide)
+        return FaceCropRectPx(left, top, cropSide, cropSide)
+    }
+
+    val left = floor(safeLeft - faceWidth * padding)
+        .toInt()
+        .coerceIn(0, imageWidth - 1)
+    val top = floor(safeTop - faceHeight * padding)
+        .toInt()
+        .coerceIn(0, imageHeight - 1)
+    val right = ceil(safeRight + faceWidth * padding)
+        .toInt()
+        .coerceIn(left + 1, imageWidth)
+    val bottom = ceil(safeBottom + faceHeight * padding)
+        .toInt()
+        .coerceIn(top + 1, imageHeight)
+    return FaceCropRectPx(left, top, right - left, bottom - top)
+}
 
 object FaceThumbnailHelper {
     // Dynamic cache capacities: Space-Time tradeoff trades memory for zero-lag rendering.
@@ -48,15 +122,17 @@ object FaceThumbnailHelper {
         }
     }
 
-
     fun getFaceCrop(
         context: Context,
         uri: Uri,
         faceIndex: Int,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
-        providedBounds: RectF? = null
+        providedBounds: RectF? = null,
+        cropExpansion: Float = 0.15f,
+        squareCrop: Boolean = false
     ): Bitmap? {
-        val cacheKey = "${engineId}_${uri}_$faceIndex"
+        val normalizedExpansion = cropExpansion.coerceIn(0f, 2f)
+        val cacheKey = "${engineId}_${uri}_${faceIndex}_e${normalizedExpansion}_s${squareCrop}"
         synchronized(memoryCache) {
             memoryCache.get(cacheKey)?.let { return it }
         }
@@ -82,21 +158,24 @@ object FaceThumbnailHelper {
                 bounds.right * scaleX,
                 bounds.bottom * scaleY
             )
+            val cropRect = calculateFaceCropRectPx(
+                imageWidth = baseBitmap.width,
+                imageHeight = baseBitmap.height,
+                faceLeft = scaledBounds.left,
+                faceTop = scaledBounds.top,
+                faceRight = scaledBounds.right,
+                faceBottom = scaledBounds.bottom,
+                expansion = normalizedExpansion,
+                square = squareCrop
+            ) ?: return null
 
-            // Expand bounds slightly for better framing
-            val marginX = scaledBounds.width() * 0.15f
-            val marginY = scaledBounds.height() * 0.15f
-            val left = (scaledBounds.left - marginX).coerceIn(0f, baseBitmap.width.toFloat())
-            val top = (scaledBounds.top - marginY).coerceIn(0f, baseBitmap.height.toFloat())
-            val right = (scaledBounds.right + marginX).coerceIn(0f, baseBitmap.width.toFloat())
-            val bottom = (scaledBounds.bottom + marginY).coerceIn(0f, baseBitmap.height.toFloat())
-
-            val cropWidth = (right - left).toInt().coerceIn(1, baseBitmap.width)
-            val cropHeight = (bottom - top).toInt().coerceIn(1, baseBitmap.height)
-            val cropX = left.toInt().coerceIn(0, (baseBitmap.width - cropWidth).coerceAtLeast(0))
-            val cropY = top.toInt().coerceIn(0, (baseBitmap.height - cropHeight).coerceAtLeast(0))
-
-            val crop = Bitmap.createBitmap(baseBitmap, cropX, cropY, cropWidth, cropHeight)
+            val crop = Bitmap.createBitmap(
+                baseBitmap,
+                cropRect.left,
+                cropRect.top,
+                cropRect.width,
+                cropRect.height
+            )
             val scaled = Bitmap.createScaledBitmap(crop, 128, 128, true)
             if (scaled !== crop) crop.recycle()
             synchronized(memoryCache) {

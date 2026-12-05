@@ -963,6 +963,7 @@ internal fun HomeFastGridScrollbar(
                                         gridState.scrollToItem(targetIndex, targetOffsetPx)
                                     }
                                 }
+                                var deferScrollCleanup = false
                                 try {
                                     verticalDrag(down.id) { change ->
                                         change.consume()
@@ -996,16 +997,28 @@ internal fun HomeFastGridScrollbar(
                                             scrollTargets.trySend(targetIndex to targetOffsetPx)
                                         }
                                     }
-                                } finally {
+
+                                    // Drain the final finger-position target outside the restricted
+                                    // pointer-gesture coroutine before restoring the thumb metrics.
                                     scrollTargets.close()
-                                    scrollJob.join()
-                                    scrollbarMetricsState.value = fastScrollbarMetrics(
-                                        currentScrollbarGeometry,
-                                        gridState.firstVisibleItemIndex,
-                                        gridState.firstVisibleItemScrollOffset
-                                    )
-                                    dragging = false
-                                    dragThumbTopState.floatValue = Float.NaN
+                                    deferScrollCleanup = true
+                                    scope.launch {
+                                        scrollJob.join()
+                                        scrollbarMetricsState.value = fastScrollbarMetrics(
+                                            currentScrollbarGeometry,
+                                            gridState.firstVisibleItemIndex,
+                                            gridState.firstVisibleItemScrollOffset
+                                        )
+                                        dragging = false
+                                        dragThumbTopState.floatValue = Float.NaN
+                                    }
+                                } finally {
+                                    if (!deferScrollCleanup) {
+                                        scrollTargets.close()
+                                        scrollJob.cancel()
+                                        dragging = false
+                                        dragThumbTopState.floatValue = Float.NaN
+                                    }
                                 }
                             }
                         }

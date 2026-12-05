@@ -536,7 +536,7 @@ fun HomeScreen(
         }
     }
 
-    // Track dots, magnetic anchors, and sort-value preview labels are computed off-thread
+    // Track dots, section anchors, and sort-value preview labels are computed off-thread
     // so large libraries never allocate/format thousands of date labels on the UI thread.
     val scrollbarSections by produceState<List<FastScrollSection>>(
         initialValue = emptyList(),

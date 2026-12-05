@@ -89,7 +89,9 @@ object PpOcrV5ModelManager {
             (isPackInstalled(context, pack) || isPackBundledInAssets(context, pack))
 
     fun installedPackCodes(context: Context): Set<String> =
-        PpOcrV5ScriptPack.entries.filterTo(mutableSetOf()) { isPackInstalled(context, it) }
+        PpOcrV5ScriptPack.entries
+            .filter { isPackInstalled(context, it) }
+            .mapTo(mutableSetOf()) { it.code }
 
     fun getPackStorageBytes(context: Context, pack: PpOcrV5ScriptPack): Long {
         val recBytes = recModelFile(context, pack).let { if (it.isFile) it.length() else 0L }

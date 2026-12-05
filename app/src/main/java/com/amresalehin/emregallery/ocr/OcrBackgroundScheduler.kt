@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ocr
 
 import android.content.Context
-import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -42,7 +41,6 @@ object OcrBackgroundScheduler {
             TimeUnit.HOURS
         )
             .setConstraints(buildConstraints())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
             .addTag(WORK_TAG)
             .build()
@@ -52,7 +50,6 @@ object OcrBackgroundScheduler {
     ): OneTimeWorkRequest =
         OneTimeWorkRequestBuilder<OcrBackgroundWorker>()
             .setConstraints(buildConstraints())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
             .addTag(WORK_TAG)
             .build()

@@ -1475,7 +1475,16 @@ private fun PersonAvatar(
                     val st = FaceClusterStore(context.applicationContext)
                     st.facesForCluster(person.id, person.engineId).firstOrNull()?.faceIndex ?: 0
                 }
-                FaceThumbnailHelper.getFaceCrop(context, parsed, fIdx, person.engineId)
+                FaceThumbnailHelper.getFaceCrop(
+                    context = context,
+                    uri = parsed,
+                    faceIndex = fIdx,
+                    engineId = person.engineId,
+                    // Detector boxes tightly follow facial features; include the head and
+                    // surrounding context in a square crop for a less zoomed avatar.
+                    cropExpansion = 0.65f,
+                    squareCrop = true
+                )
             }
             faceBitmap = crop
         }

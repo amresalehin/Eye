@@ -285,6 +285,7 @@ fun DeviceFoldersScreen(
                             }
                         }
                     }
+                    }
                     HomeFastScrollbar(
                         listState = catalogueListState,
                         topContentPadding = 0.dp,

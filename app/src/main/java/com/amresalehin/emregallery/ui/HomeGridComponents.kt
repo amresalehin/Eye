@@ -1079,35 +1079,6 @@ internal fun HomeFastGridScrollbar(
             }
         }
 
-        // Same compact outlined Unfold More affordance used by Home's list scrollbar.
-        // It sits opposite the narrow thumb and fades in after a meaningful scroll distance.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 2.dp)
-                .size(22.dp)
-                .graphicsLayer {
-                    alpha = if (hasScrolledPastRevealDistance) scrollbarAlpha else 0f
-                }
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(6.dp)
-                )
-                .border(
-                    width = 1.dp,
-                    color = thumbColor,
-                    shape = RoundedCornerShape(6.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.UnfoldMore,
-                contentDescription = "Drag to scroll",
-                tint = thumbColor,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-
         val previewSection = activePreviewSection
         if (dragging && scrollbarGeometry.canScroll && previewSection != null) {
             Surface(

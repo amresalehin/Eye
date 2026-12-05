@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,7 +68,7 @@ internal fun peopleInitialKey(person: PersonSummary): String {
 internal fun sortPeopleSummaries(
     people: List<PersonSummary>,
     sortBy: String,
-    sortDirection: String = "desc"
+    sortDirection: String = if (sortBy == "count") "desc" else "asc"
 ): List<PersonSummary> = when (sortBy) {
     "initial" -> {
         val namedPeople = people.filter { peopleInitialKey(it) != "#" }
@@ -108,7 +109,7 @@ internal fun sortPeopleSummaries(
 internal fun groupPeopleByInitial(
     people: List<PersonSummary>,
     sortBy: String = "count",
-    sortDirection: String = "desc"
+    sortDirection: String = if (sortBy == "count") "desc" else "asc"
 ): List<Pair<String, List<PersonSummary>>> {
     val grouped = people.groupBy(::peopleInitialKey)
     val namedKeys = grouped.keys.filter { it != "#" }
@@ -121,6 +122,46 @@ internal fun groupPeopleByInitial(
     return orderedKeys.mapNotNull { initial ->
         grouped[initial]?.let { initial to it }
     }
+}
+
+/** Group-dot anchors matching the exact full-span header indices in the People LazyGrid. */
+internal fun buildPeopleGroupFastScrollSections(
+    groups: List<Pair<String, List<PersonSummary>>>
+): List<FastScrollSection> = buildGroupedFastScrollSections(
+    groups.map { (initial, members) -> initial to members.size }
+)
+
+/** Sort-value pill anchors matching the exact cells and optional headers in the People LazyGrid. */
+internal fun buildPeopleSortPreviewSections(
+    people: List<PersonSummary>,
+    groupedByInitials: Boolean,
+    initialGroups: List<Pair<String, List<PersonSummary>>>,
+    sortBy: String
+): List<FastScrollSection> {
+    val visibleGroups = if (groupedByInitials) {
+        initialGroups
+    } else {
+        listOf("" to people)
+    }
+    val sections = ArrayList<FastScrollSection>(people.size)
+    var itemIndex = 0
+
+    visibleGroups.forEach { (initial, members) ->
+        if (groupedByInitials && initial.isNotBlank()) {
+            itemIndex++ // The full-span initial header is a LazyGrid item.
+        }
+        members.forEach { person ->
+            val label = if (sortBy == "count") {
+                val suffix = if (person.faceCount == 1) "face" else "faces"
+                "${person.faceCount} $suffix"
+            } else {
+                peopleInitialKey(person)
+            }
+            sections += FastScrollSection(itemIndex = itemIndex, label = label)
+            itemIndex++
+        }
+    }
+    return sections
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,6 +195,7 @@ fun PeopleScreen(
     var showPeopleViewOptions by remember { mutableStateOf(false) }
     var engineDropdownExpanded by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
+    val peopleGridState = rememberLazyGridState()
 
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
@@ -262,6 +304,26 @@ fun PeopleScreen(
         } else {
             emptyList()
         }
+    }
+    val peopleScrollbarSections = remember(peopleGroupByInitials, peopleInitialGroups) {
+        if (peopleGroupByInitials) {
+            buildPeopleGroupFastScrollSections(peopleInitialGroups)
+        } else {
+            emptyList()
+        }
+    }
+    val peopleScrollbarPreviewSections = remember(
+        sortedMatchingPeople,
+        peopleGroupByInitials,
+        peopleInitialGroups,
+        peopleSortBy
+    ) {
+        buildPeopleSortPreviewSections(
+            people = sortedMatchingPeople,
+            groupedByInitials = peopleGroupByInitials,
+            initialGroups = peopleInitialGroups,
+            sortBy = peopleSortBy
+        )
     }
 
     val detailMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
@@ -512,42 +574,51 @@ fun PeopleScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
-                ) {
-                    if (peopleGroupByInitials) {
-                        peopleInitialGroups.forEach { (initial, people) ->
-                            item(
-                                key = "people_initial_header_$initial",
-                                span = { GridItemSpan(maxLineSpan) }
-                            ) {
-                                Text(
-                                    text = initial,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 2.dp, bottom = 2.dp),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                Box(Modifier.fillMaxSize()) {
+                    LazyVerticalGrid(
+                        state = peopleGridState,
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(22.dp)
+                    ) {
+                        if (peopleGroupByInitials) {
+                            peopleInitialGroups.forEach { (initial, people) ->
+                                item(
+                                    key = "people_initial_header_$initial",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Text(
+                                        text = initial,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp, bottom = 2.dp),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                gridItems(people, key = { it.id }) { person ->
+                                    PeopleGridItem(person = person) {
+                                        selectedPersonId = person.id
+                                    }
+                                }
                             }
-                            gridItems(people, key = { it.id }) { person ->
+                        } else {
+                            gridItems(sortedMatchingPeople, key = { it.id }) { person ->
                                 PeopleGridItem(person = person) {
                                     selectedPersonId = person.id
                                 }
                             }
                         }
-                    } else {
-                        gridItems(sortedMatchingPeople, key = { it.id }) { person ->
-                            PeopleGridItem(person = person) {
-                                selectedPersonId = person.id
-                            }
-                        }
                     }
+                    HomeFastGridScrollbar(
+                        gridState = peopleGridState,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = peopleScrollbarSections,
+                        previewSections = peopleScrollbarPreviewSections
+                    )
                 }
             }
         } else {
@@ -1142,6 +1213,7 @@ private fun PeopleViewOptionsBottomSheet(
                             tempSortDirection = if (tempSortDirection == "asc") "desc" else "asc"
                         } else {
                             tempSortBy = "count"
+                            tempSortDirection = "desc"
                         }
                     },
                     onAscendingClick = {
@@ -1165,6 +1237,7 @@ private fun PeopleViewOptionsBottomSheet(
                             tempSortDirection = if (tempSortDirection == "asc") "desc" else "asc"
                         } else {
                             tempSortBy = "initial"
+                            tempSortDirection = "asc"
                         }
                     },
                     onAscendingClick = {

@@ -376,7 +376,7 @@ fun PeopleScreen(
                     )
                 }
 
-                // Wide search pill with the active face-recognition engine selector inside it.
+                // The search pill now uses the full available width; engine selection lives in View Options.
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,

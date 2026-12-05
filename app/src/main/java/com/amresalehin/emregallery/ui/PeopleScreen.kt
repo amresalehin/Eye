@@ -193,7 +193,6 @@ fun PeopleScreen(
     var peopleSortDirection by remember { mutableStateOf("desc") }
     var peopleGroupByInitials by remember { mutableStateOf(false) }
     var showPeopleViewOptions by remember { mutableStateOf(false) }
-    var engineDropdownExpanded by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
     val peopleGridState = rememberLazyGridState()
 
@@ -430,93 +429,6 @@ fun PeopleScreen(
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .width(1.dp)
-                                .height(24.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        )
-
-                        // The engine selector stays within the search surface; its menu
-                        // continues to use the existing active-engine switching logic.
-                        Box {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier
-                                    .clickable(enabled = !isBusy) {
-                                        engineDropdownExpanded = true
-                                    }
-                                    .alpha(if (!isBusy) 1.0f else 0.5f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
-                                            "YOLO5Face"
-                                        } else {
-                                            "Buffalo-L"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
-                                    Icon(
-                                        Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Select engine",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = engineDropdownExpanded && !isBusy,
-                                onDismissRequest = { engineDropdownExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Buffalo-L") },
-                                    enabled = !isBusy,
-                                    trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
-                                        {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        engineDropdownExpanded = false
-                                        setEngine(BuffaloLFaceEngine.ENGINE_ID)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("YOLO5Face + MobileFaceNet") },
-                                    enabled = !isBusy,
-                                    trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
-                                        {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        engineDropdownExpanded = false
-                                        setEngine(EnteFaceConstants.ENGINE_ID)
-                                    }
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -887,6 +799,9 @@ fun PeopleScreen(
             groupByInitials = peopleGroupByInitials,
             sortBy = peopleSortBy,
             sortDirection = peopleSortDirection,
+            selectedEngineId = selectedEngineId,
+            engineSelectionEnabled = !isBusy,
+            onEngineChange = { target -> setEngine(target) },
             onApply = { groupByInitials, sortBy, sortDirection ->
                 peopleGroupByInitials = groupByInitials
                 peopleSortBy = sortBy
@@ -1131,6 +1046,9 @@ private fun PeopleViewOptionsBottomSheet(
     groupByInitials: Boolean,
     sortBy: String,
     sortDirection: String,
+    selectedEngineId: String,
+    engineSelectionEnabled: Boolean,
+    onEngineChange: (String) -> Unit,
     onApply: (groupByInitials: Boolean, sortBy: String, sortDirection: String) -> Unit
 ) {
     var tempGroupByInitials by remember(groupByInitials) {
@@ -1161,6 +1079,38 @@ private fun PeopleViewOptionsBottomSheet(
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            Text(
+                text = "Face Engine",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PeopleViewOptionCard(
+                    label = "Buffalo-L",
+                    icon = Icons.Default.Face,
+                    selected = selectedEngineId == BuffaloLFaceEngine.ENGINE_ID,
+                    testTag = "people_engine_buffalo_l",
+                    enabled = engineSelectionEnabled,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onEngineChange(BuffaloLFaceEngine.ENGINE_ID) }
+                )
+                PeopleViewOptionCard(
+                    label = "YOLO5Face + MobileFaceNet",
+                    icon = Icons.Default.AutoAwesome,
+                    selected = selectedEngineId == EnteFaceConstants.ENGINE_ID,
+                    testTag = "people_engine_ente",
+                    enabled = engineSelectionEnabled,
+                    labelMaxLines = 2,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onEngineChange(EnteFaceConstants.ENGINE_ID) }
+                )
+            }
+
             Text(
                 text = "Group By",
                 style = MaterialTheme.typography.titleMedium,
@@ -1306,10 +1256,12 @@ private fun PeopleViewOptionCard(
     sortDirection: String? = null,
     onAscendingClick: (() -> Unit)? = null,
     onDescendingClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    labelMaxLines: Int = 1,
     onClick: () -> Unit
 ) {
     Surface(
-        onClick = onClick,
+        onClick = { if (enabled) onClick() },
         shape = RoundedCornerShape(14.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
@@ -1323,7 +1275,8 @@ private fun PeopleViewOptionCard(
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         },
         modifier = modifier
-            .height(82.dp)
+            .height(if (labelMaxLines > 1) 88.dp else 82.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .testTag(testTag)
     ) {
         Column(
@@ -1421,7 +1374,7 @@ private fun PeopleViewOptionCard(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                maxLines = 1,
+                maxLines = labelMaxLines,
                 overflow = TextOverflow.Ellipsis
             )
         }

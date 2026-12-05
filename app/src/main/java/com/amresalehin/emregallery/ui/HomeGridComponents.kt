@@ -90,7 +90,14 @@ private data class FastScrollbarMetrics(
 )
 
 internal const val FAST_SCROLLBAR_THUMB_HEIGHT_DP = 56f
+internal const val FAST_SCROLLBAR_THUMB_WIDTH_DP = 5f
 internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 1.5f
+
+/** Places the thumb symmetrically around the shared section-marker centerline. */
+internal fun calculateFastScrollbarThumbLeftPx(
+    markerCenterPx: Float,
+    thumbWidthPx: Float
+): Float = markerCenterPx - thumbWidthPx.coerceAtLeast(0f) / 2f
 
 /**
  * Returns the fixed 56 dp thumb height in pixels, capped to the available track.
@@ -528,13 +535,13 @@ internal fun HomeFastScrollbar(
                     }
 
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
-                    val thumbWidth = 5.dp.toPx()
+                    val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()
                     val liveDragTop = dragThumbTopState.floatValue
                     val effectiveThumbTop = if (!liveDragTop.isNaN()) liveDragTop else metrics.thumbTopPx
                     val thumbTop = effectiveThumbTop.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
                         color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
-                        topLeft = Offset(size.width - thumbWidth, thumbTop),
+                        topLeft = Offset(calculateFastScrollbarThumbLeftPx(markerX, thumbWidth), thumbTop),
                         size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
                     )
@@ -948,13 +955,13 @@ internal fun HomeFastGridScrollbar(
             }
 
             val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
-            val thumbWidth = 5.dp.toPx()
+            val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()
             val liveDragTop = dragThumbTopState.floatValue
             val thumbTop = (if (!liveDragTop.isNaN()) liveDragTop else metrics.thumbTopPx)
                 .coerceIn(0f, (size.height - thumbHeight).coerceAtLeast(0f))
             drawRoundRect(
                 color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
-                topLeft = Offset(size.width - thumbWidth, thumbTop),
+                topLeft = Offset(calculateFastScrollbarThumbLeftPx(markerX, thumbWidth), thumbTop),
                 size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
             )

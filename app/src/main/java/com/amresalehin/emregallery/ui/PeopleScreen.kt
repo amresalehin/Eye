@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -777,7 +778,6 @@ fun PeopleScreen(
                 peopleSortBy = sortBy
                 showPeopleViewOptions = false
             },
-            onDismiss = { showPeopleViewOptions = false }
         )
     }
 
@@ -1015,8 +1015,7 @@ fun PeopleScreen(
 private fun PeopleViewOptionsBottomSheet(
     groupByInitials: Boolean,
     sortBy: String,
-    onApply: (groupByInitials: Boolean, sortBy: String) -> Unit,
-    onDismiss: () -> Unit
+    onApply: (groupByInitials: Boolean, sortBy: String) -> Unit
 ) {
     var tempGroupByInitials by remember(groupByInitials) {
         mutableStateOf(groupByInitials)
@@ -1170,8 +1169,6 @@ private fun PeopleViewOptionCard(
         },
         modifier = modifier
             .height(82.dp)
-            .then(Modifier)
-            .semantics(mergeDescendants = true) {}
             .testTag(testTag)
     ) {
         Column(

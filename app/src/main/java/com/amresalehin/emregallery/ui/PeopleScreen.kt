@@ -66,29 +66,61 @@ internal fun peopleInitialKey(person: PersonSummary): String {
 /** Sorts the complete filtered list before optional grouping is applied. */
 internal fun sortPeopleSummaries(
     people: List<PersonSummary>,
-    sortBy: String
+    sortBy: String,
+    sortDirection: String = "desc"
 ): List<PersonSummary> = when (sortBy) {
-    "initial" -> people.sortedWith(
-        compareBy<PersonSummary> { peopleInitialKey(it) == "#" }
-            .thenBy { peopleInitialKey(it) }
-            .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
-            .thenByDescending { it.faceCount }
-    )
-    else -> people.sortedWith(
-        compareByDescending<PersonSummary> { it.faceCount }
-            .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
-            .thenBy { it.id }
-    )
+    "initial" -> {
+        val namedPeople = people.filter { peopleInitialKey(it) != "#" }
+        val unnamedPeople = people.filter { peopleInitialKey(it) == "#" }
+        val namedComparator = if (sortDirection == "desc") {
+            compareByDescending<PersonSummary> { peopleInitialKey(it) }
+                .thenByDescending { it.displayName.trim().lowercase(Locale.getDefault()) }
+                .thenByDescending { it.faceCount }
+        } else {
+            compareBy<PersonSummary> { peopleInitialKey(it) }
+                .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+                .thenByDescending { it.faceCount }
+        }
+        namedPeople.sortedWith(namedComparator) +
+            unnamedPeople.sortedWith(
+                compareByDescending<PersonSummary> { it.faceCount }
+                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+            )
+    }
+    else -> {
+        if (sortDirection == "asc") {
+            people.sortedWith(
+                compareBy<PersonSummary> { it.faceCount }
+                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+                    .thenBy { it.id }
+            )
+        } else {
+            people.sortedWith(
+                compareByDescending<PersonSummary> { it.faceCount }
+                    .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
+                    .thenBy { it.id }
+            )
+        }
+    }
 }
 
-/** Returns alphabetically ordered initial groups, with unnamed people under # at the end. */
+/** Returns initial groups in the active initial-sort direction; unnamed people stay under #. */
 internal fun groupPeopleByInitial(
-    people: List<PersonSummary>
+    people: List<PersonSummary>,
+    sortBy: String = "count",
+    sortDirection: String = "desc"
 ): List<Pair<String, List<PersonSummary>>> {
-    return people
-        .groupBy(::peopleInitialKey)
-        .toSortedMap(compareBy<String> { it == "#" }.thenBy { it })
-        .map { (initial, members) -> initial to members }
+    val grouped = people.groupBy(::peopleInitialKey)
+    val namedKeys = grouped.keys.filter { it != "#" }
+    val orderedNamedKeys = if (sortBy == "initial" && sortDirection == "desc") {
+        namedKeys.sortedDescending()
+    } else {
+        namedKeys.sorted()
+    }
+    val orderedKeys = orderedNamedKeys + if ("#" in grouped) listOf("#") else emptyList()
+    return orderedKeys.mapNotNull { initial ->
+        grouped[initial]?.let { initial to it }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,6 +149,7 @@ fun PeopleScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showAllPeople by remember { mutableStateOf(false) }
     var peopleSortBy by remember { mutableStateOf("count") }
+    var peopleSortDirection by remember { mutableStateOf("desc") }
     var peopleGroupByInitials by remember { mutableStateOf(false) }
     var showPeopleViewOptions by remember { mutableStateOf(false) }
     var engineDropdownExpanded by remember { mutableStateOf(false) }
@@ -215,11 +248,20 @@ fun PeopleScreen(
         else visiblePeople.filter { it.displayName.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
-    val sortedMatchingPeople = remember(matchingPeople, peopleSortBy) {
-        sortPeopleSummaries(matchingPeople, peopleSortBy)
+    val sortedMatchingPeople = remember(matchingPeople, peopleSortBy, peopleSortDirection) {
+        sortPeopleSummaries(matchingPeople, peopleSortBy, peopleSortDirection)
     }
-    val peopleInitialGroups = remember(sortedMatchingPeople, peopleGroupByInitials) {
-        if (peopleGroupByInitials) groupPeopleByInitial(sortedMatchingPeople) else emptyList()
+    val peopleInitialGroups = remember(
+        sortedMatchingPeople,
+        peopleGroupByInitials,
+        peopleSortBy,
+        peopleSortDirection
+    ) {
+        if (peopleGroupByInitials) {
+            groupPeopleByInitial(sortedMatchingPeople, peopleSortBy, peopleSortDirection)
+        } else {
+            emptyList()
+        }
     }
 
     val detailMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
@@ -773,9 +815,11 @@ fun PeopleScreen(
         PeopleViewOptionsBottomSheet(
             groupByInitials = peopleGroupByInitials,
             sortBy = peopleSortBy,
-            onApply = { groupByInitials, sortBy ->
+            sortDirection = peopleSortDirection,
+            onApply = { groupByInitials, sortBy, sortDirection ->
                 peopleGroupByInitials = groupByInitials
                 peopleSortBy = sortBy
+                peopleSortDirection = sortDirection
                 showPeopleViewOptions = false
             },
         )
@@ -1015,7 +1059,8 @@ fun PeopleScreen(
 private fun PeopleViewOptionsBottomSheet(
     groupByInitials: Boolean,
     sortBy: String,
-    onApply: (groupByInitials: Boolean, sortBy: String) -> Unit
+    sortDirection: String,
+    onApply: (groupByInitials: Boolean, sortBy: String, sortDirection: String) -> Unit
 ) {
     var tempGroupByInitials by remember(groupByInitials) {
         mutableStateOf(groupByInitials)
@@ -1023,8 +1068,11 @@ private fun PeopleViewOptionsBottomSheet(
     var tempSortBy by remember(sortBy) {
         mutableStateOf(sortBy)
     }
+    var tempSortDirection by remember(sortDirection) {
+        mutableStateOf(sortDirection)
+    }
     val applySelections = {
-        onApply(tempGroupByInitials, tempSortBy)
+        onApply(tempGroupByInitials, tempSortBy, tempSortDirection)
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1086,17 +1134,47 @@ private fun PeopleViewOptionsBottomSheet(
                     label = "Count",
                     icon = Icons.Default.BarChart,
                     selected = tempSortBy == "count",
+                    sortDirection = tempSortDirection,
                     testTag = "people_sort_count",
                     modifier = Modifier.weight(1f),
-                    onClick = { tempSortBy = "count" }
+                    onClick = {
+                        if (tempSortBy == "count") {
+                            tempSortDirection = if (tempSortDirection == "asc") "desc" else "asc"
+                        } else {
+                            tempSortBy = "count"
+                        }
+                    },
+                    onAscendingClick = {
+                        tempSortBy = "count"
+                        tempSortDirection = "asc"
+                    },
+                    onDescendingClick = {
+                        tempSortBy = "count"
+                        tempSortDirection = "desc"
+                    }
                 )
                 PeopleViewOptionCard(
                     label = "Initial",
                     icon = Icons.Default.SortByAlpha,
                     selected = tempSortBy == "initial",
+                    sortDirection = tempSortDirection,
                     testTag = "people_sort_initial",
                     modifier = Modifier.weight(1f),
-                    onClick = { tempSortBy = "initial" }
+                    onClick = {
+                        if (tempSortBy == "initial") {
+                            tempSortDirection = if (tempSortDirection == "asc") "desc" else "asc"
+                        } else {
+                            tempSortBy = "initial"
+                        }
+                    },
+                    onAscendingClick = {
+                        tempSortBy = "initial"
+                        tempSortDirection = "asc"
+                    },
+                    onDescendingClick = {
+                        tempSortBy = "initial"
+                        tempSortDirection = "desc"
+                    }
                 )
             }
 
@@ -1111,6 +1189,7 @@ private fun PeopleViewOptionsBottomSheet(
                     onClick = {
                         tempGroupByInitials = false
                         tempSortBy = "count"
+                        tempSortDirection = "desc"
                     },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1151,6 +1230,9 @@ private fun PeopleViewOptionCard(
     selected: Boolean,
     testTag: String,
     modifier: Modifier = Modifier,
+    sortDirection: String? = null,
+    onAscendingClick: (() -> Unit)? = null,
+    onDescendingClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1192,13 +1274,69 @@ private fun PeopleViewOptionCard(
                         MaterialTheme.colorScheme.onSurface
                     }
                 )
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Selected",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (selected && sortDirection == null) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    if (sortDirection != null && onAscendingClick != null && onDescendingClick != null) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.10f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+                                    }
+                                )
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable(onClick = onAscendingClick),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowUpward,
+                                    contentDescription = "Ascending",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (selected && sortDirection == "asc") {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable(onClick = onDescendingClick),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDownward,
+                                    contentDescription = "Descending",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (selected && sortDirection == "desc") {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Text(

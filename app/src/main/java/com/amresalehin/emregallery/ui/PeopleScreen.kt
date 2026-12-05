@@ -236,7 +236,7 @@ fun PeopleScreen(
                     )
                 }
 
-                // Search Bar pill
+                // Wide search pill with the active face-recognition engine selector inside it.
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -247,7 +247,7 @@ fun PeopleScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(start = 14.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -261,7 +261,9 @@ fun PeopleScreen(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
                             decorationBox = { innerTextField ->
                                 if (searchQuery.isEmpty()) {
                                     Text(
@@ -275,14 +277,109 @@ fun PeopleScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .width(1.dp)
+                                .height(24.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        )
+
+                        // The engine selector stays within the search surface; its menu
+                        // continues to use the existing active-engine switching logic.
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier
+                                    .clickable(enabled = !isBusy) {
+                                        engineDropdownExpanded = true
+                                    }
+                                    .alpha(if (!isBusy) 1.0f else 0.5f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
+                                            "YOLO5Face"
+                                        } else {
+                                            "Buffalo-L"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Select engine",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = engineDropdownExpanded && !isBusy,
+                                onDismissRequest = { engineDropdownExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Buffalo-L") },
+                                    enabled = !isBusy,
+                                    trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
+                                        {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        engineDropdownExpanded = false
+                                        setEngine(BuffaloLFaceEngine.ENGINE_ID)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("YOLO5Face + MobileFaceNet") },
+                                    enabled = !isBusy,
+                                    trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
+                                        {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        engineDropdownExpanded = false
+                                        setEngine(EnteFaceConstants.ENGINE_ID)
+                                    }
+                                )
                             }
                         }
                     }
                 }
 
-                // Sort toggle button
+                // Keep the people sort control outside the search surface.
                 IconButton(
                     onClick = { isSortAscending = !isSortAscending },
                     modifier = Modifier.size(40.dp)
@@ -292,63 +389,6 @@ fun PeopleScreen(
                         contentDescription = "Sort people",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
-                }
-
-                // Model dropdown chip
-                Box {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .clickable(enabled = !isBusy) { engineDropdownExpanded = true }
-                            .alpha(if (!isBusy) 1.0f else 0.5f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) "YOLO5Face" else "Buffalo-L",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Icon(
-                                Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Select engine",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = engineDropdownExpanded && !isBusy,
-                        onDismissRequest = { engineDropdownExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Buffalo-L") },
-                            enabled = !isBusy,
-                            trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
-                                { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                            } else null,
-                            onClick = {
-                                engineDropdownExpanded = false
-                                setEngine(BuffaloLFaceEngine.ENGINE_ID)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("YOLO5Face + MobileFaceNet") },
-                            enabled = !isBusy,
-                            trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
-                                { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                            } else null,
-                            onClick = {
-                                engineDropdownExpanded = false
-                                setEngine(EnteFaceConstants.ENGINE_ID)
-                            }
-                        )
-                    }
                 }
             }
 

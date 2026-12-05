@@ -528,6 +528,7 @@ fun LockedFolderScreen(
                             )
                         }
                     }
+                    }
                     HomeFastGridScrollbar(
                         gridState = gridState,
                         thumbColor = MaterialTheme.colorScheme.primary

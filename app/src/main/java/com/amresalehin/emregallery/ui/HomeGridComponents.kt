@@ -92,6 +92,19 @@ private data class FastScrollbarMetrics(
 
 internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 1.5f
 
+/** Converts the grid's cell-based LazyGrid index into an estimated pixel scroll position. */
+internal fun gridFastScrollbarPositionPx(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    gridColumns: Int,
+    estimatedRowHeightPx: Float
+): Float {
+    val columns = gridColumns.coerceAtLeast(1)
+    val rowIndex = firstVisibleItemIndex.coerceAtLeast(0) / columns
+    return rowIndex * estimatedRowHeightPx.coerceAtLeast(1f) +
+        firstVisibleItemScrollOffset.coerceAtLeast(0)
+}
+
 internal fun hasReachedFastScrollbarRevealDistance(
     firstVisibleItemIndex: Int,
     firstVisibleItemScrollOffset: Int,

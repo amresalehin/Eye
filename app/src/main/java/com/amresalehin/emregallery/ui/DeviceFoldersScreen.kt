@@ -184,6 +184,36 @@ fun DeviceFoldersScreen(
             }
         )
     }
+    val scrollbarPreviewSections = remember(sections, listViewSelected, columns, folderSortOrder) {
+        val result = ArrayList<FastScrollSection>()
+        var itemIndex = 0
+        sections.forEach { section ->
+            if (section.title != null) itemIndex += 1 // Full-span group header.
+            val rows = if (listViewSelected) {
+                section.folders.map { listOf(it) }
+            } else {
+                section.folders.chunked(columns)
+            }
+            rows.forEach { row ->
+                val folder = row.firstOrNull()
+                if (folder != null) {
+                    val label = when (folderSortOrder) {
+                        "newest", "oldest" -> formatDeviceFolderDate(
+                            folder.latestTimestampMillis,
+                            "d MMM yyyy"
+                        )
+                        "most_items", "fewest_items" ->
+                            folder.items.size.toString() +
+                                if (folder.items.size == 1) " item" else " items"
+                        else -> folder.name.ifBlank { "Internal storage" }
+                    }
+                    result += FastScrollSection(itemIndex = itemIndex, label = label)
+                }
+                itemIndex += 1 // Each visible folder or grid row is one LazyColumn item.
+            }
+        }
+        result
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Spacer(Modifier.statusBarsPadding())
@@ -304,7 +334,7 @@ fun DeviceFoldersScreen(
                         bottomContentPadding = 0.dp,
                         thumbColor = MaterialTheme.colorScheme.primary,
                         sections = scrollbarSections,
-                        previewSections = scrollbarSections
+                        previewSections = scrollbarPreviewSections
                     )
                 }
             }

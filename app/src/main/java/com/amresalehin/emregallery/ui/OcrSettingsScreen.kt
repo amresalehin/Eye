@@ -28,6 +28,9 @@ import com.amresalehin.emregallery.ocr.OcrEngine
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +70,10 @@ fun OcrSettingsScreen(
     var ppOcrStorageBytes by remember { mutableLongStateOf(0L) }
     var installedPpOcrPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var installingPpOcrPack by remember { mutableStateOf<String?>(null) }
+    var selectedDeepReadModel by remember { mutableStateOf(DeepReadModelManager.getSelectedModel(context)) }
+    var installedDeepReadModels by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadingDeepReadModel by remember { mutableStateOf<String?>(null) }
+    var deepReadDownloadStatus by remember { mutableStateOf<String?>(null) }
     var installingLanguageCode by remember { mutableStateOf<String?>(null) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
@@ -78,12 +85,16 @@ fun OcrSettingsScreen(
             val bestBytes = TesseractOcr.getModelStorageBytes(context, TesseractModel.BEST)
             val ppBytes = PpOcrV5ModelManager.getTotalStorageBytes(context)
             val ppInstalled = PpOcrV5ModelManager.installedPackCodes(context)
+            val deepInstalled = DeepReadModel.entries
+                .filter { DeepReadModelManager.isModelInstalled(context, it) }
+                .mapTo(mutableSetOf()) { it.id }
             withContext(Dispatchers.Main) {
                 cachedTextCount = count
                 fastStorageBytes = fastBytes
                 bestStorageBytes = bestBytes
                 ppOcrStorageBytes = ppBytes
                 installedPpOcrPacks = ppInstalled
+                installedDeepReadModels = deepInstalled
             }
         }
     }
@@ -891,6 +902,110 @@ fun OcrSettingsScreen(
                                 Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Clear")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tier 2: Optional On-Device "Deep Read" VLM Add-on
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Tier 2: Deep Read (Optional On-Device VLM)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "Optional GGUF Vision-Language Models for reconstructing tables, formulas, multi-column documents, and cursive handwriting into Markdown.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val runtimeReady = remember { LlamaCppBridge.isAvailable() }
+                    Text(
+                        if (runtimeReady) "Native llama.cpp runtime: Ready" else "Native llama.cpp runtime: Not bundled yet (weights can still be managed)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (runtimeReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    deepReadDownloadStatus?.let { status ->
+                        Text(status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            items(DeepReadModel.entries, key = { "deep_read_${it.id}" }) { model ->
+                val isInstalled = model.id in installedDeepReadModels
+                val isSelected = selectedDeepReadModel == model
+                val isDownloading = downloadingDeepReadModel == model.id
+                OutlinedCard(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = downloadingDeepReadModel == null) {
+                        selectedDeepReadModel = model
+                        DeepReadModelManager.setSelectedModel(context, model)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = {
+                                selectedDeepReadModel = model
+                                DeepReadModelManager.setSelectedModel(context, model)
+                            }
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${model.title} (${model.approxSizeLabel})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(model.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        when {
+                            isDownloading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            isInstalled -> IconButton(onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    DeepReadModelManager.deleteModel(context, model)
+                                    withContext(Dispatchers.Main) {
+                                        actionMessage = "Removed ${model.shortName}"
+                                        refreshStats()
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Deep Read model")
+                            }
+                            else -> IconButton(
+                                enabled = downloadingDeepReadModel == null,
+                                onClick = {
+                                    downloadingDeepReadModel = model.id
+                                    deepReadDownloadStatus = "Starting ${model.shortName} download…"
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = runCatching {
+                                            DeepReadModelManager.downloadModel(context, model) { received, total, stage ->
+                                                val mb = received / (1024 * 1024)
+                                                val totalMb = (total / (1024 * 1024)).coerceAtLeast(1)
+                                                val statusText = if (total > 0) "$stage ($mb / $totalMb MB)" else "$stage ($mb MB)"
+                                                scope.launch(Dispatchers.Main) { deepReadDownloadStatus = statusText }
+                                            }
+                                            true
+                                        }.onFailure { err ->
+                                            withContext(Dispatchers.Main) { actionMessage = "Download failed: ${err.message}" }
+                                        }.getOrDefault(false)
+                                        withContext(Dispatchers.Main) {
+                                            downloadingDeepReadModel = null
+                                            deepReadDownloadStatus = null
+                                            if (ok) {
+                                                actionMessage = "Installed ${model.shortName}"
+                                                selectedDeepReadModel = model
+                                                DeepReadModelManager.setSelectedModel(context, model)
+                                                refreshStats()
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = "Download Deep Read model")
                             }
                         }
                     }

@@ -87,6 +87,10 @@ class ViewerDetailsState(
         get() = selectedOcrResult?.text.orEmpty()
     var ocrError by mutableStateOf<String?>(null)
     var ocrBusy by mutableStateOf(false)
+    var deepReadBusy by mutableStateOf(false)
+    var deepReadError by mutableStateOf<String?>(null)
+    val deepReadResult: OcrLanguageResult?
+        get() = ocrResults.lastOrNull { it.engine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) }
     var ocrModel by mutableStateOf(initialOcrModel)
     val ocrLanguages = mutableStateListOf<String>().apply {
         addAll(if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng"))
@@ -106,6 +110,7 @@ class ViewerDetailsState(
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
         ocrError = null
+        deepReadError = null
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
@@ -148,6 +153,31 @@ class ViewerDetailsState(
             ocrError = error.message ?: "OCR failed. Please try again."
         }
         ocrBusy = false
+    }
+
+    suspend fun runDeepRead() {
+        if (item.isVideo || deepReadBusy || ocrBusy) return
+        deepReadBusy = true
+        deepReadError = null
+        val outcome = withContext(Dispatchers.IO) {
+            runCatching {
+                val mediaUri = Uri.parse(item.uri)
+                val result = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(context, mediaUri)
+                if (result.status != OcrResultStatus.FAILED) {
+                    TesseractOcr.saveCachedResults(context, mediaUri, listOf(result))
+                }
+                result to TesseractOcr.readCachedResults(context, mediaUri)
+            }
+        }
+        outcome.onSuccess { (result, cached) ->
+            ocrResults = cached
+            if (result.status == OcrResultStatus.FAILED) {
+                deepReadError = result.errorMessage ?: "Deep Read failed."
+            }
+        }.onFailure { err ->
+            deepReadError = err.message ?: "Deep Read failed."
+        }
+        deepReadBusy = false
     }
 
     fun copyOcrText(result: OcrLanguageResult? = selectedOcrResult) {

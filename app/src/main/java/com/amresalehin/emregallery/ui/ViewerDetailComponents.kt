@@ -1789,28 +1789,44 @@ fun ActionsTabContent(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    IconButton(
-                        onClick = runOcr,
-                        enabled = canRunOcr,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("viewer_ocr_action_button")
-                    ) {
-                        when {
-                            detailsState.ocrBusy || isPreparingLanguage -> CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            detailsState.selectedOcrResults.isNotEmpty() -> Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = "Re-run OCR",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            else -> Icon(
-                                Icons.Default.PlayArrow,
-                                contentDescription = "Run OCR",
-                                modifier = Modifier.size(19.dp)
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(
+                            onClick = { coroutineScope.launch { detailsState.runDeepRead() } },
+                            enabled = !item.isVideo && !detailsState.deepReadBusy && !detailsState.ocrBusy,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(30.dp).testTag("viewer_ocr_deep_read_button")
+                        ) {
+                            if (detailsState.deepReadBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Deep Read", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        IconButton(
+                            onClick = runOcr,
+                            enabled = canRunOcr,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("viewer_ocr_action_button")
+                        ) {
+                            when {
+                                detailsState.ocrBusy || isPreparingLanguage -> CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                detailsState.selectedOcrResults.isNotEmpty() -> Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "Re-run OCR",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                else -> Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = "Run OCR",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -2031,6 +2047,22 @@ fun ActionsTabContent(
                     ExtractedTextCard(
                         result = result,
                         onCopy = { detailsState.copyOcrText(result) },
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+
+                detailsState.deepReadError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                detailsState.deepReadResult?.let { deepResult ->
+                    ExtractedTextCard(
+                        result = deepResult,
+                        onCopy = { detailsState.copyOcrText(deepResult) },
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }

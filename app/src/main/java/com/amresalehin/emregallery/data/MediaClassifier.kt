@@ -113,6 +113,27 @@ enum class ExtractionSource(val label: String) {
  */
 object MediaClassifier {
 
+    /**
+     * Identifies GIF images consistently across gallery, search, and viewer flows.
+     * Explicit video metadata wins over a misleading GIF filename; an explicit non-GIF
+     * image MIME also wins over a stale or incorrect extension.
+     */
+    fun isGif(item: MediaItem): Boolean = isGif(item.name, item.mimeType, item.isVideo)
+
+    fun isGif(name: String, mimeType: String?, isVideo: Boolean = false): Boolean {
+        val mime = mimeType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+        if (isVideo || mime.startsWith("video/")) return false
+        if (mime == "image/gif" || mime == "image/x-gif") return true
+        if (mime.startsWith("image/")) return false
+
+        val cleanName = name.trim().substringBefore('?').substringBefore('#')
+        return cleanName.endsWith(".gif", ignoreCase = true)
+    }
+
     // Common tracking and analytics domains or path segments to exclude
     private val TRACKING_PATTERNS = listOf(
         "google-analytics", "analytics", "doubleclick", "pixel", "1x1", "tracking",

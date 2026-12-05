@@ -841,27 +841,28 @@ internal fun HomeFastGridScrollbar(
     var scrollbarGeometry by remember(gridState) {
         mutableStateOf(FastScrollbarGeometry())
     }
+    var estimatedGridColumns by remember(gridState) { mutableIntStateOf(1) }
+    val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
     val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
     LaunchedEffect(gridState, viewportHeightPx, minThumbPx) {
         snapshotFlow {
             val layout = gridState.layoutInfo
             val visible = layout.visibleItemsInfo
-            val visibleRows = visible.map { it.offset.y }.distinct().size.coerceAtLeast(1)
-            val estimatedColumns = (visible.size.toFloat() / visibleRows)
-                .roundToInt()
-                .coerceIn(1, 6)
+            val visibleRows = visible.groupBy { it.offset.y }.values
+            val estimatedColumns = visibleRows.maxOfOrNull { it.size }
+                ?.coerceIn(1, 6) ?: 1
             FastScrollbarLayoutSnapshot(
                 totalItemsCount = layout.totalItemsCount,
                 visibleItemsCount = visible.size,
-                // LazyGrid scroll offset is measured in row pixels, while item indices
-                // advance by cells. Divide by the estimated column count so the shared
-                // thumb math maps both dimensions onto the same continuous index.
+                // Grid indices advance by cells, but the scroll offset advances by rows.
+                // This shared geometry uses one logical index unit per cell.
                 firstVisibleItemSizePx = (
                     (visible.firstOrNull()?.size?.height ?: 1).toFloat() / estimatedColumns
                 ).roundToInt().coerceAtLeast(1),
                 canScroll = gridState.canScrollBackward || gridState.canScrollForward
-            )
-        }.distinctUntilChanged().collect { snapshot ->
+            ) to estimatedColumns
+        }.distinctUntilChanged().collect { (snapshot, columns) ->
+            estimatedGridColumns = columns
             scrollbarGeometry = calculateFastScrollbarGeometry(
                 snapshot = snapshot,
                 viewportHeightPx = viewportHeightPx,
@@ -983,12 +984,14 @@ internal fun HomeFastGridScrollbar(
 
                                             val targetItemPosition =
                                                 currentThumbTop / maxThumbTravel * geometry.maxIndex
-                                            val targetIndex = targetItemPosition
-                                                .toInt()
+                                            val columns = currentEstimatedGridColumns.coerceAtLeast(1)
+                                            val targetRowPosition = targetItemPosition / columns
+                                            val targetRowIndex = targetRowPosition.toInt()
+                                            val targetIndex = (targetRowIndex * columns)
                                                 .coerceIn(0, geometry.totalItemsCount - 1)
                                             val targetOffsetPx = (
-                                                (targetItemPosition - targetIndex).coerceIn(0f, 1f) *
-                                                    geometry.firstVisibleItemSizePx
+                                                (targetRowPosition - targetRowIndex).coerceIn(0f, 1f) *
+                                                    geometry.firstVisibleItemSizePx * columns
                                             ).roundToInt().coerceAtLeast(0)
                                             scrollTargets.trySend(targetIndex to targetOffsetPx)
                                         }

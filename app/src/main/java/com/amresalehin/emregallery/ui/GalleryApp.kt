@@ -2817,21 +2817,22 @@ fun GalleryApp(
             onDismiss = { showHomeViewOptionsSheet = false },
             showListOption = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG, Destination.BIN, Destination.FAVOURITES, Destination.LOCKED_FOLDER, Destination.ARCHIVE),
             listViewSelected = when {
+                isDeviceFoldersCatalogue -> deviceFoldersCatalogueListViewPref
+                isAlbumCatalogue -> albumCatalogListView
                 isBinScreen -> binListViewPref
                 isFavouritesScreen -> favouritesListViewPref
                 isLockedFolderScreen -> lockedFolderListViewPref
                 isArchiveScreen -> archiveListViewPref
-                destination == Destination.ALBUM_CATALOG -> albumCatalogListView
-                else -> deviceFoldersCatalogueListViewPref
+                else -> false
             },
             onListViewSelected = {
                 when {
+                    isDeviceFoldersCatalogue -> scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
+                    isAlbumCatalogue -> albumCatalogListView = it
                     isBinScreen -> scope.launch { prefs.setBinListView(it) }
                     isFavouritesScreen -> scope.launch { prefs.setFavouritesListView(it) }
                     isLockedFolderScreen -> scope.launch { prefs.setLockedFolderListView(it) }
                     isArchiveScreen -> scope.launch { prefs.setArchiveListView(it) }
-                    destination == Destination.ALBUM_CATALOG -> albumCatalogListView = it
-                    else -> scope.launch { prefs.setDeviceFoldersCatalogueListView(it) }
                 }
             },
             folderCatalogueMode = destination in setOf(Destination.DEVICE_FOLDERS, Destination.ALBUM_CATALOG),

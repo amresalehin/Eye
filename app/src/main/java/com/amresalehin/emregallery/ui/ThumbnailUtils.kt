@@ -81,7 +81,8 @@ object ThumbnailUtils {
     fun buildViewerRequest(
         context: Context,
         uri: String,
-        isVideo: Boolean
+        isVideo: Boolean,
+        isGif: Boolean = false
     ): ImageRequest {
         val builder = ImageRequest.Builder(context)
             .data(Uri.parse(uri))
@@ -96,6 +97,20 @@ object ThumbnailUtils {
                 .crossfade(150)
                 .diskCacheKey(mediaThumbnailKey(uri))
                 .memoryCacheKey(mediaThumbnailKey(uri))
+        } else if (isGif) {
+            val dm = context.resources.displayMetrics
+            val maxDim = max(dm.widthPixels, dm.heightPixels).coerceIn(1600, 2560)
+            builder
+                .size(maxDim, maxDim)
+                .precision(Precision.INEXACT)
+                .placeholderMemoryCacheKey(mediaThumbnailKey(uri))
+                // Animated content uses its own cache identity, separate from still-image decodes.
+                .diskCacheKey("${uri}:viewer-gif")
+                .memoryCacheKey("${uri}:viewer-gif")
+                // Keep animated frames software-backed and do not fade through a static frame.
+                .memoryCachePolicy(CachePolicy.READ_ONLY)
+                .allowHardware(false)
+                .crossfade(false)
         } else {
             val dm = context.resources.displayMetrics
             val maxDim = max(dm.widthPixels, dm.heightPixels).coerceIn(1600, 2560)

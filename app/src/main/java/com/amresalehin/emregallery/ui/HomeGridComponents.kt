@@ -804,6 +804,225 @@ internal fun HomeFastScrollbar(
 }
 
 /**
+ * Grid counterpart to [HomeFastScrollbar]. It reuses the same thumb geometry and
+ * idle visibility policy while accounting for multiple cells in each visible row.
+ */
+@Composable
+internal fun HomeFastGridScrollbar(
+    gridState: LazyGridState,
+    thumbColor: Color
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val minThumbPx = remember(density) { with(density) { 36.dp.toPx() } }
+    var dragging by remember(gridState) { mutableStateOf(false) }
+    var scrollbarVisible by remember(gridState) { mutableStateOf(false) }
+    var viewportHeightPx by remember(gridState) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(gridState, dragging) {
+        if (dragging) {
+            scrollbarVisible = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { gridState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    scrollbarVisible = true
+                } else {
+                    delay(650)
+                    if (!dragging && !gridState.isScrollInProgress) {
+                        scrollbarVisible = false
+                    }
+                }
+            }
+    }
+
+    var scrollbarGeometry by remember(gridState) {
+        mutableStateOf(FastScrollbarGeometry())
+    }
+    val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
+    LaunchedEffect(gridState, viewportHeightPx, minThumbPx) {
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val visible = layout.visibleItemsInfo
+            val visibleRows = visible.map { it.offset.y }.distinct().size.coerceAtLeast(1)
+            val estimatedColumns = (visible.size.toFloat() / visibleRows)
+                .roundToInt()
+                .coerceIn(1, 6)
+            FastScrollbarLayoutSnapshot(
+                totalItemsCount = layout.totalItemsCount,
+                visibleItemsCount = visible.size,
+                // LazyGrid scroll offset is measured in row pixels, while item indices
+                // advance by cells. Divide by the estimated column count so the shared
+                // thumb math maps both dimensions onto the same continuous index.
+                firstVisibleItemSizePx = (
+                    (visible.firstOrNull()?.size?.height ?: 1).toFloat() / estimatedColumns
+                ).roundToInt().coerceAtLeast(1),
+                canScroll = gridState.canScrollBackward || gridState.canScrollForward
+            )
+        }.distinctUntilChanged().collect { snapshot ->
+            scrollbarGeometry = calculateFastScrollbarGeometry(
+                snapshot = snapshot,
+                viewportHeightPx = viewportHeightPx,
+                minThumbPx = minThumbPx
+            )
+        }
+    }
+
+    val scrollbarMetricsState = remember(gridState) {
+        mutableStateOf(FastScrollbarMetrics())
+    }
+    val dragThumbTopState = remember(gridState) { mutableFloatStateOf(Float.NaN) }
+    LaunchedEffect(gridState, scrollbarGeometry) {
+        snapshotFlow {
+            Triple(
+                scrollbarGeometry,
+                gridState.firstVisibleItemIndex,
+                gridState.firstVisibleItemScrollOffset
+            )
+        }.conflate().collect { (geometry, index, offset) ->
+            withFrameNanos { }
+            scrollbarMetricsState.value = fastScrollbarMetrics(geometry, index, offset)
+        }
+    }
+
+    val scrollbarAlpha by animateFloatAsState(
+        targetValue = if (scrollbarVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (scrollbarVisible) 0 else 180),
+        label = "grid fast scrollbar visibility"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportHeightPx = it.height.toFloat() }
+    ) {
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(36.dp)
+                .graphicsLayer { alpha = scrollbarAlpha }
+        ) {
+            val geometry = scrollbarGeometry
+            val metrics = scrollbarMetricsState.value
+            if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
+
+            val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
+            val thumbWidth = 5.dp.toPx()
+            val liveDragTop = dragThumbTopState.floatValue
+            val thumbTop = (if (!liveDragTop.isNaN()) liveDragTop else metrics.thumbTopPx)
+                .coerceIn(0f, (size.height - thumbHeight).coerceAtLeast(0f))
+            drawRoundRect(
+                color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
+                topLeft = Offset(size.width - thumbWidth, thumbTop),
+                size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
+            )
+        }
+
+        val thumbHeightDp = remember(scrollbarGeometry.thumbHeightPx, density) {
+            with(density) { scrollbarGeometry.thumbHeightPx.coerceAtLeast(0f).toDp() }
+        }
+        if (scrollbarVisible && scrollbarGeometry.canScroll && thumbHeightDp > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .graphicsLayer {
+                        val liveDragTop = dragThumbTopState.floatValue
+                        translationY = if (!liveDragTop.isNaN()) {
+                            liveDragTop
+                        } else {
+                            scrollbarMetricsState.value.thumbTopPx
+                        }
+                        alpha = scrollbarAlpha
+                    }
+                    .width(36.dp)
+                    .height(thumbHeightDp)
+                    .pointerInput(gridState, scrollbarVisible, viewportHeightPx) {
+                        var grabOffsetPx = 0f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val initialMetrics = scrollbarMetricsState.value
+                            if (!initialMetrics.canScroll || initialMetrics.thumbHeightPx <= 0f) {
+                                return@awaitEachGesture
+                            }
+                            grabOffsetPx = down.position.y
+                            val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                change.consume()
+                            }
+                            if (dragStart != null) {
+                                dragging = true
+                                var currentThumbTop = initialMetrics.thumbTopPx
+                                dragThumbTopState.floatValue = currentThumbTop
+                                val scrollTargets = Channel<Pair<Int, Int>>(Channel.CONFLATED)
+                                val scrollJob = scope.launch {
+                                    for ((targetIndex, targetOffsetPx) in scrollTargets) {
+                                        gridState.scrollToItem(targetIndex, targetOffsetPx)
+                                    }
+                                }
+                                try {
+                                    verticalDrag(down.id) { change ->
+                                        change.consume()
+                                        val geometry = currentScrollbarGeometry
+                                        val trackHeight = viewportHeightPx
+                                        if (
+                                            geometry.totalItemsCount > geometry.visibleItemsCount &&
+                                            geometry.visibleItemsCount > 0 &&
+                                            trackHeight > 0f
+                                        ) {
+                                            val thumbHeight = geometry.thumbHeightPx
+                                                .coerceIn(minThumbPx, trackHeight)
+                                            val maxThumbTravel =
+                                                (trackHeight - thumbHeight).coerceAtLeast(1f)
+                                            val pointerYInTrack = currentThumbTop + change.position.y
+                                            currentThumbTop = (pointerYInTrack - grabOffsetPx)
+                                                .coerceIn(0f, maxThumbTravel)
+                                            dragThumbTopState.floatValue = currentThumbTop
+
+                                            val targetItemPosition =
+                                                currentThumbTop / maxThumbTravel * geometry.maxIndex
+                                            val targetIndex = targetItemPosition
+                                                .toInt()
+                                                .coerceIn(0, geometry.totalItemsCount - 1)
+                                            val targetOffsetPx = (
+                                                (targetItemPosition - targetIndex).coerceIn(0f, 1f) *
+                                                    geometry.firstVisibleItemSizePx
+                                            ).roundToInt().coerceAtLeast(0)
+                                            scrollTargets.trySend(targetIndex to targetOffsetPx)
+                                        }
+                                    }
+                                } finally {
+                                    scrollTargets.close()
+                                    scrollJob.join()
+                                    scrollbarMetricsState.value = fastScrollbarMetrics(
+                                        currentScrollbarGeometry,
+                                        gridState.firstVisibleItemIndex,
+                                        gridState.firstVisibleItemScrollOffset
+                                    )
+                                    dragging = false
+                                    dragThumbTopState.floatValue = Float.NaN
+                                }
+                            }
+                        }
+                    }
+            ) {
+                // Keep the hit target wider than the visible 5 dp thumb.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(5.dp)
+                        .fillMaxHeight()
+                        .background(thumbColor.copy(alpha = 0.001f), RoundedCornerShape(3.dp))
+                )
+            }
+        }
+    }
+}
+
+
+/**
  * Shared geometry for the real mosaic and its loading placeholders.
  * Keeping these calculations in one place prevents the skeleton from drifting away from
  * the actual cells as aspect-ratio rules or row constraints evolve.

@@ -1100,7 +1100,7 @@ private fun PeopleViewOptionsBottomSheet(
                     onClick = { onEngineChange(BuffaloLFaceEngine.ENGINE_ID) }
                 )
                 PeopleViewOptionCard(
-                    label = "YOLO5Face + MobileFaceNet",
+                    label = "YOLO5",
                     icon = Icons.Default.AutoAwesome,
                     selected = selectedEngineId == EnteFaceConstants.ENGINE_ID,
                     testTag = "people_engine_ente",

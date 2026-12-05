@@ -1077,8 +1077,11 @@ private fun ZoomableMediaItem(
     // Keep video posters on the same cached MediaStore thumbnail used by the grid.
     // Decoding an independent video frame here can make the poster change before LibVLC's first frame.
     val context = LocalContext.current
-    val imageRequest = remember(item.uri, isVideo, context) {
-        ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo)
+    val isGif = remember(item.uri, item.name, item.mimeType, item.isVideo) {
+        com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
+    }
+    val imageRequest = remember(item.uri, isVideo, isGif, context) {
+        ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo, isGif)
     }
 
     // Reset zoom when navigating away from this page

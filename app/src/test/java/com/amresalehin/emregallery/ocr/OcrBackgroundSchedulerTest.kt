@@ -13,15 +13,7 @@ import org.robolectric.annotation.Config
 class OcrBackgroundSchedulerTest {
 
     @Test
-    fun backgroundConstraintsRequireChargingIdleAndHealthyBattery() {
-        val constraints = OcrBackgroundScheduler.buildConstraints()
-        assertTrue(constraints.requiresCharging())
-        assertTrue(constraints.requiresDeviceIdle())
-        assertTrue(constraints.requiresBatteryNotLow())
-    }
-
-    @Test
-    fun periodicAndCatchUpRequestsCarryExpectedTags() {
+    fun periodicAndCatchUpRequestsBuildWithoutDeviceConstraints() {
         val periodic = OcrBackgroundScheduler.buildPeriodicRequest(repeatIntervalHours = 6L, maxItemsPerRun = 40)
         assertNotNull(periodic.id)
         assertTrue(periodic.tags.contains(OcrBackgroundScheduler.WORK_TAG))

@@ -176,6 +176,9 @@ fun LockedFolderScreen(
         filterLockedFolderItems(sortedItems, searchQuery)
     }
     val sections = remember(visibleItems, groupBy) { groupLockedFolderItems(visibleItems, groupBy) }
+    val scrollbarSections = remember(sections) {
+        buildGroupedFastScrollSections(sections.map { section -> section.title to section.items.size })
+    }
     val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
     val gridState = rememberLazyGridState()
@@ -531,7 +534,9 @@ fun LockedFolderScreen(
                     }
                     HomeFastGridScrollbar(
                         gridState = gridState,
-                        thumbColor = MaterialTheme.colorScheme.primary
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = scrollbarSections,
+                        previewSections = scrollbarSections
                     )
                 }
             }

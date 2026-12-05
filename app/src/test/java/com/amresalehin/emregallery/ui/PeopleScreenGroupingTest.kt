@@ -48,6 +48,51 @@ class PeopleScreenGroupingTest {
         )
     }
 
+
+    @Test
+    fun sortByCountCanOrderSmallestGroupsFirst() {
+        val people = listOf(
+            person("b", "Bob", 4),
+            person("a", "Alice", 9),
+            person("c", "Charlie", 2)
+        )
+
+        assertEquals(
+            listOf("c", "b", "a"),
+            sortPeopleSummaries(people, "count", "asc").map { it.id }
+        )
+    }
+
+    @Test
+    fun sortByInitialCanOrderZToA() {
+        val people = listOf(
+            person("z", "Zara", 10),
+            person("b", "Bob", 5),
+            person("a", "Alice", 2),
+            person("unknown", "Unknown", 30, named = false)
+        )
+
+        assertEquals(
+            listOf("z", "b", "a", "unknown"),
+            sortPeopleSummaries(people, "initial", "desc").map { it.id }
+        )
+    }
+
+    @Test
+    fun groupedInitialsFollowDescendingInitialSortAndKeepUnnamedLast() {
+        val people = listOf(
+            person("z", "Zara", 1),
+            person("b", "Bob", 2),
+            person("a", "Alice", 3),
+            person("unknown", "Unknown", 5, named = false)
+        )
+
+        val sorted = sortPeopleSummaries(people, "initial", "desc")
+        val groups = groupPeopleByInitial(sorted, "initial", "desc")
+
+        assertEquals(listOf("Z", "B", "A", "#"), groups.map { it.first })
+    }
+
     @Test
     fun groupByInitialCreatesAlphabeticalGroupsAndPlacesUnnamedLast() {
         val people = listOf(

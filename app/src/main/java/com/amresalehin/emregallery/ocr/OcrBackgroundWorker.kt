@@ -1,0 +1,151 @@
+package com.amresalehin.emregallery.ocr
+
+import android.content.Context
+import android.net.Uri
+import android.os.Process
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.amresalehin.emregallery.data.MediaRepository
+import com.amresalehin.emregallery.data.PreferencesRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+
+/**
+ * Tier-1 passive background OCR indexer managed by Android Jetpack WorkManager.
+ *
+ * Scheduled with charging + device-idle constraints by [OcrBackgroundScheduler] so
+ * new photos are automatically indexed into [OcrResultStore] and [OcrSearchIndex] (FTS5)
+ * without draining battery. Manual "Scan Now" runs continue to use [IndexingForegroundService].
+ */
+class OcrBackgroundWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    internal data class OcrPartition(
+        val engineId: String,
+        val modelId: String,
+        val codes: List<String>
+    )
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+
+        val prefs = PreferencesRepository(applicationContext)
+        val enabled = runCatching { prefs.ocrAutoIndexEnabled.first() }.getOrDefault(false)
+        if (!enabled) return@withContext Result.success()
+
+        // Yield if the user's manual foreground indexing service is actively running.
+        if (isForegroundOcrRunning(applicationContext)) {
+            return@withContext Result.retry()
+        }
+
+        val engineRaw = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
+        val modelRaw = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
+        val tessLanguages = runCatching { prefs.ocrLanguages.first() }.getOrDefault(setOf("eng"))
+        val mlKitLanguages = runCatching { prefs.mlKitLanguages.first() }.getOrDefault(setOf("latin"))
+        val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }.getOrDefault(setOf("latin"))
+
+        val partition = resolvePartition(
+            engineId = engineRaw,
+            tesseractModelId = modelRaw,
+            tesseractLanguages = tessLanguages,
+            mlKitLanguages = mlKitLanguages,
+            ppOcrPacks = ppOcrPacks
+        )
+
+        val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
+        val binUris = runCatching { prefs.bin.first() }.getOrDefault(emptySet())
+        val photos = runCatching {
+            MediaRepository(applicationContext.contentResolver).loadMedia().filterNot {
+                it.isVideo || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
+            }
+        }.getOrElse {
+            return@withContext Result.retry()
+        }
+
+        if (photos.isEmpty()) return@withContext Result.success()
+
+        val maxItems = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, DEFAULT_MAX_ITEMS_PER_RUN)
+            .coerceIn(1, 500)
+
+        val pending = photos.asSequence()
+            .filterNot { item ->
+                TesseractOcr.hasCachedResultsForSelection(
+                    context = applicationContext,
+                    uri = Uri.parse(item.uri),
+                    engine = partition.engineId,
+                    languageCodes = partition.codes,
+                    modelId = partition.modelId
+                )
+            }
+            .take(maxItems)
+            .toList()
+
+        if (pending.isEmpty()) return@withContext Result.success()
+
+        val tesseractModel = TesseractModel.fromId(modelRaw)
+        for (item in pending) {
+            if (isStopped) break
+            currentCoroutineContext().ensureActive()
+            try {
+                val mediaUri = Uri.parse(item.uri)
+                val results = when (partition.engineId) {
+                    PpOcrV5Engine.ENGINE_ID ->
+                        PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
+                    "google_mlkit" ->
+                        MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
+                    else ->
+                        TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
+                }
+                TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Skip individual unreadable images; already-saved items remain checkpointed.
+            }
+            yield()
+        }
+
+        Result.success()
+    }
+
+    private fun isForegroundOcrRunning(context: Context): Boolean {
+        val statePrefs = context.getSharedPreferences("indexing_service_state", Context.MODE_PRIVATE)
+        return statePrefs.getBoolean("running", false)
+    }
+
+    companion object {
+        const val KEY_MAX_ITEMS_PER_RUN = "max_items_per_run"
+        const val DEFAULT_MAX_ITEMS_PER_RUN = 60
+
+        internal fun resolvePartition(
+            engineId: String,
+            tesseractModelId: String,
+            tesseractLanguages: Set<String>,
+            mlKitLanguages: Set<String>,
+            ppOcrPacks: Set<String>
+        ): OcrPartition = when (OcrEngine.fromId(engineId)) {
+            OcrEngine.PP_OCRV5 -> OcrPartition(
+                engineId = PpOcrV5Engine.ENGINE_ID,
+                modelId = PpOcrV5Engine.MODEL_ID,
+                codes = ppOcrPacks.ifEmpty { PpOcrV5ScriptPack.DEFAULT_SELECTION }.toList()
+            )
+            OcrEngine.GOOGLE_ML_KIT -> OcrPartition(
+                engineId = "google_mlkit",
+                modelId = "",
+                codes = mlKitLanguages.ifEmpty { MlKitLanguage.DEFAULT_SELECTION }.toList()
+            )
+            OcrEngine.TESSERACT -> OcrPartition(
+                engineId = "tesseract",
+                modelId = TesseractModel.fromId(tesseractModelId).id,
+                codes = tesseractLanguages.ifEmpty { setOf("eng") }.toList()
+            )
+        }
+    }
+}

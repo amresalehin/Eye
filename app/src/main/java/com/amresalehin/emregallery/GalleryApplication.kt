@@ -15,6 +15,7 @@ import com.amresalehin.emregallery.data.OkHttpDownloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -118,6 +119,15 @@ class GalleryApplication : Application() {
         val retiredVlmDirectory = java.io.File(filesDir, "models/local_vlm")
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { retiredVlmDirectory.deleteRecursively() }
+            runCatching {
+                val prefs = com.amresalehin.emregallery.data.PreferencesRepository(this@GalleryApplication)
+                val enabled = prefs.ocrAutoIndexEnabled.first()
+                com.amresalehin.emregallery.ocr.OcrBackgroundScheduler.syncSchedule(
+                    context = this@GalleryApplication,
+                    enabled = enabled,
+                    enqueueCatchUp = false
+                )
+            }
         }
 
     }

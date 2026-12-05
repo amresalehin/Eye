@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.data.preferences
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -19,6 +20,7 @@ class OcrPreferencesManager(private val context: Context) {
     private val ppOcrScriptPacksKey = stringSetPreferencesKey("ppocr_script_packs")
     private val ocrModelKey = stringPreferencesKey("ocr_model")
     private val ocrEngineKey = stringPreferencesKey("ocr_engine")
+    private val ocrAutoIndexEnabledKey = booleanPreferencesKey("ocr_auto_index_enabled")
 
     val ocrLanguages: Flow<Set<String>> = context.galleryDataStore.data.map {
         it[ocrLanguagesKey] ?: setOf("eng")
@@ -40,6 +42,10 @@ class OcrPreferencesManager(private val context: Context) {
         it[ocrEngineKey] ?: "tesseract"
     }.distinctUntilChanged()
 
+    val ocrAutoIndexEnabled: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[ocrAutoIndexEnabledKey] ?: false
+    }.distinctUntilChanged()
+
     suspend fun setOcrLanguages(languages: Set<String>) {
         context.galleryDataStore.edit { it[ocrLanguagesKey] = languages }
     }
@@ -58,5 +64,9 @@ class OcrPreferencesManager(private val context: Context) {
 
     suspend fun setOcrEngine(engine: String) {
         context.galleryDataStore.edit { it[ocrEngineKey] = engine }
+    }
+
+    suspend fun setOcrAutoIndexEnabled(enabled: Boolean) {
+        context.galleryDataStore.edit { it[ocrAutoIndexEnabledKey] = enabled }
     }
 }

@@ -92,6 +92,8 @@ fun GalleryUtilityDestinationHost(
             onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
             onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
             onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
+            autoIndexEnabled = prefsState.ocr.autoIndexEnabled,
+            onToggleAutoIndex = { viewModel.setOcrAutoIndexEnabled(it) },
             onBack = onBack
         )
 

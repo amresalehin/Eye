@@ -38,7 +38,8 @@ data class OcrPreferencesState(
     val mlKitLanguages: Set<String> = setOf("latin"),
     val ppOcrScriptPacks: Set<String> = setOf("latin"),
     val model: String = "fast",
-    val engine: String = "tesseract"
+    val engine: String = "tesseract",
+    val autoIndexEnabled: Boolean = false
 )
 
 @Immutable
@@ -122,7 +123,7 @@ fun observeGalleryPreferencesState(
         )
     }
 
-    val ocrFlow = combine(
+    val ocrBaseFlow = combine(
         prefs.ocrLanguages,
         prefs.mlKitLanguages,
         prefs.ppOcrScriptPacks,
@@ -136,6 +137,9 @@ fun observeGalleryPreferencesState(
             model = model,
             engine = engine
         )
+    }
+    val ocrFlow = combine(ocrBaseFlow, prefs.ocrAutoIndexEnabled) { base, autoIndexEnabled ->
+        base.copy(autoIndexEnabled = autoIndexEnabled)
     }
 
     val homePresentationFlow = combine(

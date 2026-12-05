@@ -395,6 +395,17 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun togglePpOcrScriptPack(code: String) =
         prefsCoordinator.togglePpOcrScriptPack(preferencesState.value.ocr.ppOcrScriptPacks, code)
 
+    fun setOcrAutoIndexEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setOcrAutoIndexEnabled(enabled)
+            com.amresalehin.emregallery.ocr.OcrBackgroundScheduler.syncSchedule(
+                context = getApplication<Application>(),
+                enabled = enabled,
+                enqueueCatchUp = enabled
+            )
+        }
+    }
+
     // --- Collection & Search Presentation Preferences ---
     fun setCollectionListView(collectionMediaType: String?, enabled: Boolean) =
         prefsCoordinator.setCollectionListView(collectionMediaType, enabled)

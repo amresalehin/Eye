@@ -49,6 +49,8 @@ fun OcrSettingsScreen(
     onToggleLanguage: (String) -> Unit,
     onToggleMlKitLanguage: (String) -> Unit = {},
     onTogglePpOcrScriptPack: (String) -> Unit = {},
+    autoIndexEnabled: Boolean = false,
+    onToggleAutoIndex: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -236,6 +238,38 @@ fun OcrSettingsScreen(
                         icon = {}
                     ) {
                         Text("Tesseract", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            // Tier-1 Automatic Background Indexing Toggle (WorkManager: idle + charging)
+            item {
+                ElevatedCard(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Auto-index while charging & idle",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Automatically indexes new photos in the background via WorkManager using your active OCR engine without draining battery.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = autoIndexEnabled,
+                            onCheckedChange = onToggleAutoIndex
+                        )
                     }
                 }
             }

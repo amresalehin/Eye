@@ -120,7 +120,7 @@ object MediaClassifier {
      */
     fun isGif(item: MediaItem): Boolean = isGif(item.name, item.mimeType, item.isVideo)
 
-    fun isGif(name: String, mimeType: String?, isVideo: Boolean = false): Boolean {
+    fun isGif(name: String, mimeType: String? = null, isVideo: Boolean = false): Boolean {
         val mime = mimeType
             ?.substringBefore(';')
             ?.trim()

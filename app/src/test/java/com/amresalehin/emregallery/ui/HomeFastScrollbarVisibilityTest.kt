@@ -68,6 +68,58 @@ class HomeFastScrollbarVisibilityTest {
     }
 
     @Test
+    fun fastScrollbarThumbUsesFixed56DpLength() {
+        assertEquals(
+            56f,
+            calculateFixedFastScrollbarThumbHeightPx(
+                viewportHeightPx = 1000f,
+                density = 1f
+            ),
+            0.01f
+        )
+        assertEquals(
+            168f,
+            calculateFixedFastScrollbarThumbHeightPx(
+                viewportHeightPx = 1000f,
+                density = 3f
+            ),
+            0.01f
+        )
+    }
+
+    @Test
+    fun fastScrollbarThumbIsCappedToShortViewport() {
+        assertEquals(
+            120f,
+            calculateFixedFastScrollbarThumbHeightPx(
+                viewportHeightPx = 120f,
+                density = 3f
+            ),
+            0.01f
+        )
+    }
+
+    @Test
+    fun fastScrollbarThumbReturnsZeroForInvalidDimensions() {
+        assertEquals(
+            0f,
+            calculateFixedFastScrollbarThumbHeightPx(
+                viewportHeightPx = 0f,
+                density = 3f
+            ),
+            0.01f
+        )
+        assertEquals(
+            0f,
+            calculateFixedFastScrollbarThumbHeightPx(
+                viewportHeightPx = 1000f,
+                density = 0f
+            ),
+            0.01f
+        )
+    }
+
+    @Test
     fun gridScrollPositionConvertsCellIndexToRowPosition() {
         assertEquals(
             500f,

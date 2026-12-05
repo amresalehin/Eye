@@ -122,6 +122,7 @@ fun ViewerScreen(
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
     defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultOcrEngine: String = "tesseract",
     customTags: Set<String>,
     customPeople: Set<String>,
     onAddTag: (String) -> Unit,
@@ -324,6 +325,63 @@ fun ViewerScreen(
 
     // Zoom state of current active image
     var isCurrentZoomed by remember { mutableStateOf(false) }
+
+    // Interactive on-photo OCR text selection overlay state (Step 4)
+    var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.ocr.OcrTextBox>>(emptyList()) }
+    var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
+    var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
+    var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }
+    LaunchedEffect(item.uri, isPlayableMedia) {
+        if (!isPlayableMedia) {
+            val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val results = com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
+                val preferred = results.lastOrNull { it.engine == com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
+                    ?: results.lastOrNull { it.hasBoxes }
+                preferred?.boxes.orEmpty()
+            }
+            viewerTextBoxes = cachedBoxes
+        } else {
+            viewerTextBoxes = emptyList()
+            isTextSelectionActive = false
+            selectedTextBoxIndices = emptySet()
+        }
+    }
+    val copyViewerText: (String) -> Unit = { textToCopy ->
+        if (textToCopy.isNotBlank()) {
+            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Recognized text", textToCopy))
+        }
+    }
+    val triggerTextSelectionMode: () -> Unit = {
+        if (viewerTextBoxes.isNotEmpty()) {
+            isTextSelectionActive = true
+        } else if (!isScanningTextForOverlay && !isPlayableMedia) {
+            isScanningTextForOverlay = true
+            coroutineScope.launch {
+                val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val uri = android.net.Uri.parse(item.uri)
+                        val usePpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true) &&
+                            com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
+                                .all { com.amresalehin.emregallery.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
+                        val recognized = if (usePpOcr) {
+                            com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
+                        } else {
+                            com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                        }
+                        com.amresalehin.emregallery.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
+                        recognized.lastOrNull { it.hasBoxes }?.boxes.orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+                viewerTextBoxes = detectedBoxes
+                isScanningTextForOverlay = false
+                if (detectedBoxes.isNotEmpty()) {
+                    selectedTextBoxIndices = emptySet()
+                    isTextSelectionActive = true
+                }
+            }
+        }
+    }
 
     // Downward drag-to-dismiss offset
     val dismissOffsetY = remember { Animatable(0f) }
@@ -664,6 +722,21 @@ fun ViewerScreen(
                 ZoomableMediaItem(
                     item = currentItem,
                     isCurrentPage = isCurrent,
+                    textSelectionBoxes = if (isCurrent && !isCurrentPlayable) viewerTextBoxes else emptyList(),
+                    selectedTextBoxIndices = if (isCurrent) selectedTextBoxIndices else emptySet(),
+                    isTextSelectionActive = isCurrent && isTextSelectionActive && !isCurrentPlayable,
+                    onToggleTextBox = { idx ->
+                        selectedTextBoxIndices = if (idx in selectedTextBoxIndices) {
+                            selectedTextBoxIndices - idx
+                        } else {
+                            selectedTextBoxIndices + idx
+                        }
+                    },
+                    onSelectTextBox = { idx ->
+                        if (idx !in selectedTextBoxIndices) {
+                            selectedTextBoxIndices = selectedTextBoxIndices + idx
+                        }
+                    },
                     isVideo = isCurrentPlayable,
                     isAudio = isCurrentAudio,
                     videoState = if (isCurrentPlayable && currentItem.uri == item.uri) videoState else null,
@@ -878,6 +951,27 @@ fun ViewerScreen(
                         )
                     }
 
+                    if (!isPlayableMedia && !videoState.isFullscreen && !isStoryMode) {
+                        ViewerTextSelectionPillBar(
+                            isSelectionActive = isTextSelectionActive,
+                            isScanning = isScanningTextForOverlay,
+                            boxCount = viewerTextBoxes.size,
+                            selectedCount = selectedTextBoxIndices.size,
+                            onToggleSelectionMode = triggerTextSelectionMode,
+                            onCopySelected = {
+                                copyViewerText(ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices))
+                            },
+                            onCopyAll = {
+                                copyViewerText(viewerTextBoxes.joinToString("\n") { it.text })
+                            },
+                            onExitSelectionMode = {
+                                isTextSelectionActive = false
+                                selectedTextBoxIndices = emptySet()
+                            },
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+
                     if (!videoState.isFullscreen && !isStoryMode) {
                         ViewerBottomActionBar(
                             isBin = isBin,
@@ -1065,6 +1159,11 @@ private fun ZoomableMediaItem(
     transitionProgress: Float = 1f,
     targetBounds: androidx.compose.ui.geometry.Rect? = null,
     dismissOffsetY: Float = 0f,
+    textSelectionBoxes: List<com.amresalehin.emregallery.ocr.OcrTextBox> = emptyList(),
+    selectedTextBoxIndices: Set<Int> = emptySet(),
+    isTextSelectionActive: Boolean = false,
+    onToggleTextBox: (Int) -> Unit = {},
+    onSelectTextBox: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -1587,6 +1686,18 @@ private fun ZoomableMediaItem(
                                     },
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Fit
+                                )
+                            }
+
+                            if (isTextSelectionActive && !isVideo && textSelectionBoxes.isNotEmpty()) {
+                                ViewerTextSelectionOverlay(
+                                    boxes = textSelectionBoxes,
+                                    selectedIndices = selectedTextBoxIndices,
+                                    intrinsicWidth = intrinsicWidth,
+                                    intrinsicHeight = intrinsicHeight,
+                                    onToggleBox = onToggleTextBox,
+                                    onSelectBox = onSelectTextBox,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
 

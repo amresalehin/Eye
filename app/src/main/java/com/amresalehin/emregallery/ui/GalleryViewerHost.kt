@@ -51,6 +51,7 @@ fun GalleryViewerHost(
             defaultOcrModel = ocr.model,
             defaultMlKitLanguages = ocr.mlKitLanguages,
             defaultPpOcrScriptPacks = ocr.ppOcrScriptPacks,
+            defaultOcrEngine = ocr.engine,
             favourite = activeViewerMedia.uri in collections.favourites,
             isHidden = activeViewerMedia.uri in collections.hidden,
             isBin = isItemBinned,

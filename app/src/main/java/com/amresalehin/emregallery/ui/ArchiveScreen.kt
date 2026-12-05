@@ -438,7 +438,8 @@ fun ArchiveScreen(
                 }
 
                 else -> {
-                    LazyVerticalGrid(
+                    Box(Modifier.fillMaxSize()) {
+                        LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
                         modifier = Modifier
@@ -487,6 +488,11 @@ fun ArchiveScreen(
                                 )
                             }
                         }
+                    }
+                        HomeFastGridScrollbar(
+                            gridState = gridState,
+                            thumbColor = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }

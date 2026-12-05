@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ocr
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
@@ -15,20 +14,14 @@ import java.util.concurrent.TimeUnit
 /**
  * Schedules or cancels automatic Tier-1 background OCR indexing via [WorkManager].
  *
- * All scheduled runs require the device to be charging, idle, and not low on battery.
+ * Requests use WorkManager's default constraints and are not gated by device charging,
+ * idle state, or battery level.
  */
 object OcrBackgroundScheduler {
 
     const val UNIQUE_PERIODIC_WORK_NAME = "emre_ocr_background_indexer"
     const val UNIQUE_CATCHUP_WORK_NAME = "emre_ocr_background_catchup"
     const val WORK_TAG = "emre_ocr_background"
-
-    fun buildConstraints(): Constraints =
-        Constraints.Builder()
-            .setRequiresCharging(true)
-            .setRequiresDeviceIdle(true)
-            .setRequiresBatteryNotLow(true)
-            .build()
 
     fun buildPeriodicRequest(
         repeatIntervalHours: Long = 6L,
@@ -40,7 +33,6 @@ object OcrBackgroundScheduler {
             1L,
             TimeUnit.HOURS
         )
-            .setConstraints(buildConstraints())
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
             .addTag(WORK_TAG)
             .build()
@@ -49,7 +41,6 @@ object OcrBackgroundScheduler {
         maxItemsPerRun: Int = OcrBackgroundWorker.DEFAULT_MAX_ITEMS_PER_RUN
     ): OneTimeWorkRequest =
         OneTimeWorkRequestBuilder<OcrBackgroundWorker>()
-            .setConstraints(buildConstraints())
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
             .addTag(WORK_TAG)
             .build()

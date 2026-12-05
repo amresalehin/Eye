@@ -80,9 +80,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Fast scrollbar with an idle-hidden rail, a live section preview, and magnetic
- * section landing. The caller prepares section boundaries alongside its LazyColumn
- * data so no media collection work is performed in pointer or draw callbacks.
+ * Fast scrollbar with an idle-hidden rail and a live section preview.
+ * The thumb tracks the finger continuously without section snapping.
  */
 private data class FastScrollbarMetrics(
     val thumbTopPx: Float = 0f,
@@ -299,63 +298,6 @@ private fun findActiveFastScrollSection(
     return if (candidate >= 0) sections[candidate] else sections.firstOrNull()
 }
 
-/**
- * Finds the nearest magnetic fast-scroll anchor in O(log n), checking only the adjacent
- * candidates. The section list is pre-sorted by itemIndex when the grouped rows are prepared.
- */
-internal fun findNearestFastScrollSection(
-    sections: List<FastScrollSection>,
-    targetItemIndex: Float
-): FastScrollSection? {
-    if (sections.isEmpty()) return null
-
-    var low = 0
-    var high = sections.lastIndex
-    while (low <= high) {
-        val middle = (low + high) ushr 1
-        if (sections[middle].itemIndex.toFloat() < targetItemIndex) {
-            low = middle + 1
-        } else {
-            high = middle - 1
-        }
-    }
-
-    val before = sections.getOrNull(low - 1)
-    val after = sections.getOrNull(low)
-    return when {
-        before == null -> after
-        after == null -> before
-        abs(before.itemIndex.toFloat() - targetItemIndex) <=
-            abs(after.itemIndex.toFloat() - targetItemIndex) -> before
-        else -> after
-    }
-}
-
-/**
- * Returns a section only when the released thumb is within the magnetic landing radius.
- * The caller invokes this after the drag ends, so section snapping never interrupts scrubbing.
- */
-internal fun findMagneticFastScrollSection(
-    sections: List<FastScrollSection>,
-    targetItemPosition: Float,
-    maxItemIndex: Int,
-    maxThumbTravelPx: Float,
-    magnetRadiusPx: Float
-): FastScrollSection? {
-    if (maxItemIndex <= 0 || maxThumbTravelPx <= 0f || magnetRadiusPx < 0f) return null
-
-    val nearestSection = findNearestFastScrollSection(sections, targetItemPosition) ?: return null
-    val targetThumbTop = (
-        targetItemPosition / maxItemIndex.toFloat()
-    ).coerceIn(0f, 1f) * maxThumbTravelPx
-    val sectionThumbTop = (
-        nearestSection.itemIndex.toFloat() / maxItemIndex.toFloat()
-    ).coerceIn(0f, 1f) * maxThumbTravelPx
-
-    return nearestSection.takeIf {
-        abs(sectionThumbTop - targetThumbTop) <= magnetRadiusPx
-    }
-}
 
 @Composable
 internal fun HomeFastScrollbar(
@@ -694,51 +636,10 @@ internal fun HomeFastScrollbar(
                                             }
                                         }
 
-                                        if (dragCompleted) {
-                                            // Only evaluate magnetic landing after the finger is released.
-                                            // The final section target is sent through the same worker after
-                                            // the last direct finger-position target.
-                                            val geometry = currentScrollbarGeometry
-                                            val totalItems = geometry.totalItemsCount
-                                            val visibleCount = geometry.visibleItemsCount
-                                            val trackHeight = viewportHeightPx
-                                            if (
-                                                totalItems > visibleCount &&
-                                                visibleCount > 0 &&
-                                                trackHeight > 0f
-                                            ) {
-                                                val thumbHeight = geometry.thumbHeightPx
-                                                    .coerceAtMost(trackHeight).coerceAtLeast(1f)
-                                                val maxThumbTravel =
-                                                    (trackHeight - thumbHeight).coerceAtLeast(1f)
-                                                val maxItemIndex =
-                                                    (totalItems - visibleCount).coerceAtLeast(1)
-                                                val finalItemPosition =
-                                                    currentThumbTop / maxThumbTravel * maxItemIndex
-                                                val magnetRadiusPx = with(density) { 22.dp.toPx() }
-                                                val magneticSection = findMagneticFastScrollSection(
-                                                    sections = sections,
-                                                    targetItemPosition = finalItemPosition,
-                                                    maxItemIndex = maxItemIndex,
-                                                    maxThumbTravelPx = maxThumbTravel,
-                                                    magnetRadiusPx = magnetRadiusPx
-                                                )
-
-                                                if (magneticSection != null) {
-                                                    val sectionIndex = magneticSection.itemIndex
-                                                        .coerceIn(0, totalItems - 1)
-                                                    dragThumbTopState.floatValue = (
-                                                        sectionIndex.toFloat() / maxItemIndex.toFloat()
-                                                    ).coerceIn(0f, 1f) * maxThumbTravel
-                                                    scrollTargets.trySend(sectionIndex to 0)
-                                                }
-                                            }
-                                        }
-
                                         scrollTargets.close()
                                         deferScrollCleanup = true
                                         scope.launch {
-                                            // Let the worker drain the final direct or magnetic target before
+                                            // Let the worker drain the final finger-position target before
                                             // restoring the thumb to its LazyGrid/LazyList-derived position.
                                             scrollJob.join()
                                             val settledGeometry = currentScrollbarGeometry

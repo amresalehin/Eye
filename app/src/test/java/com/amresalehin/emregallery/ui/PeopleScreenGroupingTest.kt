@@ -93,6 +93,54 @@ class PeopleScreenGroupingTest {
         assertEquals(listOf("Z", "B", "A", "#"), groups.map { it.first })
     }
 
+
+    @Test
+    fun initialSortDefaultsToAscending() {
+        val people = listOf(
+            person("z", "Zara", 10),
+            person("b", "Bob", 5),
+            person("a", "Alice", 2)
+        )
+
+        assertEquals(
+            listOf("a", "b", "z"),
+            sortPeopleSummaries(people, "initial").map { it.id }
+        )
+    }
+
+    @Test
+    fun peopleGroupDotsMatchInitialHeaderIndices() {
+        val people = listOf(
+            person("a1", "Alice", 9),
+            person("a2", "Amira", 3),
+            person("b", "Bob", 6)
+        )
+        val groups = groupPeopleByInitial(people)
+        val sections = buildPeopleGroupFastScrollSections(groups)
+
+        assertEquals(listOf(0, 3), sections.map { it.itemIndex })
+        assertEquals(listOf("A", "B"), sections.map { it.label })
+    }
+
+    @Test
+    fun peopleSortPillAnchorsMatchCellsAfterGroupHeaders() {
+        val people = listOf(
+            person("a1", "Alice", 9),
+            person("a2", "Amira", 3),
+            person("b", "Bob", 6)
+        )
+        val groups = groupPeopleByInitial(people)
+        val sections = buildPeopleSortPreviewSections(
+            people = people,
+            groupedByInitials = true,
+            initialGroups = groups,
+            sortBy = "count"
+        )
+
+        assertEquals(listOf(1, 2, 4), sections.map { it.itemIndex })
+        assertEquals(listOf("9 faces", "3 faces", "6 faces"), sections.map { it.label })
+    }
+
     @Test
     fun groupByInitialCreatesAlphabeticalGroupsAndPlacesUnnamedLast() {
         val people = listOf(

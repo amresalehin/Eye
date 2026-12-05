@@ -1,0 +1,277 @@
+package com.amresalehin.emregallery.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.amresalehin.emregallery.data.MediaItem
+
+/**
+ * Renders the top/bottom floating chrome, edge gradient blurs, multi-select toolbar,
+ * side navigation drawer, persistent web browser host, and snackbar host.
+ */
+@Composable
+fun BoxScope.GalleryChromeAndOverlays(
+    navState: GalleryNavigationState,
+    activeCollectionMediaType: String?,
+    visibleMediaForCurrentFilter: List<MediaItem>,
+    isInPipMode: Boolean,
+    bottomContentPadding: Dp,
+    viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
+    snackbarHostState: SnackbarHostState,
+    onOpenSidePanel: () -> Unit,
+    onCloseSidePanel: () -> Unit,
+    onOpenViewOptions: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onSelectBottomNav: (Destination) -> Unit,
+    onScrollHomeToTop: () -> Unit,
+    onNavigateFromDrawer: (Destination) -> Unit,
+    onOpenBrowser: () -> Unit,
+    onCloseBrowser: () -> Unit,
+    onBrowserDownloadComplete: (Int) -> Unit,
+    onSelectionChange: (Set<String>) -> Unit,
+    onShareSelected: (List<MediaItem>) -> Unit,
+    onMoveSelectedToLocked: (Set<String>) -> Unit,
+    onMoveSelectedToBin: (List<MediaItem>) -> Unit,
+    onAddSelectedToAlbum: (MediaItem) -> Unit
+) {
+    val destination = navState.destination
+    val baseDestination = navState.baseDestination
+
+    val showEdgeBlurs by remember(destination) {
+        derivedStateOf { (destination != Destination.VIEWER) || viewerTransitionProgress.value < 0.99f }
+    }
+    if (showEdgeBlurs && !isInPipMode) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.045f)
+                .graphicsLayer {
+                    val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+                    alpha = (1f - cp).coerceIn(0f, 1f)
+                }
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.95f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.045f)
+                .graphicsLayer {
+                    val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+                    alpha = (1f - cp).coerceIn(0f, 1f)
+                }
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.95f)
+                        )
+                    )
+                )
+        )
+    }
+
+    val showSearchBar = baseDestination in setOf(Destination.HOME, Destination.ALBUMS) &&
+        destination != Destination.VIEWER &&
+        activeCollectionMediaType == null
+    if (showSearchBar) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .graphicsLayer {
+                        val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+                        translationY = -(size.height + 60.dp.toPx()) * cp
+                        alpha = (1f - cp * 1.15f).coerceIn(0f, 1f)
+                    }
+            ) {
+                FloatingSearchPill(
+                    label = when (baseDestination) {
+                        Destination.ALBUMS -> "Search folders, albums…"
+                        else -> "Search photos, people, places…"
+                    },
+                    showMoreOptions = baseDestination == Destination.HOME,
+                    onMenuClick = onOpenSidePanel,
+                    onOptionsClick = onOpenViewOptions,
+                    onClick = onOpenSearch
+                )
+            }
+        }
+    }
+
+    val supportsMainNavigation = baseDestination in setOf(
+        Destination.HOME,
+        Destination.ALBUMS,
+        Destination.SETTINGS,
+        Destination.MEDIA_INBOX
+    )
+    val shouldShowMainNavigation = supportsMainNavigation &&
+        (baseDestination != Destination.MEDIA_INBOX || navState.showInboxGlobalNavigation)
+    val showBottomBarContainer = ((shouldShowMainNavigation && navState.albumFilter == null) ||
+        navState.homeSelectedUris.isNotEmpty()) && destination != Destination.VIEWER
+
+    if (showBottomBarContainer) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .graphicsLayer {
+                        val cp = if (destination == Destination.VIEWER) viewerTransitionProgress.value else 0f
+                        translationY = (size.height + 60.dp.toPx()) * cp
+                        alpha = (1f - cp * 1.15f).coerceIn(0f, 1f)
+                    }
+            ) {
+                if (navState.albumFilter == null && shouldShowMainNavigation) {
+                    FloatingNavigationBar(
+                        current = baseDestination,
+                        onSelect = { dest ->
+                            if (dest == destination) {
+                                if (dest == Destination.HOME) onScrollHomeToTop()
+                            } else {
+                                onSelectBottomNav(dest)
+                            }
+                        }
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = navState.homeSelectedUris.isNotEmpty(),
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+                    exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
+                ) {
+                    HomeSelectionToolbar(
+                        selectedUris = navState.homeSelectedUris,
+                        totalCount = visibleMediaForCurrentFilter.size,
+                        onClose = { onSelectionChange(emptySet()) },
+                        onSelectAllToggle = {
+                            val updated = if (navState.homeSelectedUris.size == visibleMediaForCurrentFilter.size) {
+                                emptySet()
+                            } else {
+                                visibleMediaForCurrentFilter.map { it.uri }.toSet()
+                            }
+                            onSelectionChange(updated)
+                        },
+                        onShare = {
+                            onShareSelected(visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris })
+                        },
+                        onMoveToLocked = {
+                            val targets = navState.homeSelectedUris
+                            onSelectionChange(emptySet())
+                            onMoveSelectedToLocked(targets)
+                        },
+                        onMoveToBin = {
+                            val targets = navState.homeSelectedUris
+                            onSelectionChange(emptySet())
+                            onMoveSelectedToBin(visibleMediaForCurrentFilter.filter { it.uri in targets })
+                        },
+                        onAddToAlbum = {
+                            val targets = navState.homeSelectedUris
+                            onSelectionChange(emptySet())
+                            val first = visibleMediaForCurrentFilter.firstOrNull { it.uri in targets }
+                            if (first != null) {
+                                onAddSelectedToAlbum(first)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (!isInPipMode) {
+        SideNavigationDrawer(
+            visible = navState.showSidePanel,
+            destination = destination,
+            albumFilter = navState.albumFilter,
+            onNavigate = onNavigateFromDrawer,
+            onOpenBrowser = onOpenBrowser,
+            onClose = onCloseSidePanel
+        )
+    }
+
+    if (navState.hasOpenedAlbumBrowser && !isInPipMode) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(if (navState.isAlbumBrowserVisible) 100f else -1f)
+                .graphicsLayer {
+                    alpha = if (navState.isAlbumBrowserVisible) 1f else 0f
+                    translationX = if (navState.isAlbumBrowserVisible) 0f else size.width * 2f
+                }
+        ) {
+            FullScreenBrowserView(
+                initialUrl = navState.albumBrowserInitialUrl,
+                navigationRequestId = navState.albumBrowserNavigationRequestId,
+                isActive = navState.isAlbumBrowserVisible,
+                onClose = onCloseBrowser,
+                onDownloadComplete = onBrowserDownloadComplete,
+                onOpenSidePanel = onOpenSidePanel,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    if (!isInPipMode) {
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomContentPadding)
+        )
+    }
+}

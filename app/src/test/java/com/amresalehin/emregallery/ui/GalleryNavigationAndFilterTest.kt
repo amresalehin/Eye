@@ -1,0 +1,176 @@
+package com.amresalehin.emregallery.ui
+
+import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.MediaItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GalleryNavigationAndFilterTest {
+
+    private fun mediaItem(
+        id: Long,
+        relativePath: String = "DCIM/Camera",
+        isVideo: Boolean = false,
+        isTrashed: Boolean = false,
+        dateAddedSeconds: Long = 1_700_000_000L
+    ): MediaItem = MediaItem(
+        id = id,
+        uri = "content://media/external/images/$id",
+        name = "item_$id.jpg",
+        mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+        dateAddedSeconds = dateAddedSeconds,
+        dateTakenMillis = dateAddedSeconds * 1_000L,
+        sizeBytes = 1024L,
+        width = 100,
+        height = 100,
+        relativePath = relativePath,
+        isVideo = isVideo,
+        isTrashed = isTrashed
+    )
+
+    @Test
+    fun navigationControllerPushesAndPopsBackStackCleanly() {
+        val controller = GalleryNavigationController()
+        assertEquals(Destination.HOME, controller.current.destination)
+        assertFalse(controller.current.canGoBack)
+
+        controller.navigateTo(Destination.ALBUMS)
+        assertEquals(Destination.ALBUMS, controller.current.destination)
+        assertTrue(controller.current.hasOpenedAlbumsScreen)
+        assertTrue(controller.current.canGoBack)
+
+        controller.openCollection("album-1", Destination.ALBUMS)
+        assertEquals(Destination.HOME, controller.current.destination)
+        assertEquals("album-1", controller.current.albumFilter)
+        assertEquals(Destination.ALBUMS, controller.current.albumFilterReturnDestination)
+        assertFalse(controller.current.isDeviceFolderCollection)
+
+        var invalidated = false
+        controller.performBackNavigation { invalidated = true }
+        assertFalse(invalidated)
+        assertEquals(Destination.ALBUMS, controller.current.destination)
+        assertNull(controller.current.albumFilter)
+
+        controller.performBackNavigation()
+        assertEquals(Destination.HOME, controller.current.destination)
+        assertFalse(controller.current.canGoBack)
+    }
+
+    @Test
+    fun deviceFolderBackNavigationInvalidatesFolderScan() {
+        val controller = GalleryNavigationController()
+        controller.navigateTo(Destination.DEVICE_FOLDERS)
+        controller.openDeviceFolder("DCIM/Camera", Destination.DEVICE_FOLDERS)
+
+        assertTrue(controller.current.isDeviceFolderCollection)
+        assertEquals("DCIM/Camera", controller.current.albumFilter)
+
+        var invalidated = false
+        controller.performBackNavigation { invalidated = true }
+        assertTrue(invalidated)
+        assertEquals(Destination.DEVICE_FOLDERS, controller.current.destination)
+        assertFalse(controller.current.isDeviceFolderCollection)
+    }
+
+    @Test
+    fun backNavigationClearsSelectionBeforePoppingDestination() {
+        val controller = GalleryNavigationController()
+        controller.navigateTo(Destination.ALBUMS)
+        controller.setHomeSelectedUris(setOf("uri://1", "uri://2"))
+
+        controller.performBackNavigation()
+        assertEquals(Destination.ALBUMS, controller.current.destination)
+        assertTrue(controller.current.homeSelectedUris.isEmpty())
+
+        controller.performBackNavigation()
+        assertEquals(Destination.HOME, controller.current.destination)
+    }
+
+    @Test
+    fun viewerLocksLockedFolderWhenNavigatingElsewhere() {
+        val controller = GalleryNavigationController()
+        val item = mediaItem(1L)
+        controller.navigateTo(Destination.LOCKED_FOLDER)
+        controller.setLockedFolderUnlocked(true)
+        assertTrue(controller.current.isLockedFolderUnlocked)
+
+        // Opening viewer keeps locked folder unlocked
+        controller.openMediaInViewer(item, listOf(item))
+        assertEquals(Destination.VIEWER, controller.current.destination)
+        assertTrue(controller.current.isLockedFolderUnlocked)
+
+        // Navigating to Settings re-locks the folder
+        controller.navigateTo(Destination.SETTINGS)
+        assertFalse(controller.current.isLockedFolderUnlocked)
+    }
+
+    @Test
+    fun filterVisibleMediaRespectsScopeAndCustomAlbums() {
+        val normal = mediaItem(1L, relativePath = "DCIM/Camera")
+        val hiddenItem = mediaItem(2L)
+        val binnedItem = mediaItem(3L)
+        val archivedItem = mediaItem(4L)
+        val favItem = mediaItem(5L)
+        val videoItem = mediaItem(6L, isVideo = true)
+
+        val all = listOf(normal, hiddenItem, binnedItem, archivedItem, favItem, videoItem)
+        val hidden = setOf(hiddenItem.uri)
+        val bin = setOf(binnedItem.uri)
+        val archive = setOf(archivedItem.uri)
+        val favourites = setOf(favItem.uri)
+        val albums = listOf(
+            CustomAlbum(
+                id = "trip",
+                name = "Trip",
+                parentPath = "",
+                mediaUris = setOf(normal.uri, favItem.uri)
+            )
+        )
+
+        val homeVisible = GalleryMediaFilter.filterVisibleMedia(
+            media = all,
+            hidden = hidden,
+            inBin = bin,
+            archive = archive,
+            favourites = favourites,
+            albumFilter = null,
+            albumFilterReturnDestination = Destination.HOME,
+            customAlbums = albums,
+            isDeviceFolderCollection = false
+        )
+        assertEquals(listOf(normal, favItem, videoItem), homeVisible)
+
+        val albumVisible = GalleryMediaFilter.filterVisibleMedia(
+            media = all,
+            hidden = hidden,
+            inBin = bin,
+            archive = archive,
+            favourites = favourites,
+            albumFilter = "trip",
+            albumFilterReturnDestination = Destination.ALBUMS,
+            customAlbums = albums,
+            isDeviceFolderCollection = false
+        )
+        assertEquals(listOf(normal, favItem), albumVisible)
+
+        assertEquals(
+            listOf(binnedItem),
+            GalleryMediaFilter.filterBin(all, bin)
+        )
+        assertEquals(
+            listOf(archivedItem),
+            GalleryMediaFilter.filterArchive(all, archive, bin, hidden)
+        )
+        assertEquals(
+            listOf(favItem),
+            GalleryMediaFilter.filterFavourites(all, favourites, hidden, bin, archive)
+        )
+        assertEquals(
+            listOf(videoItem),
+            GalleryMediaFilter.filterVideos(all, hidden, bin, archive)
+        )
+    }
+}

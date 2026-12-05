@@ -1,0 +1,454 @@
+package com.amresalehin.emregallery.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.LockedVaultManager
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.MediaRepository
+import com.amresalehin.emregallery.data.PreferencesRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class VisibleMediaUiState(
+    val visibleMediaForCurrentFilter: List<MediaItem> = emptyList(),
+    val visibleMediaLoading: Boolean = false,
+    val folderCollectionLoading: Boolean = false,
+    val peopleMedia: List<MediaItem> = emptyList()
+)
+
+private data class VisibleFilterInputs(
+    val media: List<MediaItem>,
+    val hidden: Set<String>,
+    val inBin: Set<String>,
+    val archive: Set<String>,
+    val favourites: Set<String>,
+    val albumFilter: String?,
+    val albumFilterReturnDestination: Destination,
+    val customAlbums: List<CustomAlbum>,
+    val isDeviceFolderCollection: Boolean
+)
+
+/**
+ * Top-level ViewModel for EmreGallery, coordinating media loading/pagination,
+ * navigation state, preferences, progressive folder loading, and derived media views.
+ */
+class GalleryViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext: Context get() = getApplication<Application>().applicationContext
+
+    val prefs = PreferencesRepository(appContext)
+    val mediaRepository = MediaRepository(appContext.contentResolver, appContext)
+    val lockedVaultManager = LockedVaultManager(appContext)
+    val navigation = GalleryNavigationController()
+
+    private val mediaLoader = GalleryMediaLoader(
+        appContext = appContext,
+        mediaRepository = mediaRepository,
+        lockedVaultManager = lockedVaultManager,
+        scope = viewModelScope
+    )
+    private val folderLoader = DeviceFolderCollectionLoader(viewModelScope)
+    private val prefsCoordinator = GalleryPreferencesCoordinator(
+        prefs = prefs,
+        scope = viewModelScope,
+        onSetAlbumCatalogListView = { navigation.setAlbumCatalogListView(it) }
+    )
+
+    val mediaState: StateFlow<MediaLibraryState> = mediaLoader.state
+    val preferencesState: StateFlow<GalleryPreferencesState> = observeGalleryPreferencesState(prefs, viewModelScope)
+    val navigationState: StateFlow<GalleryNavigationState> = navigation.state
+
+    private val _isWelcomeCompletedInit = MutableStateFlow<Boolean?>(null)
+    val isWelcomeCompletedInit: StateFlow<Boolean?> = _isWelcomeCompletedInit.asStateFlow()
+
+    private val _visibleMediaState = MutableStateFlow(VisibleMediaUiState())
+    val visibleMediaState: StateFlow<VisibleMediaUiState> = _visibleMediaState.asStateFlow()
+
+    private var standardVisibleMedia: List<MediaItem> = emptyList()
+    private var completedFilterInputs: VisibleFilterInputs? = null
+    private var completedFilterIdentity: Triple<String?, Destination, Boolean>? = null
+    private var filterJob: Job? = null
+    private var peopleFilterJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            _isWelcomeCompletedInit.value = withContext(Dispatchers.IO) {
+                prefs.isWelcomeCompletedSync()
+            }
+        }
+        mediaLoader.startInitialLoad()
+        observeDestinationAutoLoad()
+        observeVisibleMedia()
+        observePeopleMedia()
+    }
+
+    private fun observeDestinationAutoLoad() {
+        viewModelScope.launch {
+            navigationState
+                .map { it.destination }
+                .distinctUntilChanged()
+                .collect { dest ->
+                    mediaLoader.onDestinationChanged(dest)
+                }
+        }
+
+        viewModelScope.launch {
+            combine(
+                navigationState.map { it.destination }.distinctUntilChanged(),
+                mediaState.map { Triple(it.hasMoreMedia, it.isLoadingMoreMedia, it.isHydratingMediaOutline) }
+                    .distinctUntilChanged(),
+                mediaState.map { it.autoLoadBlockedDestination }.distinctUntilChanged()
+            ) { dest, paginationFlags, blockedDest ->
+                Triple(dest, paginationFlags, blockedDest)
+            }.collect { (dest, paginationFlags, blockedDest) ->
+                val (hasMore, isLoadingMore, isHydrating) = paginationFlags
+                if (dest in COMPLETE_MEDIA_DESTINATIONS &&
+                    hasMore &&
+                    !isLoadingMore &&
+                    !isHydrating &&
+                    blockedDest != dest
+                ) {
+                    mediaLoader.loadAllMedia(dest)
+                }
+            }
+        }
+    }
+
+    private fun observeVisibleMedia() {
+        val inputsFlow = combine(
+            mediaState.map { it.media },
+            preferencesState.map { it.collections },
+            navigationState.map { Triple(it.albumFilter, it.albumFilterReturnDestination, it.isDeviceFolderCollection) }
+        ) { media, collections, navFilter ->
+            VisibleFilterInputs(
+                media = media,
+                hidden = collections.hidden,
+                inBin = collections.inBin,
+                archive = collections.archive,
+                favourites = collections.favourites,
+                albumFilter = navFilter.first,
+                albumFilterReturnDestination = navFilter.second,
+                customAlbums = collections.customAlbums,
+                isDeviceFolderCollection = navFilter.third
+            )
+        }.distinctUntilChanged()
+
+        viewModelScope.launch {
+            inputsFlow.collect { inputs ->
+                if (!inputs.isDeviceFolderCollection) {
+                    publishVisibleMediaState(inputs, folderLoader.preparedCollection.value)
+                    filterJob?.cancel()
+                    filterJob = launch {
+                        val filtered = folderLoader.computeStandardVisible(
+                            media = inputs.media,
+                            hidden = inputs.hidden,
+                            inBin = inputs.inBin,
+                            archive = inputs.archive,
+                            favourites = inputs.favourites,
+                            albumFilter = inputs.albumFilter,
+                            albumFilterReturnDestination = inputs.albumFilterReturnDestination,
+                            customAlbums = inputs.customAlbums,
+                            isDeviceFolderCollection = false
+                        )
+                        standardVisibleMedia = filtered
+                        completedFilterInputs = inputs
+                        completedFilterIdentity = Triple(
+                            inputs.albumFilter,
+                            inputs.albumFilterReturnDestination,
+                            inputs.isDeviceFolderCollection
+                        )
+                        publishVisibleMediaState(inputs, folderLoader.preparedCollection.value)
+                    }
+                } else {
+                    publishVisibleMediaState(inputs, folderLoader.preparedCollection.value)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            folderLoader.preparedCollection.collect { prepared ->
+                val nav = navigationState.value
+                val collections = preferencesState.value.collections
+                val inputs = VisibleFilterInputs(
+                    media = mediaState.value.media,
+                    hidden = collections.hidden,
+                    inBin = collections.inBin,
+                    archive = collections.archive,
+                    favourites = collections.favourites,
+                    albumFilter = nav.albumFilter,
+                    albumFilterReturnDestination = nav.albumFilterReturnDestination,
+                    customAlbums = collections.customAlbums,
+                    isDeviceFolderCollection = nav.isDeviceFolderCollection
+                )
+                publishVisibleMediaState(inputs, prepared)
+            }
+        }
+    }
+
+    private fun publishVisibleMediaState(
+        inputs: VisibleFilterInputs,
+        prepared: PreparedFolderCollection?
+    ) {
+        val currentIdentity = Triple(
+            inputs.albumFilter,
+            inputs.albumFilterReturnDestination,
+            inputs.isDeviceFolderCollection
+        )
+        val preparedForCurrentFilter = inputs.albumFilter?.let { currentAlbumFilter ->
+            prepared?.takeIf { p ->
+                inputs.isDeviceFolderCollection &&
+                    p.folderPath.equals(normalizeDeviceFolderPath(currentAlbumFilter), ignoreCase = true) &&
+                    p.returnDestination == inputs.albumFilterReturnDestination &&
+                    p.sourceMedia === inputs.media &&
+                    p.sourceHidden === inputs.hidden &&
+                    p.sourceInBin === inputs.inBin &&
+                    p.sourceArchive === inputs.archive
+            }
+        }
+
+        val visibleForFilter = if (inputs.isDeviceFolderCollection) {
+            preparedForCurrentFilter?.filteredMedia.orEmpty()
+        } else if (completedFilterIdentity == currentIdentity) {
+            standardVisibleMedia
+        } else {
+            emptyList()
+        }
+
+        val isVisibleLoading = if (inputs.isDeviceFolderCollection) {
+            false
+        } else {
+            completedFilterInputs != inputs
+        }
+
+        val isFolderLoading = inputs.isDeviceFolderCollection && preparedForCurrentFilter?.isComplete != true
+
+        _visibleMediaState.update { state ->
+            state.copy(
+                visibleMediaForCurrentFilter = visibleForFilter,
+                visibleMediaLoading = isVisibleLoading,
+                folderCollectionLoading = isFolderLoading
+            )
+        }
+    }
+
+    private fun observePeopleMedia() {
+        viewModelScope.launch {
+            combine(
+                navigationState.map { it.hasOpenedPeopleScreen }.distinctUntilChanged(),
+                mediaState.map { it.media },
+                preferencesState.map { it.collections }
+            ) { hasOpenedPeople, media, collections ->
+                Triple(hasOpenedPeople, media, collections)
+            }.collect { (hasOpenedPeople, media, collections) ->
+                peopleFilterJob?.cancel()
+                if (!hasOpenedPeople) {
+                    _visibleMediaState.update { it.copy(peopleMedia = emptyList()) }
+                    return@collect
+                }
+                peopleFilterJob = launch {
+                    val filtered = if (media.size <= 150) {
+                        GalleryMediaFilter.filterStandardVisible(
+                            media = media,
+                            hidden = collections.hidden,
+                            inBin = collections.inBin,
+                            archive = collections.archive
+                        )
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            GalleryMediaFilter.filterStandardVisible(
+                                media = media,
+                                hidden = collections.hidden,
+                                inBin = collections.inBin,
+                                archive = collections.archive
+                            )
+                        }
+                    }
+                    _visibleMediaState.update { it.copy(peopleMedia = filtered) }
+                }
+            }
+        }
+    }
+
+    // --- Media Loading Actions ---
+    fun refreshMedia(userInitiated: Boolean = false) = mediaLoader.refreshMedia(userInitiated)
+    fun refreshVaultItems() {
+        viewModelScope.launch { mediaLoader.refreshVaultItems() }
+    }
+    fun loadMoreMedia() = mediaLoader.loadMoreMedia(navigation.current.destination)
+    fun loadAllMedia() = mediaLoader.loadAllMedia(navigation.current.destination)
+    fun resetAutoLoadRetryForCurrentDestination() =
+        mediaLoader.clearAutoLoadBlockFor(navigation.current.destination)
+
+    // --- Navigation Actions Coordinated with Folder Loader ---
+    fun openCollection(filter: String, returnDestination: Destination) {
+        folderLoader.cancelAndClear()
+        navigation.openCollection(filter, returnDestination)
+    }
+
+    fun openDeviceFolder(folderPath: String, returnDestination: Destination) {
+        val requestedPath = normalizeDeviceFolderPath(folderPath)
+        navigation.openDeviceFolder(requestedPath, returnDestination)
+        folderLoader.startLoading(
+            requestedPath = requestedPath,
+            returnDestination = returnDestination,
+            snapshotProvider = {
+                val c = preferencesState.value.collections
+                FolderSnapshotInputs(
+                    media = mediaState.value.media,
+                    hidden = c.hidden,
+                    inBin = c.inBin,
+                    archive = c.archive
+                )
+            },
+            isFolderStillActive = { path ->
+                val nav = navigation.current
+                nav.isDeviceFolderCollection && nav.albumFilter.equals(path, ignoreCase = true)
+            }
+        )
+    }
+
+    fun performBackNavigation() {
+        navigation.performBackNavigation(onInvalidateDeviceFolderScan = {
+            folderLoader.cancelAndClear()
+        })
+    }
+
+    // --- Preference & Metadata Mutations ---
+    fun completeWelcome() {
+        viewModelScope.launch {
+            prefs.setCompletedWelcome(true)
+            refreshMedia()
+        }
+    }
+
+    fun setTheme(theme: String) {
+        viewModelScope.launch { prefs.setTheme(theme) }
+    }
+
+    fun deleteCustomAlbum(albumId: String) {
+        viewModelScope.launch { prefs.deleteCustomAlbum(albumId) }
+    }
+
+    fun renameCustomAlbum(albumId: String, newName: String) {
+        viewModelScope.launch { prefs.renameCustomAlbum(albumId, newName) }
+    }
+
+    fun toggleFavourite(uri: String) {
+        viewModelScope.launch { prefs.toggleFavourite(uri) }
+    }
+
+    fun setArchived(uri: String, archived: Boolean) {
+        viewModelScope.launch { prefs.setArchived(uri, archived) }
+    }
+
+    fun addTagForMedia(uri: String, tag: String) {
+        viewModelScope.launch { prefs.addTagForMedia(uri, tag) }
+    }
+
+    fun addTagsForMedia(uri: String, tags: Collection<String>) {
+        viewModelScope.launch { prefs.addTagsForMedia(uri, tags) }
+    }
+
+    fun addPersonForMedia(uri: String, person: String) {
+        viewModelScope.launch { prefs.addPersonForMedia(uri, person) }
+    }
+
+    fun addRecentSearch(query: String) {
+        viewModelScope.launch { prefs.addRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { prefs.clearRecentSearches() }
+    }
+
+    fun setLockedFolderPin(pin: String) {
+        viewModelScope.launch { prefs.setLockedFolderPin(pin) }
+    }
+
+    suspend fun verifyLockedFolderPin(pin: String): Boolean = prefs.verifyLockedFolderPin(pin)
+
+    fun setOcrModel(model: String) {
+        viewModelScope.launch { prefs.setOcrModel(model) }
+    }
+
+    fun setOcrEngine(engine: String) {
+        viewModelScope.launch { prefs.setOcrEngine(engine) }
+    }
+
+    fun toggleOcrLanguage(code: String) =
+        prefsCoordinator.toggleOcrLanguage(preferencesState.value.ocr.languages, code)
+
+    fun toggleMlKitLanguage(code: String) =
+        prefsCoordinator.toggleMlKitLanguage(preferencesState.value.ocr.mlKitLanguages, code)
+
+    // --- Collection & Search Presentation Preferences ---
+    fun setCollectionListView(collectionMediaType: String?, enabled: Boolean) =
+        prefsCoordinator.setCollectionListView(collectionMediaType, enabled)
+
+    fun setCollectionSortOrder(collectionMediaType: String?, value: String) =
+        prefsCoordinator.setCollectionSortOrder(collectionMediaType, value)
+
+    fun setFolderSortOrder(value: String) {
+        viewModelScope.launch { prefs.setFolderSortOrder(value) }
+    }
+
+    fun setCollectionGroupBy(collectionMediaType: String?, value: String) =
+        prefsCoordinator.setCollectionGroupBy(collectionMediaType, value)
+
+    fun setCollectionGridColumns(collectionMediaType: String?, value: Int) =
+        prefsCoordinator.setCollectionGridColumns(collectionMediaType, value)
+
+    fun setCollectionGridStyle(collectionMediaType: String?, value: String) =
+        prefsCoordinator.setCollectionGridStyle(collectionMediaType, value)
+
+    fun setSearchSortOrder(value: String) { viewModelScope.launch { prefs.setSearchSortOrder(value) } }
+    fun setSearchGroupBy(value: String) { viewModelScope.launch { prefs.setSearchGroupBy(value) } }
+    fun setSearchGridColumns(value: Int) { viewModelScope.launch { prefs.setSearchGridColumns(value) } }
+    fun setSearchGridStyle(value: String) { viewModelScope.launch { prefs.setSearchGridStyle(value) } }
+    fun setSearchListView(value: Boolean) { viewModelScope.launch { prefs.setSearchListView(value) } }
+
+    fun updateViewOptionsSortOrder(dest: Destination, value: String) =
+        prefsCoordinator.updateViewOptionsSortOrder(dest, value)
+
+    fun updateViewOptionsGroupBy(dest: Destination, value: String) =
+        prefsCoordinator.updateViewOptionsGroupBy(dest, value)
+
+    fun updateViewOptionsFolderSortOrder(dest: Destination, value: String) =
+        prefsCoordinator.updateViewOptionsFolderSortOrder(dest, value)
+
+    fun updateViewOptionsGridColumns(dest: Destination, value: Int) =
+        prefsCoordinator.updateViewOptionsGridColumns(dest, value)
+
+    fun updateViewOptionsGridStyle(dest: Destination, value: String) =
+        prefsCoordinator.updateViewOptionsGridStyle(dest, value)
+
+    fun updateViewOptionsListView(dest: Destination, value: Boolean) =
+        prefsCoordinator.updateViewOptionsListView(dest, value)
+
+    private companion object {
+        val COMPLETE_MEDIA_DESTINATIONS = setOf(
+            Destination.ALBUMS,
+            Destination.FAVOURITES,
+            Destination.BIN,
+            Destination.ARCHIVE,
+            Destination.MAP,
+            Destination.PEOPLE,
+            Destination.DEVICE_FOLDERS,
+            Destination.ALBUM_CATALOG,
+            Destination.LIBRARY_OVERVIEW,
+            Destination.INDEXING_STATUS,
+            Destination.SEARCH
+        )
+    }
+}

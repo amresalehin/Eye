@@ -1,0 +1,116 @@
+package com.amresalehin.emregallery.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.ui.platform.LocalContext
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.face.FaceEngineRegistry
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
+
+/**
+ * Hosts the full-screen media viewer overlay with saveable state per media URI.
+ */
+@Composable
+fun GalleryViewerHost(
+    navState: GalleryNavigationState,
+    prefsState: GalleryPreferencesState,
+    lockedVaultItems: List<MediaItem>,
+    viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
+    viewerSaveableStateHolder: SaveableStateHolder,
+    viewModel: GalleryViewModel,
+    actions: MediaActionsController,
+    modalState: GalleryModalState,
+    onBack: () -> Unit
+) {
+    val activeViewerMedia = navState.selectedMedia
+    if (navState.destination != Destination.VIEWER || activeViewerMedia == null) return
+
+    val context = LocalContext.current
+    val collections = prefsState.collections
+    val ocr = prefsState.ocr
+    val isItemBinned = activeViewerMedia.isTrashed || activeViewerMedia.uri in collections.inBin
+    val itemsForViewer = remember(navState.viewerMediaList, activeViewerMedia) {
+        if (navState.viewerMediaList.any { it.uri == activeViewerMedia.uri }) {
+            navState.viewerMediaList
+        } else {
+            listOf(activeViewerMedia)
+        }
+    }
+
+    viewerSaveableStateHolder.SaveableStateProvider(key = "viewer:${activeViewerMedia.uri}") {
+        ViewerScreen(
+            item = activeViewerMedia,
+            items = itemsForViewer,
+            storyTitle = navState.viewerStoryTitle,
+            storyGroups = navState.viewerStories,
+            initialStoryIndex = navState.currentStoryIndex,
+            defaultOcrLanguages = ocr.languages,
+            defaultOcrModel = ocr.model,
+            defaultMlKitLanguages = ocr.mlKitLanguages,
+            favourite = activeViewerMedia.uri in collections.favourites,
+            isHidden = activeViewerMedia.uri in collections.hidden,
+            isBin = isItemBinned,
+            isArchived = activeViewerMedia.uri in collections.archive,
+            showControls = navState.showViewerControls,
+            showDetails = navState.showDetails,
+            customAlbums = collections.customAlbums,
+            customTags = collections.customTagsMap[activeViewerMedia.uri] ?: emptySet(),
+            customPeople = collections.customPeopleMap[activeViewerMedia.uri] ?: emptySet(),
+            onAddTag = { tag -> viewModel.addTagForMedia(activeViewerMedia.uri, tag) },
+            onAddTags = { tags -> viewModel.addTagsForMedia(activeViewerMedia.uri, tags) },
+            onOpenTag = { tag -> viewModel.navigation.openSearchTagFromViewer(tag) },
+            onOpenAlbum = { albumId -> viewModel.openCollection(albumId, Destination.VIEWER) },
+            onAddToNamedAlbum = { albumNames -> actions.addToNamedAlbums(albumNames, activeViewerMedia.uri) },
+            onOpenAiSettings = { viewModel.navigation.openAiSettingsFromViewer() },
+            onAddPerson = { person -> viewModel.addPersonForMedia(activeViewerMedia.uri, person) },
+            onToggleControls = { viewModel.navigation.toggleViewerControls() },
+            onToggleDetails = { viewModel.navigation.toggleViewerDetails() },
+            onBack = onBack,
+            onFavourite = { viewModel.toggleFavourite(activeViewerMedia.uri) },
+            onToggleHide = {
+                val isAlreadyLocked = activeViewerMedia.relativePath == "Locked" ||
+                    lockedVaultItems.any { it.uri == activeViewerMedia.uri }
+                actions.toggleViewerLock(
+                    item = activeViewerMedia,
+                    isAlreadyLocked = isAlreadyLocked,
+                    lockedFolderPinHash = prefsState.lockedFolderPinHash,
+                    onRequirePinSetup = { modalState.showLockedFolderSetupPrompt = true },
+                    onNavigateBack = onBack
+                )
+            },
+            onToggleBin = {
+                if (isItemBinned) {
+                    actions.restoreFromDeviceTrash(listOf(activeViewerMedia))
+                } else {
+                    actions.moveToDeviceTrash(listOf(activeViewerMedia))
+                }
+                onBack()
+            },
+            onDeletePermanently = if (isItemBinned) {
+                {
+                    actions.permanentlyDelete(listOf(activeViewerMedia))
+                    onBack()
+                }
+            } else null,
+            onToggleArchive = {
+                val willArchive = activeViewerMedia.uri !in collections.archive
+                actions.toggleViewerArchive(activeViewerMedia, willArchive)
+                onBack()
+            },
+            onAddTo = { modalState.openAddToAlbum(activeViewerMedia) },
+            onOpenNeighbor = { neighbor -> viewModel.navigation.updateSelectedViewerNeighbor(neighbor) },
+            onOpenMap = { viewModel.navigation.openMapFromViewer(activeViewerMedia) },
+            onOpenPerson = { personId, engineId ->
+                if (engineId.isNotBlank()) {
+                    FaceRecognitionSettings.setActiveEngine(context, engineId)
+                    FaceEngineRegistry.setActiveEngine(engineId)
+                }
+                viewModel.navigation.openPerson(personId)
+            },
+            transitionProgress = viewerTransitionProgress
+        )
+    }
+}

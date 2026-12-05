@@ -1,0 +1,475 @@
+package com.amresalehin.emregallery.ui
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.amresalehin.emregallery.data.LockedVaultManager
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.face.FaceClusterStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/**
+ * Encapsulates device-level media mutations (MediaStore trash/restore/delete,
+ * Locked Vault transfers, archive/album mutations, and system share sheets)
+ * along with ActivityResult IntentSender launchers.
+ */
+@Stable
+class MediaActionsController(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val prefs: PreferencesRepository,
+    private val lockedVaultManager: LockedVaultManager,
+    private val snackbarHostState: SnackbarHostState,
+    private val mediaProvider: () -> List<MediaItem>,
+    private val onRefreshMedia: () -> Unit,
+    private val onRefreshVault: () -> Unit,
+    private val permanentDeleteLauncher: ActivityResultLauncher<IntentSenderRequest>,
+    private val restoreLauncher: ActivityResultLauncher<IntentSenderRequest>,
+    private val trashLauncher: ActivityResultLauncher<IntentSenderRequest>,
+    private val onSetPendingPermanentDelete: (List<String>) -> Unit,
+    private val onSetPendingRestore: (List<String>) -> Unit,
+    private val onSetPendingTrash: (List<String>) -> Unit
+) {
+    fun permanentlyDelete(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val itemUris = items.map { it.uri }.distinct()
+        if (hasAllFilesAccess()) {
+            scope.launch {
+                val deleted = withContext(Dispatchers.IO) {
+                    itemUris.filter { uri ->
+                        runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) > 0 }.getOrDefault(false)
+                    }
+                }
+                if (deleted.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        FaceClusterStore(context).deleteMediaCompletely(deleted)
+                    }
+                    prefs.removePermanently(deleted)
+                    onRefreshMedia()
+                    snackbarHostState.showSnackbar(
+                        message = "${deleted.size} ${if (deleted.size == 1) "item" else "items"} permanently deleted",
+                        duration = SnackbarDuration.Short
+                    )
+                } else {
+                    snackbarHostState.showSnackbar("Permission denied: could not delete files")
+                }
+            }
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val requestLaunched = runCatching {
+                val request = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    itemUris.map { Uri.parse(it) }
+                )
+                onSetPendingPermanentDelete(itemUris)
+                permanentDeleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                true
+            }.getOrDefault(false)
+
+            if (!requestLaunched) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Permission denied: could not request deletion")
+                }
+            }
+        } else {
+            scope.launch {
+                val deleted = withContext(Dispatchers.IO) {
+                    itemUris.filter { uri ->
+                        runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) > 0 }.getOrDefault(false)
+                    }
+                }
+                if (deleted.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        FaceClusterStore(context).deleteMediaCompletely(deleted)
+                    }
+                    prefs.removePermanently(deleted)
+                    onRefreshMedia()
+                    snackbarHostState.showSnackbar(
+                        message = "${deleted.size} ${if (deleted.size == 1) "item" else "items"} deleted",
+                        duration = SnackbarDuration.Short
+                    )
+                } else {
+                    snackbarHostState.showSnackbar("Permission denied: could not delete file")
+                }
+            }
+        }
+    }
+
+    fun restoreFromDeviceTrash(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }.distinct()
+        if (hasAllFilesAccess()) {
+            scope.launch {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_TRASHED, 0)
+                    }
+                    withContext(Dispatchers.IO) {
+                        uris.forEach { u ->
+                            runCatching { context.contentResolver.update(Uri.parse(u), cv, null, null) }
+                        }
+                    }
+                }
+                prefs.setInBinBatch(uris.toSet(), false)
+                onRefreshMedia()
+            }
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val requestLaunched = runCatching {
+                val request = MediaStore.createTrashRequest(
+                    context.contentResolver,
+                    uris.map { Uri.parse(it) },
+                    false
+                )
+                onSetPendingRestore(uris)
+                restoreLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                true
+            }.getOrDefault(false)
+
+            if (!requestLaunched) {
+                scope.launch {
+                    prefs.setInBinBatch(uris.toSet(), false)
+                    onRefreshMedia()
+                }
+            }
+        } else {
+            scope.launch {
+                prefs.setInBinBatch(uris.toSet(), false)
+                onRefreshMedia()
+            }
+        }
+    }
+
+    fun moveToDeviceTrash(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }.distinct()
+        if (hasAllFilesAccess()) {
+            scope.launch {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_TRASHED, 1)
+                    }
+                    withContext(Dispatchers.IO) {
+                        uris.forEach { u ->
+                            runCatching { context.contentResolver.update(Uri.parse(u), cv, null, null) }
+                        }
+                    }
+                }
+                prefs.setInBinBatch(uris.toSet(), true)
+                prefs.setHiddenBatch(uris.toSet(), false)
+                onRefreshMedia()
+                val res = snackbarHostState.showSnackbar(
+                    message = if (uris.size == 1) "Moved to Bin" else "${uris.size} items moved to Bin",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    restoreFromDeviceTrash(items)
+                }
+            }
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val requestLaunched = runCatching {
+                val request = MediaStore.createTrashRequest(
+                    context.contentResolver,
+                    uris.map { Uri.parse(it) },
+                    true
+                )
+                onSetPendingTrash(uris)
+                trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                true
+            }.getOrDefault(false)
+
+            if (!requestLaunched) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Cannot move to Bin: permission required")
+                }
+            }
+        } else {
+            scope.launch {
+                prefs.setInBinBatch(uris.toSet(), true)
+                prefs.setHiddenBatch(uris.toSet(), false)
+                onRefreshMedia()
+                val res = snackbarHostState.showSnackbar(
+                    message = if (uris.size == 1) "Moved to Bin" else "${uris.size} items moved to Bin",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    restoreFromDeviceTrash(items)
+                }
+            }
+        }
+    }
+
+    fun moveItemsToLocked(
+        uris: Set<String>,
+        lockedFolderPinHash: String?,
+        onRequirePinSetup: () -> Unit
+    ) {
+        if (uris.isEmpty()) return
+        if (lockedFolderPinHash.isNullOrBlank()) {
+            onRequirePinSetup()
+            return
+        }
+        scope.launch {
+            val itemsToLock = mediaProvider().filter { it.uri in uris }
+            if (itemsToLock.isNotEmpty()) {
+                val lockedList = withContext(Dispatchers.IO) { lockedVaultManager.lockItems(itemsToLock) }
+                onRefreshVault()
+                prefs.setHiddenBatch(uris, true)
+                onRefreshMedia()
+                val res = snackbarHostState.showSnackbar(
+                    message = if (uris.size == 1) "Moved to Locked folder" else "${uris.size} items moved to Locked folder",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(lockedList) }
+                    onRefreshVault()
+                    prefs.setHiddenBatch(uris, false)
+                    onRefreshMedia()
+                }
+            }
+        }
+    }
+
+    fun toggleViewerLock(
+        item: MediaItem,
+        isAlreadyLocked: Boolean,
+        lockedFolderPinHash: String?,
+        onRequirePinSetup: () -> Unit,
+        onNavigateBack: () -> Unit
+    ) {
+        if (!isAlreadyLocked && lockedFolderPinHash.isNullOrBlank()) {
+            onRequirePinSetup()
+            return
+        }
+        scope.launch {
+            if (!isAlreadyLocked) {
+                val lockedList = withContext(Dispatchers.IO) { lockedVaultManager.lockItems(listOf(item)) }
+                onRefreshVault()
+                prefs.setHidden(item.uri, true)
+                onRefreshMedia()
+                val res = snackbarHostState.showSnackbar(
+                    message = "Moved to Locked folder",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(lockedList) }
+                    onRefreshVault()
+                    prefs.setHidden(item.uri, false)
+                    onRefreshMedia()
+                }
+            } else {
+                withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(listOf(item)) }
+                onRefreshVault()
+                prefs.setHidden(item.uri, false)
+                onRefreshMedia()
+                snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+            }
+        }
+        onNavigateBack()
+    }
+
+    fun unlockLockedItem(item: MediaItem) {
+        scope.launch {
+            withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(listOf(item)) }
+            prefs.setHidden(item.uri, false)
+            onRefreshVault()
+            onRefreshMedia()
+            snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+        }
+    }
+
+    fun unlockLockedBatch(uris: Set<String>, targets: List<MediaItem>) {
+        scope.launch {
+            withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(targets) }
+            prefs.setHiddenBatch(uris, false)
+            onRefreshVault()
+            onRefreshMedia()
+            snackbarHostState.showSnackbar("${uris.size} items restored to gallery", duration = SnackbarDuration.Short)
+        }
+    }
+
+    fun deleteLockedBatchPermanently(uris: Set<String>, targets: List<MediaItem>) {
+        scope.launch {
+            withContext(Dispatchers.IO) { lockedVaultManager.deletePermanently(targets) }
+            prefs.removePermanently(uris)
+            onRefreshVault()
+            onRefreshMedia()
+            snackbarHostState.showSnackbar("${uris.size} items deleted permanently", duration = SnackbarDuration.Short)
+        }
+    }
+
+    fun toggleViewerArchive(item: MediaItem, willArchive: Boolean) {
+        scope.launch {
+            prefs.setArchived(item.uri, willArchive)
+            val msg = if (willArchive) "Archived" else "Unarchived"
+            val res = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                prefs.setArchived(item.uri, !willArchive)
+            }
+        }
+    }
+
+    fun addToNamedAlbums(albumNames: Collection<String>, uri: String) {
+        scope.launch {
+            val cleanNames = albumNames.map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+            prefs.ensureAlbumsAndAddMedia(cleanNames, uri)
+            if (cleanNames.isNotEmpty()) {
+                val message = if (cleanNames.size == 1) {
+                    "Added to ${cleanNames.first()}"
+                } else {
+                    "Added to ${cleanNames.size} collections"
+                }
+                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+            }
+        }
+    }
+
+    fun shareItems(items: List<MediaItem>) {
+        shareMultipleMediaItems(context, items)
+    }
+
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+}
+
+@Composable
+fun rememberMediaActionsController(
+    context: Context,
+    prefs: PreferencesRepository,
+    lockedVaultManager: LockedVaultManager,
+    snackbarHostState: SnackbarHostState,
+    mediaProvider: () -> List<MediaItem>,
+    onRefreshMedia: () -> Unit,
+    onRefreshVault: () -> Unit
+): MediaActionsController {
+    val scope = rememberCoroutineScope()
+    var pendingPermanentDeleteUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingRestoreUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingTrashUris by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val permanentDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val deletedUris = pendingPermanentDeleteUris
+        pendingPermanentDeleteUris = emptyList()
+        if (result.resultCode == Activity.RESULT_OK && deletedUris.isNotEmpty()) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    FaceClusterStore(context).deleteMediaCompletely(deletedUris)
+                }
+                prefs.removePermanently(deletedUris)
+                onRefreshMedia()
+                snackbarHostState.showSnackbar(
+                    message = "${deletedUris.size} ${if (deletedUris.size == 1) "item" else "items"} permanently deleted",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        } else if (result.resultCode != Activity.RESULT_OK) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Deletion cancelled")
+            }
+        }
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val uris = pendingRestoreUris
+        pendingRestoreUris = emptyList()
+        if (result.resultCode == Activity.RESULT_OK && uris.isNotEmpty()) {
+            scope.launch {
+                prefs.setInBinBatch(uris.toSet(), false)
+                onRefreshMedia()
+                snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+            }
+        }
+    }
+
+    // Forward-declared holder so trashLauncher undo callback can invoke restoreFromDeviceTrash.
+    var controllerRef by remember { mutableStateOf<MediaActionsController?>(null) }
+
+    val trashLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val uris = pendingTrashUris
+        pendingTrashUris = emptyList()
+        if (result.resultCode == Activity.RESULT_OK && uris.isNotEmpty()) {
+            scope.launch {
+                prefs.setInBinBatch(uris.toSet(), true)
+                prefs.setHiddenBatch(uris.toSet(), false)
+                onRefreshMedia()
+                val res = snackbarHostState.showSnackbar(
+                    message = if (uris.size == 1) "Moved to Bin" else "${uris.size} items moved to Bin",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    controllerRef?.restoreFromDeviceTrash(mediaProvider().filter { it.uri in uris })
+                }
+            }
+        }
+    }
+
+    val controller = remember(context, prefs, lockedVaultManager, snackbarHostState) {
+        MediaActionsController(
+            context = context,
+            scope = scope,
+            prefs = prefs,
+            lockedVaultManager = lockedVaultManager,
+            snackbarHostState = snackbarHostState,
+            mediaProvider = mediaProvider,
+            onRefreshMedia = onRefreshMedia,
+            onRefreshVault = onRefreshVault,
+            permanentDeleteLauncher = permanentDeleteLauncher,
+            restoreLauncher = restoreLauncher,
+            trashLauncher = trashLauncher,
+            onSetPendingPermanentDelete = { pendingPermanentDeleteUris = it },
+            onSetPendingRestore = { pendingRestoreUris = it },
+            onSetPendingTrash = { pendingTrashUris = it }
+        )
+    }
+    controllerRef = controller
+    return controller
+}

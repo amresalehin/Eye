@@ -1,0 +1,72 @@
+package com.amresalehin.emregallery.ui
+
+import androidx.compose.runtime.Immutable
+import com.amresalehin.emregallery.data.MediaInboxStack
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.SearchFilterState
+import com.amresalehin.emregallery.data.StoryGroup
+
+data class NavBackStackEntry(
+    val destination: Destination,
+    val selectedMedia: MediaItem? = null,
+    val viewerMediaList: List<MediaItem> = emptyList(),
+    val viewerStoryTitle: String? = null,
+    val viewerStories: List<StoryGroup> = emptyList(),
+    val currentStoryIndex: Int = 0,
+    val mapFocusItem: MediaItem? = null,
+    val albumFilter: String? = null,
+    val albumFilterReturnDestination: Destination = Destination.ALBUMS,
+    val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
+    val inboxInitialStack: MediaInboxStack? = null,
+    val isDeviceFolderCollection: Boolean = false
+)
+
+@Immutable
+data class GalleryNavigationState(
+    val destination: Destination = Destination.HOME,
+    val previousDestination: Destination = Destination.HOME,
+    val albumFilter: String? = null,
+    val albumFilterReturnDestination: Destination = Destination.ALBUMS,
+    val isDeviceFolderCollection: Boolean = false,
+    val selectedMedia: MediaItem? = null,
+    val viewerMediaList: List<MediaItem> = emptyList(),
+    val viewerStoryTitle: String? = null,
+    val viewerStories: List<StoryGroup> = emptyList(),
+    val currentStoryIndex: Int = 0,
+    val mapFocusItem: MediaItem? = null,
+    val backStack: List<NavBackStackEntry> = emptyList(),
+    val collectionOpenGeneration: Int = 0,
+    val folderOpenGeneration: Int = 0,
+    val activePersonId: String? = null,
+    val hasOpenedPeopleScreen: Boolean = false,
+    val hasOpenedAlbumsScreen: Boolean = false,
+    val inboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
+    val inboxInitialStack: MediaInboxStack? = null,
+    val showInboxGlobalNavigation: Boolean = true,
+    val hasOpenedAlbumBrowser: Boolean = false,
+    val isAlbumBrowserVisible: Boolean = false,
+    val albumBrowserInitialUrl: String = "",
+    val albumBrowserNavigationRequestId: Int = 0,
+    val showViewerControls: Boolean = false,
+    val showDetails: Boolean = false,
+    val searchStage: SearchStage = SearchStage.DISCOVERY,
+    val searchQuery: String = "",
+    val pendingSearchFilter: SearchFilterState? = null,
+    val returnToViewerOnSearchFilterBack: Boolean = false,
+    val isLockedFolderUnlocked: Boolean = false,
+    val homeSelectedUris: Set<String> = emptySet(),
+    val showSidePanel: Boolean = false,
+    val showHomeViewOptionsSheet: Boolean = false,
+    val albumCatalogListView: Boolean = true
+) {
+    val baseDestination: Destination
+        get() = if (destination == Destination.VIEWER) previousDestination else destination
+
+    val canGoBack: Boolean
+        get() = homeSelectedUris.isNotEmpty() ||
+            backStack.isNotEmpty() ||
+            destination != Destination.HOME ||
+            albumFilter != null ||
+            showSidePanel ||
+            (destination == Destination.VIEWER && showDetails)
+}

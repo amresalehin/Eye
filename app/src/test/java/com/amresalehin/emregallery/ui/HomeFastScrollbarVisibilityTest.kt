@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,6 +64,34 @@ class HomeFastScrollbarVisibilityTest {
                 estimatedItemHeightPx = 120f,
                 revealDistancePx = 0f
             )
+        )
+    }
+
+    @Test
+    fun gridScrollPositionConvertsCellIndexToRowPosition() {
+        assertEquals(
+            500f,
+            gridFastScrollbarPositionPx(
+                firstVisibleItemIndex = 6,
+                firstVisibleItemScrollOffset = 100,
+                gridColumns = 3,
+                estimatedRowHeightPx = 200f
+            ),
+            0.01f
+        )
+    }
+
+    @Test
+    fun gridScrollPositionClampsInvalidValues() {
+        assertEquals(
+            0f,
+            gridFastScrollbarPositionPx(
+                firstVisibleItemIndex = -1,
+                firstVisibleItemScrollOffset = -30,
+                gridColumns = 0,
+                estimatedRowHeightPx = 0f
+            ),
+            0.01f
         )
     }
 }

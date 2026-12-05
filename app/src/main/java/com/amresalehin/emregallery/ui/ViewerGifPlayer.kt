@@ -1,0 +1,223 @@
+package com.amresalehin.emregallery.ui
+
+import android.content.Context
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.widget.ImageView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.Coil
+import coil.request.SuccessResult
+import com.amresalehin.emregallery.data.MediaClassifier
+import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+/**
+ * Returns true when the fullscreen viewer should route this item through [ViewerGifPlayer].
+ * Covers all standard GIF items as well as non-video `.gif` files whose MediaStore MIME
+ * type may be missing or inaccurate, without altering [MediaClassifier.isGif].
+ */
+internal fun shouldUseAnimatedViewer(item: MediaItem): Boolean {
+    if (item.isVideo) return false
+    val mime = item.mimeType
+        ?.substringBefore(';')
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        .orEmpty()
+    if (mime.startsWith("video/") || mime.startsWith("audio/")) return false
+    if (MediaClassifier.isGif(item)) return true
+    val cleanName = item.name.trim().substringBefore('?').substringBefore('#')
+    return cleanName.endsWith(".gif", ignoreCase = true)
+}
+
+/**
+ * Dedicated animated GIF surface for [ViewerScreen].
+ *
+ * Hosts the decoded [AnimatedImageDrawable] / [coil.drawable.MovieDrawable] inside a native
+ * [ImageView] so Android's Drawable.Callback and RenderThread animation loop stay attached
+ * reliably inside HorizontalPager and Compose graphicsLayer transforms.
+ */
+@Composable
+internal fun ViewerGifPlayer(
+    uri: String,
+    contentDescription: String,
+    isCurrentPage: Boolean,
+    onIntrinsicSize: (width: Int, height: Int) -> Unit,
+    onPlaybackReady: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var decodedDrawable by remember(uri) { mutableStateOf<Drawable?>(null) }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(uri, context) {
+        onPlaybackReady(false)
+        decodedDrawable = null
+        val drawable = withContext(Dispatchers.IO) {
+            decodeAnimatedDrawable(context, uri)
+        }
+        if (drawable != null) {
+            val w = drawable.intrinsicWidth
+            val h = drawable.intrinsicHeight
+            if (w > 0 && h > 0) {
+                onIntrinsicSize(w, h)
+            }
+            decodedDrawable = drawable
+            onPlaybackReady(true)
+        } else {
+            onPlaybackReady(false)
+        }
+    }
+
+    DisposableEffect(decodedDrawable) {
+        val drawable = decodedDrawable
+        onDispose {
+            syncDrawablePlayback(drawable, shouldPlay = false)
+        }
+    }
+
+    val activeDrawable = decodedDrawable
+    if (activeDrawable != null) {
+        val shouldPlay = isCurrentPage && isResumed
+        AndroidView(
+            factory = { ctx ->
+                ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    adjustViewBounds = false
+                    isClickable = false
+                    isFocusable = false
+                    isLongClickable = false
+                    this.contentDescription = contentDescription
+                }
+            },
+            update = { imageView ->
+                imageView.contentDescription = contentDescription
+                if (imageView.drawable !== activeDrawable) {
+                    syncDrawablePlayback(imageView.drawable, shouldPlay = false)
+                    imageView.setImageDrawable(activeDrawable)
+                }
+                syncDrawablePlayback(activeDrawable, shouldPlay = shouldPlay)
+            },
+            onRelease = { imageView ->
+                syncDrawablePlayback(imageView.drawable, shouldPlay = false)
+                imageView.setImageDrawable(null)
+            },
+            modifier = modifier
+        )
+    }
+}
+
+private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawable? {
+    val appContext = context.applicationContext
+    val imageLoader = Coil.imageLoader(appContext)
+
+    // Tier 1: Platform ImageDecoder (API 28+) or Coil GifDecoder (API < 28) with frame-delay protection.
+    val primaryResult = runCatching {
+        imageLoader.execute(
+            ThumbnailUtils.buildAnimatedDecodeRequest(
+                context = appContext,
+                uri = uri,
+                preferSoftwareGifDecoder = false
+            )
+        )
+    }.getOrNull() as? SuccessResult
+    val primaryDrawable = primaryResult?.drawable
+    if (primaryDrawable != null && isAnimatableDrawable(primaryDrawable)) {
+        configureRepeatCount(primaryDrawable)
+        return primaryDrawable
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        // Tier 2: Software Movie-based GifDecoder fallback for GIFs that Android's ImageDecoder rejects
+        // or decodes as a static first frame.
+        val softwareResult = runCatching {
+            imageLoader.execute(
+                ThumbnailUtils.buildAnimatedDecodeRequest(
+                    context = appContext,
+                    uri = uri,
+                    preferSoftwareGifDecoder = true
+                )
+            )
+        }.getOrNull() as? SuccessResult
+        val softwareDrawable = softwareResult?.drawable
+        if (softwareDrawable != null && isAnimatableDrawable(softwareDrawable)) {
+            return softwareDrawable
+        }
+
+        // Tier 3: Direct ImageDecoder fallback for edge-case content:// or file:// sources.
+        val directDrawable = runCatching {
+            val parsedUri = Uri.parse(uri)
+            val source = when (parsedUri.scheme) {
+                "file" -> parsedUri.path?.let { ImageDecoder.createSource(File(it)) }
+                else -> ImageDecoder.createSource(appContext.contentResolver, parsedUri)
+            }
+            source?.let {
+                ImageDecoder.decodeDrawable(it) { decoder, _, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
+                }
+            }
+        }.getOrNull()
+        if (directDrawable != null && isAnimatableDrawable(directDrawable)) {
+            configureRepeatCount(directDrawable)
+            return directDrawable
+        }
+
+        return softwareDrawable ?: directDrawable ?: primaryDrawable
+    }
+
+    return primaryDrawable
+}
+
+private fun isAnimatableDrawable(drawable: Drawable?): Boolean = drawable is Animatable
+
+private fun configureRepeatCount(drawable: Drawable) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
+        drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+    }
+}
+
+private fun syncDrawablePlayback(drawable: Drawable?, shouldPlay: Boolean) {
+    if (drawable == null) return
+    if (shouldPlay) {
+        drawable.setVisible(true, false)
+        if (drawable is Animatable && !drawable.isRunning) {
+            drawable.start()
+        }
+    } else {
+        if (drawable is Animatable && drawable.isRunning) {
+            drawable.stop()
+        }
+    }
+}

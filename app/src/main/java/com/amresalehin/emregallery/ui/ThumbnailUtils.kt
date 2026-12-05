@@ -3,11 +3,15 @@ package com.amresalehin.emregallery.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import coil.Coil
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Size
 import kotlin.math.max
 
 /**
@@ -98,19 +102,19 @@ object ThumbnailUtils {
                 .diskCacheKey(mediaThumbnailKey(uri))
                 .memoryCacheKey(mediaThumbnailKey(uri))
         } else if (isGif) {
-            val dm = context.resources.displayMetrics
-            val maxDim = max(dm.widthPixels, dm.heightPixels).coerceIn(1600, 2560)
             builder
-                .size(maxDim, maxDim)
-                .precision(Precision.INEXACT)
+                .size(Size.ORIGINAL)
                 .placeholderMemoryCacheKey(mediaThumbnailKey(uri))
                 // Animated content uses its own cache identity, separate from still-image decodes.
                 .diskCacheKey("${uri}:viewer-gif")
                 .memoryCacheKey("${uri}:viewer-gif")
-                // Keep animated frames software-backed and do not fade through a static frame.
-                .memoryCachePolicy(CachePolicy.READ_ONLY)
+                // Keep animated frames software-backed, full ARGB_8888, uncached in RAM, and looping.
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .bitmapConfig(Bitmap.Config.ARGB_8888)
+                .allowRgb565(false)
                 .allowHardware(false)
                 .crossfade(false)
+                .setParameter(COIL_REPEAT_COUNT_KEY, REPEAT_INFINITE)
         } else {
             val dm = context.resources.displayMetrics
             val maxDim = max(dm.widthPixels, dm.heightPixels).coerceIn(1600, 2560)
@@ -129,4 +133,37 @@ object ThumbnailUtils {
         }
         return builder.build()
     }
+
+    /**
+     * Dedicated Coil request for decoding animated GIFs in [ViewerGifPlayer].
+     * Uses [Size.ORIGINAL] so [com.amresalehin.emregallery.data.MediaStoreThumbnailFetcher]
+     * is always bypassed and partial-frame scaling artifacts are avoided.
+     */
+    fun buildAnimatedDecodeRequest(
+        context: Context,
+        uri: String,
+        preferSoftwareGifDecoder: Boolean = false
+    ): ImageRequest {
+        val decoderFactory = if (!preferSoftwareGifDecoder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true)
+        } else {
+            GifDecoder.Factory(enforceMinimumFrameDelay = true)
+        }
+        return ImageRequest.Builder(context)
+            .data(Uri.parse(uri))
+            .size(Size.ORIGINAL)
+            .decoderFactory(decoderFactory)
+            .diskCacheKey("${uri}:viewer-gif")
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .bitmapConfig(Bitmap.Config.ARGB_8888)
+            .allowRgb565(false)
+            .allowHardware(false)
+            .crossfade(false)
+            .setParameter(COIL_REPEAT_COUNT_KEY, REPEAT_INFINITE)
+            .build()
+    }
+
+    private const val COIL_REPEAT_COUNT_KEY = "coil#repeat_count"
+    private const val REPEAT_INFINITE = -1
 }

@@ -86,9 +86,9 @@ class GalleryApplication : Application() {
                 add(VideoFrameDecoder.Factory())
                 add(SvgDecoder.Factory())
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    add(ImageDecoderDecoder.Factory())
+                    add(ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true))
                 } else {
-                    add(GifDecoder.Factory())
+                    add(GifDecoder.Factory(enforceMinimumFrameDelay = true))
                 }
             }
             .bitmapConfig(if (isLowRam) android.graphics.Bitmap.Config.RGB_565 else android.graphics.Bitmap.Config.ARGB_8888)

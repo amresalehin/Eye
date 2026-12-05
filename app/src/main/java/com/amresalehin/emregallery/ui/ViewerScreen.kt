@@ -1078,10 +1078,16 @@ private fun ZoomableMediaItem(
     // Decoding an independent video frame here can make the poster change before LibVLC's first frame.
     val context = LocalContext.current
     val isGif = remember(item.uri, item.name, item.mimeType, item.isVideo) {
-        com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
+        shouldUseAnimatedViewer(item)
     }
+    var isGifPlaybackReady by remember(item.uri, isGif) { mutableStateOf(false) }
     val imageRequest = remember(item.uri, isVideo, isGif, context) {
-        ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo, isGif)
+        if (isGif && !isVideo) {
+            // Instant zero-latency placeholder from the grid thumbnail cache while ViewerGifPlayer decodes.
+            ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+        } else {
+            ThumbnailUtils.buildViewerRequest(context, item.uri, isVideo, isGif = false)
+        }
     }
 
     // Reset zoom when navigating away from this page
@@ -1564,21 +1570,39 @@ private fun ZoomableMediaItem(
                                 )
                             }
                         } else {
-                            AsyncImage(
-                                model = imageRequest,
-                                contentDescription = item.name,
-                                onSuccess = { state ->
-                                    val d = state.result.drawable
-                                    val w = if (d.intrinsicWidth > 0) d.intrinsicWidth.toFloat() else state.painter.intrinsicSize.width
-                                    val h = if (d.intrinsicHeight > 0) d.intrinsicHeight.toFloat() else state.painter.intrinsicSize.height
-                                    if (w > 0f && h > 0f && !w.isNaN() && !h.isNaN()) {
-                                        intrinsicWidth = w.roundToInt()
-                                        intrinsicHeight = h.roundToInt()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Fit
-                            )
+                            if (!isGif || !isGifPlaybackReady) {
+                                AsyncImage(
+                                    model = imageRequest,
+                                    contentDescription = item.name,
+                                    onSuccess = { state ->
+                                        val d = state.result.drawable
+                                        val w = if (d.intrinsicWidth > 0) d.intrinsicWidth.toFloat() else state.painter.intrinsicSize.width
+                                        val h = if (d.intrinsicHeight > 0) d.intrinsicHeight.toFloat() else state.painter.intrinsicSize.height
+                                        if (w > 0f && h > 0f && !w.isNaN() && !h.isNaN()) {
+                                            intrinsicWidth = w.roundToInt()
+                                            intrinsicHeight = h.roundToInt()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+
+                            if (isGif && !isVideo) {
+                                ViewerGifPlayer(
+                                    uri = item.uri,
+                                    contentDescription = item.name,
+                                    isCurrentPage = isCurrentPage,
+                                    onIntrinsicSize = { w, h ->
+                                        intrinsicWidth = w
+                                        intrinsicHeight = h
+                                    },
+                                    onPlaybackReady = { ready ->
+                                        isGifPlaybackReady = ready
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
 
                             // Keep normal video playback unchanged.
                             if (isVideo && videoState != null) {

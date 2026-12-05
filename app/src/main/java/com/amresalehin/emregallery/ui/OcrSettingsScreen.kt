@@ -25,6 +25,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.ocr.MlKitLanguage
 import com.amresalehin.emregallery.ocr.OcrEngine
+import com.amresalehin.emregallery.ocr.PpOcrV5Engine
+import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
@@ -40,22 +43,28 @@ fun OcrSettingsScreen(
     currentModel: String,
     ocrLanguages: Set<String>,
     mlKitLanguages: Set<String> = setOf("latin"),
+    ppOcrScriptPacks: Set<String> = setOf("latin"),
     onSelectEngine: (String) -> Unit = {},
     onSelectModel: (String) -> Unit,
     onToggleLanguage: (String) -> Unit,
     onToggleMlKitLanguage: (String) -> Unit = {},
+    onTogglePpOcrScriptPack: (String) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isMlKit = currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true)
+    val isPpOcr = currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true)
+    val isMlKit = !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
     val activeModel = remember(currentModel) { TesseractModel.fromId(currentModel) }
     val numberFormat = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
     var cachedTextCount by remember { mutableIntStateOf(0) }
     var fastStorageBytes by remember { mutableLongStateOf(0L) }
     var bestStorageBytes by remember { mutableLongStateOf(0L) }
+    var ppOcrStorageBytes by remember { mutableLongStateOf(0L) }
+    var installedPpOcrPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var installingPpOcrPack by remember { mutableStateOf<String?>(null) }
     var installingLanguageCode by remember { mutableStateOf<String?>(null) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
@@ -65,10 +74,14 @@ fun OcrSettingsScreen(
             val count = TesseractOcr.cachedResultCount(context)
             val fastBytes = TesseractOcr.getModelStorageBytes(context, TesseractModel.FAST)
             val bestBytes = TesseractOcr.getModelStorageBytes(context, TesseractModel.BEST)
+            val ppBytes = PpOcrV5ModelManager.getTotalStorageBytes(context)
+            val ppInstalled = PpOcrV5ModelManager.installedPackCodes(context)
             withContext(Dispatchers.Main) {
                 cachedTextCount = count
                 fastStorageBytes = fastBytes
                 bestStorageBytes = bestBytes
+                ppOcrStorageBytes = ppBytes
+                installedPpOcrPacks = ppInstalled
             }
         }
     }
@@ -113,7 +126,11 @@ fun OcrSettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            if (isMlKit) "Google ML Kit (Multi-Language)" else "Tesseract Neural Engine",
+                            when {
+                                isPpOcr -> "PP-OCRv5 Mobile (ONNX Runtime)"
+                                isMlKit -> "Google ML Kit (Multi-Language)"
+                                else -> "Tesseract Neural Engine"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -187,7 +204,7 @@ fun OcrSettingsScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Choose between Google ML Kit (on-device multi-script neural models) or Tesseract LSTM.",
+                    "Choose between PP-OCRv5 Mobile (ONNX Runtime), Google ML Kit, or Tesseract LSTM.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
@@ -197,33 +214,117 @@ fun OcrSettingsScreen(
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
                     SegmentedButton(
-                        selected = !isMlKit,
-                        onClick = { onSelectEngine("tesseract") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        selected = isPpOcr,
+                        onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
                         icon = {}
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Tesseract OCR", fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("PP-OCRv5", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     SegmentedButton(
                         selected = isMlKit,
                         onClick = { onSelectEngine("google_mlkit") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
                         icon = {}
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Google ML Kit", fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("ML Kit", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = !isPpOcr && !isMlKit,
+                        onClick = { onSelectEngine("tesseract") },
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                        icon = {}
+                    ) {
+                        Text("Tesseract", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
-            if (isMlKit) {
+            if (isPpOcr) {
+                item {
+                    ElevatedCard(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("PP-OCRv5 Mobile (ONNX Runtime)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "3-stage pipeline (det → 180° orientation cls → rec) with 2-thread CPU cap, exact polygon bounding boxes, and on-demand script packs (including Bengali, Arabic/Urdu, Tamil, Telugu, and Devanagari).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Installed storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${ppOcrScriptPacks.size} active pack(s)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                items(PpOcrV5ScriptPack.entries, key = { "ppocr_${it.code}" }) { pack ->
+                    val isSelected = pack.code in ppOcrScriptPacks
+                    val isInstalled = pack.code in installedPpOcrPacks
+                    val isInstalling = installingPpOcrPack == pack.code
+                    OutlinedCard(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = installingPpOcrPack == null) {
+                            if (isInstalled) {
+                                onTogglePpOcrScriptPack(pack.code)
+                            } else {
+                                installingPpOcrPack = pack.code
+                                actionMessage = "Installing ${pack.title}…"
+                                scope.launch(Dispatchers.IO) {
+                                    val ok = runCatching {
+                                        PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
+                                        true
+                                    }.onFailure { err ->
+                                        withContext(Dispatchers.Main) { actionMessage = "Failed: ${err.message}" }
+                                    }.getOrDefault(false)
+                                    withContext(Dispatchers.Main) {
+                                        installingPpOcrPack = null
+                                        if (ok) {
+                                            actionMessage = "Installed ${pack.title}"
+                                            if (!isSelected) onTogglePpOcrScriptPack(pack.code)
+                                            refreshStats()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${pack.title} (${pack.sizeLabel})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(pack.nativeScript, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(pack.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            when {
+                                isInstalling -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                isInstalled -> {
+                                    Checkbox(checked = isSelected, onCheckedChange = { onTogglePpOcrScriptPack(pack.code) })
+                                    IconButton(onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            PpOcrV5ModelManager.deletePack(context, pack)
+                                            withContext(Dispatchers.Main) {
+                                                actionMessage = "Removed ${pack.title}"
+                                                refreshStats()
+                                            }
+                                        }
+                                    }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete pack")
+                                    }
+                                }
+                                else -> Icon(Icons.Default.Download, contentDescription = "Download pack")
+                            }
+                        }
+                    }
+                }
+            } else if (isMlKit) {
                 // GOOGLE ML KIT SECTION
                 item {
                     ElevatedCard(

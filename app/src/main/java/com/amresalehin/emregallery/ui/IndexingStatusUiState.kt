@@ -16,7 +16,8 @@ data class OcrState(
     val itemsPerMinute: Int = 0,
     val model: String = "fast",
     val engine: String = "tesseract",
-    val mlKitLanguages: Set<String> = setOf("latin")
+    val mlKitLanguages: Set<String> = setOf("latin"),
+    val ppOcrScriptPacks: Set<String> = setOf("latin")
 )
 
 data class FaceFindingState(

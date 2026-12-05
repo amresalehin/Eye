@@ -46,17 +46,31 @@ class ViewerDetailsState(
     val item: MediaItem,
     defaultOcrLanguages: Set<String>,
     initialOcrModel: String = "fast",
-    defaultMlKitLanguages: Set<String> = setOf("latin")
+    defaultMlKitLanguages: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = setOf("latin")
 ) {
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
     var ocrEngine by mutableStateOf("tesseract")
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
-            val isMlKit = ocrEngine.equals("google_mlkit", ignoreCase = true)
-            val engine = if (isMlKit) "google_mlkit" else "tesseract"
-            val model = if (isMlKit) "" else ocrModel
-            val languages = if (isMlKit) mlKitLanguages.toSet() else ocrLanguages.toSet()
+            val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
+            val isMlKit = !isPpOcr && (ocrEngine.equals("google_mlkit", ignoreCase = true) || ocrEngine.equals("mlkit", ignoreCase = true))
+            val engine = when {
+                isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID
+                isMlKit -> "google_mlkit"
+                else -> "tesseract"
+            }
+            val model = when {
+                isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.MODEL_ID
+                isMlKit -> ""
+                else -> ocrModel
+            }
+            val languages = when {
+                isPpOcr -> ppOcrScriptPacks.toSet()
+                isMlKit -> mlKitLanguages.toSet()
+                else -> ocrLanguages.toSet()
+            }
             return ocrResults.filter { result ->
                 result.engine.equals(engine, ignoreCase = true) &&
                     result.modelId.equals(model, ignoreCase = true) &&
@@ -79,6 +93,9 @@ class ViewerDetailsState(
     val mlKitLanguages = mutableStateListOf<String>().apply {
         addAll(if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("latin"))
     }
+    val ppOcrScriptPacks = mutableStateListOf<String>().apply {
+        addAll(if (defaultPpOcrScriptPacks.isNotEmpty()) defaultPpOcrScriptPacks else setOf("latin"))
+    }
 
     suspend fun loadData() {
         metadata = withContext(Dispatchers.IO) {
@@ -91,19 +108,31 @@ class ViewerDetailsState(
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
-        val isMlKit = engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true)
-        ocrEngine = if (isMlKit) "google_mlkit" else "tesseract"
-        if (item.isVideo || ocrBusy || (!isMlKit && ocrLanguages.isEmpty()) || (isMlKit && mlKitLanguages.isEmpty())) return
+        val isPpOcr = engine.equals("pp_ocrv5", ignoreCase = true) || engine.equals("ppocrv5", ignoreCase = true)
+        val isMlKit = !isPpOcr && (engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true))
+        ocrEngine = when {
+            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID
+            isMlKit -> "google_mlkit"
+            else -> "tesseract"
+        }
+        val noSelection = when {
+            isPpOcr -> ppOcrScriptPacks.isEmpty()
+            isMlKit -> mlKitLanguages.isEmpty()
+            else -> ocrLanguages.isEmpty()
+        }
+        if (item.isVideo || ocrBusy || noSelection) return
         ocrBusy = true
         ocrError = null
         val outcome = withContext(Dispatchers.IO) {
             runCatching {
                 val mediaUri = Uri.parse(item.uri)
-                val recognized = if (isMlKit) {
-                    com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
-                } else {
-                    val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(ocrModel)
-                    TesseractOcr.recognizeResults(context, mediaUri, ocrLanguages.toList(), model)
+                val recognized = when {
+                    isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, mediaUri, ppOcrScriptPacks)
+                    isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
+                    else -> {
+                        val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(ocrModel)
+                        TesseractOcr.recognizeResults(context, mediaUri, ocrLanguages.toList(), model)
+                    }
                 }
                 TesseractOcr.saveCachedResults(context, mediaUri, recognized)
                 recognized to TesseractOcr.readCachedResults(context, mediaUri)
@@ -132,14 +161,15 @@ fun rememberViewerDetailsState(
     item: MediaItem,
     defaultOcrLanguages: Set<String>,
     defaultOcrModel: String = "fast",
-    defaultMlKitLanguages: Set<String> = setOf("latin")
+    defaultMlKitLanguages: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = setOf("latin")
 ): ViewerDetailsState {
     val context = LocalContext.current
-    val state = remember(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages) {
-        ViewerDetailsState(context, item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages)
+    val state = remember(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks) {
+        ViewerDetailsState(context, item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks)
     }
 
-    LaunchedEffect(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages) {
+    LaunchedEffect(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks) {
         state.loadData()
     }
 
@@ -176,6 +206,7 @@ fun ViewerDetailsDrawer(
     defaultOcrLanguages: Set<String> = setOf("eng"),
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
     onOpenPerson: ((personId: String, engineId: String) -> Unit)? = null,
     onAddTags: (Collection<String>) -> Unit = { tags -> tags.forEach(onAddTag) },
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
@@ -186,7 +217,7 @@ fun ViewerDetailsDrawer(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages)
+    val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks)
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
     val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }

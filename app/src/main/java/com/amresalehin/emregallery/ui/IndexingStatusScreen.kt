@@ -48,10 +48,12 @@ fun IndexingStatusScreen(
     ocrModel: String = "fast",
     ocrEngine: String = "tesseract",
     mlKitLanguages: Set<String> = setOf("latin"),
+    ppOcrScriptPacks: Set<String> = setOf("latin"),
     onModelChange: ((String) -> Unit)? = null,
     onEngineChange: ((String) -> Unit)? = null,
     onToggleLanguage: ((String) -> Unit)? = null,
     onToggleMlKitLanguage: ((String) -> Unit)? = null,
+    onTogglePpOcrScriptPack: ((String) -> Unit)? = null,
     onOpenMap: (() -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
     onBack: () -> Unit,
@@ -98,8 +100,8 @@ fun IndexingStatusScreen(
         }
     }
 
-    LaunchedEffect(media, ocrLanguages, ocrModel, ocrEngine, mlKitLanguages) {
-        viewModel.setMedia(media, ocrLanguages, ocrModel, ocrEngine, mlKitLanguages)
+    LaunchedEffect(media, ocrLanguages, ocrModel, ocrEngine, mlKitLanguages, ppOcrScriptPacks) {
+        viewModel.setMedia(media, ocrLanguages, ocrModel, ocrEngine, mlKitLanguages, ppOcrScriptPacks)
     }
 
     val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -152,6 +154,9 @@ fun IndexingStatusScreen(
                 },
                 onToggleMlKitLanguage = { code ->
                     onToggleMlKitLanguage?.invoke(code)
+                },
+                onTogglePpOcrScriptPack = { code ->
+                    onTogglePpOcrScriptPack?.invoke(code)
                 },
                 onClearCache = {
                     scope.launch(Dispatchers.IO) {

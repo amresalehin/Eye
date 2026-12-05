@@ -16,6 +16,7 @@ class OcrPreferencesManager(private val context: Context) {
 
     private val ocrLanguagesKey = stringSetPreferencesKey("ocr_languages")
     private val mlKitLanguagesKey = stringSetPreferencesKey("mlkit_languages")
+    private val ppOcrScriptPacksKey = stringSetPreferencesKey("ppocr_script_packs")
     private val ocrModelKey = stringPreferencesKey("ocr_model")
     private val ocrEngineKey = stringPreferencesKey("ocr_engine")
 
@@ -25,6 +26,10 @@ class OcrPreferencesManager(private val context: Context) {
 
     val mlKitLanguages: Flow<Set<String>> = context.galleryDataStore.data.map {
         it[mlKitLanguagesKey] ?: setOf("latin")
+    }.distinctUntilChanged()
+
+    val ppOcrScriptPacks: Flow<Set<String>> = context.galleryDataStore.data.map {
+        it[ppOcrScriptPacksKey] ?: setOf("latin")
     }.distinctUntilChanged()
 
     val ocrModel: Flow<String> = context.galleryDataStore.data.map {
@@ -41,6 +46,10 @@ class OcrPreferencesManager(private val context: Context) {
 
     suspend fun setMlKitLanguages(languages: Set<String>) {
         context.galleryDataStore.edit { it[mlKitLanguagesKey] = languages }
+    }
+
+    suspend fun setPpOcrScriptPacks(packs: Set<String>) {
+        context.galleryDataStore.edit { it[ppOcrScriptPacksKey] = packs }
     }
 
     suspend fun setOcrModel(modelId: String) {

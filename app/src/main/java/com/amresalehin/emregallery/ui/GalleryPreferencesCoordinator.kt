@@ -7,6 +7,7 @@ import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.ocr.MlKitLanguage
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
@@ -46,6 +47,25 @@ class GalleryPreferencesCoordinator(
             }
         }
         scope.launch { prefs.setMlKitLanguages(updated) }
+    }
+
+    fun togglePpOcrScriptPack(current: Set<String>, code: String) {
+        val updated = current.toMutableSet()
+        when (code) {
+            "all" -> updated.addAll(PpOcrV5ScriptPack.ALL_CODES)
+            "latin_only" -> {
+                updated.clear()
+                updated.add(PpOcrV5ScriptPack.LATIN_CJK.code)
+            }
+            else -> {
+                if (code in updated) {
+                    if (updated.size > 1) updated.remove(code)
+                } else {
+                    updated.add(code)
+                }
+            }
+        }
+        scope.launch { prefs.setPpOcrScriptPacks(updated) }
     }
 
     fun setCollectionListView(collectionMediaType: String?, enabled: Boolean) {

@@ -36,6 +36,7 @@ data class LibraryCollectionsState(
 data class OcrPreferencesState(
     val languages: Set<String> = setOf("eng"),
     val mlKitLanguages: Set<String> = setOf("latin"),
+    val ppOcrScriptPacks: Set<String> = setOf("latin"),
     val model: String = "fast",
     val engine: String = "tesseract"
 )
@@ -124,12 +125,14 @@ fun observeGalleryPreferencesState(
     val ocrFlow = combine(
         prefs.ocrLanguages,
         prefs.mlKitLanguages,
+        prefs.ppOcrScriptPacks,
         prefs.ocrModel,
         prefs.ocrEngine
-    ) { languages, mlKitLanguages, model, engine ->
+    ) { languages, mlKitLanguages, ppOcrScriptPacks, model, engine ->
         OcrPreferencesState(
             languages = languages,
             mlKitLanguages = mlKitLanguages,
+            ppOcrScriptPacks = ppOcrScriptPacks,
             model = model,
             engine = engine
         )

@@ -1,0 +1,629 @@
+package com.amresalehin.emregallery.ocr
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.net.Uri
+import com.amresalehin.emregallery.face.FaceImageDecoder
+import java.io.File
+import java.nio.FloatBuffer
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * On-device 3-stage PP-OCRv5 Mobile engine powered by ONNX Runtime:
+ *   1. PP-OCRv5_mobile_det (DBNet text-line polygon detection)
+ *   2. ch_ppocr_mobile_v2.0_cls (0° / 180° text-line orientation classification)
+ *   3. PP-OCRv5_mobile_rec (script-specific CTC text recognition)
+ *
+ * CPU threading is capped to 2 intra-op / 1 inter-op threads to keep peak memory
+ * and thermal load low on 4 GB RAM mobile devices.
+ */
+object PpOcrV5Engine {
+
+    const val ENGINE_ID = "pp_ocrv5"
+    const val MODEL_ID = "mobile_v5"
+
+    private const val MAX_DET_SIDE = 960
+    private const val DET_THRESH = 0.30f
+    private const val DET_BOX_THRESH = 0.50f
+    private const val DET_UNCLIP_RATIO = 1.50f
+    private const val MIN_BOX_SIDE_PX = 4
+
+    private const val CLS_HEIGHT = 48
+    private const val CLS_WIDTH = 192
+    private const val CLS_FLIP_THRESH = 0.90f
+
+    private const val REC_HEIGHT = 48
+    private const val REC_MIN_WIDTH = 32
+    private const val REC_MAX_WIDTH = 1024
+
+    private val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+    private val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+
+    private val sessionLock = Any()
+    @Volatile
+    private var detSession: OrtSession? = null
+    @Volatile
+    private var clsSession: OrtSession? = null
+    private val recSessions = ConcurrentHashMap<String, OrtSession>()
+    private val dictionaries = ConcurrentHashMap<String, List<String>>()
+
+    private fun createSessionOptions(): OrtSession.SessionOptions =
+        OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(2)
+            setInterOpNumThreads(1)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+        }
+
+    private fun getOrCreateDetSession(context: Context): OrtSession {
+        detSession?.let { return it }
+        synchronized(sessionLock) {
+            detSession?.let { return it }
+            val detFile = PpOcrV5ModelManager.detModelFile(context)
+            require(detFile.isFile) { "PP-OCRv5 detector model is not installed." }
+            val env = OrtEnvironment.getEnvironment()
+            return createSessionOptions().use { opts ->
+                env.createSession(detFile.absolutePath, opts).also { detSession = it }
+            }
+        }
+    }
+
+    private fun getOrCreateClsSession(context: Context): OrtSession? {
+        clsSession?.let { return it }
+        val clsFile = PpOcrV5ModelManager.clsModelFile(context)
+        if (!clsFile.isFile) return null
+        synchronized(sessionLock) {
+            clsSession?.let { return it }
+            if (!clsFile.isFile) return null
+            val env = OrtEnvironment.getEnvironment()
+            return runCatching {
+                createSessionOptions().use { opts ->
+                    env.createSession(clsFile.absolutePath, opts).also { clsSession = it }
+                }
+            }.getOrNull()
+        }
+    }
+
+    private fun getOrCreateRecSession(context: Context, pack: PpOcrV5ScriptPack): OrtSession {
+        recSessions[pack.code]?.let { return it }
+        synchronized(sessionLock) {
+            recSessions[pack.code]?.let { return it }
+            val recFile = PpOcrV5ModelManager.recModelFile(context, pack)
+            require(recFile.isFile) { "PP-OCRv5 recognizer for ${pack.title} is not installed." }
+            val env = OrtEnvironment.getEnvironment()
+            return createSessionOptions().use { opts ->
+                env.createSession(recFile.absolutePath, opts).also { recSessions[pack.code] = it }
+            }
+        }
+    }
+
+    private fun getOrLoadDictionary(context: Context, pack: PpOcrV5ScriptPack): List<String> {
+        dictionaries[pack.code]?.let { return it }
+        val dictFile = PpOcrV5ModelManager.dictFile(context, pack)
+        require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${pack.title} is not installed." }
+        val loaded = loadDictionary(dictFile)
+        dictionaries[pack.code] = loaded
+        return loaded
+    }
+
+    internal fun loadDictionary(file: File): List<String> =
+        file.readLines(Charsets.UTF_8)
+            .map { it.trimEnd('\r', '\n') }
+            .filter { it.isNotEmpty() }
+
+    /**
+     * Recognizes each selected PP-OCRv5 script pack against one decoded oriented bitmap.
+     * Stage 1 (detection) and Stage 2 (orientation classification) run once per image;
+     * Stage 3 (recognition) runs per selected script pack.
+     */
+    fun recognizeResults(
+        context: Context,
+        uri: Uri,
+        packCodes: Collection<String> = listOf(PpOcrV5ScriptPack.LATIN_CJK.code)
+    ): List<OcrLanguageResult> {
+        val packs = PpOcrV5ScriptPack.resolveSelection(packCodes)
+        val bitmap = try {
+            decodeSoftwareBitmap(context, uri)
+        } catch (error: Exception) {
+            val message = error.localizedMessage ?: error.message ?: "Could not decode image."
+            return packs.map { pack ->
+                OcrLanguageResult(
+                    languageCode = pack.code,
+                    languageName = pack.title,
+                    engine = ENGINE_ID,
+                    status = OcrResultStatus.FAILED,
+                    errorMessage = message,
+                    modelId = MODEL_ID
+                )
+            }
+        }
+        return try {
+            recognizeResults(context, bitmap, packs)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    fun recognizeResults(
+        context: Context,
+        bitmap: Bitmap,
+        packs: List<PpOcrV5ScriptPack>
+    ): List<OcrLanguageResult> {
+        try {
+            PpOcrV5ModelManager.prepareCoreAndPacks(context, packs)
+        } catch (error: Exception) {
+            val message = error.localizedMessage ?: error.message ?: "Could not prepare PP-OCRv5 models."
+            return packs.map { pack ->
+                OcrLanguageResult(
+                    languageCode = pack.code,
+                    languageName = pack.title,
+                    engine = ENGINE_ID,
+                    status = OcrResultStatus.FAILED,
+                    errorMessage = message,
+                    modelId = MODEL_ID
+                )
+            }
+        }
+
+        val detectedPolygons = try {
+            detectTextPolygons(context, bitmap)
+        } catch (error: Exception) {
+            val message = error.localizedMessage ?: error.message ?: "PP-OCRv5 detection failed."
+            return packs.map { pack ->
+                OcrLanguageResult(
+                    languageCode = pack.code,
+                    languageName = pack.title,
+                    engine = ENGINE_ID,
+                    status = OcrResultStatus.FAILED,
+                    errorMessage = message,
+                    modelId = MODEL_ID
+                )
+            }
+        }
+
+        if (detectedPolygons.isEmpty()) {
+            return packs.map { pack ->
+                OcrLanguageResult(
+                    languageCode = pack.code,
+                    languageName = pack.title,
+                    engine = ENGINE_ID,
+                    status = OcrResultStatus.EMPTY,
+                    text = "",
+                    modelId = MODEL_ID
+                )
+            }
+        }
+
+        val cls = getOrCreateClsSession(context)
+        val orientedCrops = ArrayList<Pair<List<OcrPoint>, Bitmap>>(detectedPolygons.size)
+        try {
+            for (polygon in detectedPolygons) {
+                val crop = cropPolygonRegion(bitmap, polygon) ?: continue
+                val uprightCrop = if (cls != null && shouldFlip180(cls, crop)) {
+                    rotateBitmap180(crop).also { crop.recycle() }
+                } else {
+                    crop
+                }
+                orientedCrops.add(polygon to uprightCrop)
+            }
+
+            return packs.map { pack ->
+                try {
+                    val recSession = getOrCreateRecSession(context, pack)
+                    val dict = getOrLoadDictionary(context, pack)
+                    val boxes = ArrayList<OcrTextBox>(orientedCrops.size)
+                    for ((polygon, crop) in orientedCrops) {
+                        val (lineText, confidence) = recognizeLine(recSession, dict, crop)
+                        if (lineText.isNotBlank()) {
+                            boxes.add(OcrTextBox(text = lineText, points = polygon, confidence = confidence))
+                        }
+                    }
+                    val fullText = boxes.joinToString("\n") { it.text }.trim()
+                    OcrLanguageResult(
+                        languageCode = pack.code,
+                        languageName = pack.title,
+                        engine = ENGINE_ID,
+                        status = if (fullText.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                        text = fullText,
+                        modelId = MODEL_ID,
+                        boxes = boxes
+                    )
+                } catch (error: Exception) {
+                    OcrLanguageResult(
+                        languageCode = pack.code,
+                        languageName = pack.title,
+                        engine = ENGINE_ID,
+                        status = OcrResultStatus.FAILED,
+                        errorMessage = error.localizedMessage ?: error.message ?: "PP-OCRv5 recognition failed.",
+                        modelId = MODEL_ID
+                    )
+                }
+            }
+        } finally {
+            orientedCrops.forEach { (_, bmp) -> bmp.recycle() }
+        }
+    }
+
+    private fun detectTextPolygons(context: Context, bitmap: Bitmap): List<List<OcrPoint>> {
+        val session = getOrCreateDetSession(context)
+        val env = OrtEnvironment.getEnvironment()
+        val (targetW, targetH) = computeDetInputSize(bitmap.width, bitmap.height)
+        val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        val inputData = try {
+            bitmapToNormalizedNchw(scaled, DET_MEAN, DET_STD)
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+
+        val inputName = session.inputNames.first()
+        val shape = longArrayOf(1L, 3L, targetH.toLong(), targetW.toLong())
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(inputData), shape).use { inputTensor ->
+            session.run(Collections.singletonMap(inputName, inputTensor)).use { result ->
+                val probMap = extractProbMap2D(result[0].value, targetH, targetW)
+                return extractBoxesFromProbMap(
+                    probMap = probMap,
+                    mapHeight = targetH,
+                    mapWidth = targetW,
+                    thresh = DET_THRESH,
+                    boxThresh = DET_BOX_THRESH,
+                    unclipRatio = DET_UNCLIP_RATIO
+                )
+            }
+        }
+    }
+
+    private fun shouldFlip180(clsSession: OrtSession, crop: Bitmap): Boolean {
+        val env = OrtEnvironment.getEnvironment()
+        val scaled = Bitmap.createScaledBitmap(crop, CLS_WIDTH, CLS_HEIGHT, true)
+        val inputData = try {
+            bitmapToHalfNormNchw(scaled)
+        } finally {
+            if (scaled !== crop) scaled.recycle()
+        }
+        val inputName = clsSession.inputNames.first()
+        val shape = longArrayOf(1L, 3L, CLS_HEIGHT.toLong(), CLS_WIDTH.toLong())
+        return runCatching {
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(inputData), shape).use { tensor ->
+                clsSession.run(Collections.singletonMap(inputName, tensor)).use { out ->
+                    val raw = out[0].value
+                    val probs = when (raw) {
+                        is Array<*> -> (raw.firstOrNull() as? FloatArray)
+                        is FloatArray -> raw
+                        else -> null
+                    }
+                    probs != null && probs.size >= 2 && probs[1] > probs[0] && probs[1] >= CLS_FLIP_THRESH
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun recognizeLine(
+        recSession: OrtSession,
+        dict: List<String>,
+        crop: Bitmap
+    ): Pair<String, Float> {
+        val env = OrtEnvironment.getEnvironment()
+        val aspect = crop.width.toFloat() / max(1, crop.height).toFloat()
+        val targetW = (REC_HEIGHT * aspect).roundToInt().coerceIn(REC_MIN_WIDTH, REC_MAX_WIDTH)
+        val scaled = Bitmap.createScaledBitmap(crop, targetW, REC_HEIGHT, true)
+        val inputData = try {
+            bitmapToHalfNormNchw(scaled)
+        } finally {
+            if (scaled !== crop) scaled.recycle()
+        }
+        val inputName = recSession.inputNames.first()
+        val shape = longArrayOf(1L, 3L, REC_HEIGHT.toLong(), targetW.toLong())
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(inputData), shape).use { tensor ->
+            recSession.run(Collections.singletonMap(inputName, tensor)).use { out ->
+                val logits = extractRecLogits(out[0].value)
+                return ctcGreedyDecode(logits, dict)
+            }
+        }
+    }
+
+    /**
+     * Pure-Kotlin CTC greedy decoder for `[T, C]` recognition probabilities/logits.
+     * Index 0 is the CTC blank token; indices `1..dict.size` map to `dict[index - 1]`.
+     */
+    internal fun ctcGreedyDecode(
+        timeSteps: Array<FloatArray>,
+        dictionary: List<String>
+    ): Pair<String, Float> {
+        if (timeSteps.isEmpty() || dictionary.isEmpty()) return "" to 0f
+        val sb = StringBuilder()
+        var lastIndex = -1
+        var confSum = 0f
+        var charCount = 0
+
+        for (step in timeSteps) {
+            if (step.isEmpty()) continue
+            var bestIdx = 0
+            var bestVal = step[0]
+            for (c in 1 until step.size) {
+                if (step[c] > bestVal) {
+                    bestVal = step[c]
+                    bestIdx = c
+                }
+            }
+            if (bestIdx != 0 && bestIdx != lastIndex) {
+                val dictIdx = bestIdx - 1
+                if (dictIdx in dictionary.indices) {
+                    sb.append(dictionary[dictIdx])
+                    val prob = if (bestVal in 0f..1f) bestVal else softmaxMaxProb(step, bestVal)
+                    confSum += prob
+                    charCount++
+                }
+            }
+            lastIndex = bestIdx
+        }
+        val avgConf = if (charCount > 0) (confSum / charCount).coerceIn(0f, 1f) else 0f
+        return sb.toString().trim() to avgConf
+    }
+
+    private fun softmaxMaxProb(logits: FloatArray, maxVal: Float): Float {
+        var sumExp = 0.0
+        for (v in logits) {
+            sumExp += exp((v - maxVal).toDouble())
+        }
+        return if (sumExp > 0.0) (1.0 / sumExp).toFloat().coerceIn(0f, 1f) else 1f
+    }
+
+    /**
+     * Pure-Kotlin DBNet probability map post-processor:
+     * finds connected text components above [thresh], scores them against [boxThresh],
+     * expands them slightly by [unclipRatio], normalizes vertices to [0f, 1f],
+     * and sorts them into natural top-to-bottom, left-to-right reading order.
+     */
+    internal fun extractBoxesFromProbMap(
+        probMap: FloatArray,
+        mapHeight: Int,
+        mapWidth: Int,
+        thresh: Float = DET_THRESH,
+        boxThresh: Float = DET_BOX_THRESH,
+        unclipRatio: Float = DET_UNCLIP_RATIO
+    ): List<List<OcrPoint>> {
+        if (mapWidth <= 0 || mapHeight <= 0 || probMap.size < mapWidth * mapHeight) return emptyList()
+        val visited = BooleanArray(mapWidth * mapHeight)
+        val queue = IntArray(mapWidth * mapHeight)
+        val rawBoxes = ArrayList<List<OcrPoint>>()
+
+        for (y in 0 until mapHeight) {
+            val rowOffset = y * mapWidth
+            for (x in 0 until mapWidth) {
+                val startIdx = rowOffset + x
+                if (visited[startIdx] || probMap[startIdx] <= thresh) continue
+
+                var head = 0
+                var tail = 0
+                queue[tail++] = startIdx
+                visited[startIdx] = true
+
+                var minX = x
+                var maxX = x
+                var minY = y
+                var maxY = y
+                var scoreSum = 0f
+                var pixelCount = 0
+
+                while (head < tail) {
+                    val idx = queue[head++]
+                    val cy = idx / mapWidth
+                    val cx = idx - cy * mapWidth
+                    scoreSum += probMap[idx]
+                    pixelCount++
+                    if (cx < minX) minX = cx
+                    if (cx > maxX) maxX = cx
+                    if (cy < minY) minY = cy
+                    if (cy > maxY) maxY = cy
+
+                    // 4-connected neighbors
+                    if (cx > 0) {
+                        val n = idx - 1
+                        if (!visited[n] && probMap[n] > thresh) {
+                            visited[n] = true
+                            queue[tail++] = n
+                        }
+                    }
+                    if (cx + 1 < mapWidth) {
+                        val n = idx + 1
+                        if (!visited[n] && probMap[n] > thresh) {
+                            visited[n] = true
+                            queue[tail++] = n
+                        }
+                    }
+                    if (cy > 0) {
+                        val n = idx - mapWidth
+                        if (!visited[n] && probMap[n] > thresh) {
+                            visited[n] = true
+                            queue[tail++] = n
+                        }
+                    }
+                    if (cy + 1 < mapHeight) {
+                        val n = idx + mapWidth
+                        if (!visited[n] && probMap[n] > thresh) {
+                            visited[n] = true
+                            queue[tail++] = n
+                        }
+                    }
+                }
+
+                val boxW = maxX - minX + 1
+                val boxH = maxY - minY + 1
+                if (boxW < MIN_BOX_SIDE_PX || boxH < MIN_BOX_SIDE_PX) continue
+                val meanScore = scoreSum / max(1, pixelCount)
+                if (meanScore < boxThresh) continue
+
+                // DBNet unclip expansion proportional to area/perimeter
+                val area = (boxW * boxH).toFloat()
+                val perimeter = 2f * (boxW + boxH).toFloat()
+                val distance = (area * unclipRatio / max(1f, perimeter)) * 0.5f
+
+                val left = ((minX - distance) / mapWidth.toFloat()).coerceIn(0f, 1f)
+                val top = ((minY - distance) / mapHeight.toFloat()).coerceIn(0f, 1f)
+                val right = ((maxX + 1 + distance) / mapWidth.toFloat()).coerceIn(0f, 1f)
+                val bottom = ((maxY + 1 + distance) / mapHeight.toFloat()).coerceIn(0f, 1f)
+                if (right <= left || bottom <= top) continue
+
+                rawBoxes.add(
+                    listOf(
+                        OcrPoint(left, top),
+                        OcrPoint(right, top),
+                        OcrPoint(right, bottom),
+                        OcrPoint(left, bottom)
+                    )
+                )
+            }
+        }
+        return sortPolygonsReadingOrder(rawBoxes)
+    }
+
+    internal fun sortPolygonsReadingOrder(polygons: List<List<OcrPoint>>): List<List<OcrPoint>> {
+        if (polygons.size <= 1) return polygons
+        return polygons.sortedWith { a, b ->
+            val aTop = a.minOf { it.y }
+            val bTop = b.minOf { it.y }
+            val aHeight = (a.maxOf { it.y } - aTop).coerceAtLeast(0.005f)
+            val bHeight = (b.maxOf { it.y } - bTop).coerceAtLeast(0.005f)
+            val lineTolerance = min(aHeight, bHeight) * 0.5f
+            if (kotlin.math.abs(aTop - bTop) <= lineTolerance) {
+                a.minOf { it.x }.compareTo(b.minOf { it.x })
+            } else {
+                aTop.compareTo(bTop)
+            }
+        }
+    }
+
+    internal fun computeDetInputSize(width: Int, height: Int): Pair<Int, Int> {
+        val safeW = max(32, width)
+        val safeH = max(32, height)
+        val scale = if (max(safeW, safeH) > MAX_DET_SIDE) {
+            MAX_DET_SIDE.toFloat() / max(safeW, safeH).toFloat()
+        } else {
+            1f
+        }
+        val resizedW = max(32, ((safeW * scale) / 32f).roundToInt() * 32)
+        val resizedH = max(32, ((safeH * scale) / 32f).roundToInt() * 32)
+        return resizedW to resizedH
+    }
+
+    private fun cropPolygonRegion(bitmap: Bitmap, polygon: List<OcrPoint>): Bitmap? {
+        val w = bitmap.width
+        val h = bitmap.height
+        val left = (polygon.minOf { it.x } * w).toInt().coerceIn(0, w - 1)
+        val top = (polygon.minOf { it.y } * h).toInt().coerceIn(0, h - 1)
+        val right = (polygon.maxOf { it.x } * w).roundToInt().coerceIn(left + 1, w)
+        val bottom = (polygon.maxOf { it.y } * h).roundToInt().coerceIn(top + 1, h)
+        val cropW = right - left
+        val cropH = bottom - top
+        if (cropW < 2 || cropH < 2) return null
+        return runCatching { Bitmap.createBitmap(bitmap, left, top, cropW, cropH) }.getOrNull()
+    }
+
+    private fun rotateBitmap180(source: Bitmap): Bitmap {
+        val matrix = Matrix().apply { postRotate(180f) }
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    }
+
+    private fun bitmapToNormalizedNchw(bitmap: Bitmap, mean: FloatArray, std: FloatArray): FloatArray {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val planeSize = w * h
+        val output = FloatArray(3 * planeSize)
+        for (i in 0 until planeSize) {
+            val px = pixels[i]
+            val r = ((px shr 16) and 0xFF) / 255f
+            val g = ((px shr 8) and 0xFF) / 255f
+            val b = (px and 0xFF) / 255f
+            output[i] = (r - mean[0]) / std[0]
+            output[planeSize + i] = (g - mean[1]) / std[1]
+            output[2 * planeSize + i] = (b - mean[2]) / std[2]
+        }
+        return output
+    }
+
+    private fun bitmapToHalfNormNchw(bitmap: Bitmap): FloatArray {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val planeSize = w * h
+        val output = FloatArray(3 * planeSize)
+        for (i in 0 until planeSize) {
+            val px = pixels[i]
+            val r = (((px shr 16) and 0xFF) / 255f - 0.5f) / 0.5f
+            val g = (((px shr 8) and 0xFF) / 255f - 0.5f) / 0.5f
+            val b = ((px and 0xFF) / 255f - 0.5f) / 0.5f
+            output[i] = r
+            output[planeSize + i] = g
+            output[2 * planeSize + i] = b
+        }
+        return output
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractProbMap2D(raw: Any?, height: Int, width: Int): FloatArray {
+        val out = FloatArray(height * width)
+        when (raw) {
+            is Array<*> -> {
+                val batch0 = raw.firstOrNull() as? Array<*> ?: return out
+                val chan0 = batch0.firstOrNull() as? Array<*> ?: return out
+                for (y in 0 until min(height, chan0.size)) {
+                    val row = chan0[y] as? FloatArray ?: continue
+                    System.arraycopy(row, 0, out, y * width, min(width, row.size))
+                }
+            }
+            is FloatArray -> System.arraycopy(raw, 0, out, 0, min(out.size, raw.size))
+        }
+        return out
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractRecLogits(raw: Any?): Array<FloatArray> {
+        return when (raw) {
+            is Array<*> -> {
+                val batch0 = raw.firstOrNull() as? Array<*> ?: return emptyArray()
+                Array(batch0.size) { t -> (batch0[t] as? FloatArray) ?: FloatArray(0) }
+            }
+            else -> emptyArray()
+        }
+    }
+
+    private fun decodeSoftwareBitmap(context: Context, uri: Uri): Bitmap {
+        val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
+            ?: error("Could not decode image at URI: $uri")
+        val oriented = decoded.bitmap
+        return if (oriented.config != Bitmap.Config.ARGB_8888) {
+            val copy = oriented.copy(Bitmap.Config.ARGB_8888, false)
+                ?: run {
+                    oriented.recycle()
+                    error("Could not convert image to ARGB_8888 for PP-OCRv5.")
+                }
+            oriented.recycle()
+            copy
+        } else {
+            oriented
+        }
+    }
+
+    fun close() {
+        synchronized(sessionLock) {
+            runCatching { detSession?.close() }
+            detSession = null
+            runCatching { clsSession?.close() }
+            clsSession = null
+            recSessions.values.forEach { runCatching { it.close() } }
+            recSessions.clear()
+            dictionaries.clear()
+        }
+    }
+}

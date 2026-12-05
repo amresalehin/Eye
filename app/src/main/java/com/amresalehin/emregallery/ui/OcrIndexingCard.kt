@@ -26,6 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.ocr.MlKitLanguage
+import com.amresalehin.emregallery.ocr.PpOcrV5Engine
+import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +53,7 @@ fun OcrIndexingCard(
     onModelChange: (String) -> Unit,
     onToggleLanguage: (String) -> Unit,
     onToggleMlKitLanguage: (String) -> Unit = {},
+    onTogglePpOcrScriptPack: (String) -> Unit = {},
     onClearCache: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -59,11 +63,13 @@ fun OcrIndexingCard(
     val animatedProgress by animateFloatAsState(targetValue = ocrProgress, label = "ocr_progress")
     val ocrPercent = (ocrProgress * 100f).roundToInt()
 
-    val isMlKit = ocrState.engine.equals("google_mlkit", ignoreCase = true) || ocrState.engine.equals("mlkit", ignoreCase = true)
+    val isPpOcr = ocrState.engine.equals("pp_ocrv5", ignoreCase = true) || ocrState.engine.equals("ppocrv5", ignoreCase = true)
+    val isMlKit = !isPpOcr && (ocrState.engine.equals("google_mlkit", ignoreCase = true) || ocrState.engine.equals("mlkit", ignoreCase = true))
     val isBestModel = ocrState.model.equals("best", ignoreCase = true)
     val activeTesseractModel = if (isBestModel) TesseractModel.BEST else TesseractModel.FAST
 
     val selectedEngineOption = when {
+        isPpOcr -> "pp_ocrv5"
         isMlKit -> "mlkit"
         isBestModel -> "tess_best"
         else -> "tess_fast"
@@ -74,6 +80,9 @@ fun OcrIndexingCard(
     var readyTesseractLanguages by remember(context, activeTesseractModel) {
         mutableStateOf<Set<String>?>(null)
     }
+    var readyPpOcrPacks by remember(context) {
+        mutableStateOf<Set<String>?>(null)
+    }
 
     LaunchedEffect(context, activeTesseractModel) {
         readyTesseractLanguages = withContext(Dispatchers.IO) {
@@ -81,6 +90,32 @@ fun OcrIndexingCard(
                 TesseractOcr.isLanguageInstalled(context, code, activeTesseractModel) ||
                     TesseractOcr.isLanguageBundledInAssets(context, code, activeTesseractModel)
             }
+        }
+    }
+
+    LaunchedEffect(context) {
+        readyPpOcrPacks = withContext(Dispatchers.IO) {
+            PpOcrV5ScriptPack.entries.filterTo(mutableSetOf()) { pack ->
+                PpOcrV5ModelManager.isPackReady(context, pack)
+            }.mapTo(mutableSetOf()) { it.code }
+        }
+    }
+
+    fun downloadAndSelectPpOcrPack(pack: PpOcrV5ScriptPack, shouldSelect: Boolean) {
+        if (downloadingLanguageCode != null) return
+        downloadingLanguageCode = pack.code
+        scope.launch {
+            val success = runCatching {
+                withContext(Dispatchers.IO) {
+                    PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
+                }
+                true
+            }.getOrDefault(false)
+            if (success) {
+                readyPpOcrPacks = readyPpOcrPacks.orEmpty() + pack.code
+                if (shouldSelect) onTogglePpOcrScriptPack(pack.code)
+            }
+            downloadingLanguageCode = null
         }
     }
 
@@ -347,6 +382,20 @@ fun OcrIndexingCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SegmentOption(
+                            text = "PP-OCRv5",
+                            isSelected = selectedEngineOption == "pp_ocrv5",
+                            onClick = {
+                                if (!ocrState.isRunning) onEngineChange(PpOcrV5Engine.ENGINE_ID)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
+                        )
+
+                        SegmentOption(
                             text = "ML Kit",
                             isSelected = selectedEngineOption == "mlkit",
                             onClick = {
@@ -406,7 +455,40 @@ fun OcrIndexingCard(
                 Spacer(Modifier.height(8.dp))
 
                 // Language Chips Row (Horizontally scrollable with all supported languages)
-                if (isMlKit) {
+                if (isPpOcr) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ocr_languages_ppocr_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PpOcrV5ScriptPack.entries.forEach { pack ->
+                            val isSelected = pack.code in ocrState.ppOcrScriptPacks
+                            val isReady = readyPpOcrPacks?.contains(pack.code) == true
+                            val availability = when {
+                                downloadingLanguageCode == pack.code -> LanguageChipAvailability.PREPARING
+                                readyPpOcrPacks == null || isReady -> LanguageChipAvailability.READY
+                                else -> LanguageChipAvailability.UNAVAILABLE
+                            }
+                            LanguageChip(
+                                label = pack.title,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (downloadingLanguageCode != null) return@LanguageChip
+                                    if (isReady) {
+                                        onTogglePpOcrScriptPack(pack.code)
+                                    } else {
+                                        downloadAndSelectPpOcrPack(pack, shouldSelect = !isSelected)
+                                    }
+                                },
+                                testTag = "ocr_ppocr_pack_${pack.code}",
+                                availability = availability,
+                                enabled = downloadingLanguageCode == null
+                            )
+                        }
+                    }
+                } else if (isMlKit) {
                     val mlKitOptions = remember {
                         MlKitLanguage.entries.map { it.code to it.title }
                     }

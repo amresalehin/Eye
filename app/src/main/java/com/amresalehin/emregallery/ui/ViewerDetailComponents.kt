@@ -60,6 +60,9 @@ import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.PpOcrV5Engine
+import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.TesseractModel
 import kotlinx.coroutines.Dispatchers
@@ -1719,20 +1722,55 @@ fun ActionsTabContent(
         // 3. OCR Section
         item(key = "actions_ocr") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val isMlKit = detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
-                val isPreparingLanguage = preparingViewerTesseractLanguage != null
+                val isPpOcr = detailsState.ocrEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) ||
+                    detailsState.ocrEngine.equals("ppocrv5", ignoreCase = true)
+                val isMlKit = !isPpOcr && detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
+                var readyPpOcrPacks by remember(context) { mutableStateOf<Set<String>?>(null) }
+                var preparingPpOcrPack by remember(context) { mutableStateOf<String?>(null) }
+                LaunchedEffect(context) {
+                    readyPpOcrPacks = withContext(Dispatchers.IO) {
+                        PpOcrV5ScriptPack.entries.filter { PpOcrV5ModelManager.isPackReady(context, it) }
+                            .mapTo(mutableSetOf()) { it.code }
+                    }
+                }
+                suspend fun prepareViewerPpOcrPack(pack: PpOcrV5ScriptPack): Boolean {
+                    if (pack.code in readyPpOcrPacks.orEmpty()) return true
+                    if (preparingPpOcrPack != null && preparingPpOcrPack != pack.code) return false
+                    preparingPpOcrPack = pack.code
+                    val ok = runCatching {
+                        withContext(Dispatchers.IO) {
+                            PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
+                        }
+                        true
+                    }.onFailure { err ->
+                        detailsState.ocrError = err.message ?: "Failed to install ${pack.title}"
+                    }.getOrDefault(false)
+                    if (ok) readyPpOcrPacks = readyPpOcrPacks.orEmpty() + pack.code
+                    if (preparingPpOcrPack == pack.code) preparingPpOcrPack = null
+                    return ok
+                }
+                val isPreparingLanguage = preparingViewerTesseractLanguage != null || preparingPpOcrPack != null
                 val canRunOcr = !item.isVideo && !detailsState.ocrBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
                     if (canRunOcr) {
                         coroutineScope.launch {
-                            if (!isMlKit) {
+                            if (isPpOcr) {
+                                val packs = PpOcrV5ScriptPack.resolveSelection(detailsState.ppOcrScriptPacks)
+                                for (pack in packs) {
+                                    if (!prepareViewerPpOcrPack(pack)) return@launch
+                                }
+                            } else if (!isMlKit) {
                                 val selectedLanguages = detailsState.ocrLanguages.toList()
                                 for (code in selectedLanguages) {
                                     if (!prepareViewerTesseractLanguage(code)) return@launch
                                 }
                             }
                             detailsState.runOcr(
-                                engine = if (isMlKit) "google_mlkit" else "tesseract"
+                                engine = when {
+                                    isPpOcr -> PpOcrV5Engine.ENGINE_ID
+                                    isMlKit -> "google_mlkit"
+                                    else -> "tesseract"
+                                }
                             )
                         }
                     }
@@ -1797,6 +1835,20 @@ fun ActionsTabContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SegmentOption(
+                            text = "PP-OCRv5",
+                            isSelected = isPpOcr,
+                            onClick = { if (!detailsState.ocrBusy) detailsState.ocrEngine = PpOcrV5Engine.ENGINE_ID },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("viewer_ocr_engine_ppocrv5")
+                        )
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxHeight(0.6f)
+                                .width(1.dp)
+                        )
+                        SegmentOption(
                             text = "ML Kit",
                             isSelected = isMlKit,
                             onClick = { if (!detailsState.ocrBusy) detailsState.ocrEngine = "google_mlkit" },
@@ -1812,7 +1864,7 @@ fun ActionsTabContent(
                         )
                         SegmentOption(
                             text = "Tess-Best",
-                            isSelected = !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
+                            isSelected = !isPpOcr && !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
                             onClick = {
                                 if (!detailsState.ocrBusy) {
                                     detailsState.ocrEngine = "tesseract"
@@ -1831,7 +1883,7 @@ fun ActionsTabContent(
                         )
                         SegmentOption(
                             text = "Tess-Fast",
-                            isSelected = !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
+                            isSelected = !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
                             onClick = {
                                 if (!detailsState.ocrBusy) {
                                     detailsState.ocrEngine = "tesseract"
@@ -1846,7 +1898,53 @@ fun ActionsTabContent(
                 }
 
                 // Language chips use the same size, shape, and selected state as Index Status.
-                if (isMlKit) {
+                if (isPpOcr) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("viewer_ocr_languages_ppocr_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PpOcrV5ScriptPack.entries.forEach { pack ->
+                            val selected = pack.code in detailsState.ppOcrScriptPacks
+                            val isReady = readyPpOcrPacks?.contains(pack.code) == true
+                            val availability = when {
+                                preparingPpOcrPack == pack.code -> LanguageChipAvailability.PREPARING
+                                readyPpOcrPacks == null || isReady -> LanguageChipAvailability.READY
+                                else -> LanguageChipAvailability.UNAVAILABLE
+                            }
+                            LanguageChip(
+                                label = pack.title,
+                                isSelected = selected,
+                                onClick = {
+                                    if (isReady) {
+                                        if (!detailsState.ocrBusy) {
+                                            if (selected) {
+                                                if (detailsState.ppOcrScriptPacks.size > 1) {
+                                                    detailsState.ppOcrScriptPacks.remove(pack.code)
+                                                }
+                                            } else {
+                                                detailsState.ppOcrScriptPacks.add(pack.code)
+                                            }
+                                        }
+                                    } else if (preparingPpOcrPack == null) {
+                                        val selectAfter = !selected
+                                        coroutineScope.launch {
+                                            val ok = prepareViewerPpOcrPack(pack)
+                                            if (ok && selectAfter && pack.code !in detailsState.ppOcrScriptPacks) {
+                                                detailsState.ppOcrScriptPacks.add(pack.code)
+                                            }
+                                        }
+                                    }
+                                },
+                                testTag = "viewer_ocr_ppocr_pack_${pack.code}",
+                                availability = availability,
+                                enabled = preparingPpOcrPack == null && !detailsState.ocrBusy
+                            )
+                        }
+                    }
+                } else if (isMlKit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

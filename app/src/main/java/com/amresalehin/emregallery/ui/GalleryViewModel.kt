@@ -392,6 +392,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun toggleMlKitLanguage(code: String) =
         prefsCoordinator.toggleMlKitLanguage(preferencesState.value.ocr.mlKitLanguages, code)
 
+    fun togglePpOcrScriptPack(code: String) =
+        prefsCoordinator.togglePpOcrScriptPack(preferencesState.value.ocr.ppOcrScriptPacks, code)
+
     // --- Collection & Search Presentation Preferences ---
     fun setCollectionListView(collectionMediaType: String?, enabled: Boolean) =
         prefsCoordinator.setCollectionListView(collectionMediaType, enabled)

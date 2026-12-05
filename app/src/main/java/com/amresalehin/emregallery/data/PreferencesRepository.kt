@@ -170,10 +170,12 @@ class PreferencesRepository(context: Context) {
     // --- OCR & Machine Learning ---
     val ocrLanguages: Flow<Set<String>> get() = ocrPrefs.ocrLanguages
     val mlKitLanguages: Flow<Set<String>> get() = ocrPrefs.mlKitLanguages
+    val ppOcrScriptPacks: Flow<Set<String>> get() = ocrPrefs.ppOcrScriptPacks
     val ocrModel: Flow<String> get() = ocrPrefs.ocrModel
     val ocrEngine: Flow<String> get() = ocrPrefs.ocrEngine
     suspend fun setOcrLanguages(languages: Set<String>) = ocrPrefs.setOcrLanguages(languages)
     suspend fun setMlKitLanguages(languages: Set<String>) = ocrPrefs.setMlKitLanguages(languages)
+    suspend fun setPpOcrScriptPacks(packs: Set<String>) = ocrPrefs.setPpOcrScriptPacks(packs)
     suspend fun setOcrModel(modelId: String) = ocrPrefs.setOcrModel(modelId)
     suspend fun setOcrEngine(engine: String) = ocrPrefs.setOcrEngine(engine)
 

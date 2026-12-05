@@ -70,10 +70,12 @@ fun GalleryUtilityDestinationHost(
             ocrModel = prefsState.ocr.model,
             ocrEngine = prefsState.ocr.engine,
             mlKitLanguages = prefsState.ocr.mlKitLanguages,
+            ppOcrScriptPacks = prefsState.ocr.ppOcrScriptPacks,
             onModelChange = { viewModel.setOcrModel(it) },
             onEngineChange = { viewModel.setOcrEngine(it) },
             onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
             onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
+            onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
             onOpenMap = { viewModel.navigation.navigateTo(Destination.MAP) },
             onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
             onBack = onBack
@@ -84,10 +86,12 @@ fun GalleryUtilityDestinationHost(
             currentModel = prefsState.ocr.model,
             ocrLanguages = prefsState.ocr.languages,
             mlKitLanguages = prefsState.ocr.mlKitLanguages,
+            ppOcrScriptPacks = prefsState.ocr.ppOcrScriptPacks,
             onSelectEngine = { viewModel.setOcrEngine(it) },
             onSelectModel = { viewModel.setOcrModel(it) },
             onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
             onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
+            onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
             onBack = onBack
         )
 

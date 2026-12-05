@@ -72,6 +72,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var currentPhotoUris: List<String> = emptyList()
     private var currentOcrLanguages: Set<String> = emptySet()
     private var currentMlKitLanguages: Set<String> = setOf("latin")
+    private var currentPpOcrScriptPacks: Set<String> = setOf("latin")
     private var currentOcrModel: String = "fast"
     private var currentOcrEngine: String = "tesseract"
 
@@ -125,7 +126,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         ocrLanguages: Set<String>,
         ocrModel: String = "fast",
         ocrEngine: String = "tesseract",
-        mlKitLanguages: Set<String> = setOf("latin")
+        mlKitLanguages: Set<String> = setOf("latin"),
+        ppOcrScriptPacks: Set<String> = setOf("latin")
     ) {
         val photos = media.filterNot { it.isVideo }
         val uris = photos.map { it.uri }
@@ -133,10 +135,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         currentPhotoUris = uris
         currentOcrLanguages = ocrLanguages
         currentMlKitLanguages = mlKitLanguages
+        currentPpOcrScriptPacks = ppOcrScriptPacks
         currentOcrModel = ocrModel
         currentOcrEngine = ocrEngine
 
-        _uiState.update { it.copy(totalPhotos = photos.size, ocr = it.ocr.copy(model = ocrModel, engine = ocrEngine, mlKitLanguages = mlKitLanguages)) }
+        _uiState.update { it.copy(totalPhotos = photos.size, ocr = it.ocr.copy(model = ocrModel, engine = ocrEngine, mlKitLanguages = mlKitLanguages, ppOcrScriptPacks = ppOcrScriptPacks)) }
         refreshCounts()
     }
 
@@ -153,6 +156,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun setMlKitLanguages(languages: Set<String>) {
         currentMlKitLanguages = languages
         _uiState.update { it.copy(ocr = it.ocr.copy(mlKitLanguages = languages)) }
+    }
+
+    fun setPpOcrScriptPacks(packs: Set<String>) {
+        currentPpOcrScriptPacks = packs
+        _uiState.update { it.copy(ocr = it.ocr.copy(ppOcrScriptPacks = packs)) }
     }
 
     fun updateEngineState() {
@@ -1055,7 +1063,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             rescanAll = false,
             modelId = currentOcrModel,
             engineId = currentOcrEngine,
-            mlKitLanguages = currentMlKitLanguages.toList()
+            mlKitLanguages = currentMlKitLanguages.toList(),
+            ppOcrPacks = currentPpOcrScriptPacks.toList()
         )
     }
 
@@ -1074,7 +1083,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             rescanAll = true,
             modelId = currentOcrModel,
             engineId = currentOcrEngine,
-            mlKitLanguages = currentMlKitLanguages.toList()
+            mlKitLanguages = currentMlKitLanguages.toList(),
+            ppOcrPacks = currentPpOcrScriptPacks.toList()
         )
     }
 

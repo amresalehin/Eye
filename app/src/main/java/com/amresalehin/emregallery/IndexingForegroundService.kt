@@ -119,6 +119,7 @@ class IndexingForegroundService : Service() {
                     ACTION_START_OCR -> runOcr(
                         languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
                         mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf("latin") } ?: arrayListOf("latin"),
+                        ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("latin") } ?: arrayListOf("latin"),
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                         modelId = intent?.getStringExtra(EXTRA_MODEL) ?: "fast",
                         engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "tesseract"
@@ -161,17 +162,31 @@ class IndexingForegroundService : Service() {
     private suspend fun runOcr(
         languages: List<String>,
         mlKitLanguages: List<String> = listOf("latin"),
+        ppOcrPacks: List<String> = listOf("latin"),
         rescanAll: Boolean,
         modelId: String = "fast",
         engineId: String = "tesseract"
     ) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        val isMlKit = engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true)
+        val isPpOcr = engineId.equals("pp_ocrv5", ignoreCase = true) || engineId.equals("ppocrv5", ignoreCase = true)
+        val isMlKit = !isPpOcr && (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
         val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
         val photos = loadPhotos()
-        val selectedCodes = if (isMlKit) mlKitLanguages else languages
-        val selectedEngineId = if (isMlKit) "google_mlkit" else "tesseract"
-        val selectedModelId = if (isMlKit) "" else model.id
+        val selectedCodes = when {
+            isPpOcr -> ppOcrPacks
+            isMlKit -> mlKitLanguages
+            else -> languages
+        }
+        val selectedEngineId = when {
+            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID
+            isMlKit -> "google_mlkit"
+            else -> "tesseract"
+        }
+        val selectedModelId = when {
+            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.MODEL_ID
+            isMlKit -> ""
+            else -> model.id
+        }
         if (rescanAll) {
             withContext(Dispatchers.IO) {
                 TesseractOcr.clearCachedResultsForSelection(
@@ -191,9 +206,11 @@ class IndexingForegroundService : Service() {
         val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
         pauseSignal.value = initialPaused
         updateState(task = TASK_OCR, running = true, paused = initialPaused, processed = photos.size - pending.size, total = photos.size, error = null)
-        val engineLabel = if (isMlKit) {
-            "Google ML Kit (${com.amresalehin.emregallery.ocr.MlKitLanguage.getDisplayLabel(mlKitLanguages)})"
-        } else model.shortName
+        val engineLabel = when {
+            isPpOcr -> "PP-OCRv5 (${com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.getDisplayLabel(ppOcrPacks)})"
+            isMlKit -> "Google ML Kit (${com.amresalehin.emregallery.ocr.MlKitLanguage.getDisplayLabel(mlKitLanguages)})"
+            else -> model.shortName
+        }
         postProgress("OCR indexing", "Preparing ${pending.size} images ($engineLabel)", photos.size - pending.size, photos.size)
         var completed = photos.size - pending.size
         // Unconstrained operation: do not artificially clamp cooldown to at least 30ms.
@@ -204,10 +221,10 @@ class IndexingForegroundService : Service() {
             currentCoroutineContext().ensureActive()
             try {
                 val mediaUri = Uri.parse(item.uri)
-                val results = if (isMlKit) {
-                    com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
-                } else {
-                    TesseractOcr.recognizeResults(this, mediaUri, languages, model)
+                val results = when {
+                    isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
+                    isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
+                    else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
                 }
                 TesseractOcr.saveCachedResults(this, mediaUri, results)
             } catch (cancelled: CancellationException) {
@@ -218,7 +235,11 @@ class IndexingForegroundService : Service() {
             completed++
             updateState(processed = completed, total = photos.size)
             if (completed % 4 == 0 || completed == photos.size) {
-                val titleLabel = if (isMlKit) "Google ML Kit" else model.title
+                val titleLabel = when {
+                    isPpOcr -> "PP-OCRv5"
+                    isMlKit -> "Google ML Kit"
+                    else -> model.title
+                }
                 postProgress("OCR indexing", "Processed $completed of ${photos.size} images ($titleLabel)", completed, photos.size)
             }
             if (cooldown > 0L) {
@@ -751,6 +772,7 @@ class IndexingForegroundService : Service() {
         private const val ACTION_STATUS = "com.amresalehin.emregallery.indexing.STATUS"
         private const val EXTRA_LANGUAGES = "languages"
         private const val EXTRA_MLKIT_LANGUAGES = "mlkit_languages"
+        private const val EXTRA_PPOCR_PACKS = "ppocr_packs"
         private const val EXTRA_RESCAN_ALL = "rescan_all"
         private const val EXTRA_MODEL = "ocr_model"
         private const val EXTRA_FORCE = "force"
@@ -773,11 +795,13 @@ class IndexingForegroundService : Service() {
             rescanAll: Boolean = false,
             modelId: String = "fast",
             engineId: String = "tesseract",
-            mlKitLanguages: List<String> = listOf("latin")
+            mlKitLanguages: List<String> = listOf("latin"),
+            ppOcrPacks: List<String> = listOf("latin")
         ) =
             command(context, ACTION_START_OCR) {
                 putStringArrayListExtra(EXTRA_LANGUAGES, ArrayList(languages))
                 putStringArrayListExtra(EXTRA_MLKIT_LANGUAGES, ArrayList(mlKitLanguages))
+                putStringArrayListExtra(EXTRA_PPOCR_PACKS, ArrayList(ppOcrPacks))
                 putExtra(EXTRA_RESCAN_ALL, rescanAll)
                 putExtra(EXTRA_MODEL, modelId)
                 putExtra(EXTRA_ENGINE_ID, engineId)

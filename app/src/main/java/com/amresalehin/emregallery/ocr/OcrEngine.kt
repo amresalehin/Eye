@@ -17,10 +17,20 @@ enum class OcrEngine(
         title = "Google ML Kit",
         shortName = "ML Kit",
         description = "On-device neural text recognition by Google. Fast, offline multi-language support (Latin, Chinese, Devanagari, Japanese, Korean)."
+    ),
+    PP_OCRV5(
+        id = "pp_ocrv5",
+        title = "PP-OCRv5 Mobile",
+        shortName = "PP-OCRv5",
+        description = "On-device 3-stage ONNX Runtime OCR (det → orientation cls → rec) with 100+ language script packs and exact polygon bounding boxes."
     );
 
     companion object {
-        fun fromId(id: String?): OcrEngine =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: TESSERACT
+        fun fromId(id: String?): OcrEngine = when {
+            id.equals("pp_ocrv5", ignoreCase = true) || id.equals("ppocrv5", ignoreCase = true) -> PP_OCRV5
+            id.equals("google_mlkit", ignoreCase = true) || id.equals("mlkit", ignoreCase = true) -> GOOGLE_ML_KIT
+            id.equals("tesseract", ignoreCase = true) -> TESSERACT
+            else -> TESSERACT
+        }
     }
 }

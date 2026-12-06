@@ -102,8 +102,9 @@ internal fun buildMediaPageSelection(
  */
 class MediaRepository(
     private val resolver: ContentResolver,
-    private val appContext: Context? = appContext?.applicationContext
+    appContext: Context? = null
 ) {
+    private val appContext: Context? = appContext?.applicationContext
     internal suspend fun loadMediaPage(pageSize: Int = DEFAULT_PAGE_SIZE, after: MediaPageCursor? = null): MediaPage =
         withContext(Dispatchers.IO) {
             queryMediaPageWithRetry(pageSize.coerceAtLeast(1), after)

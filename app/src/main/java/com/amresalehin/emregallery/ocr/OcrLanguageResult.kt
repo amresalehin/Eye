@@ -29,3 +29,30 @@ data class OcrLanguageResult(
     val hasBoxes: Boolean
         get() = boxes.isNotEmpty()
 }
+
+/**
+ * Returns only OCR records belonging to the currently selected engine, model, and
+ * language set. Cached outputs from previous runs remain stored for search, but are
+ * never surfaced in the viewer unless their exact selection is active.
+ */
+internal fun filterOcrLanguageResults(
+    results: List<OcrLanguageResult>,
+    engineId: String,
+    modelId: String,
+    languageCodes: Collection<String>
+): List<OcrLanguageResult> {
+    val selectedEngine = engineId.trim()
+    val selectedModel = modelId.trim()
+    val selectedLanguages = languageCodes
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+    if (selectedEngine.isEmpty() || selectedLanguages.isEmpty()) return emptyList()
+
+    return results.filter { result ->
+        result.engine.equals(selectedEngine, ignoreCase = true) &&
+            result.modelId.equals(selectedModel, ignoreCase = true) &&
+            selectedLanguages.any { it.equals(result.languageCode, ignoreCase = true) }
+    }
+}

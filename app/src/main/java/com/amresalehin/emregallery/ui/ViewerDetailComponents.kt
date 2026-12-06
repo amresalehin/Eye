@@ -2013,11 +2013,13 @@ fun ActionsTabContent(
                                     if (isPreparingLanguage || detailsState.ocrBusy || detailsState.deepReadBusy) return@LanguageChip
                                     if (isReady) {
                                         selectedDeepReadModel = model
+                                        detailsState.deepReadModelId = model.id
                                         DeepReadModelManager.setSelectedModel(context, model)
                                     } else {
                                         coroutineScope.launch {
                                             if (prepareViewerDeepReadModel(model)) {
                                                 selectedDeepReadModel = model
+                                                detailsState.deepReadModelId = model.id
                                                 DeepReadModelManager.setSelectedModel(context, model)
                                             }
                                         }
@@ -2188,15 +2190,6 @@ fun ActionsTabContent(
                     )
                 }
 
-                if (!isDeepRead) {
-                    detailsState.deepReadResult?.let { deepResult ->
-                        ExtractedTextCard(
-                            result = deepResult,
-                            onCopy = { detailsState.copyOcrText(deepResult) },
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                    }
-                }
             }
         }
     }

@@ -90,11 +90,31 @@ private data class FastScrollbarMetrics(
 internal const val FAST_SCROLLBAR_THUMB_HEIGHT_DP = 56f
 internal const val FAST_SCROLLBAR_THUMB_WIDTH_DP = 5f
 
-/** Places the thumb symmetrically around the shared section-marker centerline. */
+/** Places the thumb symmetrically around the scrollbar rail centerline. */
 internal fun calculateFastScrollbarThumbLeftPx(
-    markerCenterPx: Float,
+    thumbCenterPx: Float,
     thumbWidthPx: Float
-): Float = markerCenterPx - thumbWidthPx.coerceAtLeast(0f) / 2f
+): Float = thumbCenterPx - thumbWidthPx.coerceAtLeast(0f) / 2f
+
+/** Maps thumb displacement to continuous content-pixel displacement during a drag. */
+internal fun calculateFastScrollbarDragScrollOffsetPx(
+    thumbTopPx: Float,
+    dragStartThumbTopPx: Float,
+    maxThumbTravelPx: Float,
+    estimatedScrollRangePx: Float
+): Float {
+    if (
+        !thumbTopPx.isFinite() ||
+        !dragStartThumbTopPx.isFinite() ||
+        !maxThumbTravelPx.isFinite() ||
+        maxThumbTravelPx <= 0f ||
+        !estimatedScrollRangePx.isFinite() ||
+        estimatedScrollRangePx <= 0f
+    ) {
+        return 0f
+    }
+    return ((thumbTopPx - dragStartThumbTopPx) / maxThumbTravelPx) * estimatedScrollRangePx
+}
 
 /**
  * Returns the fixed 56 dp thumb height in pixels, capped to the available track.
@@ -371,7 +391,7 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val markerX = remember(density) { with(density) { 32.dp.toPx() } }
+            val thumbCenterX = remember(density) { with(density) { 32.dp.toPx() } }
 
             Box(
                 modifier = Modifier
@@ -395,7 +415,7 @@ internal fun HomeFastScrollbar(
                     val thumbTop = effectiveThumbTop.coerceIn(0f, size.height - thumbHeight)
                     drawRoundRect(
                         color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
-                        topLeft = Offset(calculateFastScrollbarThumbLeftPx(markerX, thumbWidth), thumbTop),
+                        topLeft = Offset(calculateFastScrollbarThumbLeftPx(thumbCenterX, thumbWidth), thumbTop),
                         size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
                     )
@@ -496,10 +516,12 @@ internal fun HomeFastScrollbar(
                                                 // Convert thumb travel directly into content pixels.
                                                 // This is continuous across item boundaries: no item index
                                                 // rounding or start-of-item alignment is involved.
-                                                val targetScrollPx = (
-                                                    (desiredThumbTop - dragStartThumbTop) /
-                                                        dragMaxThumbTravel
-                                                ) * dragScrollRangePx
+                                                val targetScrollPx = calculateFastScrollbarDragScrollOffsetPx(
+                                                    thumbTopPx = desiredThumbTop,
+                                                    dragStartThumbTopPx = dragStartThumbTop,
+                                                    maxThumbTravelPx = dragMaxThumbTravel,
+                                                    estimatedScrollRangePx = dragScrollRangePx
+                                                )
                                                 scrollTargets.trySend(targetScrollPx)
                                             }
                                         }
@@ -690,7 +712,7 @@ internal fun HomeFastGridScrollbar(
             findActiveFastScrollSection(previewSections, gridState.firstVisibleItemIndex)
         }
     }
-    val markerX = remember(density) { with(density) { 32.dp.toPx() } }
+    val thumbCenterX = remember(density) { with(density) { 32.dp.toPx() } }
 
     Box(
         modifier = Modifier
@@ -715,7 +737,7 @@ internal fun HomeFastGridScrollbar(
                 .coerceIn(0f, (size.height - thumbHeight).coerceAtLeast(0f))
             drawRoundRect(
                 color = thumbColor.copy(alpha = if (dragging) 1f else 0.92f),
-                topLeft = Offset(calculateFastScrollbarThumbLeftPx(markerX, thumbWidth), thumbTop),
+                topLeft = Offset(calculateFastScrollbarThumbLeftPx(thumbCenterX, thumbWidth), thumbTop),
                 size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f)
             )
@@ -797,10 +819,12 @@ internal fun HomeFastGridScrollbar(
                                             dragThumbTopState.floatValue = currentThumbTop
 
                                             // Keep drag movement continuous across grid rows and cells.
-                                            val targetScrollPx = (
-                                                (currentThumbTop - dragStartThumbTop) /
-                                                    dragMaxThumbTravel
-                                            ) * dragScrollRangePx
+                                            val targetScrollPx = calculateFastScrollbarDragScrollOffsetPx(
+                                                thumbTopPx = currentThumbTop,
+                                                dragStartThumbTopPx = dragStartThumbTop,
+                                                maxThumbTravelPx = dragMaxThumbTravel,
+                                                estimatedScrollRangePx = dragScrollRangePx
+                                            )
                                             scrollTargets.trySend(targetScrollPx)
                                         }
                                     }

@@ -1929,7 +1929,9 @@ fun ActionsTabContent(
                             .testTag("viewer_ocr_languages_ppocr_row"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PpOcrV5ScriptPack.entries.forEach { pack ->
+                        PpOcrV5ScriptPack.entries
+                            .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
+                            .forEach { pack ->
                             val familyCode = pack.modelFamily.code
                             val selected = pack.code in detailsState.ppOcrScriptPacks
                             val isReady = readyPpOcrPacks?.contains(familyCode) == true

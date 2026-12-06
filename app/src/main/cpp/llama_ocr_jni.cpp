@@ -96,7 +96,6 @@ struct OcrRuntimeState {
 
         llama_model_params mparams = llama_model_default_params();
         mparams.n_gpu_layers = 0;
-        mparams.use_mmap = true;
 
         model = llama_model_load_from_file(new_model_path.c_str(), mparams);
         if (model == nullptr) {

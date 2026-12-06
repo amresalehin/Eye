@@ -676,7 +676,6 @@ private fun PersonalizeOcrCard(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize()
             .testTag("welcome_personalize_ocr_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -992,7 +991,6 @@ private fun PersonalizeFaceRecognitionCard(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize()
             .testTag("welcome_personalize_face_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

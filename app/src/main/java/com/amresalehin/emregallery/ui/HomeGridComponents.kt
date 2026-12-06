@@ -843,9 +843,21 @@ internal fun HomeFastGridScrollbar(
         snapshotFlow {
             val layout = gridState.layoutInfo
             val visible = layout.visibleItemsInfo
-            val visibleRows = visible.groupBy { it.offset.y }.values
-            val estimatedColumns = visibleRows.maxOfOrNull { it.size }
-                ?.coerceIn(1, 6) ?: 1
+            var maxRowCount = 0
+            var currentRowY = Int.MIN_VALUE
+            var currentRowCount = 0
+            for (i in visible.indices) {
+                val itemY = visible[i].offset.y
+                if (itemY == currentRowY) {
+                    currentRowCount++
+                } else {
+                    if (currentRowCount > maxRowCount) maxRowCount = currentRowCount
+                    currentRowY = itemY
+                    currentRowCount = 1
+                }
+            }
+            if (currentRowCount > maxRowCount) maxRowCount = currentRowCount
+            val estimatedColumns = maxRowCount.coerceIn(1, 6)
             FastScrollbarLayoutSnapshot(
                 totalItemsCount = layout.totalItemsCount,
                 visibleItemsCount = visible.size,

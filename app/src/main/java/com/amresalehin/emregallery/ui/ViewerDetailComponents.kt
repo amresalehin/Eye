@@ -1391,33 +1391,49 @@ fun FaceCropThumbnail(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var faceCrop by remember(engineId, mediaUri, faceIndex, bounds) { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(engineId, mediaUri, faceIndex, bounds) {
-        faceCrop = if (mediaUri.isNullOrBlank() || faceIndex == null) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                FaceThumbnailHelper.getFaceCrop(
-                    context = context,
-                    uri = Uri.parse(mediaUri),
+    val parsedUri = remember(mediaUri) {
+        mediaUri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
+    var faceCrop by remember(engineId, mediaUri, faceIndex, bounds) {
+        mutableStateOf(
+            if (parsedUri != null && faceIndex != null) {
+                FaceThumbnailHelper.peekMemoryCache(
+                    uri = parsedUri,
                     faceIndex = faceIndex,
                     engineId = engineId,
                     providedBounds = bounds,
-                    // Match the newer People avatar framing: include the head and
-                    // surrounding context in a square crop instead of tightly
-                    // clipping to the detector's facial-feature box.
                     cropExpansion = 0.65f,
                     squareCrop = true
                 )
+            } else {
+                null
             }
-        }
+        )
+    }
+
+    LaunchedEffect(engineId, mediaUri, faceIndex, bounds) {
+        if (faceCrop != null) return@LaunchedEffect
+        val uri = parsedUri ?: return@LaunchedEffect
+        if (faceIndex == null) return@LaunchedEffect
+        faceCrop = FaceThumbnailHelper.getFaceCropSuspending(
+            context = context,
+            uri = uri,
+            faceIndex = faceIndex,
+            engineId = engineId,
+            providedBounds = bounds,
+            // Match the newer People avatar framing: include the head and
+            // surrounding context in a square crop instead of tightly
+            // clipping to the detector's facial-feature box.
+            cropExpansion = 0.65f,
+            squareCrop = true
+        )
     }
 
     val currentFaceCrop = faceCrop
-    if (currentFaceCrop != null) {
+    val currentImageBitmap = remember(currentFaceCrop) { currentFaceCrop?.asImageBitmap() }
+    if (currentImageBitmap != null) {
         Image(
-            bitmap = currentFaceCrop.asImageBitmap(),
+            bitmap = currentImageBitmap,
             contentDescription = contentDescription,
             modifier = modifier,
             contentScale = ContentScale.Crop

@@ -520,7 +520,8 @@ fun PeopleScreen(
                             peopleInitialGroups.forEach { (initial, people) ->
                                 item(
                                     key = "people_initial_header_$initial",
-                                    span = { GridItemSpan(maxLineSpan) }
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "people_initial_header"
                                 ) {
                                     Text(
                                         text = initial,
@@ -532,14 +533,22 @@ fun PeopleScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                gridItems(people, key = { it.id }) { person ->
+                                gridItems(
+                                    items = people,
+                                    key = { it.id },
+                                    contentType = { "people_grid_item" }
+                                ) { person ->
                                     PeopleGridItem(person = person) {
                                         selectedPersonId = person.id
                                     }
                                 }
                             }
                         } else {
-                            gridItems(sortedMatchingPeople, key = { it.id }) { person ->
+                            gridItems(
+                                items = sortedMatchingPeople,
+                                key = { it.id },
+                                contentType = { "people_grid_item" }
+                            ) { person ->
                                 PeopleGridItem(person = person) {
                                     selectedPersonId = person.id
                                 }
@@ -1436,51 +1445,59 @@ private fun PersonAvatar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val targetUri = person.portraitUri ?: person.sampleUri
+    val faceIndex = person.portraitFaceIndex ?: 0
+    val parsedUri = remember(targetUri) {
+        targetUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
     var faceBitmap by remember(
         person.id,
-        person.portraitUri,
-        person.portraitFaceIndex,
+        targetUri,
+        faceIndex,
         person.portraitBounds,
-        person.sampleUri,
         person.engineId
     ) {
-        mutableStateOf<Bitmap?>(null)
-    }
-
-    LaunchedEffect(
-        person.id,
-        person.portraitUri,
-        person.portraitFaceIndex,
-        person.portraitBounds,
-        person.sampleUri,
-        person.engineId
-    ) {
-        val targetUri = person.portraitUri ?: person.sampleUri
-        if (targetUri != null) {
-            val crop = withContext(Dispatchers.IO) {
-                val parsed = runCatching { Uri.parse(targetUri) }.getOrNull() ?: return@withContext null
-                FaceThumbnailHelper.getFaceCrop(
-                    context = context,
-                    uri = parsed,
-                    faceIndex = person.portraitFaceIndex ?: 0,
+        mutableStateOf(
+            parsedUri?.let { uri ->
+                FaceThumbnailHelper.peekMemoryCache(
+                    uri = uri,
+                    faceIndex = faceIndex,
                     engineId = person.engineId,
                     providedBounds = person.portraitBounds,
-                    // Detector boxes tightly follow facial features; include the head and
-                    // surrounding context in a square crop for a less zoomed avatar.
                     cropExpansion = 0.65f,
                     squareCrop = true
                 )
             }
-            faceBitmap = crop
-        } else {
-            faceBitmap = null
-        }
+        )
+    }
+
+    LaunchedEffect(
+        person.id,
+        targetUri,
+        faceIndex,
+        person.portraitBounds,
+        person.engineId
+    ) {
+        if (faceBitmap != null) return@LaunchedEffect
+        val uri = parsedUri ?: return@LaunchedEffect
+        faceBitmap = FaceThumbnailHelper.getFaceCropSuspending(
+            context = context,
+            uri = uri,
+            faceIndex = faceIndex,
+            engineId = person.engineId,
+            providedBounds = person.portraitBounds,
+            // Detector boxes tightly follow facial features; include the head and
+            // surrounding context in a square crop for a less zoomed avatar.
+            cropExpansion = 0.65f,
+            squareCrop = true
+        )
     }
 
     val currentFaceBitmap = faceBitmap
-    if (currentFaceBitmap != null) {
+    val currentImageBitmap = remember(currentFaceBitmap) { currentFaceBitmap?.asImageBitmap() }
+    if (currentImageBitmap != null) {
         androidx.compose.foundation.Image(
-            bitmap = currentFaceBitmap.asImageBitmap(),
+            bitmap = currentImageBitmap,
             contentDescription = if (person.isNamed) person.displayName else "Person",
             modifier = modifier
                 .size(size)

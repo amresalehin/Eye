@@ -140,13 +140,13 @@ class HomeFastScrollbarVisibilityTest {
         val thumbWidthPx = FAST_SCROLLBAR_THUMB_WIDTH_DP * density
 
         val thumbLeftPx = calculateFastScrollbarThumbLeftPx(
-            markerCenterPx = markerCenterPx,
+            thumbCenterPx = thumbCenterPx,
             thumbWidthPx = thumbWidthPx
         )
 
         assertEquals(29.5f * density, thumbLeftPx, 0.01f)
         assertEquals(
-            markerCenterPx,
+            thumbCenterPx,
             thumbLeftPx + thumbWidthPx / 2f,
             0.01f
         )

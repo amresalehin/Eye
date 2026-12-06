@@ -1390,16 +1390,6 @@ private fun PersonalizeAiConfigCard(
                         }
                     }
 
-                    Text(
-                        text = if (isOllama) {
-                            "Ollama endpoints can be used without an API key."
-                        } else {
-                            "Enter the provider's OpenAI-compatible or supported native API endpoint."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF48515C)
-                    )
-
                     fetchError?.let { message ->
                         Text(
                             text = message,

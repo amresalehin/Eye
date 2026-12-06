@@ -1078,7 +1078,7 @@ private fun PersonalizeFaceRecognitionCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Engine Segmented Buttons: Disable | Yolo V5 | Buffalo L
+                    // Engine Segmented Buttons: Yolo V5 | Buffalo L
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = Color(0x0F000000),
@@ -1093,13 +1093,6 @@ private fun PersonalizeFaceRecognitionCard(
                                 .padding(3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SegmentButton(
-                                text = "Disable",
-                                isSelected = selectedEngineOption == "disable",
-                                onClick = { onSelectEngineOption("disable") },
-                                modifier = Modifier.weight(1f)
-                            )
-
                             SegmentButton(
                                 text = "Yolo V5",
                                 isSelected = selectedEngineOption == "yolo",

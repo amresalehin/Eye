@@ -47,7 +47,7 @@ private data class VisibleFilterInputs(
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext: Context get() = getApplication<Application>().applicationContext
 
-    val prefs = PreferencesRepository(appContext)
+    val prefs = PreferencesRepository.getInstance(appContext)
     val mediaRepository = MediaRepository(appContext.contentResolver, appContext)
     val lockedVaultManager = LockedVaultManager(appContext)
     val navigation = GalleryNavigationController()

@@ -287,7 +287,7 @@ fun ViewerDetailsDrawer(
     val coroutineScope = rememberCoroutineScope()
     val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine)
     val ocrPreferences = remember(context) {
-        com.amresalehin.emregallery.data.PreferencesRepository(context.applicationContext)
+        com.amresalehin.emregallery.data.PreferencesRepository.getInstance(context.applicationContext)
     }
     fun persistOcrSettings() {
         val engine = detailsState.ocrEngine
@@ -305,7 +305,7 @@ fun ViewerDetailsDrawer(
     }
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
-    val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }
+    val faceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
     val activeEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
     var selectedDrawerEngineId by rememberSaveable(activeEngineId) { mutableStateOf(activeEngineId) }
@@ -768,7 +768,7 @@ fun ViewerDetailsDrawer(
                                         val parts = input.split(",").mapNotNull { it.trim().toDoubleOrNull() }
                                         if (parts.size >= 2) GeoPoint(parts[0], parts[1]) else null
                                     }
-                                    PhotoMapLocationCache(context).save(item.uri, resolved)
+                                    PhotoMapLocationCache.getInstance(context).save(item.uri, resolved)
                                     resolved
                                 }
 

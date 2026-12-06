@@ -75,7 +75,7 @@ class MainActivity : FragmentActivity() {
         applyMaximumRefreshRate()
         handleBrowserOpenIntent(intent)
 
-        val preferences = PreferencesRepository(applicationContext)
+        val preferences = PreferencesRepository.getInstance(applicationContext)
         val themeFlow = preferences.theme.catch { error ->
             Log.e("MainActivity", "Unable to read saved theme; using system theme", error)
             emit("system")

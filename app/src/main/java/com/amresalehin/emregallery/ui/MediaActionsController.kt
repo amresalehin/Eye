@@ -64,7 +64,7 @@ class MediaActionsController(
                 }
                 if (deleted.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        FaceClusterStore(context).deleteMediaCompletely(deleted)
+                        FaceClusterStore.getInstance(context).deleteMediaCompletely(deleted)
                     }
                     prefs.removePermanently(deleted)
                     onRefreshMedia()
@@ -104,7 +104,7 @@ class MediaActionsController(
                 }
                 if (deleted.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        FaceClusterStore(context).deleteMediaCompletely(deleted)
+                        FaceClusterStore.getInstance(context).deleteMediaCompletely(deleted)
                     }
                     prefs.removePermanently(deleted)
                     onRefreshMedia()
@@ -397,7 +397,7 @@ fun rememberMediaActionsController(
         if (result.resultCode == Activity.RESULT_OK && deletedUris.isNotEmpty()) {
             scope.launch {
                 withContext(Dispatchers.IO) {
-                    FaceClusterStore(context).deleteMediaCompletely(deletedUris)
+                    FaceClusterStore.getInstance(context).deleteMediaCompletely(deletedUris)
                 }
                 prefs.removePermanently(deletedUris)
                 onRefreshMedia()

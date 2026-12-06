@@ -205,7 +205,6 @@ class FaceClusterStore(context: Context) :
 
     // --- Face Bounds Lookup ---
 
-    @Synchronized
     fun getFaceBounds(mediaUri: String, faceIndex: Int, engineId: String = BuffaloLFaceEngine.ENGINE_ID): RectF? {
         return readableDatabase.rawQuery(
             "SELECT box_left, box_top, box_right, box_bottom FROM faces WHERE media_uri=? AND face_index=? AND engine_id=? LIMIT 1",
@@ -232,14 +231,12 @@ class FaceClusterStore(context: Context) :
         val indexedAt: Long
     )
 
-    @Synchronized
     fun isMediaIndexed(uri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Boolean =
         readableDatabase.rawQuery(
             "SELECT 1 FROM indexed_media WHERE media_uri=? AND engine_id=? AND status='done' LIMIT 1",
             arrayOf(uri, engineId)
         ).use { it.moveToFirst() }
 
-    @Synchronized
     fun getMediaIndexedInfo(uri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): MediaIndexedInfo? {
         return readableDatabase.rawQuery(
             "SELECT media_uri, engine_id, status, face_count, error_message, indexed_at FROM indexed_media WHERE media_uri=? AND engine_id=? LIMIT 1",
@@ -276,7 +273,6 @@ class FaceClusterStore(context: Context) :
         FaceStoreEvents.notifyMediaUpdated(mediaUri)
     }
 
-    @Synchronized
     fun getFailedMedia(engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<Pair<String, String?>> {
         val list = mutableListOf<Pair<String, String?>>()
         readableDatabase.rawQuery(
@@ -296,7 +292,6 @@ class FaceClusterStore(context: Context) :
     /**
      * Returns failures scoped to the current media library, matching failedMediaCount(mediaUris, ...).
      */
-    @Synchronized
     fun getFailedMedia(
         mediaUris: List<String>,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
@@ -352,14 +347,12 @@ class FaceClusterStore(context: Context) :
         FaceStoreEvents.notifyMediaUpdated(uri)
     }
 
-    @Synchronized
     fun indexedMediaCount(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int =
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM indexed_media WHERE engine_id=? AND status='done'",
             arrayOf(engineId)
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
-    @Synchronized
     fun indexedMediaCount(mediaUris: List<String>, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int {
         val uniqueUris = mediaUris.distinct()
         if (uniqueUris.isEmpty()) return 0
@@ -373,14 +366,12 @@ class FaceClusterStore(context: Context) :
         }
     }
 
-    @Synchronized
     fun mediaWithFacesCount(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int =
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM indexed_media WHERE engine_id=? AND status='done' AND face_count > 0",
             arrayOf(engineId)
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
-    @Synchronized
     fun mediaWithFacesCount(mediaUris: List<String>, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int {
         val uniqueUris = mediaUris.distinct()
         if (uniqueUris.isEmpty()) return 0
@@ -394,12 +385,10 @@ class FaceClusterStore(context: Context) :
         }
     }
 
-    @Synchronized
     fun indexedFaceCount(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM faces WHERE engine_id=?", arrayOf(engineId))
             .use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
-    @Synchronized
     fun getMediaUrisWithFaces(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> {
         val result = mutableSetOf<String>()
         runCatching {
@@ -423,14 +412,12 @@ class FaceClusterStore(context: Context) :
         return result
     }
 
-    @Synchronized
     fun failedMediaCount(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int =
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM indexed_media WHERE engine_id=? AND status='failed'",
             arrayOf(engineId)
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
-    @Synchronized
     fun failedMediaCount(mediaUris: List<String>, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int {
         val uniqueUris = mediaUris.distinct()
         if (uniqueUris.isEmpty()) return 0
@@ -444,12 +431,10 @@ class FaceClusterStore(context: Context) :
         }
     }
 
-    @Synchronized
     fun clusterCount(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM clusters WHERE engine_id=?", arrayOf(engineId))
             .use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
-    @Synchronized
     fun personCount(includeHidden: Boolean = false, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int {
         val clause = if (includeHidden) "WHERE engine_id=?" else "WHERE engine_id=? AND is_hidden = 0"
         return readableDatabase.rawQuery("SELECT COUNT(*) FROM people $clause", arrayOf(engineId))
@@ -778,7 +763,6 @@ class FaceClusterStore(context: Context) :
         db.insertWithOnConflict("face_metrics_v2", null, vals, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    @Synchronized
     fun getFaceMetrics(
         mediaUri: String,
         faceIndex: Int,
@@ -1058,19 +1042,16 @@ class FaceClusterStore(context: Context) :
 
 
 
-    @Synchronized
     fun unassignedFaceCount(engineId: String, modelVersion: String): Int =
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM faces WHERE engine_id=? AND model_version=? AND person_id IS NULL",
             arrayOf(engineId, modelVersion)
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
 
-    @Synchronized
     fun faceEmbeddingCount(engineId: String, modelVersion: String): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM faces WHERE engine_id=? AND model_version=?", arrayOf(engineId, modelVersion))
             .use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
 
-    @Synchronized
     fun isGroupingRequired(engineId: String, modelVersion: String, strategyVersion: Int): Boolean {
         val count = faceEmbeddingCount(engineId, modelVersion)
         if (count == 0) return false
@@ -1083,7 +1064,6 @@ class FaceClusterStore(context: Context) :
         }
     }
 
-    @Synchronized
     fun groupingFailure(engineId: String, modelVersion: String, strategyVersion: Int): String? =
         readableDatabase.rawQuery(
             "SELECT error_message FROM grouping_state WHERE engine_id=? AND model_version=? AND strategy_version=? AND status='failed' LIMIT 1",
@@ -1172,7 +1152,6 @@ class FaceClusterStore(context: Context) :
 
     // --- Query APIs ---
 
-    @Synchronized
     fun personSummaries(
         includeHidden: Boolean = false,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
@@ -1263,7 +1242,6 @@ class FaceClusterStore(context: Context) :
         return result
     }
 
-    @Synchronized
     fun summaries(engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<FaceClusterSummary> {
         val people = personSummaries(includeHidden = false, engineId = engineId)
         return people.map { p ->
@@ -1278,7 +1256,6 @@ class FaceClusterStore(context: Context) :
 
 
     /** Lightweight per-person photo counts/URIs; never reads embedding BLOBs. */
-    @Synchronized
     fun personMediaIndex(engineId: String, mediaUris: Collection<String>): Map<String, PersonMediaIndex> {
         if (mediaUris.isEmpty()) return emptyMap()
         val counts = linkedMapOf<String, Int>()
@@ -1302,7 +1279,6 @@ class FaceClusterStore(context: Context) :
         return counts.mapValues { (id, count) -> PersonMediaIndex(count, uris[id].orEmpty().toSet()) }
     }
 
-    @Synchronized
     fun facesForCluster(clusterOrPersonId: String, engineId: String? = null): List<StoredFace> {
         val result = mutableListOf<StoredFace>()
         val engineClause = if (engineId != null) "AND engine_id=?" else ""
@@ -1342,7 +1318,6 @@ class FaceClusterStore(context: Context) :
      * Returns only user-named people already assigned to faces in this media item.
      * This lookup is read-only and avoids loading face embeddings during AI analysis.
      */
-    @Synchronized
     fun namedPeopleForMedia(
         mediaUri: String,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
@@ -1370,7 +1345,6 @@ class FaceClusterStore(context: Context) :
         return names.toList()
     }
 
-    @Synchronized
     fun facesForMedia(mediaUri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<DetectedMediaFace> {
         ensurePersonCovers(engineId)
         val result = mutableListOf<DetectedMediaFace>()
@@ -1414,7 +1388,6 @@ class FaceClusterStore(context: Context) :
 
     // --- Cross-Engine Detection Comparison Mechanism ---
 
-    @Synchronized
     fun findCommonIndexedMediaUri(
         engineA: String = BuffaloLFaceEngine.ENGINE_ID,
         engineB: String = EnteFaceConstants.ENGINE_ID
@@ -1472,7 +1445,6 @@ class FaceClusterStore(context: Context) :
         FaceStoreEvents.notifyAllUpdated()
     }
 
-    @Synchronized
     fun compareEnginesOnMedia(
         mediaUri: String,
         engineA: String = BuffaloLFaceEngine.ENGINE_ID,
@@ -1568,7 +1540,6 @@ class FaceClusterStore(context: Context) :
 
     // --- Review Suggestions ---
 
-    @Synchronized
     fun getPendingSuggestions(engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<ReviewSuggestion> {
         val result = mutableListOf<ReviewSuggestion>()
         readableDatabase.rawQuery(
@@ -2060,7 +2031,6 @@ class FaceClusterStore(context: Context) :
             .use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
     }
 
-    @Synchronized
     fun getPersonName(personId: String): String {
         return getPersonName(readableDatabase, personId)
     }
@@ -2151,6 +2121,16 @@ class FaceClusterStore(context: Context) :
     companion object {
         const val DATABASE_NAME = FaceDbSchema.DATABASE_NAME
         const val DATABASE_VERSION = FaceDbSchema.DATABASE_VERSION
+
+        @Volatile
+        private var sharedInstance: FaceClusterStore? = null
+
+        fun getInstance(context: Context): FaceClusterStore =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: FaceClusterStore(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
 
         fun normalize(values: FloatArray): FloatArray = FaceVectorMath.normalize(values)
         fun cosineDistance(a: FloatArray, b: FloatArray): Float = FaceVectorMath.cosineDistance(a, b)

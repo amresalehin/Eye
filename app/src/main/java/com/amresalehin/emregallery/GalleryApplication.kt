@@ -120,7 +120,7 @@ class GalleryApplication : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { retiredVlmDirectory.deleteRecursively() }
             runCatching {
-                val prefs = com.amresalehin.emregallery.data.PreferencesRepository(this@GalleryApplication)
+                val prefs = com.amresalehin.emregallery.data.PreferencesRepository.getInstance(this@GalleryApplication)
                 val enabled = prefs.ocrAutoIndexEnabled.first()
                 com.amresalehin.emregallery.ocr.OcrBackgroundScheduler.syncSchedule(
                     context = this@GalleryApplication,

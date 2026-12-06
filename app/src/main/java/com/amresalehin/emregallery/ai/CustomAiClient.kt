@@ -948,15 +948,10 @@ class CustomAiClient(
         }.getOrNull()
 
         val namedPeople = runCatching {
-            val store = FaceClusterStore(context.applicationContext)
-            try {
-                store.namedPeopleForMedia(
-                    mediaUri = mediaUri,
-                    engineId = FaceRecognitionSettings.getActiveEngine(context)
-                )
-            } finally {
-                store.close()
-            }
+            FaceClusterStore.getInstance(context).namedPeopleForMedia(
+                mediaUri = mediaUri,
+                engineId = FaceRecognitionSettings.getActiveEngine(context)
+            )
         }.getOrDefault(emptyList())
 
         return AiPromptMediaMetadata(

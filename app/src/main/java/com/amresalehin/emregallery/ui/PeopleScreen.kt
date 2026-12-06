@@ -182,7 +182,7 @@ fun PeopleScreen(
     isVisible: Boolean = true
 ) {
     val context = LocalContext.current
-    val store = remember { FaceClusterStore(context.applicationContext) }
+    val store = remember { FaceClusterStore.getInstance(context.applicationContext) }
     val photoByUri = remember(media) { media.filterNot { it.isVideo }.associateBy { it.uri } }
 
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }

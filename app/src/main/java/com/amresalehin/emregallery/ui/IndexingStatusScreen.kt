@@ -62,7 +62,7 @@ fun IndexingStatusScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val faceStore = remember { FaceClusterStore(context.applicationContext) }
+    val faceStore = remember { FaceClusterStore.getInstance(context.applicationContext) }
 
     var activeTargetEngineId by remember { mutableStateOf(BuffaloLFaceEngine.ENGINE_ID) }
     var showFaceScanOptions by remember { mutableStateOf(false) }

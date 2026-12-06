@@ -87,7 +87,7 @@ fun AlbumsScreen(
     val isBusy = isProcessingActive
     val listState = rememberLazyListState()
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
-    val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }
+    val faceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
     var detectedPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }
     var engineMenuExpanded by remember { mutableStateOf(false) }
     var savedStackCount by remember { mutableIntStateOf(0) }

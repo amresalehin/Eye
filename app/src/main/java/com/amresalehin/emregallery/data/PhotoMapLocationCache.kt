@@ -49,7 +49,6 @@ class PhotoMapLocationCache(context: Context) :
         writableDatabase.delete("photo_locations", null, null)
     }
 
-    @Synchronized
     fun loadAll(): Map<String, CachedLocation> {
         val result = mutableMapOf<String, CachedLocation>()
         readableDatabase.query(
@@ -211,7 +210,6 @@ class PhotoMapLocationCache(context: Context) :
         return newlyLocated
     }
 
-    @Synchronized
     private fun loadScannedUris(): Set<String> {
         val uris = HashSet<String>()
         readableDatabase.rawQuery(
@@ -225,7 +223,6 @@ class PhotoMapLocationCache(context: Context) :
         return uris
     }
 
-    @Synchronized
     private fun countLocated(): Int {
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM photo_locations WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND NOT (latitude = 0.0 AND longitude = 0.0)",
@@ -236,6 +233,16 @@ class PhotoMapLocationCache(context: Context) :
     }
 
     companion object {
+        @Volatile
+        private var sharedInstance: PhotoMapLocationCache? = null
+
+        fun getInstance(context: Context): PhotoMapLocationCache =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: PhotoMapLocationCache(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
+
         private const val LOCATION_PERMISSION_PREFS = "photo_map_location_permission_state"
         private const val LOCATION_PERMISSION_GRANTED = "access_media_location_granted"
 

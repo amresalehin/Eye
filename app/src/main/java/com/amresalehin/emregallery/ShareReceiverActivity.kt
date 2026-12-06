@@ -67,7 +67,7 @@ class ShareReceiverActivity : ComponentActivity() {
         }
         sharedUrlState.value = extracted
 
-        val preferences = PreferencesRepository(applicationContext)
+        val preferences = PreferencesRepository.getInstance(applicationContext)
         lifecycleScope.launch {
             // Resolve the saved palette before rendering the translucent share UI;
             // otherwise "system" may briefly override the user's explicit theme.

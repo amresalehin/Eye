@@ -40,8 +40,8 @@ fun AiViewerInsightsCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefs = remember(context) { PreferencesRepository(context.applicationContext) }
-    val aiStore = remember(context) { AiMetadataStore(context.applicationContext) }
+    val prefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
+    val aiStore = remember(context) { AiMetadataStore.getInstance(context.applicationContext) }
     val aiClient = remember { CustomAiClient() }
     val aiConfig by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())

@@ -273,4 +273,16 @@ class PreferencesRepository(context: Context) {
     suspend fun setMaxConcurrentDownloads(maxConcurrent: Int) = downloaderPrefs.setMaxConcurrentDownloads(maxConcurrent)
     suspend fun setEnabledProviders(providers: Set<String>) = downloaderPrefs.setEnabledProviders(providers)
     suspend fun setSearchEngine(engine: BrowserSearchEngine) = downloaderPrefs.setSearchEngine(engine)
+
+    companion object {
+        @Volatile
+        private var sharedInstance: PreferencesRepository? = null
+
+        fun getInstance(context: Context): PreferencesRepository =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: PreferencesRepository(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
+    }
 }

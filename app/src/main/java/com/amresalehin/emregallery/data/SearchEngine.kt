@@ -238,9 +238,9 @@ private const val SEARCH_ENGINE_TAG = "SearchEngine"
 
 class SearchEngine(private val context: Context) {
 
-    private val faceStore = FaceClusterStore(context.applicationContext)
-    private val locationCache = PhotoMapLocationCache(context.applicationContext)
-    private val aiStore = AiMetadataStore(context.applicationContext)
+    private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
+    private val locationCache = PhotoMapLocationCache.getInstance(context.applicationContext)
+    private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!

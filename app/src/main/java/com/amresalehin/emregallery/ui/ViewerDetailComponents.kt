@@ -876,7 +876,7 @@ fun OverviewTabContent(
         buildMetadataRows(item, metadata, localPath)
     }
 
-    val aiStore = remember(context) { AiMetadataStore(context.applicationContext) }
+    val aiStore = remember(context) { AiMetadataStore.getInstance(context.applicationContext) }
     var aiTitle by remember(item.uri) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(item.uri) {

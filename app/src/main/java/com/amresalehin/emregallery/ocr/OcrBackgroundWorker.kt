@@ -36,7 +36,7 @@ class OcrBackgroundWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
 
-        val prefs = PreferencesRepository(applicationContext)
+        val prefs = PreferencesRepository.getInstance(applicationContext)
         val enabled = runCatching { prefs.ocrAutoIndexEnabled.first() }.getOrDefault(false)
         if (!enabled) return@withContext Result.success()
 

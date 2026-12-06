@@ -277,7 +277,7 @@ class IndexingForegroundService : Service() {
         } else {
             FaceRecognitionSettings.filterMediaForFaceIndexing(applicationContext, allPhotos) { it.relativePath }
         }
-        val store = FaceClusterStore(applicationContext)
+        val store = FaceClusterStore.getInstance(applicationContext)
         val factory = FaceEngineRegistry.getFactory(engineId) ?: BuffaloLFaceEngineFactory
         val serviceHandle = FaceProcessingCoordinator.beginOperation(
             operationId = "foreground_service_face_$engineId",
@@ -384,7 +384,6 @@ class IndexingForegroundService : Service() {
             }
         )
         } finally {
-            runCatching { store.close() }
             if (prevPriority != null) {
                 runCatching { android.os.Process.setThreadPriority(prevPriority) }
             }
@@ -464,7 +463,7 @@ class IndexingForegroundService : Service() {
     }
 
     private suspend fun loadPhotos(): List<MediaItem> {
-        val prefsRepo = PreferencesRepository(applicationContext)
+        val prefsRepo = PreferencesRepository.getInstance(applicationContext)
         val hiddenUris = runCatching { prefsRepo.hidden.first() }.getOrDefault(emptySet())
         val binUris = runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
         return MediaRepository(contentResolver).loadMedia().filterNot {
@@ -544,7 +543,7 @@ class IndexingForegroundService : Service() {
     private suspend fun runLocation(rescanAll: Boolean) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         val photos = loadPhotos()
-        val cache = com.amresalehin.emregallery.data.PhotoMapLocationCache(applicationContext)
+        val cache = com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(applicationContext)
         if (rescanAll) withContext(Dispatchers.IO) { cache.clearAll() }
         val cached = withContext(Dispatchers.IO) { cache.loadAll() }
         val pending = if (rescanAll) photos else photos.filterNot { cached.containsKey(it.uri) }
@@ -584,9 +583,9 @@ class IndexingForegroundService : Service() {
         if (!config.isConfigured) {
             throw IllegalStateException("No AI provider configured. Add an API endpoint and model in AI Settings.")
         }
-        val aiStore = AiMetadataStore(applicationContext)
+        val aiStore = AiMetadataStore.getInstance(applicationContext)
         val aiClient = CustomAiClient()
-        val prefsRepo = PreferencesRepository(applicationContext)
+        val prefsRepo = PreferencesRepository.getInstance(applicationContext)
         val photos = AiIndexingSettings.filterMediaForAiIndexing(applicationContext, loadPhotos()) { it.relativePath }
         try {
             if (rescanAll) {
@@ -696,7 +695,7 @@ class IndexingForegroundService : Service() {
                 kotlinx.coroutines.yield()
             }
         } finally {
-            runCatching { aiStore.close() }
+            // Shared process-wide AiMetadataStore stays open
         }
     }
 

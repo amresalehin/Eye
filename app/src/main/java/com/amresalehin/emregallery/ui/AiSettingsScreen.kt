@@ -51,7 +51,7 @@ fun AiSettingsScreen(
     val baseUrlFocusRequester = remember { FocusRequester() }
     val apiKeyFocusRequester = remember { FocusRequester() }
     val modelFocusRequester = remember { FocusRequester() }
-    val prefs = remember { PreferencesRepository(context.applicationContext) }
+    val prefs = remember { PreferencesRepository.getInstance(context.applicationContext) }
     val aiClient = remember { CustomAiClient() }
     val config by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
     val providersState by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = null)

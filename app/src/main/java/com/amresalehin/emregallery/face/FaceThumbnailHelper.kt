@@ -379,7 +379,7 @@ object FaceThumbnailHelper {
                 }
 
                 val bounds = providedBounds
-                    ?: FaceClusterStore(context)
+                    ?: FaceClusterStore.getInstance(context)
                         .getFaceBounds(uriString, faceIndex, engineId)
                 if (bounds == null || bounds.width() < 4f || bounds.height() < 4f) {
                     return@synchronized null

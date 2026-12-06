@@ -77,7 +77,7 @@ fun WelcomeScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
-    val preferencesRepository = remember { PreferencesRepository(context.applicationContext) }
+    val preferencesRepository = remember { PreferencesRepository.getInstance(context.applicationContext) }
 
     var currentStep by remember { mutableIntStateOf(initialStep) }
     var mediaGranted by remember { mutableStateOf(hasMediaPermission(context)) }
@@ -1188,7 +1188,7 @@ private fun PersonalizeAiConfigCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val preferences = remember { PreferencesRepository(context.applicationContext) }
+    val preferences = remember { PreferencesRepository.getInstance(context.applicationContext) }
     val aiClient = remember { CustomAiClient() }
 
     var providerName by remember { mutableStateOf("") }

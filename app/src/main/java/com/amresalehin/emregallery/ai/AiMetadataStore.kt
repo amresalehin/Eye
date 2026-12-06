@@ -61,6 +61,16 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     DB_VERSION
 ) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+        runCatching {
+            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+            db.execSQL("PRAGMA synchronous = NORMAL")
+            db.execSQL("PRAGMA temp_store = MEMORY")
+        }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -329,7 +339,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         AiStoreEvents.notifyMediaUpdated(uri)
     }
 
-    @Synchronized
     fun getAnalysis(uri: String): AiMediaAnalysis? {
         readableDatabase.rawQuery(
             "SELECT media_uri, title, description, tags_json, suggested_collection, suggested_collections_json, model_used, analyzed_at_millis, status, error_message FROM $TABLE_ANALYSIS WHERE media_uri=?",
@@ -345,7 +354,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
      * The text predicate is evaluated by SQLite, rather than loading every analysis
      * into memory for each keystroke.
      */
-    @Synchronized
     fun searchCompleted(query: String, limit: Int? = null): Map<String, AiMediaAnalysis> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyMap()
@@ -437,7 +445,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             .replace("%", "\\%")
             .replace("_", "\\_")
 
-    @Synchronized
     fun getAllCompleted(): Map<String, AiMediaAnalysis> {
         val map = LinkedHashMap<String, AiMediaAnalysis>()
         readableDatabase.rawQuery(
@@ -452,7 +459,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         return map
     }
 
-    @Synchronized
     fun getCompletedCount(uris: Collection<String>): Int {
         if (uris.isEmpty()) return 0
         // URIs only: avoids materialising every analysis (title, description, tags) just to count.
@@ -460,7 +466,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         return uris.count { it in completed }
     }
 
-    @Synchronized
     fun getTotalCompletedCount(): Int {
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM $TABLE_ANALYSIS WHERE status=?",
@@ -470,7 +475,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    @Synchronized
     fun getFailedItems(uris: Collection<String>? = null): List<Pair<String, String>> {
         val uriSet = uris?.toSet()
         val list = mutableListOf<Pair<String, String>>()
@@ -489,10 +493,8 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         return list
     }
 
-    @Synchronized
     fun getFailedUris(): Set<String> = getFailedItems().map { it.first }.toSet()
 
-    @Synchronized
     fun getCompletedUris(): Set<String> {
         val set = HashSet<String>()
         readableDatabase.rawQuery(
@@ -506,7 +508,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         return set
     }
 
-    @Synchronized
     fun getCollectionSummaries(allowedUris: Set<String>? = null): List<AiCollectionSummary> {
         val grouped = LinkedHashMap<String, MutableList<String>>()
         readableDatabase.rawQuery(
@@ -661,5 +662,15 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         private const val DB_NAME = "emre_ai_metadata.db"
         private const val DB_VERSION = 5
         private const val TABLE_ANALYSIS = "ai_media_analysis"
+
+        @Volatile
+        private var sharedInstance: AiMetadataStore? = null
+
+        fun getInstance(context: Context): AiMetadataStore =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: AiMetadataStore(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
     }
 }

@@ -277,12 +277,24 @@ class PreferencesRepository(context: Context) {
     companion object {
         @Volatile
         private var sharedInstance: PreferencesRepository? = null
+        @Volatile
+        private var sharedAppContext: Context? = null
 
-        fun getInstance(context: Context): PreferencesRepository =
-            sharedInstance ?: synchronized(this) {
-                sharedInstance ?: PreferencesRepository(context.applicationContext).also {
-                    sharedInstance = it
+        fun getInstance(context: Context): PreferencesRepository {
+            val appCtx = context.applicationContext
+            val existing = sharedInstance
+            if (existing != null && sharedAppContext === appCtx) return existing
+            return synchronized(this) {
+                val current = sharedInstance
+                if (current != null && sharedAppContext === appCtx) {
+                    current
+                } else {
+                    PreferencesRepository(appCtx).also {
+                        sharedInstance = it
+                        sharedAppContext = appCtx
+                    }
                 }
             }
+        }
     }
 }

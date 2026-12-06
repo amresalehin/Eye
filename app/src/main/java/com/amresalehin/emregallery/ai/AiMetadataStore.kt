@@ -665,12 +665,25 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
 
         @Volatile
         private var sharedInstance: AiMetadataStore? = null
+        @Volatile
+        private var sharedAppContext: Context? = null
 
-        fun getInstance(context: Context): AiMetadataStore =
-            sharedInstance ?: synchronized(this) {
-                sharedInstance ?: AiMetadataStore(context.applicationContext).also {
-                    sharedInstance = it
+        fun getInstance(context: Context): AiMetadataStore {
+            val appCtx = context.applicationContext
+            val existing = sharedInstance
+            if (existing != null && sharedAppContext === appCtx) return existing
+            return synchronized(this) {
+                val current = sharedInstance
+                if (current != null && sharedAppContext === appCtx) {
+                    current
+                } else {
+                    current?.let { runCatching { it.close() } }
+                    AiMetadataStore(appCtx).also {
+                        sharedInstance = it
+                        sharedAppContext = appCtx
+                    }
                 }
             }
+        }
     }
 }

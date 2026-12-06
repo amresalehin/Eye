@@ -235,13 +235,26 @@ class PhotoMapLocationCache(context: Context) :
     companion object {
         @Volatile
         private var sharedInstance: PhotoMapLocationCache? = null
+        @Volatile
+        private var sharedAppContext: Context? = null
 
-        fun getInstance(context: Context): PhotoMapLocationCache =
-            sharedInstance ?: synchronized(this) {
-                sharedInstance ?: PhotoMapLocationCache(context.applicationContext).also {
-                    sharedInstance = it
+        fun getInstance(context: Context): PhotoMapLocationCache {
+            val appCtx = context.applicationContext
+            val existing = sharedInstance
+            if (existing != null && sharedAppContext === appCtx) return existing
+            return synchronized(this) {
+                val current = sharedInstance
+                if (current != null && sharedAppContext === appCtx) {
+                    current
+                } else {
+                    current?.let { runCatching { it.close() } }
+                    PhotoMapLocationCache(appCtx).also {
+                        sharedInstance = it
+                        sharedAppContext = appCtx
+                    }
                 }
             }
+        }
 
         private const val LOCATION_PERMISSION_PREFS = "photo_map_location_permission_state"
         private const val LOCATION_PERMISSION_GRANTED = "access_media_location_granted"

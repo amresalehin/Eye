@@ -2183,13 +2183,26 @@ class FaceClusterStore(context: Context) :
 
         @Volatile
         private var sharedInstance: FaceClusterStore? = null
+        @Volatile
+        private var sharedAppContext: Context? = null
 
-        fun getInstance(context: Context): FaceClusterStore =
-            sharedInstance ?: synchronized(this) {
-                sharedInstance ?: FaceClusterStore(context.applicationContext).also {
-                    sharedInstance = it
+        fun getInstance(context: Context): FaceClusterStore {
+            val appCtx = context.applicationContext
+            val existing = sharedInstance
+            if (existing != null && sharedAppContext === appCtx) return existing
+            return synchronized(this) {
+                val current = sharedInstance
+                if (current != null && sharedAppContext === appCtx) {
+                    current
+                } else {
+                    current?.let { runCatching { it.close() } }
+                    FaceClusterStore(appCtx).also {
+                        sharedInstance = it
+                        sharedAppContext = appCtx
+                    }
                 }
             }
+        }
 
         fun normalize(values: FloatArray): FloatArray = FaceVectorMath.normalize(values)
         fun cosineDistance(a: FloatArray, b: FloatArray): Float = FaceVectorMath.cosineDistance(a, b)

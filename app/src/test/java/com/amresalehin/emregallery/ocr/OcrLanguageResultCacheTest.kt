@@ -40,6 +40,63 @@ class OcrLanguageResultCacheTest {
         assertFalse(TesseractOcr.hasCachedResultsForSelection(context, uri, "tesseract", listOf("ben", "hin"), "fast"))
     }
 
+
+    @Test
+    fun viewerSelectionShowsOnlyTheSelectedEngineModelAndLanguage() {
+        val cached = listOf(
+            OcrLanguageResult("ben", "Bengali", "tesseract", OcrResultStatus.SUCCESS, "Bengali fast", modelId = "fast"),
+            OcrLanguageResult("eng", "English", "tesseract", OcrResultStatus.SUCCESS, "English fast", modelId = "fast"),
+            OcrLanguageResult("ben", "Bengali", "tesseract", OcrResultStatus.SUCCESS, "Bengali best", modelId = "best"),
+            OcrLanguageResult("latin", "Latin", "google_mlkit", OcrResultStatus.SUCCESS, "ML Kit Latin", modelId = ""),
+            OcrLanguageResult("en", "English", "pp_ocrv5", OcrResultStatus.SUCCESS, "PP OCR English", modelId = "official_v5")
+        )
+
+        val selected = filterOcrLanguageResults(
+            results = cached,
+            engineId = "tesseract",
+            modelId = "fast",
+            languageCodes = setOf("eng")
+        )
+
+        assertEquals(1, selected.size)
+        assertEquals("English fast", selected.single().text)
+        assertEquals("eng", selected.single().languageCode)
+    }
+
+    @Test
+    fun viewerSelectionDoesNotFallBackWhenNoLanguageIsSelected() {
+        val cached = listOf(
+            OcrLanguageResult("ben", "Bengali", "tesseract", OcrResultStatus.SUCCESS, "Bengali", modelId = "fast")
+        )
+
+        assertTrue(
+            filterOcrLanguageResults(
+                results = cached,
+                engineId = "tesseract",
+                modelId = "fast",
+                languageCodes = emptySet()
+            ).isEmpty()
+        )
+    }
+
+    @Test
+    fun deepReadSelectionShowsOnlyTheSelectedModel() {
+        val cached = listOf(
+            OcrLanguageResult("markdown", "Deep Read GLM", "deep_read_vlm", OcrResultStatus.SUCCESS, "GLM output", modelId = "glm_ocr_0_9b_q4_k_m"),
+            OcrLanguageResult("markdown", "Deep Read Paddle", "deep_read_vlm", OcrResultStatus.SUCCESS, "Paddle output", modelId = "paddleocr_vl_1_6_q4_k_m")
+        )
+
+        val selected = filterOcrLanguageResults(
+            results = cached,
+            engineId = "deep_read_vlm",
+            modelId = "paddleocr_vl_1_6_q4_k_m",
+            languageCodes = setOf("markdown")
+        )
+
+        assertEquals(1, selected.size)
+        assertEquals("Paddle output", selected.single().text)
+    }
+
     @Test
     fun searchIndexesSuccessfulTextAcrossSeparateLanguages() {
         TesseractOcr.saveCachedResults(context, uri, listOf(

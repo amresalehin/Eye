@@ -15,6 +15,17 @@ enum class DeepReadModel(
     val defaultPrompt: String,
     val description: String
 ) {
+    LFM2_5_VL_450M(
+        id = "lfm2_5_vl_450m_q4_0",
+        title = "LFM2.5-VL 450M (Lite · Q4_0)",
+        shortName = "LFM2.5-VL 450M",
+        approxSizeLabel = "~320 MB",
+        ggufFileName = "LFM2.5-VL-450M-Q4_0.gguf",
+        mmprojFileName = "mmproj-LFM2.5-VL-450m-Q8_0.gguf",
+        defaultBaseUrl = "https://huggingface.co/LiquidAI/LFM2.5-VL-450M-GGUF/resolve/main",
+        defaultPrompt = "Extract all visible text from this image verbatim as clean Markdown. Preserve reading order and layout without adding commentary.",
+        description = "Ultra-lightweight 450M edge VLM (~320 MB total) for fast on-device document, screenshot, and note transcription on any Android phone."
+    ),
     GLM_OCR_0_9B(
         id = "glm_ocr_0_9b_q4_k_m",
         title = "GLM-OCR 0.9B (Q8_0)",

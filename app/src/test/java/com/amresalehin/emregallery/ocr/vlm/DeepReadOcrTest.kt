@@ -38,6 +38,9 @@ class DeepReadOcrTest {
         assertEquals(OcrEngine.DEEP_READ_VLM, OcrEngine.fromId("deep_read_vlm"))
         assertEquals(OcrEngine.DEEP_READ_VLM, OcrEngine.fromId("deep_read"))
         assertEquals(DeepReadModel.GLM_OCR_0_9B, DeepReadModel.fromId(null))
+        assertEquals(DeepReadModel.LFM2_5_VL_450M, DeepReadModel.fromId("lfm2_5_vl_450m_q4_0"))
+        assertEquals("LFM2.5-VL-450M-Q4_0.gguf", DeepReadModel.LFM2_5_VL_450M.ggufFileName)
+        assertEquals("mmproj-LFM2.5-VL-450m-Q8_0.gguf", DeepReadModel.LFM2_5_VL_450M.mmprojFileName)
         assertEquals(DeepReadModel.PADDLE_OCR_VL_1_6, DeepReadModel.fromId("paddleocr_vl_1_6_q4_k_m"))
 
         assertEquals("GLM-OCR-Q8_0.gguf", DeepReadModel.GLM_OCR_0_9B.ggufFileName)

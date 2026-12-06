@@ -2005,7 +2005,9 @@ fun ActionsTabContent(
                             .testTag("viewer_ocr_languages_tesseract_row"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        TesseractOcr.supportedLanguages.forEach { (name, code) ->
+                        TesseractOcr.supportedLanguages.entries
+                            .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }
+                            .forEach { (name, code) ->
                             val selected = code in detailsState.ocrLanguages
                             val isReady = readyViewerTesseractLanguages?.contains(code) == true
                             val availability = when {

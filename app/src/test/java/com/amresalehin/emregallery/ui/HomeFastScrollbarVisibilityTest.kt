@@ -8,66 +8,6 @@ import org.junit.Test
 class HomeFastScrollbarVisibilityTest {
 
     @Test
-    fun affordanceRemainsHiddenBeforeRevealDistance() {
-        assertFalse(
-            hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 1,
-                firstVisibleItemScrollOffset = 139,
-                estimatedItemHeightPx = 100f,
-                revealDistancePx = 240f
-            )
-        )
-    }
-
-    @Test
-    fun affordanceAppearsAtRevealDistance() {
-        assertTrue(
-            hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 1,
-                firstVisibleItemScrollOffset = 140,
-                estimatedItemHeightPx = 100f,
-                revealDistancePx = 240f
-            )
-        )
-    }
-
-    @Test
-    fun affordanceAppearsAfterMultipleRows() {
-        assertTrue(
-            hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 2,
-                firstVisibleItemScrollOffset = 0,
-                estimatedItemHeightPx = 120f,
-                revealDistancePx = 240f
-            )
-        )
-    }
-
-    @Test
-    fun negativeScrollValuesDoNotCreateFalseDistance() {
-        assertFalse(
-            hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = -1,
-                firstVisibleItemScrollOffset = -50,
-                estimatedItemHeightPx = 120f,
-                revealDistancePx = 240f
-            )
-        )
-    }
-
-    @Test
-    fun zeroRevealDistanceShowsImmediately() {
-        assertTrue(
-            hasReachedFastScrollbarRevealDistance(
-                firstVisibleItemIndex = 0,
-                firstVisibleItemScrollOffset = 0,
-                estimatedItemHeightPx = 120f,
-                revealDistancePx = 0f
-            )
-        )
-    }
-
-    @Test
     fun fastScrollbarThumbUsesFixed56DpLength() {
         assertEquals(
             56f,

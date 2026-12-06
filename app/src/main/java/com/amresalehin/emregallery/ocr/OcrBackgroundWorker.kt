@@ -81,7 +81,7 @@ class OcrBackgroundWorker(
         val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
         val binUris = runCatching { prefs.bin.first() }.getOrDefault(emptySet())
         val photos = runCatching {
-            MediaRepository(applicationContext.contentResolver).loadMedia().filterNot {
+            MediaRepository(applicationContext.contentResolver, applicationContext).loadMedia().filterNot {
                 it.isVideo || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
             }
         }.getOrElse {

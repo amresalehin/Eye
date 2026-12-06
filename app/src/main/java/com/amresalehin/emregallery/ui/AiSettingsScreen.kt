@@ -1073,12 +1073,6 @@ fun AiSettingsScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = report.protocolLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                         CapabilityResultRow(
                                             label = "Text",
                                             result = report.text,
@@ -1572,11 +1566,10 @@ private fun CapabilityResultRow(
             modifier = Modifier.widthIn(min = 48.dp)
         )
         Text(
-            text = result.detail,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            text = "$label: ${if (result.supported) "Supported" else "Failed"}",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (result.supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             modifier = Modifier.weight(1f)
         )
     }

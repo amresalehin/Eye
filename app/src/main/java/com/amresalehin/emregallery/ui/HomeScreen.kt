@@ -246,8 +246,8 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val homeScope = rememberCoroutineScope()
-    var pinchGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
-    var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
+    val pinchZoomState = rememberSmoothPinchZoomState(externalColumns = gridColumns)
+    val pinchGridColumns = pinchZoomState.columns
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
     val slideSelectionController = remember(enableSlideSelection) {
@@ -523,6 +523,20 @@ fun HomeScreen(
 
     LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
         if (isCollectionMediaView) onCollectionGridColumnsChange(pinchGridColumns)
+    }
+    LaunchedEffect(gridData.groupedRows, pinchGridColumns) {
+        val anchorUri = pinchZoomState.pendingAnchorUri ?: return@LaunchedEffect
+        val targetIndex = findLazyColumnRowIndexForUri(
+            groupedRows = gridData.groupedRows,
+            targetUri = anchorUri,
+            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
+            collapsedGroupLabels = collapsedGroupLabels,
+            listMode = isCollectionMediaView && collectionListView
+        )
+        if (targetIndex != null) {
+            listState.scrollToItem(targetIndex)
+        }
+        pinchZoomState.pendingAnchorUri = null
     }
     val sortedMedia = gridData.sortedMedia
     val viewerOrderedMedia = gridData.viewerOrderedMedia
@@ -926,31 +940,19 @@ fun HomeScreen(
                         }
                     }
                 }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val event = awaitPointerEvent()
-                            // Pinch-to-zoom requires 2 or more touches. Single-finger vertical scrolls
-                            // are NEVER consumed or intercepted, preserving native Android system scroll physics,
-                            // fling decay, touch slop, and overscroll on LazyColumn.
-                            if (event.changes.size >= 2) {
-                                val zoomChange = event.calculateZoom()
-                                if (zoomChange != 1f) {
-                                    pinchZoomRemainder *= zoomChange
-                                    if (pinchZoomRemainder < 0.82f) {
-                                        pinchGridColumns = (pinchGridColumns + 1).coerceAtMost(6)
-                                        pinchZoomRemainder = 1f
-                                    } else if (pinchZoomRemainder > 1.22f) {
-                                        pinchGridColumns = (pinchGridColumns - 1).coerceAtLeast(1)
-                                        pinchZoomRemainder = 1f
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        } while (event.changes.any { it.pressed })
+                .smoothPinchZoom(
+                    pinchState = pinchZoomState,
+                    enabled = !(isCollectionMediaView && collectionListView),
+                    resolveAnchorUri = {
+                        findVisibleViewportAnchorUri(
+                            listState = listState,
+                            groupedRows = groupedRows,
+                            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
+                            collapsedGroupLabels = collapsedGroupLabels,
+                            listMode = false
+                        )
                     }
-                },
+                ),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,

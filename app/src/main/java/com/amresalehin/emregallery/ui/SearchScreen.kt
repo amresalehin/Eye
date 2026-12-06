@@ -505,6 +505,7 @@ fun SearchScreen(
                             resultsData = searchResultsData,
                             isSearching = isSearchRunning,
                             gridColumns = gridColumns,
+                            onGridColumnsChange = onGridColumnsChange,
                             sortOrder = sortOrder,
                             groupBy = groupBy,
                           folderSortOrder = folderSortOrder,
@@ -1361,6 +1362,7 @@ private fun SubmittedResultsContent(
     resultsData: SearchResultData,
     isSearching: Boolean,
     gridColumns: Int,
+    onGridColumnsChange: (Int) -> Unit = {},
     sortOrder: String,
     groupBy: String,
     folderSortOrder: String,
@@ -1405,7 +1407,13 @@ private fun SubmittedResultsContent(
                 resultsListState.firstVisibleItemScrollOffset > 1200
         }
     }
-    val homeGridColumns = gridColumns.coerceIn(1, 6)
+    val searchPinchZoomState = rememberSmoothPinchZoomState(externalColumns = gridColumns)
+    val homeGridColumns = searchPinchZoomState.columns
+    LaunchedEffect(homeGridColumns) {
+        if (homeGridColumns != gridColumns.coerceIn(1, 6)) {
+            onGridColumnsChange(homeGridColumns)
+        }
+    }
     val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
     val isTrueMosaic = normalizedGridStyle == "mosaic"
 
@@ -1443,6 +1451,23 @@ private fun SubmittedResultsContent(
         currentGrid.listMode != listView
     ) return
     val groupedRows = currentGrid.groupedRows
+    LaunchedEffect(groupedRows, homeGridColumns) {
+        val anchorUri = searchPinchZoomState.pendingAnchorUri ?: return@LaunchedEffect
+        val collapsedSet = groupedRows.mapNotNull { (g, _) ->
+            g.dayLabel.takeIf { it.isNotBlank() && collapsedGroups[g.dayKey] == true }
+        }.toSet()
+        val targetIndex = findLazyColumnRowIndexForUri(
+            groupedRows = groupedRows,
+            targetUri = anchorUri,
+            leadingItemCount = 1,
+            collapsedGroupLabels = collapsedSet,
+            listMode = listView
+        )
+        if (targetIndex != null) {
+            resultsListState.scrollToItem(targetIndex)
+        }
+        searchPinchZoomState.pendingAnchorUri = null
+    }
     // Read snapshot-map entries during composition so collapsing/expanding a group
     // immediately rebuilds the following scrollbar anchors at their current item indices.
     val collapsedGroupLabels = groupedRows.mapNotNull { (group, _) ->
@@ -1537,6 +1562,19 @@ private fun SubmittedResultsContent(
             state = resultsListState,
             modifier = Modifier
                 .fillMaxSize()
+                .smoothPinchZoom(
+                    pinchState = searchPinchZoomState,
+                    enabled = !listView,
+                    resolveAnchorUri = {
+                        findVisibleViewportAnchorUri(
+                            listState = resultsListState,
+                            groupedRows = groupedRows,
+                            leadingItemCount = 1,
+                            collapsedGroupLabels = collapsedGroupLabels,
+                            listMode = false
+                        )
+                    }
+                )
                 .onGloballyPositioned { coordinates ->
                     resultsListCoordinates = coordinates
                     slideSelectionController.updateViewport(

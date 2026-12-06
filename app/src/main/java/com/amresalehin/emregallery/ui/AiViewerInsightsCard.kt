@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
+import com.amresalehin.emregallery.ai.AiPrivacyGuard
 import com.amresalehin.emregallery.ai.AiStoreEvents
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.MediaItem
@@ -50,8 +51,19 @@ fun AiViewerInsightsCard(
     var analysis by remember(item.uri) { mutableStateOf<AiMediaAnalysis?>(null) }
     var isAnalyzing by remember(item.uri) { mutableStateOf(false) }
     var analysisError by remember(item.uri) { mutableStateOf<String?>(null) }
+    var privacyBlockReason by remember(item.uri) { mutableStateOf<String?>(null) }
     var providerMenuExpanded by remember { mutableStateOf(false) }
 
+    LaunchedEffect(item.uri, item.relativePath, aiConfig.strictLocalOnly, aiConfig.baseUrl) {
+        privacyBlockReason = withContext(Dispatchers.IO) {
+            AiPrivacyGuard.checkCloudUploadAllowed(
+                context = context,
+                mediaUri = item.uri,
+                config = aiConfig,
+                relativePathHint = item.relativePath
+            ).blockedReason
+        }
+    }
 
     LaunchedEffect(item.uri) {
         suspend fun loadCached() {
@@ -67,6 +79,10 @@ fun AiViewerInsightsCard(
 
     fun triggerAnalysis() {
         if (item.isVideo || isAnalyzing) return
+        privacyBlockReason?.let { blocked ->
+            analysisError = blocked
+            return
+        }
         if (!aiConfig.isConfigured) {
             onOpenAiSettings?.invoke()
             return
@@ -136,7 +152,7 @@ fun AiViewerInsightsCard(
                 if (aiConfig.hasCredentials && currentAnalysis != null) {
                     IconButton(
                         onClick = ::triggerAnalysis,
-                        enabled = !isAnalyzing,
+                        enabled = !isAnalyzing && privacyBlockReason == null,
                         modifier = Modifier
                             .size(32.dp)
                             .testTag("viewer_ai_reanalyze_button")
@@ -257,7 +273,7 @@ fun AiViewerInsightsCard(
             DetailCard {
                 Button(
                     onClick = ::triggerAnalysis,
-                    enabled = !isAnalyzing,
+                    enabled = !isAnalyzing && privacyBlockReason == null,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("viewer_ai_analyze_button")
@@ -357,6 +373,26 @@ fun AiViewerInsightsCard(
                             }
                         }
                     }
+                }
+            }
+
+            privacyBlockReason?.let { reason ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("viewer_ai_privacy_blocked_notice")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

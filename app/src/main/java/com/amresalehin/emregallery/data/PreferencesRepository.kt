@@ -244,6 +244,9 @@ class PreferencesRepository(context: Context) {
     suspend fun setAnalysisOutputRequirements(requirements: String) =
         aiPrefs.setAnalysisOutputRequirements(requirements)
     suspend fun setAiBatchDelayMs(delayMs: Long) = aiPrefs.setBatchDelayMs(delayMs)
+    suspend fun setAiStrictLocalOnly(enabled: Boolean) = aiPrefs.setStrictLocalOnly(enabled)
+    suspend fun setAiShareSensitiveMetadataWithCloud(enabled: Boolean) =
+        aiPrefs.setShareSensitiveMetadataWithCloud(enabled)
 
     // --- Media Downloader Customizability ---
     val videoQualityCap: Flow<DownloaderVideoQuality> get() = downloaderPrefs.videoQualityCap

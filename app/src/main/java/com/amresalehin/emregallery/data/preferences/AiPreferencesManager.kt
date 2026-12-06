@@ -22,6 +22,24 @@ internal fun isOllamaEndpoint(rawBaseUrl: String): Boolean =
         uri.port == 11434 || host == "ollama" || host.endsWith(".ollama")
     }.getOrDefault(false)
 
+internal fun isLocalEndpoint(rawBaseUrl: String): Boolean {
+    if (isOllamaEndpoint(rawBaseUrl)) return true
+    return runCatching {
+        val host = URI(rawBaseUrl.trim()).host.orEmpty().lowercase().trim('[', ']')
+        if (host.isBlank()) return@runCatching false
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host.endsWith(".local")) {
+            return@runCatching true
+        }
+        if (host.startsWith("10.") || host.startsWith("192.168.")) return@runCatching true
+        val parts = host.split('.')
+        if (parts.size == 4 && parts[0] == "172") {
+            val second = parts[1].toIntOrNull()
+            if (second != null && second in 16..31) return@runCatching true
+        }
+        false
+    }.getOrDefault(false)
+}
+
 data class AiProviderProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -47,7 +65,9 @@ data class AiConfig(
     val analysisOutputRequirements: String = MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
     val batchDelayMs: Long = 500L,
     val providerId: String = "legacy",
-    val providerName: String = "Default provider"
+    val providerName: String = "Default provider",
+    val strictLocalOnly: Boolean = false,
+    val shareSensitiveMetadataWithCloud: Boolean = false
 ) {
     companion object {
         const val MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = """Mandatory output requirements:
@@ -185,6 +205,8 @@ class AiPreferencesManager(private val context: Context) {
     private val aiAnalysisPromptTemplateKey = stringPreferencesKey("ai_analysis_prompt_template")
     private val aiAnalysisOutputRequirementsKey = stringPreferencesKey("ai_analysis_output_requirements")
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
+    private val aiStrictLocalOnlyKey = booleanPreferencesKey("ai_strict_local_only")
+    private val aiShareSensitiveMetadataKey = booleanPreferencesKey("ai_share_sensitive_metadata_with_cloud")
 
     /**
      * Profiles for a preferences snapshot. The legacy single-provider keys are only a migration
@@ -312,7 +334,9 @@ class AiPreferencesManager(private val context: Context) {
                 ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
-            providerName = selected?.name ?: "No provider selected"
+            providerName = selected?.name ?: "No provider selected",
+            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false,
+            shareSensitiveMetadataWithCloud = prefs[aiShareSensitiveMetadataKey] ?: false
         )
     }.distinctUntilChanged()
 
@@ -447,6 +471,14 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun setBatchDelayMs(delayMs: Long) {
         context.galleryDataStore.edit { it[aiBatchDelayMsKey] = delayMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setStrictLocalOnly(enabled: Boolean) {
+        context.galleryDataStore.edit { it[aiStrictLocalOnlyKey] = enabled }
+    }
+
+    suspend fun setShareSensitiveMetadataWithCloud(enabled: Boolean) {
+        context.galleryDataStore.edit { it[aiShareSensitiveMetadataKey] = enabled }
     }
 
 }

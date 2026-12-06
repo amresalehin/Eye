@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.ai.AiIndexingSettings
 import com.amresalehin.emregallery.ai.CapabilityCheckResult
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.ai.EndpointCapabilityReport
@@ -73,6 +74,8 @@ fun AiSettingsScreen(
     var isModelMenuExpanded by remember { mutableStateOf(false) }
     var modelFetchError by remember { mutableStateOf<String?>(null) }
     var promptInput by remember(config.analysisPromptTemplate) { mutableStateOf(config.analysisPromptTemplate) }
+    var excludedFolders by remember { mutableStateOf(AiIndexingSettings.getExcludedFolders(context).sorted()) }
+    var excludedFolderInput by remember { mutableStateOf("") }
     var outputRequirementsInput by remember(config.analysisOutputRequirements) {
         mutableStateOf(config.analysisOutputRequirements)
     }
@@ -1125,6 +1128,167 @@ fun AiSettingsScreen(
                     
                 }
 
+            }
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBackground),
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_privacy_guardrails_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Privacy & guardrails",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Strict local-only mode",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Block all external cloud AI requests; only local LAN or Ollama endpoints are allowed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = config.strictLocalOnly,
+                            onCheckedChange = { enabled ->
+                                scope.launch { prefs.setAiStrictLocalOnly(enabled) }
+                            },
+                            modifier = Modifier.testTag("ai_strict_local_only_switch")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Share GPS & face names with cloud",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Off by default. When enabled, GPS coordinates and recognized person names are included in analysis prompts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = config.shareSensitiveMetadataWithCloud,
+                            onCheckedChange = { enabled ->
+                                scope.launch { prefs.setAiShareSensitiveMetadataWithCloud(enabled) }
+                            },
+                            modifier = Modifier.testTag("ai_share_sensitive_metadata_switch")
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Cloud-excluded folders",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Locked Folder, hidden items, and folders listed here are never sent to cloud AI.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = excludedFolderInput,
+                                onValueChange = { excludedFolderInput = it },
+                                label = { Text("Folder path (e.g. DCIM/IDs)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_excluded_folder_input")
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    val candidate = excludedFolderInput.trim().trim('/')
+                                    if (candidate.isNotEmpty()) {
+                                        AiIndexingSettings.addExcludedFolder(context, candidate)
+                                        excludedFolders = AiIndexingSettings.getExcludedFolders(context).sorted()
+                                        excludedFolderInput = ""
+                                    }
+                                },
+                                enabled = excludedFolderInput.trim().trim('/').isNotEmpty(),
+                                modifier = Modifier.testTag("ai_add_excluded_folder_button")
+                            ) {
+                                Text("Exclude")
+                            }
+                        }
+                        if (excludedFolders.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                excludedFolders.forEach { folder ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = folder,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    AiIndexingSettings.removeExcludedFolder(context, folder)
+                                                    excludedFolders = AiIndexingSettings.getExcludedFolders(context).sorted()
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Remove excluded folder $folder",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Card(

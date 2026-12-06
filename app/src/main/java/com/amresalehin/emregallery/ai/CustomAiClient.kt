@@ -297,8 +297,20 @@ class CustomAiClient(
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
+            val privacyDecision = AiPrivacyGuard.checkCloudUploadAllowed(
+                context = context,
+                mediaUri = mediaUri,
+                config = config
+            )
+            if (privacyDecision is AiPrivacyDecision.Blocked) {
+                throw IllegalStateException(privacyDecision.reason)
+            }
 
-            val mediaMetadata = readMediaPromptMetadata(context.applicationContext, mediaUri)
+            val mediaMetadata = readMediaPromptMetadata(
+                context = context.applicationContext,
+                mediaUri = mediaUri,
+                includeSensitiveMetadata = config.shareSensitiveMetadataWithCloud
+            )
             val prompt = buildAnalysisPrompt(
                 template = config.analysisPromptTemplate,
                 mediaMetadata = mediaMetadata,
@@ -332,6 +344,14 @@ class CustomAiClient(
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
+            val privacyDecision = AiPrivacyGuard.checkCloudUploadAllowed(
+                context = context,
+                mediaUri = mediaUri,
+                config = config
+            )
+            if (privacyDecision is AiPrivacyDecision.Blocked) {
+                throw IllegalStateException(privacyDecision.reason)
+            }
             val trimmedQuestion = question.trim()
             require(trimmedQuestion.isNotEmpty()) { "Enter a question first." }
 
@@ -368,6 +388,10 @@ class CustomAiClient(
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
+            val privacyDecision = AiPrivacyGuard.checkTextCloudRequestAllowed(config)
+            if (privacyDecision is AiPrivacyDecision.Blocked) {
+                throw IllegalStateException(privacyDecision.reason)
+            }
             val trimmedQuery = query.trim()
             require(trimmedQuery.isNotEmpty()) { "Enter a search query." }
             if (analyses.isEmpty()) {
@@ -857,7 +881,11 @@ class CustomAiClient(
         }
     }
 
-    private fun readMediaPromptMetadata(context: Context, mediaUri: String): AiPromptMediaMetadata {
+    private fun readMediaPromptMetadata(
+        context: Context,
+        mediaUri: String,
+        includeSensitiveMetadata: Boolean = false
+    ): AiPromptMediaMetadata {
         val uri = runCatching { Uri.parse(mediaUri) }.getOrNull()
             ?: return AiPromptMediaMetadata()
         val localFile = if (uri.scheme == "file" || uri.scheme == null) {
@@ -931,28 +959,36 @@ class CustomAiClient(
             "Not available"
         }
 
-        val location = runCatching {
-            val point = PhotoMapLocationCache.extractLocation(
-                context = context,
-                uriString = mediaUri,
-                isVideo = mimeType?.startsWith("video/", ignoreCase = true) == true
-            ) ?: return@runCatching null
-            if (!point.latitude.isFinite() || !point.longitude.isFinite() ||
-                point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0 ||
-                (point.latitude == 0.0 && point.longitude == 0.0)
-            ) {
-                null
-            } else {
-                String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
-            }
-        }.getOrNull()
+        val location = if (!includeSensitiveMetadata) {
+            null
+        } else {
+            runCatching {
+                val point = PhotoMapLocationCache.extractLocation(
+                    context = context,
+                    uriString = mediaUri,
+                    isVideo = mimeType?.startsWith("video/", ignoreCase = true) == true
+                ) ?: return@runCatching null
+                if (!point.latitude.isFinite() || !point.longitude.isFinite() ||
+                    point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0 ||
+                    (point.latitude == 0.0 && point.longitude == 0.0)
+                ) {
+                    null
+                } else {
+                    String.format(Locale.US, "%.6f, %.6f", point.latitude, point.longitude)
+                }
+            }.getOrNull()
+        }
 
-        val namedPeople = runCatching {
-            FaceClusterStore.getInstance(context).namedPeopleForMedia(
-                mediaUri = mediaUri,
-                engineId = FaceRecognitionSettings.getActiveEngine(context)
-            )
-        }.getOrDefault(emptyList())
+        val namedPeople = if (!includeSensitiveMetadata) {
+            emptyList()
+        } else {
+            runCatching {
+                FaceClusterStore.getInstance(context).namedPeopleForMedia(
+                    mediaUri = mediaUri,
+                    engineId = FaceRecognitionSettings.getActiveEngine(context)
+                )
+            }.getOrDefault(emptyList())
+        }
 
         return AiPromptMediaMetadata(
             fileName = fileName,

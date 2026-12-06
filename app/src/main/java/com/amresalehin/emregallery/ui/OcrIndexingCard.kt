@@ -462,14 +462,16 @@ fun OcrIndexingCard(
 
                 // Render every officially supported PP-OCRv5 language, not only the saved selection.
                 if (isPpOcr) {
-                    FlowRow(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                             .testTag("ocr_languages_ppocr_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PpOcrV5ScriptPack.entries.forEach { pack ->
+                        PpOcrV5ScriptPack.entries
+                            .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
+                            .forEach { pack ->
                             val familyCode = pack.modelFamily.code
                             val isSelected = pack.code in selectedPpOcrLanguages
                             val isReady = readyPpOcrPacks?.contains(familyCode) == true

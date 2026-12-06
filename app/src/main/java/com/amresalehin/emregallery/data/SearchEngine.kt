@@ -120,6 +120,7 @@ enum class SearchSortMode(val label: String) {
 
 enum class SearchViewMode(val label: String) {
     MASONRY("Masonry"),
+    MOSAIC("Mosaic"),
     GRID("Square grid"),
     LIST("List")
 }

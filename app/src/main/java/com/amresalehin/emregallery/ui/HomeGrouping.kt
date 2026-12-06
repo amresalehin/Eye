@@ -28,6 +28,83 @@ fun groupMediaBy(media: List<MediaItem>, groupBy: String, folderSortOrder: Strin
 }
 
 /**
+ * Returns the true display aspect ratio (width / height) of [item], accounting for
+ * 90/270-degree video track rotation and bounding only extreme degenerate ratios.
+ */
+internal fun trueMediaAspectRatio(item: MediaItem): Float {
+    if (item.width <= 0 || item.height <= 0) return 1f
+    val rotated = item.orientationDegrees % 180 != 0
+    val displayWidth = if (rotated) item.height else item.width
+    val displayHeight = if (rotated) item.width else item.height
+    return (displayWidth.toFloat() / displayHeight.toFloat()).coerceIn(0.25f, 4.0f)
+}
+
+/**
+ * Packs [items] sequentially into justified mosaic rows whose summed true aspect ratios
+ * closely match [columns], preserving exact media order so wide landscapes take fewer
+ * slots per row and tall portraits sit side-by-side without cropping.
+ */
+internal fun packTrueMosaicRows(
+    items: List<MediaItem>,
+    columns: Int
+): List<List<MediaItem>> {
+    if (items.isEmpty()) return emptyList()
+    val columnCount = columns.coerceIn(1, 6)
+    if (columnCount == 1) return items.map { listOf(it) }
+
+    val targetAspectSum = columnCount.toFloat()
+    val minFillAspectSum = targetAspectSum * 0.72f
+    val maxItemsPerRow = (columnCount * 2).coerceAtMost(8)
+    val rows = ArrayList<List<MediaItem>>()
+    var currentRow = ArrayList<MediaItem>()
+    var currentAspectSum = 0f
+
+    for (item in items) {
+        val itemAspect = trueMediaAspectRatio(item)
+        if (currentRow.isEmpty()) {
+            currentRow.add(item)
+            currentAspectSum = itemAspect
+            if (currentAspectSum >= targetAspectSum) {
+                rows.add(currentRow)
+                currentRow = ArrayList()
+                currentAspectSum = 0f
+            }
+            continue
+        }
+
+        val candidateSum = currentAspectSum + itemAspect
+        val currentDeviation = kotlin.math.abs(targetAspectSum - currentAspectSum)
+        val candidateDeviation = kotlin.math.abs(candidateSum - targetAspectSum)
+        val shouldAdd = currentRow.size < maxItemsPerRow &&
+            (currentAspectSum < minFillAspectSum || candidateDeviation <= currentDeviation)
+
+        if (shouldAdd) {
+            currentRow.add(item)
+            currentAspectSum = candidateSum
+            if (currentAspectSum >= targetAspectSum || currentRow.size >= maxItemsPerRow) {
+                rows.add(currentRow)
+                currentRow = ArrayList()
+                currentAspectSum = 0f
+            }
+        } else {
+            rows.add(currentRow)
+            currentRow = ArrayList<MediaItem>().apply { add(item) }
+            currentAspectSum = itemAspect
+            if (currentAspectSum >= targetAspectSum) {
+                rows.add(currentRow)
+                currentRow = ArrayList()
+                currentAspectSum = 0f
+            }
+        }
+    }
+
+    if (currentRow.isNotEmpty()) {
+        rows.add(currentRow)
+    }
+    return rows
+}
+
+/**
  * Shared row preparation for Home and Search.
  *
  * Both screens render the same prepared row structure; only the source groups differ.
@@ -35,11 +112,17 @@ fun groupMediaBy(media: List<MediaItem>, groupBy: String, folderSortOrder: Strin
  */
 fun buildGroupedRows(
     groups: List<DayGroup>,
-    columns: Int
+    columns: Int,
+    isTrueMosaic: Boolean = false
 ): List<Pair<DayGroup, List<List<MediaItem>>>> {
     val columnCount = columns.coerceIn(1, 6)
     return groups.map { group ->
-        group to group.items.chunked(columnCount)
+        val rows = if (isTrueMosaic) {
+            packTrueMosaicRows(group.items, columnCount)
+        } else {
+            group.items.chunked(columnCount)
+        }
+        group to rows
     }
 }
 

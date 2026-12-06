@@ -916,7 +916,9 @@ internal fun HomeFastGridScrollbar(
         }
         val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
         val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
-        var thumbCoordinatesRef.get() by remember(gridState) { mutableStateOf<LayoutCoordinates?>(null) }
+        val thumbCoordinatesRef = remember(gridState) {
+            java.util.concurrent.atomic.AtomicReference<LayoutCoordinates?>(null)
+        }
         if (scrollbarVisible && scrollbarGeometry.canScroll && thumbHeightDp > 0.dp) {
             Box(
                 modifier = Modifier
@@ -932,7 +934,7 @@ internal fun HomeFastGridScrollbar(
                     }
                     .width(36.dp)
                     .height(thumbHeightDp)
-                    .onGloballyPositioned { thumbCoordinatesRef.get() = it }
+                    .onGloballyPositioned { thumbCoordinatesRef.set(it) }
                     .pointerInput(gridState) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -1150,6 +1152,62 @@ internal fun mosaicRowHeight(
     val totalGap = 4.dp * (itemCount - 1).coerceAtLeast(0)
     val aspectSum = aspectRatios.sum().coerceAtLeast(0.1f)
     return ((containerWidth - totalGap) / aspectSum).coerceIn(72.dp, 220.dp)
+}
+
+internal data class TrueMosaicRowGeometry(
+    val aspectRatios: List<Float>,
+    val rowHeight: Dp,
+    val fillWidth: Boolean
+)
+
+/**
+ * Computes exact aspect-ratio-preserving row geometry for True Mosaic mode.
+ * Full rows (and nearly-full final rows) justify edge-to-edge so every tile's rendered
+ * width / height equals its true display aspect ratio. Sparse trailing rows stay at the
+ * target row height and left-align so single trailing items are never stretched or cropped.
+ */
+internal fun computeTrueMosaicRowGeometry(
+    items: List<MediaItem>,
+    containerWidth: Dp,
+    columns: Int,
+    isLastRowInGroup: Boolean,
+    gap: Dp = 4.dp
+): TrueMosaicRowGeometry {
+    if (items.isEmpty()) {
+        return TrueMosaicRowGeometry(emptyList(), 0.dp, fillWidth = false)
+    }
+    val columnCount = columns.coerceIn(1, 6)
+    val aspects = items.map(::trueMediaAspectRatio)
+    val aspectSum = aspects.sum().coerceAtLeast(0.1f)
+    val totalGap = gap * (items.size - 1).coerceAtLeast(0)
+    val availableWidth = (containerWidth - totalGap).coerceAtLeast(48.dp)
+    val targetAspectSum = columnCount.toFloat()
+
+    if (columnCount == 1) {
+        val maxSingleHeight = (containerWidth * 2.2f).coerceAtLeast(220.dp)
+        val height = (availableWidth / aspectSum).coerceIn(72.dp, maxSingleHeight)
+        return TrueMosaicRowGeometry(
+            aspectRatios = aspects,
+            rowHeight = height,
+            fillWidth = true
+        )
+    }
+
+    val shouldFillWidth = !isLastRowInGroup || aspectSum >= targetAspectSum * 0.72f
+    val rowHeight = if (shouldFillWidth) {
+        (availableWidth / aspectSum).coerceAtLeast(48.dp)
+    } else {
+        val targetGap = gap * (columnCount - 1).coerceAtLeast(0)
+        val targetHeight = ((containerWidth - targetGap).coerceAtLeast(48.dp) / targetAspectSum)
+            .coerceAtLeast(64.dp)
+        val maxFittingHeight = (availableWidth / aspectSum).coerceAtLeast(48.dp)
+        minOf(targetHeight, maxFittingHeight)
+    }
+    return TrueMosaicRowGeometry(
+        aspectRatios = aspects,
+        rowHeight = rowHeight,
+        fillWidth = shouldFillWidth
+    )
 }
 
 @Composable
@@ -1565,6 +1623,67 @@ fun JustifiedMosaicRow(
                 modifier = Modifier
                     .weight(aspects[index])
                     .height(rowHeight),
+                selected = item.uri in selectedUris,
+                thumbnailSizePx = thumbnailSizePx,
+                dragSelectionController = dragSelectionController,
+                onLongPress = { onLongPress(item) },
+                onToggleSelection = { onToggleSelection(item) },
+                onOpen = onOpen
+            )
+        }
+    }
+}
+
+@Composable
+fun TrueMosaicRow(
+    items: List<MediaItem>,
+    containerWidth: Dp,
+    columns: Int,
+    isLastRowInGroup: Boolean,
+    selectedUris: Set<String> = emptySet(),
+    dragSelectionController: HomeSlideSelectionController? = null,
+    onLongPress: (MediaItem) -> Unit = {},
+    onToggleSelection: (MediaItem) -> Unit = {},
+    onOpen: (MediaItem) -> Unit
+) {
+    if (items.isEmpty()) return
+
+    val gap = 4.dp
+    val geometry = remember(items, containerWidth, columns, isLastRowInGroup) {
+        computeTrueMosaicRowGeometry(
+            items = items,
+            containerWidth = containerWidth,
+            columns = columns,
+            isLastRowInGroup = isLastRowInGroup,
+            gap = gap
+        )
+    }
+
+    val thumbnailSizePx = when {
+        items.size >= 4 -> 256
+        items.size == 3 -> 360
+        else -> ThumbnailUtils.THUMBNAIL_DIMENSION
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        items.forEachIndexed { index, item ->
+            val aspect = geometry.aspectRatios[index]
+            val itemModifier = if (geometry.fillWidth) {
+                Modifier
+                    .weight(aspect)
+                    .height(geometry.rowHeight)
+            } else {
+                Modifier
+                    .width(geometry.rowHeight * aspect)
+                    .height(geometry.rowHeight)
+            }
+            MosaicMediaItem(
+                item = item,
+                modifier = itemModifier,
                 selected = item.uri in selectedUris,
                 thumbnailSizePx = thumbnailSizePx,
                 dragSelectionController = dragSelectionController,

@@ -608,10 +608,12 @@ private fun LockedMediaCard(
             }
         } else {
             Column {
-                val aspectRatio = if (gridStyle == "masonry" && item.width > 0 && item.height > 0) {
-                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
-                } else {
-                    1f
+                val normalizedStyle = normalizeHomeGridStyle(gridStyle)
+                val aspectRatio = when {
+                    normalizedStyle == "mosaic" -> trueMediaAspectRatio(item)
+                    normalizedStyle == "masonry" && item.width > 0 && item.height > 0 ->
+                        (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
+                    else -> 1f
                 }
                 LockedMediaThumbnail(
                     item = item,

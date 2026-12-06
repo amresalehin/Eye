@@ -113,6 +113,7 @@ internal class HomeGridBuildInputs(
     private val groupBy: String,
     private val folderSortOrder: String,
     private val gridColumns: Int,
+    private val isTrueMosaic: Boolean,
     private val isCollectionMediaView: Boolean,
     private val collectionListView: Boolean
 ) {
@@ -122,6 +123,7 @@ internal class HomeGridBuildInputs(
         groupBy: String,
         folderSortOrder: String,
         gridColumns: Int,
+        isTrueMosaic: Boolean,
         isCollectionMediaView: Boolean,
         collectionListView: Boolean
     ): Boolean =
@@ -130,6 +132,7 @@ internal class HomeGridBuildInputs(
             this.groupBy == groupBy &&
             this.folderSortOrder == folderSortOrder &&
             this.gridColumns == gridColumns &&
+            this.isTrueMosaic == isTrueMosaic &&
             this.isCollectionMediaView == isCollectionMediaView &&
             this.collectionListView == collectionListView
 }
@@ -336,6 +339,9 @@ fun HomeScreen(
     // row, not just a row from a fully completed preparation pass.
     var hasPreviouslyPublishedMedia by persistentGridState.hasPreviouslyPublishedMedia
 
+    val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
+    val isTrueMosaic = normalizedGridStyle == "mosaic"
+
     // Home remains composed while other destinations are shown. Visibility changes
     // restart this effect, but an unchanged completed input set must reuse the current
     // grid rather than rebuilding it and temporarily shrinking the LazyColumn.
@@ -346,6 +352,7 @@ fun HomeScreen(
         groupBy,
         folderSortOrder,
         pinchGridColumns,
+        isTrueMosaic,
         isCollectionMediaView,
         collectionListView,
         loading
@@ -362,6 +369,7 @@ fun HomeScreen(
                 groupBy = groupBy,
                 folderSortOrder = folderSortOrder,
                 gridColumns = pinchGridColumns,
+                isTrueMosaic = isTrueMosaic,
                 isCollectionMediaView = isCollectionMediaView,
                 collectionListView = collectionListView
             ) == true
@@ -412,41 +420,80 @@ fun HomeScreen(
             val groupRows = ArrayList<List<MediaItem>>()
             val groupEntryIndex = preparedRows.size
             preparedRows.add(group to emptyList())
-            var itemOffset = 0
 
-            while (itemOffset < group.items.size) {
-                val rowsPerBatch = if (hasPublishedRows) {
-                    HOME_GRID_PROGRESS_PUBLISH_ROWS
+            if (isTrueMosaic) {
+                val packedGroupRows = withContext(Dispatchers.Default) {
+                    packTrueMosaicRows(group.items, columnCount)
+                }
+                if (preservePublishedGrid) {
+                    groupRows.addAll(packedGroupRows)
+                    preparedRows[groupEntryIndex] = group to groupRows.toList()
                 } else {
-                    HOME_GRID_INITIAL_PUBLISH_ROWS
+                    var rowOffset = 0
+                    while (rowOffset < packedGroupRows.size) {
+                        val rowsPerBatch = if (hasPublishedRows) {
+                            HOME_GRID_PROGRESS_PUBLISH_ROWS
+                        } else {
+                            HOME_GRID_INITIAL_PUBLISH_ROWS
+                        }
+                        val nextRowOffset = (rowOffset + rowsPerBatch)
+                            .coerceAtMost(packedGroupRows.size)
+                        val batchRows = packedGroupRows.subList(rowOffset, nextRowOffset)
+                        groupRows.addAll(batchRows)
+                        preparedRows[groupEntryIndex] = group to groupRows.toList()
+                        pendingItemsSincePublish += batchRows.sumOf { it.size }
+                        rowOffset = nextRowOffset
+
+                        if (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold) {
+                            gridData = HomeGridData(
+                                sortedMedia = grouped.sortedMedia,
+                                viewerOrderedMedia = viewerOrderedMedia,
+                                groupedRows = preparedRows.toList()
+                            )
+                            if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
+                            val isFirstPublication = !hasPublishedRows
+                            hasPublishedRows = true
+                            pendingItemsSincePublish = 0
+                            if (isFirstPublication) withFrameNanos { } else yield()
+                        }
+                    }
                 }
-                val nextOffset = (itemOffset + columnCount * rowsPerBatch)
-                    .coerceAtMost(group.items.size)
-                val batchRows = withContext(Dispatchers.Default) {
-                    group.items.subList(itemOffset, nextOffset).chunked(columnCount)
-                }
+            } else {
+                var itemOffset = 0
+                while (itemOffset < group.items.size) {
+                    val rowsPerBatch = if (hasPublishedRows) {
+                        HOME_GRID_PROGRESS_PUBLISH_ROWS
+                    } else {
+                        HOME_GRID_INITIAL_PUBLISH_ROWS
+                    }
+                    val nextOffset = (itemOffset + columnCount * rowsPerBatch)
+                        .coerceAtMost(group.items.size)
+                    val batchRows = withContext(Dispatchers.Default) {
+                        group.items.subList(itemOffset, nextOffset).chunked(columnCount)
+                    }
 
-                groupRows.addAll(batchRows)
-                preparedRows[groupEntryIndex] = group to groupRows.toList()
-                pendingItemsSincePublish += nextOffset - itemOffset
-                itemOffset = nextOffset
+                    groupRows.addAll(batchRows)
+                    preparedRows[groupEntryIndex] = group to groupRows.toList()
+                    pendingItemsSincePublish += nextOffset - itemOffset
+                    itemOffset = nextOffset
 
-                if (!preservePublishedGrid &&
-                    (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold)
-                ) {
-                    gridData = HomeGridData(
-                        sortedMedia = grouped.sortedMedia,
-                        viewerOrderedMedia = viewerOrderedMedia,
-                        groupedRows = preparedRows.toList()
-                    )
-                    if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
-                    val isFirstPublication = !hasPublishedRows
-                    hasPublishedRows = true
-                    pendingItemsSincePublish = 0
+                    if (!preservePublishedGrid &&
+                        (!hasPublishedRows || pendingItemsSincePublish >= progressPublishItemThreshold)
+                    ) {
+                        gridData = HomeGridData(
+                            sortedMedia = grouped.sortedMedia,
+                            viewerOrderedMedia = viewerOrderedMedia,
+                            groupedRows = preparedRows.toList()
+                        )
+                        if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
+                        val isFirstPublication = !hasPublishedRows
+                        hasPublishedRows = true
+                        pendingItemsSincePublish = 0
 
-                    // Guarantee that the first real media rows reach a display frame before
-                    // the remaining groups and rows continue to be prepared.
-                    if (isFirstPublication) withFrameNanos { } else yield()
+                        // Guarantee that the first real media rows reach a display frame before
+                        // the remaining groups and rows continue to be prepared.
+                        if (isFirstPublication) withFrameNanos { } else yield()
+                    }
                 }
             }
         }
@@ -468,6 +515,7 @@ fun HomeScreen(
             groupBy = groupBy,
             folderSortOrder = folderSortOrder,
             gridColumns = pinchGridColumns,
+            isTrueMosaic = isTrueMosaic,
             isCollectionMediaView = isCollectionMediaView,
             collectionListView = collectionListView
         )
@@ -1072,19 +1120,33 @@ fun HomeScreen(
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
-                            contentType = { "photo_row" }
+                            contentType = { rIdx -> if (isTrueMosaic) "mosaic_row_${rowChunks[rIdx].size}" else "photo_row" }
                         ) { rowIndex ->
-                            JustifiedMosaicRow(
-                                items = rowChunks[rowIndex],
-                                containerWidth = containerWidth,
-                                rowIndex = rowIndex,
-                                isSquare = (gridStyle == "square"),
-                                selectedUris = selectedUris,
-                                dragSelectionController = slideSelectionController,
-                                onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
-                                onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
-                            )
+                            if (isTrueMosaic) {
+                                TrueMosaicRow(
+                                    items = rowChunks[rowIndex],
+                                    containerWidth = containerWidth,
+                                    columns = pinchGridColumns,
+                                    isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
+                                    selectedUris = selectedUris,
+                                    dragSelectionController = slideSelectionController,
+                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                )
+                            } else {
+                                JustifiedMosaicRow(
+                                    items = rowChunks[rowIndex],
+                                    containerWidth = containerWidth,
+                                    rowIndex = rowIndex,
+                                    isSquare = (normalizedGridStyle == "square"),
+                                    selectedUris = selectedUris,
+                                    dragSelectionController = slideSelectionController,
+                                    onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
+                                    onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                )
+                            }
                         }
                     }
                 }

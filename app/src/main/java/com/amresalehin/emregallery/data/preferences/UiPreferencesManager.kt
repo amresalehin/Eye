@@ -385,12 +385,12 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val binGridStyle: Flow<String> = context.galleryDataStore.data.map {
-        it[binGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+        it[binGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry", "mosaic") } ?: "square"
     }.distinctUntilChanged()
 
     suspend fun setBinGridStyle(value: String) {
         context.galleryDataStore.edit {
-            it[binGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+            it[binGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry", "mosaic") } ?: "square"
         }
     }
 
@@ -448,12 +448,12 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val favouritesGridStyle: Flow<String> = context.galleryDataStore.data.map {
-        it[favouritesGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+        it[favouritesGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry", "mosaic") } ?: "square"
     }.distinctUntilChanged()
 
     suspend fun setFavouritesGridStyle(value: String) {
         context.galleryDataStore.edit {
-            it[favouritesGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+            it[favouritesGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry", "mosaic") } ?: "square"
         }
     }
 
@@ -511,12 +511,12 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val lockedFolderGridStyle: Flow<String> = context.galleryDataStore.data.map {
-        it[lockedFolderGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+        it[lockedFolderGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry", "mosaic") } ?: "square"
     }.distinctUntilChanged()
 
     suspend fun setLockedFolderGridStyle(value: String) {
         context.galleryDataStore.edit {
-            it[lockedFolderGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+            it[lockedFolderGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry", "mosaic") } ?: "square"
         }
     }
 
@@ -574,12 +574,12 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val archiveGridStyle: Flow<String> = context.galleryDataStore.data.map {
-        it[archiveGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry") } ?: "square"
+        it[archiveGridStyleKey]?.takeIf { value -> value in setOf("square", "masonry", "mosaic") } ?: "square"
     }.distinctUntilChanged()
 
     suspend fun setArchiveGridStyle(value: String) {
         context.galleryDataStore.edit {
-            it[archiveGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+            it[archiveGridStyleKey] = value.takeIf { style -> style in setOf("square", "masonry", "mosaic") } ?: "square"
         }
     }
 

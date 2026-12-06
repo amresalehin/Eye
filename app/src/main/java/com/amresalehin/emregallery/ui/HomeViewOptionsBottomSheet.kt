@@ -28,7 +28,8 @@ import kotlin.math.roundToInt
 /** Keeps persisted/legacy view-mode values aligned with the Home renderer. */
 internal fun normalizeHomeGridStyle(value: String): String = when (value.trim().lowercase()) {
     "square", "grid" -> "square"
-    "masonry", "mosaic" -> "masonry"
+    "masonry" -> "masonry"
+    "mosaic" -> "mosaic"
     else -> "square"
 }
 
@@ -126,117 +127,57 @@ fun HomeViewOptionsBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            val showMosaicOption = !folderCatalogueMode
+            val normalizedTempStyle = normalizeHomeGridStyle(tempGridStyle)
+            val optionCount = 2 + (if (showMosaicOption) 1 else 0) + (if (showListOption) 1 else 0)
+            val compactTileLayout = optionCount >= 3
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactTileLayout) 8.dp else 12.dp)
             ) {
-                // Grid Button
-                val isGridSelected = !tempListView && normalizeHomeGridStyle(tempGridStyle) == "square"
-                Surface(
-                    onClick = { tempListView = false; tempGridStyle = "square" },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isGridSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = if (isGridSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp)
-                        .testTag("view_option_grid")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.GridView,
-                            contentDescription = null,
-                            modifier = Modifier.size(if (showListOption) 20.dp else 26.dp)
-                        )
-                        Spacer(Modifier.width(if (showListOption) 5.dp else 10.dp))
-                        Text(
-                            text = "Grid",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = if (showListOption) 13.sp else 16.sp
-                        )
-                        if (isGridSelected) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = "Selected",
-                                modifier = Modifier.size(if (showListOption) 14.dp else 18.dp)
-                            )
-                        }
-                    }
-                }
+                ViewModeOptionTile(
+                    label = "Grid",
+                    icon = Icons.Default.GridView,
+                    selected = !tempListView && normalizedTempStyle == "square",
+                    compact = compactTileLayout,
+                    testTag = "view_option_grid",
+                    modifier = Modifier.weight(1f),
+                    onClick = { tempListView = false; tempGridStyle = "square" }
+                )
 
-                // Masonry Button
-                val isMasonrySelected = !tempListView && normalizeHomeGridStyle(tempGridStyle) == "masonry"
-                Surface(
-                    onClick = { tempListView = false; tempGridStyle = "masonry" },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isMasonrySelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = if (isMasonrySelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp)
-                        .testTag("view_option_masonry")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Dashboard,
-                            contentDescription = null,
-                            modifier = Modifier.size(if (showListOption) 20.dp else 26.dp)
-                        )
-                        Spacer(Modifier.width(if (showListOption) 5.dp else 10.dp))
-                        Text(
-                            text = "Masonry",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = if (showListOption) 13.sp else 16.sp
-                        )
-                        if (isMasonrySelected) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = "Selected",
-                                modifier = Modifier.size(if (showListOption) 14.dp else 18.dp)
-                            )
-                        }
-                    }
+                ViewModeOptionTile(
+                    label = "Masonry",
+                    icon = Icons.Default.Dashboard,
+                    selected = !tempListView && normalizedTempStyle == "masonry",
+                    compact = compactTileLayout,
+                    testTag = "view_option_masonry",
+                    modifier = Modifier.weight(1f),
+                    onClick = { tempListView = false; tempGridStyle = "masonry" }
+                )
+
+                if (showMosaicOption) {
+                    ViewModeOptionTile(
+                        label = "Mosaic",
+                        icon = Icons.Default.AutoAwesomeMosaic,
+                        selected = !tempListView && normalizedTempStyle == "mosaic",
+                        compact = compactTileLayout,
+                        testTag = "view_option_mosaic",
+                        modifier = Modifier.weight(1f),
+                        onClick = { tempListView = false; tempGridStyle = "mosaic" }
+                    )
                 }
 
                 if (showListOption) {
-                    val isListSelected = tempListView
-                    Surface(
-                        onClick = { tempListView = true },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isListSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = if (isListSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(58.dp)
-                            .testTag("view_option_list")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.ViewAgenda, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("List", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            if (isListSelected) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.size(14.dp))
-                            }
-                        }
-                    }
+                    ViewModeOptionTile(
+                        label = "List",
+                        icon = Icons.Default.ViewAgenda,
+                        selected = tempListView,
+                        compact = compactTileLayout,
+                        testTag = "view_option_list",
+                        modifier = Modifier.weight(1f),
+                        onClick = { tempListView = true }
+                    )
                 }
             }
 
@@ -665,3 +606,89 @@ fun HomeViewOptionsBottomSheet(
     }
 }
 
+@Composable
+private fun ViewModeOptionTile(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    compact: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) else null,
+        modifier = modifier
+            .height(if (compact) 64.dp else 58.dp)
+            .testTag(testTag)
+    ) {
+        if (compact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selected) {
+                        Spacer(Modifier.width(3.dp))
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = label,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Selected",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}

@@ -1344,6 +1344,7 @@ private fun TypingLiveSuggestionsContent(
 private data class PreparedSearchGridData(
     val sourceItems: List<MediaItem>,
     val columnCount: Int,
+    val isTrueMosaic: Boolean,
     val groupBy: String,
     val folderSortOrder: String,
     val listMode: Boolean,
@@ -1405,21 +1406,24 @@ private fun SubmittedResultsContent(
         }
     }
     val homeGridColumns = gridColumns.coerceIn(1, 6)
+    val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
+    val isTrueMosaic = normalizedGridStyle == "mosaic"
 
     // Search used to regroup and chunk its results synchronously during composition.
     // Prepare the exact same grouped-row structure as Home off the UI thread instead.
     var preparedGrid by remember { mutableStateOf<PreparedSearchGridData?>(null) }
-    LaunchedEffect(results, homeGridColumns, groupBy, folderSortOrder, listView) {
+    LaunchedEffect(results, homeGridColumns, isTrueMosaic, groupBy, folderSortOrder, listView) {
         val nextGrid = withContext(Dispatchers.Default) {
             val groups = groupMediaBy(results, groupBy, folderSortOrder)
             val rows = if (listView) {
                 groups.map { group -> group to emptyList<List<MediaItem>>() }
             } else {
-                buildGroupedRows(groups, homeGridColumns)
+                buildGroupedRows(groups, homeGridColumns, isTrueMosaic = isTrueMosaic)
             }
             PreparedSearchGridData(
                 sourceItems = results,
                 columnCount = homeGridColumns,
+                isTrueMosaic = isTrueMosaic,
                 groupBy = groupBy,
                 folderSortOrder = folderSortOrder,
                 listMode = listView,
@@ -1433,6 +1437,7 @@ private fun SubmittedResultsContent(
     if (currentGrid == null ||
         currentGrid.sourceItems !== results ||
         currentGrid.columnCount != homeGridColumns ||
+        currentGrid.isTrueMosaic != isTrueMosaic ||
         currentGrid.groupBy != groupBy ||
         currentGrid.folderSortOrder != folderSortOrder ||
         currentGrid.listMode != listView
@@ -1485,7 +1490,8 @@ private fun SubmittedResultsContent(
     }
     val viewMode = when {
         listView -> SearchViewMode.LIST
-        gridStyle == "square" -> SearchViewMode.GRID
+        normalizedGridStyle == "square" -> SearchViewMode.GRID
+        normalizedGridStyle == "mosaic" -> SearchViewMode.MOSAIC
         else -> SearchViewMode.MASONRY
     }
 
@@ -1677,6 +1683,47 @@ private fun SubmittedResultsContent(
                                     containerWidth = containerWidth,
                                     rowIndex = rowIndex,
                                     isSquare = false,
+                                    selectedUris = selectedResultUris,
+                                    dragSelectionController = slideSelectionController,
+                                    onToggleSelection = { item ->
+                                        selectedResultUris = if (item.uri in selectedResultUris) {
+                                            selectedResultUris - item.uri
+                                        } else {
+                                            selectedResultUris + item.uri
+                                        }
+                                    },
+                                    onOpen = onOpenMedia
+                                )
+                            }
+                        }
+                        }
+                    }
+
+                    SearchViewMode.MOSAIC -> {
+                        if (!isCollapsed) {
+                        items(
+                            count = rows.size,
+                            key = { rowIndex ->
+                                "search_mosaic_${group.dayKey}_${rows[rowIndex].first().uri}"
+                            },
+                            contentType = { rowIndex -> "search_mosaic_row_${rows[rowIndex].size}" }
+                        ) { rowIndex ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (rowIndex == rows.lastIndex) {
+                                            Modifier.padding(bottom = 12.dp)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                TrueMosaicRow(
+                                    items = rows[rowIndex],
+                                    containerWidth = containerWidth,
+                                    columns = homeGridColumns,
+                                    isLastRowInGroup = (rowIndex == rows.lastIndex),
                                     selectedUris = selectedResultUris,
                                     dragSelectionController = slideSelectionController,
                                     onToggleSelection = { item ->

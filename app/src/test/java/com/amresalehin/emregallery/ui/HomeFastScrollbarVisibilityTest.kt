@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeFastScrollbarVisibilityTest {
@@ -130,6 +132,51 @@ class HomeFastScrollbarVisibilityTest {
                 estimatedRowHeightPx = 0f
             ),
             0.01f
+        )
+    }
+
+    @Test
+    fun groupMarkersAreThinnedForLongTimelinesAndKeepTheActiveGroup() {
+        assertTrue(
+            shouldDrawFastScrollMarker(
+                index = 0,
+                markerCount = 60,
+                sectionItemIndex = 0,
+                activeItemIndex = null
+            )
+        )
+        assertFalse(
+            shouldDrawFastScrollMarker(
+                index = 1,
+                markerCount = 60,
+                sectionItemIndex = 1,
+                activeItemIndex = null
+            )
+        )
+        assertTrue(
+            shouldDrawFastScrollMarker(
+                index = 2,
+                markerCount = 60,
+                sectionItemIndex = 2,
+                activeItemIndex = null
+            )
+        )
+        assertTrue(
+            shouldDrawFastScrollMarker(
+                index = 1,
+                markerCount = 60,
+                sectionItemIndex = 1,
+                activeItemIndex = 1
+            )
+        )
+        assertFalse(
+            shouldDrawFastScrollMarker(
+                index = 0,
+                markerCount = 10,
+                sectionItemIndex = 0,
+                activeItemIndex = null,
+                maxMarkers = 0
+            )
         )
     }
 

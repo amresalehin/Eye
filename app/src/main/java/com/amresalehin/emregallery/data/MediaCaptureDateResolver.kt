@@ -149,36 +149,36 @@ object MediaCaptureDateResolver {
      * Returns DateTimeOriginal first, then DateTimeDigitized, then generic DateTime.
      * OffsetTimeOriginal / OffsetTimeDigitized / OffsetTime are applied when present.
      */
-    private fun readExifCaptureTimestamp(context: Context, item: MediaItem): Pair<Long?, Long?>? {
-        val exif = runCatching {
+    private fun readExifCaptureTimestamp(context: Context, item: MediaItem): Pair<Long?, Long?>? =
+        runCatching {
             context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { input ->
-                ExifInterface(input)
+                // Read the attributes before closing the stream; some ExifInterface versions
+                // defer access to the supplied stream's backing data.
+                val exif = ExifInterface(input)
+                val original = parseExifDateTimeMillis(
+                    dateTime = exif.getAttribute("DateTimeOriginal"),
+                    offsetTime = exif.getAttribute("OffsetTimeOriginal"),
+                    subSecond = exif.getAttribute("SubSecTimeOriginal")
+                )
+                val digitized = parseExifDateTimeMillis(
+                    dateTime = exif.getAttribute("DateTimeDigitized"),
+                    offsetTime = exif.getAttribute("OffsetTimeDigitized"),
+                    subSecond = exif.getAttribute("SubSecTimeDigitized")
+                )
+                val generic = parseExifDateTimeMillis(
+                    dateTime = exif.getAttribute("DateTime"),
+                    offsetTime = exif.getAttribute("OffsetTime"),
+                    subSecond = exif.getAttribute("SubSecTime")
+                )
+
+                when {
+                    original != null -> original to digitized
+                    digitized != null -> null to digitized
+                    generic != null -> generic to null
+                    else -> null
+                }
             }
-        }.getOrNull() ?: return null
-
-        val original = parseExifDateTimeMillis(
-            dateTime = exif.getAttribute("DateTimeOriginal"),
-            offsetTime = exif.getAttribute("OffsetTimeOriginal"),
-            subSecond = exif.getAttribute("SubSecTimeOriginal")
-        )
-        val digitized = parseExifDateTimeMillis(
-            dateTime = exif.getAttribute("DateTimeDigitized"),
-            offsetTime = exif.getAttribute("OffsetTimeDigitized"),
-            subSecond = exif.getAttribute("SubSecTimeDigitized")
-        )
-        val generic = parseExifDateTimeMillis(
-            dateTime = exif.getAttribute("DateTime"),
-            offsetTime = exif.getAttribute("OffsetTime"),
-            subSecond = exif.getAttribute("SubSecTime")
-        )
-
-        return when {
-            original != null -> original to digitized
-            digitized != null -> null to digitized
-            generic != null -> generic to null
-            else -> null
-        }
-    }
+        }.getOrNull()
 
     private fun ensureCacheLoaded(context: Context) {
         synchronized(cacheLock) {
@@ -220,20 +220,19 @@ object MediaCaptureDateResolver {
         runCatching {
             val stream = atomicFile.startWrite()
             try {
-                DataOutputStream(BufferedOutputStream(stream)).use { output ->
-                    output.writeInt(CACHE_MAGIC)
-                    output.writeInt(CACHE_VERSION)
-                    output.writeInt(entries.size)
-                    entries.forEach { (uri, value) ->
-                        output.writeUTF(uri)
-                        output.writeLong(value.dateTakenMillis)
-                        output.writeLong(value.dateAddedSeconds)
-                        output.writeLong(value.dateModifiedSeconds)
-                        output.writeLong(value.sizeBytes)
-                        output.writeLong(value.captureTimestampMillis)
-                    }
-                    output.flush()
+                val output = DataOutputStream(BufferedOutputStream(stream))
+                output.writeInt(CACHE_MAGIC)
+                output.writeInt(CACHE_VERSION)
+                output.writeInt(entries.size)
+                entries.forEach { (uri, value) ->
+                    output.writeUTF(uri)
+                    output.writeLong(value.dateTakenMillis)
+                    output.writeLong(value.dateAddedSeconds)
+                    output.writeLong(value.dateModifiedSeconds)
+                    output.writeLong(value.sizeBytes)
+                    output.writeLong(value.captureTimestampMillis)
                 }
+                output.flush()
                 atomicFile.finishWrite(stream)
             } catch (error: Throwable) {
                 atomicFile.failWrite(stream)

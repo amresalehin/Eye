@@ -32,7 +32,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -368,7 +367,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 IndexingForegroundService.STATE_PREFS,
                 Context.MODE_PRIVATE
             )
-            IndexingForegroundService.stateVersion.conflate().collect {
+            IndexingForegroundService.stateVersion.collect {
                 // Event-driven: wakes up only when IndexingForegroundService writes state (zero idle polling)
                 val task = prefs.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
                 val running = prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false)

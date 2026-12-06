@@ -60,11 +60,19 @@ fun OcrIndexingCard(
     onToggleMlKitLanguage: (String) -> Unit = {},
     onTogglePpOcrScriptPack: (String) -> Unit = {},
     onClearCache: () -> Unit,
+    availableFolders: List<FaceFolderInfo> = emptyList(),
+    onToggleFolder: (String) -> Unit = {},
+    onSelectAllFolders: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val ocrProgress = if (totalPhotos > 0) (ocrState.processed.toFloat() / totalPhotos).coerceIn(0f, 1f) else 0f
+    val indexingPhotoCount = if (countsReady) ocrState.scopedTotalPhotos else totalPhotos
+    val ocrProgress = if (indexingPhotoCount > 0) {
+        (ocrState.processed.toFloat() / indexingPhotoCount).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     val animatedProgress by animateFloatAsState(targetValue = ocrProgress, label = "ocr_progress")
     val ocrPercent = (ocrProgress * 100f).roundToInt()
 
@@ -182,7 +190,7 @@ fun OcrIndexingCard(
 
     val isRunning = ocrState.isRunning && !ocrState.isPaused
     val isPaused = ocrState.isRunning && ocrState.isPaused
-    val isCompleted = totalPhotos > 0 && ocrState.processed >= totalPhotos
+    val isCompleted = indexingPhotoCount > 0 && ocrState.processed >= indexingPhotoCount
 
     Card(
         shape = RoundedCornerShape(26.dp),
@@ -247,11 +255,11 @@ fun OcrIndexingCard(
                         onClick = {
                             if (isCompleted) {
                                 showActionMenu = true
-                            } else if (countsReady && totalPhotos > 0) {
+                            } else if (countsReady && indexingPhotoCount > 0) {
                                 onToggleOcr()
                             }
                         },
-                        enabled = countsReady && totalPhotos > 0,
+                        enabled = countsReady && indexingPhotoCount > 0,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -396,6 +404,77 @@ fun OcrIndexingCard(
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
+                if (availableFolders.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Folders",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+
+                        Surface(
+                            onClick = onSelectAllFolders,
+                            enabled = !ocrState.isRunning,
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseSurface
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseSurface
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("ocr_folders_all_pill")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = "All folders",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = if (ocrState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface
+                                            else MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ocr_folders_horizontal_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        availableFolders.forEach { folder ->
+                            val selected = !ocrState.isAllFolders && folder.path in ocrState.selectedFolders
+                            LanguageChip(
+                                label = folder.name,
+                                isSelected = selected,
+                                onClick = { onToggleFolder(folder.path) },
+                                testTag = "ocr_folder_chip_${folder.path.hashCode()}",
+                                enabled = !ocrState.isRunning
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                }
+
                 // Engine Label (No explanatory text)
                 Text(
                     text = "Engine",

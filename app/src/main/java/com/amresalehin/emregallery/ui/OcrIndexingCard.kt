@@ -520,7 +520,9 @@ fun OcrIndexingCard(
                     }
                 } else {
                     val tesseractOptions = remember {
-                        TesseractOcr.supportedLanguages.entries.map { it.value to it.key }
+                        TesseractOcr.supportedLanguages.entries
+                            .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }
+                            .map { it.value to it.key }
                     }
                     Row(
                         modifier = Modifier

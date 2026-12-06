@@ -158,6 +158,25 @@ fun IndexingStatusScreen(
                 onTogglePpOcrScriptPack = { code ->
                     onTogglePpOcrScriptPack?.invoke(code)
                 },
+                availableFolders = availableFolders,
+                onToggleFolder = { folderPath ->
+                    val isAll = uiState.ocr.isAllFolders
+                    val currentSelected = uiState.ocr.selectedFolders
+                    if (isAll) {
+                        viewModel.setOcrIndexingFolders(allFolders = false, folders = setOf(folderPath))
+                    } else {
+                        val next = if (folderPath in currentSelected) currentSelected - folderPath
+                            else currentSelected + folderPath
+                        if (next.isEmpty() || next.size >= availableFolders.size) {
+                            viewModel.setOcrIndexingFolders(allFolders = true, folders = emptySet())
+                        } else {
+                            viewModel.setOcrIndexingFolders(allFolders = false, folders = next)
+                        }
+                    }
+                },
+                onSelectAllFolders = {
+                    viewModel.setOcrIndexingFolders(allFolders = true, folders = emptySet())
+                },
                 onClearCache = {
                     scope.launch(Dispatchers.IO) {
                         TesseractOcr.clearCachedResults(context)

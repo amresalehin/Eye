@@ -1133,7 +1133,7 @@ private fun PersonalizeAiConfigCard(
     val preferences = remember { PreferencesRepository(context.applicationContext) }
     val aiClient = remember { CustomAiClient() }
 
-    var providerName by remember { mutableStateOf("Custom API") }
+    var providerName by remember { mutableStateOf("") }
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var modelId by remember { mutableStateOf("") }

@@ -70,6 +70,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.*
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
+import com.amresalehin.emregallery.data.preferences.DownloaderResultsSettingsSnapshot
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.amresalehin.emregallery.data.preferences.DownloaderSubfolderMode
 import com.amresalehin.emregallery.data.preferences.DownloaderVideoQuality
 import kotlinx.coroutines.Dispatchers
@@ -1228,13 +1231,16 @@ fun DownloaderResultsPage(
     var isDownloaded by remember { mutableStateOf(false) }
     var downloadedItemIds by remember { mutableStateOf(setOf<String>()) }
 
-    val activities by DownloadActivityManager.activities.collectAsState()
-    val finishedMediaUrls = remember(activities) {
-        activities.filter { it.status == DownloadActivityStatus.FINISHED }.map { it.mediaUrl }.toSet()
-    }
-    val finishedIds = remember(activities) {
-        activities.filter { it.status == DownloadActivityStatus.FINISHED }.map { it.id }.toSet()
-    }
+    val finishedActivityKeys by remember {
+        DownloadActivityManager.activities
+            .map { list ->
+                val finished = list.filter { it.status == DownloadActivityStatus.FINISHED }
+                finished.map { it.mediaUrl }.toSet() to finished.map { it.id }.toSet()
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptySet<String>() to emptySet<String>())
+    val finishedMediaUrls = finishedActivityKeys.first
+    val finishedIds = finishedActivityKeys.second
 
     LaunchedEffect(isEditingUrl) {
         if (isEditingUrl) {
@@ -1248,13 +1254,21 @@ fun DownloaderResultsPage(
     }
 
     val downloaderPrefs = remember { DownloaderPreferencesManager(context) }
-    val persistedMinKb by downloaderPrefs.minKbFilter.collectAsState(initial = 1)
-    val persistedMinWidth by downloaderPrefs.minWidthFilter.collectAsState(initial = 0)
-    val persistedMinHeight by downloaderPrefs.minHeightFilter.collectAsState(initial = 0)
-    val persistedShowSvg by downloaderPrefs.showSvg.collectAsState(initial = false)
-    val videoQualityCap by downloaderPrefs.videoQualityCap.collectAsState(initial = DownloaderPreferencesManager.getVideoQualityCapSync(context))
-    val audioOnlyMode by downloaderPrefs.audioOnlyMode.collectAsState(initial = DownloaderPreferencesManager.isAudioOnlySync(context))
-    val searchEnginePref by downloaderPrefs.searchEngine.collectAsState(initial = DownloaderPreferencesManager.getSearchEngineSync(context))
+    val initialResultsSettings = remember(context) {
+        DownloaderResultsSettingsSnapshot(
+            videoQualityCap = DownloaderPreferencesManager.getVideoQualityCapSync(context),
+            audioOnlyMode = DownloaderPreferencesManager.isAudioOnlySync(context),
+            searchEngine = DownloaderPreferencesManager.getSearchEngineSync(context)
+        )
+    }
+    val resultsSettings by downloaderPrefs.resultsSettings.collectAsState(initial = initialResultsSettings)
+    val persistedMinKb = resultsSettings.minKbFilter
+    val persistedMinWidth = resultsSettings.minWidthFilter
+    val persistedMinHeight = resultsSettings.minHeightFilter
+    val persistedShowSvg = resultsSettings.showSvg
+    val videoQualityCap = resultsSettings.videoQualityCap
+    val audioOnlyMode = resultsSettings.audioOnlyMode
+    val searchEnginePref = resultsSettings.searchEngine
 
     // Dimension & SVG Filters (synchronized with persistent DownloaderPreferencesManager)
     var showDimensionFilter by remember { mutableStateOf(false) }

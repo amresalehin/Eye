@@ -2052,8 +2052,6 @@ fun VideoPlayerControlsBar(
         }
     }
 
-    val position = videoState.positionMs
-    val duration = videoState.durationMs.coerceAtLeast(1L)
     val isPlaying = videoState.isPlaying
     val isMuted = videoState.isMuted
     val isFullscreen = videoState.isFullscreen
@@ -2097,49 +2095,12 @@ fun VideoPlayerControlsBar(
                     )
                 }
 
-                Text(
-                    text = formatTime(position),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFeatureSettings = "tnum",
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = controlContentColor,
-                    maxLines = 1
-                )
-
-                Slider(
-                    value = position.toFloat().coerceAtMost(duration.toFloat()),
-                    onValueChange = {
-                        isScrubbing = true
-                        videoState.isUserScrubbing = true
-                        onUserInteraction?.invoke()
-                        videoState.positionMs = it.toLong()
-                    },
-                    onValueChangeFinished = {
-                        isScrubbing = false
-                        videoState.isUserScrubbing = false
-                        onUserInteraction?.invoke()
-                        videoState.seekTo(videoState.positionMs)
-                    },
-                    valueRange = 0f..duration.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = controlContentColor,
-                        activeTrackColor = controlContentColor,
-                        inactiveTrackColor = controlContentColor.copy(alpha = 0.38f)
-                    ),
-                    modifier = Modifier
-                        .weight(1f, fill = true)
-                        .padding(horizontal = 2.dp)
-                )
-
-                Text(
-                    text = formatTime(videoState.durationMs),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFeatureSettings = "tnum",
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = controlContentColor.copy(alpha = 0.82f),
-                    maxLines = 1
+                VideoPlaybackSeekSection(
+                    videoState = videoState,
+                    controlContentColor = controlContentColor,
+                    onScrubbingChanged = { isScrubbing = it },
+                    onUserInteraction = onUserInteraction,
+                    modifier = Modifier.weight(1f, fill = true)
                 )
 
                 Row(
@@ -2320,4 +2281,72 @@ private fun formatTime(millis: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "$minutes:${seconds.toString().padStart(2, '0')}"
+}
+
+
+/**
+ * Isolated recomposition scope for the 250ms playback progress slider and timestamps so
+ * play/pause, mute, fullscreen, PiP, and track menus in [VideoPlayerControlsBar] do not
+ * recompose 4x per second during playback.
+ */
+@Composable
+private fun VideoPlaybackSeekSection(
+    videoState: ViewerVideoState,
+    controlContentColor: Color,
+    onScrubbingChanged: (Boolean) -> Unit,
+    onUserInteraction: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val position = videoState.positionMs
+    val duration = videoState.durationMs.coerceAtLeast(1L)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = formatTime(position),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = controlContentColor,
+            maxLines = 1
+        )
+
+        Slider(
+            value = position.toFloat().coerceAtMost(duration.toFloat()),
+            onValueChange = {
+                onScrubbingChanged(true)
+                videoState.isUserScrubbing = true
+                onUserInteraction?.invoke()
+                videoState.positionMs = it.toLong()
+            },
+            onValueChangeFinished = {
+                onScrubbingChanged(false)
+                videoState.isUserScrubbing = false
+                onUserInteraction?.invoke()
+                videoState.seekTo(videoState.positionMs)
+            },
+            valueRange = 0f..duration.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = controlContentColor,
+                activeTrackColor = controlContentColor,
+                inactiveTrackColor = controlContentColor.copy(alpha = 0.38f)
+            ),
+            modifier = Modifier
+                .weight(1f, fill = true)
+                .padding(horizontal = 2.dp)
+        )
+
+        Text(
+            text = formatTime(videoState.durationMs),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = controlContentColor.copy(alpha = 0.82f),
+            maxLines = 1
+        )
+    }
 }

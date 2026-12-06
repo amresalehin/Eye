@@ -68,6 +68,7 @@ import com.amresalehin.emregallery.data.BrowserBlobCaptureStore
 import com.amresalehin.emregallery.data.BrowserHistoryManager
 import com.amresalehin.emregallery.data.LiveBrowserWebViewRegistry
 import com.amresalehin.emregallery.data.BrowserSearchEngine
+import com.amresalehin.emregallery.data.preferences.BrowserSettingsSnapshot
 import com.amresalehin.emregallery.data.preferences.DownloaderPreferencesManager
 import com.amresalehin.emregallery.data.BrowserMediaExtractor
 import com.amresalehin.emregallery.data.BrowserSite
@@ -152,29 +153,33 @@ fun DirectBrowserView(
     // Give WebView's initial about:blank frame the active theme color before first draw.
     val browserSurfaceColor = MaterialTheme.colorScheme.surface.toArgb()
     val downloaderPreferences = remember(context) { DownloaderPreferencesManager(context) }
-    val defaultSearchEngine by downloaderPreferences.searchEngine.collectAsState(
-        initial = DownloaderPreferencesManager.getSearchEngineSync(context)
+    val initialBrowserSettings = remember(context) {
+        BrowserSettingsSnapshot(
+            searchEngine = DownloaderPreferencesManager.getSearchEngineSync(context),
+            desktopSiteByDefault = DownloaderPreferencesManager.getBrowserDesktopSiteByDefaultSync(context),
+            homepageUrl = DownloaderPreferencesManager.getBrowserHomepageUrlSync(context)
+        )
+    }
+    val browserSettings by downloaderPreferences.browserSettings.collectAsState(
+        initial = initialBrowserSettings
     )
-    val browserJavaScriptEnabled by downloaderPreferences.browserJavaScriptEnabled.collectAsState(initial = true)
-    val browserAdBlockingEnabled by downloaderPreferences.browserAdBlockingEnabled.collectAsState(initial = true)
-    val browserLoadImages by downloaderPreferences.browserLoadImages.collectAsState(initial = true)
-    val browserThirdPartyCookies by downloaderPreferences.browserThirdPartyCookies.collectAsState(initial = false)
-    val browserSaveHistory by downloaderPreferences.browserSaveHistory.collectAsState(initial = true)
-    val browserDesktopSiteByDefault by downloaderPreferences.browserDesktopSiteByDefault.collectAsState(
-        initial = DownloaderPreferencesManager.getBrowserDesktopSiteByDefaultSync(context)
-    )
-    val browserTextZoom by downloaderPreferences.browserTextZoom.collectAsState(initial = 100)
-    val browserSafeBrowsingEnabled by downloaderPreferences.browserSafeBrowsingEnabled.collectAsState(initial = true)
-    val browserBlockPopups by downloaderPreferences.browserBlockPopups.collectAsState(initial = true)
-    val browserBlockMixedContent by downloaderPreferences.browserBlockMixedContent.collectAsState(initial = true)
-    val browserAllowAutoplay by downloaderPreferences.browserAllowAutoplay.collectAsState(initial = true)
-    val browserPinchZoomEnabled by downloaderPreferences.browserPinchZoomEnabled.collectAsState(initial = true)
-    val browserHomepageUrl by downloaderPreferences.browserHomepageUrl.collectAsState(
-        initial = DownloaderPreferencesManager.getBrowserHomepageUrlSync(context)
-    )
-    val browserShowShortcuts by downloaderPreferences.browserShowShortcuts.collectAsState(initial = true)
-    val browserShowRecentlyVisited by downloaderPreferences.browserShowRecentlyVisited.collectAsState(initial = true)
-    val browserDarkenWebsites by downloaderPreferences.browserDarkenWebsites.collectAsState(initial = false)
+    val defaultSearchEngine = browserSettings.searchEngine
+    val browserJavaScriptEnabled = browserSettings.javaScriptEnabled
+    val browserAdBlockingEnabled = browserSettings.adBlockingEnabled
+    val browserLoadImages = browserSettings.loadImages
+    val browserThirdPartyCookies = browserSettings.thirdPartyCookies
+    val browserSaveHistory = browserSettings.saveHistory
+    val browserDesktopSiteByDefault = browserSettings.desktopSiteByDefault
+    val browserTextZoom = browserSettings.textZoom
+    val browserSafeBrowsingEnabled = browserSettings.safeBrowsingEnabled
+    val browserBlockPopups = browserSettings.blockPopups
+    val browserBlockMixedContent = browserSettings.blockMixedContent
+    val browserAllowAutoplay = browserSettings.allowAutoplay
+    val browserPinchZoomEnabled = browserSettings.pinchZoomEnabled
+    val browserHomepageUrl = browserSettings.homepageUrl
+    val browserShowShortcuts = browserSettings.showShortcuts
+    val browserShowRecentlyVisited = browserSettings.showRecentlyVisited
+    val browserDarkenWebsites = browserSettings.darkenWebsites
     val latestAdBlockingEnabled by rememberUpdatedState(browserAdBlockingEnabled)
     val latestSaveHistoryEnabled by rememberUpdatedState(browserSaveHistory)
     val coroutineScope = rememberCoroutineScope()
@@ -189,7 +194,7 @@ fun DirectBrowserView(
     }
 
     var currentUrl by remember { mutableStateOf(startUrl) }
-    var addressInput by remember { mutableStateOf(startUrl) }
+    val addressInputState = remember { mutableStateOf(startUrl) }
     var pageTitle by remember { mutableStateOf("") }
     var browserTabs by remember {
         mutableStateOf(listOf(BrowserTabSession(id = 1, url = startUrl, title = "")))
@@ -417,7 +422,7 @@ fun DirectBrowserView(
 
         activeBrowserTabId = targetTab.id
         currentUrl = targetTab.url
-        addressInput = targetTab.url
+        addressInputState.value = targetTab.url
         pageTitle = targetTab.title
         pageTitleRef.set(targetTab.title)
         activeBaseUrlRef.set(targetTab.url)
@@ -481,7 +486,7 @@ fun DirectBrowserView(
             browserTabs = listOf(BrowserTabSession(id = tabId, url = homeUrl, title = ""))
             activeBrowserTabId = tabId
             currentUrl = homeUrl
-            addressInput = homeUrl
+            addressInputState.value = homeUrl
             pageTitle = ""
             pageTitleRef.set("")
             activeBaseUrlRef.set(homeUrl)
@@ -539,7 +544,7 @@ fun DirectBrowserView(
             seenRawUrls.clear()
             lastScannedDomUrl = ""
         }
-        addressInput = formatted
+        addressInputState.value = formatted
         currentUrl = formatted
         notifyUrlIfChanged(formatted)
         if (browserSaveHistory && formatted != lastRecordedHistoryUrl) {
@@ -571,7 +576,7 @@ fun DirectBrowserView(
 
         pendingDomScanJob?.cancel()
         currentUrl = ""
-        addressInput = ""
+        addressInputState.value = ""
         pageTitle = ""
         pageTitleRef.set("")
         activeBaseUrlRef.set("")
@@ -755,77 +760,16 @@ fun DirectBrowserView(
                             Spacer(Modifier.width(7.dp))
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(vertical = 4.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (addressInput.isEmpty()) {
-                                Text(
-                                    text = "Search or type URL",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = addressInput,
-                                onValueChange = { addressInput = it },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Uri,
-                                    imeAction = ImeAction.Go
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onGo = { navigateToUrl(addressInput) }
-                                ),
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { focusState ->
-                                        isAddressBarFocused = focusState.isFocused
-                                        onAddressBarFocusChanged?.invoke(focusState.isFocused)
-                                    }
-                                    .testTag("browser_address_input")
-                            )
-                        }
-
-                        if (isAddressBarFocused && addressInput.isNotEmpty()) {
-                            IconButton(
-                                onClick = { addressInput = "" },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("browser_address_clear_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear address",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-
-                        if (isAddressBarFocused && addressInput.isNotBlank()) {
-                            IconButton(
-                                onClick = { navigateToUrl(addressInput) },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("browser_go_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = "Go",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        BrowserAddressInputSection(
+                            addressInputState = addressInputState,
+                            isAddressBarFocused = isAddressBarFocused,
+                            onFocusChanged = { focused ->
+                                isAddressBarFocused = focused
+                                onAddressBarFocusChanged?.invoke(focused)
+                            },
+                            onNavigate = { target -> navigateToUrl(target) },
+                            modifier = Modifier.weight(1f)
+                        )
 
                     // Chrome-style tab switcher: a rounded outlined tile with the tab count inside.
                     IconButton(
@@ -1510,7 +1454,7 @@ fun DirectBrowserView(
                                             seenRawUrls.clear()
                                             lastScannedDomUrl = ""
                                             currentUrl = ""
-                                            addressInput = ""
+                                            addressInputState.value = ""
                                             pageTitle = ""
                                             pageTitleRef.set("")
                                             notifyUrlIfChanged("")
@@ -1523,7 +1467,7 @@ fun DirectBrowserView(
                                                 lastScannedDomUrl = ""
                                             }
                                             currentUrl = it
-                                            addressInput = it
+                                            addressInputState.value = it
                                             notifyUrlIfChanged(it)
                                         }
                                     }
@@ -1544,7 +1488,7 @@ fun DirectBrowserView(
                                     seenRawUrls.clear()
                                     lastScannedDomUrl = ""
                                     currentUrl = navigatedUrl
-                                    addressInput = navigatedUrl
+                                    addressInputState.value = navigatedUrl
                                     notifyUrlIfChanged(navigatedUrl)
 
                                     val title = view?.title.orEmpty()
@@ -1570,13 +1514,13 @@ fun DirectBrowserView(
                                     url?.let {
                                         if (it == "about:blank" || it.isBlank()) {
                                             currentUrl = ""
-                                            addressInput = ""
+                                            addressInputState.value = ""
                                             pageTitle = ""
                                             pageTitleRef.set("")
                                             notifyUrlIfChanged("")
                                         } else {
                                             currentUrl = it
-                                            addressInput = it
+                                            addressInputState.value = it
                                             notifyUrlIfChanged(it)
                                             if (latestSaveHistoryEnabled && it != lastRecordedHistoryUrl) {
                                                 lastRecordedHistoryUrl = it
@@ -1642,7 +1586,7 @@ fun DirectBrowserView(
                                     seenRawUrls.clear()
                                     if (crashedUrl.isNotBlank()) {
                                         currentUrl = crashedUrl
-                                        addressInput = crashedUrl
+                                        addressInputState.value = crashedUrl
                                         activeBaseUrlRef.set(crashedUrl)
                                     }
                                     canGoBack = false
@@ -1724,7 +1668,7 @@ fun DirectBrowserView(
                                 } ?: recoveryUrl
                                 if (restoredUrl.isNotBlank()) {
                                     currentUrl = restoredUrl
-                                    addressInput = restoredUrl
+                                    addressInputState.value = restoredUrl
                                     activeBaseUrlRef.set(restoredUrl)
                                 }
                                 postDelayed({
@@ -2882,5 +2826,96 @@ fun BrowserEmptyHomePage(
                 }
             }
         )
+    }
+}
+
+
+/**
+ * Isolated recomposition scope for address-bar typing so each keystroke does not
+ * recompose DirectBrowserView or its WebView host.
+ */
+@Composable
+private fun BrowserAddressInputSection(
+    addressInputState: MutableState<String>,
+    isAddressBarFocused: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val addressInput = addressInputState.value
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (addressInput.isEmpty()) {
+                Text(
+                    text = "Search or type URL",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = addressInput,
+                onValueChange = { addressInputState.value = it },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Go
+                ),
+                keyboardActions = KeyboardActions(
+                    onGo = { onNavigate(addressInputState.value) }
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focusState ->
+                        onFocusChanged(focusState.isFocused)
+                    }
+                    .testTag("browser_address_input")
+            )
+        }
+
+        if (isAddressBarFocused && addressInput.isNotEmpty()) {
+            IconButton(
+                onClick = { addressInputState.value = "" },
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("browser_address_clear_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear address",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+
+        if (isAddressBarFocused && addressInput.isNotBlank()) {
+            IconButton(
+                onClick = { onNavigate(addressInputState.value) },
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("browser_go_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Go",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }

@@ -45,6 +45,36 @@ enum class DownloaderSubfolderMode(val id: String, val label: String, val descri
  * Synchronizes values to both Jetpack DataStore (for reactive Compose UI Flows)
  * and SharedPreferences (for non-blocking reads in WorkManager and downloader engines).
  */
+data class BrowserSettingsSnapshot(
+    val searchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+    val javaScriptEnabled: Boolean = true,
+    val adBlockingEnabled: Boolean = true,
+    val loadImages: Boolean = true,
+    val thirdPartyCookies: Boolean = false,
+    val saveHistory: Boolean = true,
+    val desktopSiteByDefault: Boolean = false,
+    val textZoom: Int = 100,
+    val safeBrowsingEnabled: Boolean = true,
+    val blockPopups: Boolean = true,
+    val blockMixedContent: Boolean = true,
+    val allowAutoplay: Boolean = true,
+    val pinchZoomEnabled: Boolean = true,
+    val homepageUrl: String = "",
+    val showShortcuts: Boolean = true,
+    val showRecentlyVisited: Boolean = true,
+    val darkenWebsites: Boolean = false
+)
+
+data class DownloaderResultsSettingsSnapshot(
+    val minKbFilter: Int = 1,
+    val minWidthFilter: Int = 0,
+    val minHeightFilter: Int = 0,
+    val showSvg: Boolean = false,
+    val videoQualityCap: DownloaderVideoQuality = DownloaderVideoQuality.BEST,
+    val audioOnlyMode: Boolean = false,
+    val searchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO
+)
+
 class DownloaderPreferencesManager(private val context: Context) {
 
     private val appContext = context.applicationContext
@@ -166,6 +196,48 @@ class DownloaderPreferencesManager(private val context: Context) {
 
     val browserDarkenWebsites: Flow<Boolean> = appContext.galleryDataStore.data.map { prefs ->
         prefs[KEY_BROWSER_DARKEN_WEBSITES] ?: syncPrefs.getBoolean(PREF_BROWSER_DARKEN_WEBSITES, false)
+    }.distinctUntilChanged()
+
+    /** Single-collector combined snapshot replacing 17 independent DataStore flows in DirectBrowserView. */
+    val browserSettings: Flow<BrowserSettingsSnapshot> = appContext.galleryDataStore.data.map { prefs ->
+        val rawEngine = prefs[KEY_SEARCH_ENGINE] ?: syncPrefs.getString(PREF_SEARCH_ENGINE, BrowserSearchEngine.DUCKDUCKGO.name)
+        val engine = BrowserSearchEngine.entries.firstOrNull { it.name.equals(rawEngine, ignoreCase = true) }
+            ?: BrowserSearchEngine.DUCKDUCKGO
+        BrowserSettingsSnapshot(
+            searchEngine = engine,
+            javaScriptEnabled = prefs[KEY_BROWSER_JAVASCRIPT] ?: syncPrefs.getBoolean(PREF_BROWSER_JAVASCRIPT, true),
+            adBlockingEnabled = prefs[KEY_BROWSER_AD_BLOCKING] ?: syncPrefs.getBoolean(PREF_BROWSER_AD_BLOCKING, true),
+            loadImages = prefs[KEY_BROWSER_LOAD_IMAGES] ?: syncPrefs.getBoolean(PREF_BROWSER_LOAD_IMAGES, true),
+            thirdPartyCookies = prefs[KEY_BROWSER_THIRD_PARTY_COOKIES] ?: syncPrefs.getBoolean(PREF_BROWSER_THIRD_PARTY_COOKIES, false),
+            saveHistory = prefs[KEY_BROWSER_SAVE_HISTORY] ?: syncPrefs.getBoolean(PREF_BROWSER_SAVE_HISTORY, true),
+            desktopSiteByDefault = prefs[KEY_BROWSER_DESKTOP_BY_DEFAULT] ?: syncPrefs.getBoolean(PREF_BROWSER_DESKTOP_BY_DEFAULT, false),
+            textZoom = (prefs[KEY_BROWSER_TEXT_ZOOM] ?: syncPrefs.getInt(PREF_BROWSER_TEXT_ZOOM, 100)).coerceIn(50, 200),
+            safeBrowsingEnabled = prefs[KEY_BROWSER_SAFE_BROWSING] ?: syncPrefs.getBoolean(PREF_BROWSER_SAFE_BROWSING, true),
+            blockPopups = prefs[KEY_BROWSER_BLOCK_POPUPS] ?: syncPrefs.getBoolean(PREF_BROWSER_BLOCK_POPUPS, true),
+            blockMixedContent = prefs[KEY_BROWSER_BLOCK_MIXED_CONTENT] ?: syncPrefs.getBoolean(PREF_BROWSER_BLOCK_MIXED_CONTENT, true),
+            allowAutoplay = prefs[KEY_BROWSER_ALLOW_AUTOPLAY] ?: syncPrefs.getBoolean(PREF_BROWSER_ALLOW_AUTOPLAY, true),
+            pinchZoomEnabled = prefs[KEY_BROWSER_PINCH_ZOOM] ?: syncPrefs.getBoolean(PREF_BROWSER_PINCH_ZOOM, true),
+            homepageUrl = prefs[KEY_BROWSER_HOMEPAGE_URL] ?: syncPrefs.getString(PREF_BROWSER_HOMEPAGE_URL, "").orEmpty(),
+            showShortcuts = prefs[KEY_BROWSER_SHOW_SHORTCUTS] ?: syncPrefs.getBoolean(PREF_BROWSER_SHOW_SHORTCUTS, true),
+            showRecentlyVisited = prefs[KEY_BROWSER_SHOW_RECENTLY_VISITED] ?: syncPrefs.getBoolean(PREF_BROWSER_SHOW_RECENTLY_VISITED, true),
+            darkenWebsites = prefs[KEY_BROWSER_DARKEN_WEBSITES] ?: syncPrefs.getBoolean(PREF_BROWSER_DARKEN_WEBSITES, false)
+        )
+    }.distinctUntilChanged()
+
+    /** Single-collector combined snapshot replacing 7 independent DataStore flows in DownloaderResultsPage. */
+    val resultsSettings: Flow<DownloaderResultsSettingsSnapshot> = appContext.galleryDataStore.data.map { prefs ->
+        val rawEngine = prefs[KEY_SEARCH_ENGINE] ?: syncPrefs.getString(PREF_SEARCH_ENGINE, BrowserSearchEngine.DUCKDUCKGO.name)
+        val engine = BrowserSearchEngine.entries.firstOrNull { it.name.equals(rawEngine, ignoreCase = true) }
+            ?: BrowserSearchEngine.DUCKDUCKGO
+        DownloaderResultsSettingsSnapshot(
+            minKbFilter = (prefs[KEY_MIN_KB] ?: syncPrefs.getInt(PREF_MIN_KB, 1)).coerceAtLeast(0),
+            minWidthFilter = (prefs[KEY_MIN_WIDTH] ?: syncPrefs.getInt(PREF_MIN_WIDTH, 0)).coerceAtLeast(0),
+            minHeightFilter = (prefs[KEY_MIN_HEIGHT] ?: syncPrefs.getInt(PREF_MIN_HEIGHT, 0)).coerceAtLeast(0),
+            showSvg = prefs[KEY_SHOW_SVG] ?: syncPrefs.getBoolean(PREF_SHOW_SVG, false),
+            videoQualityCap = DownloaderVideoQuality.fromId(prefs[KEY_VIDEO_QUALITY] ?: syncPrefs.getString(PREF_VIDEO_QUALITY, "BEST")),
+            audioOnlyMode = prefs[KEY_AUDIO_ONLY] ?: syncPrefs.getBoolean(PREF_AUDIO_ONLY, false),
+            searchEngine = engine
+        )
     }.distinctUntilChanged()
 
     suspend fun setVideoQualityCap(quality: DownloaderVideoQuality) {

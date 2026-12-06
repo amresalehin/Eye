@@ -305,7 +305,7 @@ bool should_add_special(const llama_model * model, const std::string & formatted
     return formatted_prompt.rfind(bos_piece, 0) != 0;
 }
 
-std::string build_formatted_prompt(const llama_model * model, const std::string & user_prompt) {
+std::string apply_model_template(const llama_model * model, const std::string & user_prompt) {
     const char * marker = mtmd_default_marker();
     const std::string user_content = std::string(marker) + user_prompt;
 
@@ -352,6 +352,71 @@ std::string build_formatted_prompt(const llama_model * model, const std::string 
     return "User: " + user_content + "\nAssistant: ";
 }
 
+size_t count_substr(const std::string & haystack, const std::string & needle) {
+    if (needle.empty()) return 0;
+    size_t count = 0;
+    size_t pos = 0;
+    while ((pos = haystack.find(needle, pos)) != std::string::npos) {
+        ++count;
+        pos += needle.size();
+    }
+    return count;
+}
+
+// Some chat templates (or the legacy llama_chat_apply_template matcher picking a
+// look-alike template) can drop or rewrite the user content, which removes the
+// <__media__> marker. mtmd_tokenize then fails with "number of media markers in
+// text (0) does not match number of bitmaps (1)". Guarantee exactly one marker.
+std::string build_formatted_prompt(const llama_model * model, const std::string & user_prompt) {
+    const std::string marker = mtmd_default_marker();
+    std::string formatted = apply_model_template(model, user_prompt);
+
+    const size_t markers = count_substr(formatted, marker);
+    if (markers == 1) {
+        return formatted;
+    }
+
+    __android_log_print(
+        ANDROID_LOG_WARN,
+        kLogTag,
+        "Chat template produced %zu media markers (expected 1); repairing prompt.",
+        markers
+    );
+
+    // Too many markers: keep the first one only.
+    if (markers > 1) {
+        const size_t first = formatted.find(marker);
+        std::string repaired = formatted.substr(0, first + marker.size());
+        size_t pos = first + marker.size();
+        size_t next;
+        while ((next = formatted.find(marker, pos)) != std::string::npos) {
+            repaired.append(formatted, pos, next - pos);
+            pos = next + marker.size();
+        }
+        repaired.append(formatted, pos, std::string::npos);
+        return repaired;
+    }
+
+    // No marker: put it right before the user's text if the template kept that.
+    if (!user_prompt.empty()) {
+        const size_t at = formatted.rfind(user_prompt);
+        if (at != std::string::npos) {
+            formatted.insert(at, marker);
+            return formatted;
+        }
+    }
+
+    // Template swallowed the user turn entirely: use an explicit generic prompt.
+    const char * tmpl = llama_model_chat_template(model, nullptr);
+    if (tmpl != nullptr && std::strstr(tmpl, "[gMASK]<sop>") != nullptr) {
+        return "[gMASK]<sop><|user|>\n" + marker + user_prompt + "<|assistant|>\n";
+    }
+    if (tmpl != nullptr && std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
+        return "<|begin_of_sentence|>User: " + marker + user_prompt + "\nAssistant: ";
+    }
+    return "<|im_start|>user\n" + marker + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+}
+
 std::string run_inference_locked(
     const uint8_t * rgb_data,
     int32_t width,
@@ -384,6 +449,15 @@ std::string run_inference_locked(
     const int32_t tok_rc = mtmd_tokenize(g_runtime.mctx, chunks.get(), &text_input, bitmaps, 1);
     if (tok_rc != 0) {
         const std::string detail = get_last_error_log();
+        __android_log_print(
+            ANDROID_LOG_ERROR,
+            kLogTag,
+            "mtmd_tokenize rc=%d image=%dx%d prompt_head=%.160s",
+            tok_rc,
+            width,
+            height,
+            formatted_prompt.c_str()
+        );
         throw std::runtime_error(
             detail.empty()
                 ? ("mtmd_tokenize failed with code " + std::to_string(tok_rc))

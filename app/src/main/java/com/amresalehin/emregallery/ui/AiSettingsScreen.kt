@@ -99,7 +99,7 @@ fun AiSettingsScreen(
                 prefs.setAnalysisOutputRequirements(requirements)
                 promptSaveMessage = successMessage
             } catch (error: Exception) {
-                promptSaveError = error.message ?: "Could not save custom prompt"
+                promptSaveError = error.message ?: "Could Not Save Custom Prompt"
             } finally {
                 isSavingPrompt = false
             }
@@ -551,7 +551,7 @@ fun AiSettingsScreen(
                                                         modelInput = ""; capabilityReport = null; testError = null
                                                         actionFeedback = null; saveError = null; testedEndpointSignature = null
                                                         modelFocusRequester.requestFocus(); keyboardController?.show()
-                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear model") }
+                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear Model") }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(modelFocusRequester)
@@ -813,7 +813,7 @@ fun AiSettingsScreen(
                                                     saveError = null
                                                     testedEndpointSignature = null
                                                 }) {
-                                                    Icon(Icons.Default.Close, contentDescription = "Clear model")
+                                                    Icon(Icons.Default.Close, contentDescription = "Clear Model")
                                                 }
                                             }
                                             IconButton(
@@ -1159,7 +1159,7 @@ fun AiSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Strict local-only mode",
+                                text = "Strict Local-Only Mode",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )

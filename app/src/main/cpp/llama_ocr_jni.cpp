@@ -1,0 +1,389 @@
+#include <jni.h>
+#include <android/log.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "llama.h"
+#include "mtmd.h"
+#include "mtmd-helper.h"
+
+namespace {
+
+constexpr const char * kLogTag = "EmreLlamaOcr";
+constexpr int32_t kContextSize = 4096;
+constexpr int32_t kBatchSize = 512;
+
+struct MtmdBitmapDeleter {
+    void operator()(mtmd_bitmap * ptr) const noexcept {
+        if (ptr != nullptr) mtmd_bitmap_free(ptr);
+    }
+};
+
+struct MtmdChunksDeleter {
+    void operator()(mtmd_input_chunks * ptr) const noexcept {
+        if (ptr != nullptr) mtmd_input_chunks_free(ptr);
+    }
+};
+
+struct LlamaSamplerDeleter {
+    void operator()(llama_sampler * ptr) const noexcept {
+        if (ptr != nullptr) llama_sampler_free(ptr);
+    }
+};
+
+struct OcrRuntimeState {
+    std::mutex mutex;
+    bool backend_initialized = false;
+    std::string model_path;
+    std::string mmproj_path;
+    int32_t threads = 4;
+    llama_model * model = nullptr;
+    llama_context * ctx = nullptr;
+    mtmd_context * mctx = nullptr;
+
+    void release_locked() noexcept {
+        if (mctx != nullptr) {
+            mtmd_free(mctx);
+            mctx = nullptr;
+        }
+        if (ctx != nullptr) {
+            llama_free(ctx);
+            ctx = nullptr;
+        }
+        if (model != nullptr) {
+            llama_model_free(model);
+            model = nullptr;
+        }
+        model_path.clear();
+        mmproj_path.clear();
+    }
+
+    void ensure_loaded_locked(
+        const std::string & new_model_path,
+        const std::string & new_mmproj_path,
+        int32_t new_threads
+    ) {
+        if (!backend_initialized) {
+            llama_backend_init();
+            backend_initialized = true;
+        }
+
+        const int32_t clamped_threads = std::clamp(new_threads, 1, 8);
+        if (model != nullptr && ctx != nullptr && mctx != nullptr &&
+            model_path == new_model_path &&
+            mmproj_path == new_mmproj_path &&
+            threads == clamped_threads) {
+            return;
+        }
+
+        release_locked();
+
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            kLogTag,
+            "Loading Deep Read VLM: model=%s mmproj=%s threads=%d",
+            new_model_path.c_str(),
+            new_mmproj_path.c_str(),
+            clamped_threads
+        );
+
+        llama_model_params mparams = llama_model_default_params();
+        mparams.n_gpu_layers = 0;
+        mparams.use_mmap = true;
+
+        model = llama_model_load_from_file(new_model_path.c_str(), mparams);
+        if (model == nullptr) {
+            throw std::runtime_error("Failed to load GGUF language model from " + new_model_path);
+        }
+
+        llama_context_params cparams = llama_context_default_params();
+        cparams.n_ctx = kContextSize;
+        cparams.n_batch = kBatchSize;
+        cparams.n_ubatch = kBatchSize;
+        cparams.n_threads = clamped_threads;
+        cparams.n_threads_batch = clamped_threads;
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+
+        ctx = llama_init_from_model(model, cparams);
+        if (ctx == nullptr) {
+            release_locked();
+            throw std::runtime_error("Failed to initialize llama_context for Deep Read.");
+        }
+
+        mtmd_context_params mtmd_params = mtmd_context_params_default();
+        mtmd_params.use_gpu = false;
+        mtmd_params.print_timings = false;
+        mtmd_params.n_threads = clamped_threads;
+        mtmd_params.media_marker = mtmd_default_marker();
+        mtmd_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+
+        mctx = mtmd_init_from_file(new_mmproj_path.c_str(), model, mtmd_params);
+        if (mctx == nullptr) {
+            release_locked();
+            throw std::runtime_error("Failed to load multimodal projector from " + new_mmproj_path);
+        }
+
+        if (!mtmd_support_vision(mctx)) {
+            release_locked();
+            throw std::runtime_error("Loaded mmproj file does not support vision input.");
+        }
+
+        model_path = new_model_path;
+        mmproj_path = new_mmproj_path;
+        threads = clamped_threads;
+    }
+};
+
+OcrRuntimeState g_runtime;
+
+std::string jstring_to_utf8(JNIEnv * env, jstring value) {
+    if (value == nullptr) return {};
+    const char * chars = env->GetStringUTFChars(value, nullptr);
+    if (chars == nullptr) return {};
+    std::string out(chars);
+    env->ReleaseStringUTFChars(value, chars);
+    return out;
+}
+
+void throw_illegal_state(JNIEnv * env, const std::string & message) {
+    jclass ex_class = env->FindClass("java/lang/IllegalStateException");
+    if (ex_class != nullptr) {
+        env->ThrowNew(ex_class, message.c_str());
+    }
+}
+
+std::string build_formatted_prompt(const llama_model * model, const std::string & user_prompt) {
+    const char * marker = mtmd_default_marker();
+    const std::string user_content = std::string(marker) + user_prompt;
+
+    const char * tmpl = llama_model_chat_template(model, nullptr);
+    if (tmpl != nullptr && tmpl[0] != '\0') {
+        llama_chat_message msg{};
+        msg.role = "user";
+        msg.content = user_content.c_str();
+
+        std::vector<char> buf(user_content.size() + 512, '\0');
+        int32_t res = llama_chat_apply_template(
+            tmpl,
+            &msg,
+            1,
+            /*add_ass=*/true,
+            buf.data(),
+            static_cast<int32_t>(buf.size())
+        );
+        if (res > static_cast<int32_t>(buf.size())) {
+            buf.resize(static_cast<size_t>(res) + 1, '\0');
+            res = llama_chat_apply_template(
+                tmpl,
+                &msg,
+                1,
+                /*add_ass=*/true,
+                buf.data(),
+                static_cast<int32_t>(buf.size())
+            );
+        }
+        if (res > 0) {
+            return std::string(buf.data(), static_cast<size_t>(res));
+        }
+
+        // Fallback for Jinja templates with custom macros (such as GLM-OCR or PaddleOCR-VL).
+        if (std::strstr(tmpl, "[gMASK]<sop>") != nullptr) {
+            return "[gMASK]<sop><|user|>\n" + user_content + "<|assistant|>\n";
+        }
+        if (std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
+            return "<|begin_of_sentence|>User: " + user_content + "\nAssistant: ";
+        }
+        return "<|im_start|>user\n" + user_content + "<|im_end|>\n<|im_start|>assistant\n";
+    }
+
+    return "User: " + user_content + "\nAssistant: ";
+}
+
+std::string run_inference_locked(
+    const uint8_t * rgb_data,
+    int32_t width,
+    int32_t height,
+    const std::string & prompt,
+    int32_t max_tokens
+) {
+    std::unique_ptr<mtmd_bitmap, MtmdBitmapDeleter> bitmap(
+        mtmd_bitmap_init(static_cast<uint32_t>(width), static_cast<uint32_t>(height), rgb_data)
+    );
+    if (!bitmap) {
+        throw std::runtime_error("Failed to create mtmd vision bitmap.");
+    }
+
+    const std::string formatted_prompt = build_formatted_prompt(g_runtime.model, prompt);
+    const mtmd_bitmap * bitmaps[1] = { bitmap.get() };
+
+    mtmd_input_text text_input{};
+    text_input.text = formatted_prompt.c_str();
+    text_input.add_special = true;
+    text_input.parse_special = true;
+
+    std::unique_ptr<mtmd_input_chunks, MtmdChunksDeleter> chunks(mtmd_input_chunks_init());
+    if (!chunks) {
+        throw std::runtime_error("Failed to allocate mtmd input chunks.");
+    }
+
+    const int32_t tok_rc = mtmd_tokenize(g_runtime.mctx, chunks.get(), &text_input, bitmaps, 1);
+    if (tok_rc != 0) {
+        throw std::runtime_error("mtmd_tokenize failed with code " + std::to_string(tok_rc));
+    }
+
+    llama_memory_clear(llama_get_memory(g_runtime.ctx), true);
+
+    llama_pos n_past = 0;
+    const int32_t eval_rc = mtmd_helper_eval_chunks(
+        g_runtime.mctx,
+        g_runtime.ctx,
+        chunks.get(),
+        /*n_past=*/0,
+        /*seq_id=*/0,
+        kBatchSize,
+        /*logits_last=*/true,
+        &n_past
+    );
+    if (eval_rc != 0) {
+        throw std::runtime_error("mtmd_helper_eval_chunks failed with code " + std::to_string(eval_rc));
+    }
+
+    const llama_vocab * vocab = llama_model_get_vocab(g_runtime.model);
+    const auto sparams = llama_sampler_chain_default_params();
+    std::unique_ptr<llama_sampler, LlamaSamplerDeleter> sampler(llama_sampler_chain_init(sparams));
+    if (!sampler) {
+        throw std::runtime_error("Failed to create llama sampler chain.");
+    }
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+
+    const int32_t token_budget = std::clamp(max_tokens, 1, 2048);
+    const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(g_runtime.ctx));
+    std::string output;
+    output.reserve(static_cast<size_t>(token_budget) * 4);
+
+    std::vector<char> piece_buf(256);
+    for (int32_t i = 0; i < token_budget && n_past < n_ctx - 1; ++i) {
+        llama_token token = llama_sampler_sample(sampler.get(), g_runtime.ctx, -1);
+        llama_sampler_accept(sampler.get(), token);
+
+        if (llama_vocab_is_eog(vocab, token)) {
+            break;
+        }
+
+        int32_t piece_len = llama_token_to_piece(
+            vocab,
+            token,
+            piece_buf.data(),
+            static_cast<int32_t>(piece_buf.size()),
+            /*lstrip=*/0,
+            /*special=*/false
+        );
+        if (piece_len < 0) {
+            piece_buf.resize(static_cast<size_t>(-piece_len) + 1);
+            piece_len = llama_token_to_piece(
+                vocab,
+                token,
+                piece_buf.data(),
+                static_cast<int32_t>(piece_buf.size()),
+                /*lstrip=*/0,
+                /*special=*/false
+            );
+        }
+        if (piece_len > 0) {
+            output.append(piece_buf.data(), static_cast<size_t>(piece_len));
+        }
+
+        llama_batch batch = llama_batch_get_one(&token, 1);
+        if (llama_decode(g_runtime.ctx, batch) != 0) {
+            break;
+        }
+        ++n_past;
+    }
+
+    return output;
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL
+Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb(
+    JNIEnv * env,
+    jclass /*clazz*/,
+    jstring jModelPath,
+    jstring jMmprojPath,
+    jbyteArray jRgbBytes,
+    jint width,
+    jint height,
+    jstring jPrompt,
+    jint maxTokens,
+    jint threads
+) {
+    try {
+        const std::string model_path = jstring_to_utf8(env, jModelPath);
+        const std::string mmproj_path = jstring_to_utf8(env, jMmprojPath);
+        const std::string prompt = jstring_to_utf8(env, jPrompt);
+
+        if (model_path.empty() || mmproj_path.empty()) {
+            throw std::runtime_error("Model path and mmproj path must be non-empty.");
+        }
+        if (jRgbBytes == nullptr || width <= 0 || height <= 0) {
+            throw std::runtime_error("Invalid RGB image buffer or dimensions.");
+        }
+
+        const jsize byte_len = env->GetArrayLength(jRgbBytes);
+        const int64_t expected_len = static_cast<int64_t>(width) * static_cast<int64_t>(height) * 3;
+        if (static_cast<int64_t>(byte_len) != expected_len) {
+            throw std::runtime_error("RGB byte array length does not match width * height * 3.");
+        }
+
+        std::vector<uint8_t> rgb_copy(static_cast<size_t>(byte_len));
+        env->GetByteArrayRegion(
+            jRgbBytes,
+            0,
+            byte_len,
+            reinterpret_cast<jbyte *>(rgb_copy.data())
+        );
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+
+        std::lock_guard<std::mutex> lock(g_runtime.mutex);
+        g_runtime.ensure_loaded_locked(model_path, mmproj_path, threads);
+        const std::string text = run_inference_locked(
+            rgb_copy.data(),
+            width,
+            height,
+            prompt,
+            maxTokens
+        );
+        return env->NewStringUTF(text.c_str());
+    } catch (const std::exception & ex) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Deep Read native error: %s", ex.what());
+        throw_illegal_state(env, ex.what());
+        return nullptr;
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Deep Read native unknown error");
+        throw_illegal_state(env, "Unexpected native error during Deep Read inference.");
+        return nullptr;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeRelease(
+    JNIEnv * /*env*/,
+    jclass /*clazz*/
+) {
+    std::lock_guard<std::mutex> lock(g_runtime.mutex);
+    g_runtime.release_locked();
+}
+
+}  // extern "C"

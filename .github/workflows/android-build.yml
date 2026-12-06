@@ -19,6 +19,8 @@ concurrency:
 env:
   TARGET_ABIS: arm64-v8a
   NDK_VERSION: 27.2.12479018
+  CMAKE_VERSION: 3.22.1
+  LLAMA_CPP_COMMIT: db1165480c214ae0634bb6ad8a6ddc3783f6022b
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
 
@@ -66,16 +68,18 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
           fi
 
-      # Hosted runners are ephemeral; cache the pinned NDK so sdkmanager does not
+      # Hosted runners are ephemeral; cache the pinned NDK and CMake so sdkmanager does not
       # download and unpack the large native toolchain on every push.
-      - name: Cache Android NDK
+      - name: Cache Android NDK and CMake
         uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
-          key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+            ${{ env.ANDROID_SDK_ROOT }}/cmake/${{ env.CMAKE_VERSION }}
+          key: android-ndk-cmake-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.CMAKE_VERSION }}
 
-      # Ensure AGP has the pinned NDK tools for native libraries supplied by AAR dependencies.
-      - name: Ensure Android NDK and LLVM tools
+      # Ensure AGP has the pinned NDK, CMake, and LLVM tools for libemre_llama_ocr.so and AAR libraries.
+      - name: Ensure Android NDK, CMake, and LLVM tools
         shell: bash
         run: |
           set -euo pipefail
@@ -97,6 +101,13 @@ jobs:
             set -o pipefail
           fi
 
+          CMAKE_ROOT="$SDK_ROOT/cmake/$CMAKE_VERSION"
+          if [ ! -x "$CMAKE_ROOT/bin/cmake" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmake;$CMAKE_VERSION"
+            set -o pipefail
+          fi
+
           TOOLCHAIN_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           LLVM_READELF="$TOOLCHAIN_BIN/llvm-readelf"
           if [ ! -x "$LLVM_READELF" ]; then
@@ -107,6 +118,35 @@ jobs:
           echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
           echo "LLVM_READELF=$LLVM_READELF" >> "$GITHUB_ENV"
           "$LLVM_READELF" --version
+
+      # Cache pinned llama.cpp source (b12844) for Deep Read native OCR runtime
+      - name: Cache llama.cpp source
+        uses: actions/cache@v4
+        with:
+          path: third_party/llama.cpp
+          key: llama-cpp-src-${{ env.LLAMA_CPP_COMMIT }}
+
+      - name: Fetch pinned llama.cpp source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f third_party/llama.cpp/CMakeLists.txt ]; then
+            mkdir -p third_party/llama.cpp
+            git -C third_party/llama.cpp init
+            git -C third_party/llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+            git -C third_party/llama.cpp fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+            git -C third_party/llama.cpp checkout --detach FETCH_HEAD
+          fi
+          echo "llama.cpp ready at $(git -C third_party/llama.cpp rev-parse --short HEAD)"
+
+      # Cache CMake/Ninja native build directory for fast incremental builds
+      - name: Cache native CMake build
+        uses: actions/cache@v4
+        with:
+          path: app/.cxx
+          key: llama-cxx-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.LLAMA_CPP_COMMIT }}-${{ hashFiles('app/src/main/cpp/**') }}
+          restore-keys: |
+            llama-cxx-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.LLAMA_CPP_COMMIT }}-
 
       # Java
       - name: Set up JDK 17
@@ -132,7 +172,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .gradle/configuration-cache
-          key: gradle-config-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          key: gradle-config-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', 'app/src/main/cpp/CMakeLists.txt') }}
           restore-keys: |
             gradle-config-${{ runner.os }}-
 
@@ -140,19 +180,21 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Every push produces a tested debug APK quickly. The R8 optimized variant
-      # is retained for PR/manual validation, where the extra shrinker work is useful.
+      # Run JVM unit tests without waiting on NDK compilation, then assemble APKs
+      # with libemre_llama_ocr.so bundled for Deep Read VLM OCR.
       - name: Run unit tests and assemble APKs
         shell: bash
         run: |
           set -euo pipefail
-          GRADLE_TASKS=(testDebugUnitTest assembleDebug)
+          bash ./gradlew -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false testDebugUnitTest
+
+          APK_TASKS=(assembleDebug)
           if [ "$GITHUB_EVENT_NAME" != "push" ]; then
-            GRADLE_TASKS+=(assembleOptimized)
+            APK_TASKS+=(assembleOptimized)
           else
             echo "Push build: skipping the additional R8 optimized APK; debug APK and unit tests remain required."
           fi
-          bash ./gradlew -PabiFilters="$TARGET_ABIS" "${GRADLE_TASKS[@]}"
+          bash ./gradlew -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true "${APK_TASKS[@]}"
 
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
           if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
@@ -232,12 +274,16 @@ jobs:
             local TMP_NATIVE_DIR
             TMP_NATIVE_DIR=$(mktemp -d)
             local NATIVE_COUNT=0
+            local HAS_DEEP_READ_SO=0
             while IFS= read -r APK_ENTRY; do
               [ -n "$APK_ENTRY" ] || continue
               local DEST="$TMP_NATIVE_DIR/$APK_ENTRY"
               mkdir -p "$(dirname "$DEST")"
               unzip -p "$APK_PATH" "$APK_ENTRY" > "$DEST"
               NATIVE_COUNT=$((NATIVE_COUNT + 1))
+              if [ "$APK_ENTRY" = "lib/arm64-v8a/libemre_llama_ocr.so" ]; then
+                HAS_DEEP_READ_SO=1
+              fi
               if "$LLVM_READELF" --sections --wide "$DEST" | grep -Eq '[.](z?debug)_[[:alnum:]_]+'; then
                 echo "$APK_LABEL contains native debug sections: $APK_ENTRY"
                 rm -rf "$TMP_NATIVE_DIR"
@@ -249,7 +295,11 @@ jobs:
               echo "$APK_LABEL contains no native libraries"
               exit 1
             fi
-            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries with no debug sections."
+            if [ "$HAS_DEEP_READ_SO" -ne 1 ]; then
+              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_llama_ocr.so (Deep Read runtime)"
+              exit 1
+            fi
+            echo "$APK_LABEL: verified $NATIVE_COUNT native libraries (including libemre_llama_ocr.so) with no debug sections."
           }
 
           verify_apk "$DEBUG_APK" "Debug APK"

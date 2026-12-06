@@ -12,11 +12,18 @@ val requestedAbis = project.findProperty("abiFilters")
     ?.takeIf { it.isNotEmpty() }
     ?: listOf("arm64-v8a", "x86_64")
 
+val buildLlamaNative = project.findProperty("buildLlamaNative")
+    ?.toString()
+    ?.toBooleanStrictOrNull()
+    ?: true
+
+val localLlamaCppDir = rootProject.file("third_party/llama.cpp")
+
 android {
     namespace = "com.amresalehin.emregallery"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
     compileSdk = 36
-    // AGP uses the NDK LLVM tools to package/strip native libraries from dependencies.
+    // AGP uses the NDK LLVM tools to compile libemre_llama_ocr.so and package/strip native libraries.
     ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "com.amresalehin.emregallery"
@@ -28,6 +35,30 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += requestedAbis
+        }
+        if (buildLlamaNative) {
+            externalNativeBuild {
+                cmake {
+                    val cmakeArgs = mutableListOf(
+                        "-DANDROID_STL=c++_shared",
+                        "-DCMAKE_BUILD_TYPE=Release"
+                    )
+                    if (localLlamaCppDir.resolve("CMakeLists.txt").isFile) {
+                        cmakeArgs += "-DLLAMA_CPP_DIR=${localLlamaCppDir.absolutePath}"
+                    }
+                    arguments(*cmakeArgs.toTypedArray())
+                    targets("emre_llama_ocr")
+                }
+            }
+        }
+    }
+
+    if (buildLlamaNative) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 

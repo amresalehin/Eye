@@ -36,6 +36,12 @@
 }
 -keep class com.amresalehin.emregallery.data.GalleryDlEngine { *; }
 
+# Deep Read Tier-2 llama.cpp JNI bridge
+-keep class com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge {
+    native <methods>;
+    *;
+}
+
 # WorkManager CoroutineWorker reflective instantiation
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
@@ -75,4 +81,3 @@
 # Media3 / ExoPlayer
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
-

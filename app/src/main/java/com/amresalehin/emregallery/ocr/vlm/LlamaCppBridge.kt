@@ -1,14 +1,17 @@
 package com.amresalehin.emregallery.ocr.vlm
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+
 /**
- * Pluggable native bridge for running multimodal GGUF OCR models via llama.cpp (`mtmd`).
+ * Pluggable native bridge for running multimodal GGUF OCR models via llama.cpp (`libmtmd`).
  *
- * Loads `libemre_llama_ocr.so` lazily when present in `jniLibs/arm64-v8a/`. Keeping loading
- * lazy ensures the base APK compiles and runs cleanly even when the optional native llama.cpp
- * binary has not been packaged yet.
+ * Loads `libemre_llama_ocr.so` lazily when packaged in the APK. Keeping loading lazy ensures
+ * JVM unit tests and non-native test builds run cleanly without requiring the native binary.
  */
 interface DeepReadBackend {
     fun isAvailable(): Boolean
+
     fun extractDocument(
         modelPath: String,
         mmprojPath: String,
@@ -17,6 +20,21 @@ interface DeepReadBackend {
         maxTokens: Int = 1024,
         threads: Int = 4
     ): String
+
+    fun extractDocumentRgb(
+        modelPath: String,
+        mmprojPath: String,
+        rgbBytes: ByteArray,
+        width: Int,
+        height: Int,
+        prompt: String,
+        maxTokens: Int = 1024,
+        threads: Int = 4
+    ): String {
+        throw UnsupportedOperationException("RGB extraction is not implemented by this backend.")
+    }
+
+    fun release() {}
 }
 
 object LlamaCppBridge : DeepReadBackend {
@@ -62,16 +80,107 @@ object LlamaCppBridge : DeepReadBackend {
         check(ensureLoaded()) {
             "On-device llama.cpp native runtime (lib$NATIVE_LIB_NAME.so) is not packaged in this build."
         }
-        return nativeExtractDocument(modelPath, mmprojPath, imagePath, prompt, maxTokens, threads)
+        val decoded = BitmapFactory.decodeFile(imagePath)
+            ?: error("Could not decode image at $imagePath for Deep Read.")
+        return try {
+            val rgb = bitmapToRgbBytes(decoded)
+            nativeExtractDocumentRgb(
+                modelPath = modelPath,
+                mmprojPath = mmprojPath,
+                rgbBytes = rgb,
+                width = decoded.width,
+                height = decoded.height,
+                prompt = prompt,
+                maxTokens = maxTokens,
+                threads = threads
+            )
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    override fun extractDocumentRgb(
+        modelPath: String,
+        mmprojPath: String,
+        rgbBytes: ByteArray,
+        width: Int,
+        height: Int,
+        prompt: String,
+        maxTokens: Int,
+        threads: Int
+    ): String {
+        customBackend?.let { backend ->
+            return backend.extractDocumentRgb(
+                modelPath = modelPath,
+                mmprojPath = mmprojPath,
+                rgbBytes = rgbBytes,
+                width = width,
+                height = height,
+                prompt = prompt,
+                maxTokens = maxTokens,
+                threads = threads
+            )
+        }
+        check(ensureLoaded()) {
+            "On-device llama.cpp native runtime (lib$NATIVE_LIB_NAME.so) is not packaged in this build."
+        }
+        return nativeExtractDocumentRgb(
+            modelPath = modelPath,
+            mmprojPath = mmprojPath,
+            rgbBytes = rgbBytes,
+            width = width,
+            height = height,
+            prompt = prompt,
+            maxTokens = maxTokens,
+            threads = threads
+        )
+    }
+
+    override fun release() {
+        customBackend?.release()
+        if (libraryLoaded) {
+            runCatching { nativeRelease() }
+        }
+    }
+
+    internal fun bitmapToRgbBytes(bitmap: Bitmap): ByteArray {
+        val argbBitmap = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+            bitmap
+        } else {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        try {
+            val width = argbBitmap.width
+            val height = argbBitmap.height
+            val pixels = IntArray(width * height)
+            argbBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val rgb = ByteArray(pixels.size * 3)
+            var out = 0
+            for (pixel in pixels) {
+                rgb[out++] = ((pixel shr 16) and 0xFF).toByte()
+                rgb[out++] = ((pixel shr 8) and 0xFF).toByte()
+                rgb[out++] = (pixel and 0xFF).toByte()
+            }
+            return rgb
+        } finally {
+            if (argbBitmap !== bitmap) {
+                argbBitmap.recycle()
+            }
+        }
     }
 
     @JvmStatic
-    private external fun nativeExtractDocument(
+    private external fun nativeExtractDocumentRgb(
         modelPath: String,
         mmprojPath: String,
-        imagePath: String,
+        rgbBytes: ByteArray,
+        width: Int,
+        height: Int,
         prompt: String,
         maxTokens: Int,
         threads: Int
     ): String
+
+    @JvmStatic
+    private external fun nativeRelease()
 }

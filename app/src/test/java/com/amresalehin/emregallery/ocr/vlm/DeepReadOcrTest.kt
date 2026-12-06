@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ocr.vlm
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
@@ -14,6 +15,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.RandomAccessFile
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -25,6 +28,7 @@ class DeepReadOcrTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         TesseractOcr.clearCachedResults(context)
+        LlamaCppBridge.customBackend = null
         DeepReadModel.entries.forEach { DeepReadModelManager.deleteModel(context, it) }
     }
 
@@ -33,8 +37,37 @@ class DeepReadOcrTest {
         assertEquals(DeepReadModel.GLM_OCR_0_9B, DeepReadModel.fromId(null))
         assertEquals(DeepReadModel.PADDLE_OCR_VL_1_6, DeepReadModel.fromId("paddleocr_vl_1_6_q4_k_m"))
 
+        assertEquals("GLM-OCR-Q8_0.gguf", DeepReadModel.GLM_OCR_0_9B.ggufFileName)
+        assertEquals("mmproj-GLM-OCR-Q8_0.gguf", DeepReadModel.GLM_OCR_0_9B.mmprojFileName)
+        assertEquals("Text Recognition:", DeepReadModel.GLM_OCR_0_9B.defaultPrompt)
+
+        assertEquals("PaddleOCR-VL-1.6-GGUF.gguf", DeepReadModel.PADDLE_OCR_VL_1_6.ggufFileName)
+        assertEquals("PaddleOCR-VL-1.6-GGUF-mmproj.gguf", DeepReadModel.PADDLE_OCR_VL_1_6.mmprojFileName)
+        assertEquals("https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/resolve/main", DeepReadModel.PADDLE_OCR_VL_1_6.defaultBaseUrl)
+        assertEquals("OCR:", DeepReadModel.PADDLE_OCR_VL_1_6.defaultPrompt)
+
         DeepReadModelManager.setSelectedModel(context, DeepReadModel.PADDLE_OCR_VL_1_6)
         assertEquals(DeepReadModel.PADDLE_OCR_VL_1_6, DeepReadModelManager.getSelectedModel(context))
+    }
+
+    @Test
+    fun validatesGgufMagicHeaderBeforeMarkingInstalled() {
+        val model = DeepReadModel.GLM_OCR_0_9B
+        val dir = DeepReadModelManager.getModelDir(context, model)
+        dir.mkdirs()
+
+        val gguf = DeepReadModelManager.ggufFile(context, model)
+        val mmproj = DeepReadModelManager.mmprojFile(context, model)
+
+        // Write invalid (non-GGUF) 1.1 MB files first.
+        writeDummyFile(gguf, "HTML", 1_100_000L)
+        writeDummyFile(mmproj, "HTML", 1_100_000L)
+        assertFalse(DeepReadModelManager.isModelInstalled(context, model))
+
+        // Write valid GGUF magic headers.
+        writeDummyFile(gguf, "GGUF", 1_100_000L)
+        writeDummyFile(mmproj, "GGUF", 1_100_000L)
+        assertTrue(DeepReadModelManager.isModelInstalled(context, model))
     }
 
     @Test
@@ -46,6 +79,48 @@ class DeepReadOcrTest {
         assertEquals(OcrResultStatus.FAILED, result.status)
         assertEquals(DeepReadOcrEngine.ENGINE_ID, result.engine)
         assertTrue(result.errorMessage.orEmpty().contains("not downloaded", ignoreCase = true))
+    }
+
+    @Test
+    fun recognizesDocumentUsingModelNativePromptWhenBackendIsAvailable() {
+        val model = DeepReadModel.PADDLE_OCR_VL_1_6
+        val dir = DeepReadModelManager.getModelDir(context, model)
+        dir.mkdirs()
+        writeDummyFile(DeepReadModelManager.ggufFile(context, model), "GGUF", 1_100_000L)
+        writeDummyFile(DeepReadModelManager.mmprojFile(context, model), "GGUF", 1_100_000L)
+
+        val imageFile = File(context.cacheDir, "deep_read_unit_test.png")
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        imageFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        var capturedPrompt = ""
+        val fakeBackend = object : DeepReadBackend {
+            override fun isAvailable(): Boolean = true
+            override fun extractDocument(
+                modelPath: String,
+                mmprojPath: String,
+                imagePath: String,
+                prompt: String,
+                maxTokens: Int,
+                threads: Int
+            ): String {
+                capturedPrompt = prompt
+                return "# Verified Markdown"
+            }
+        }
+
+        val result = DeepReadOcrEngine.recognizeDocument(
+            context = context,
+            uri = Uri.fromFile(imageFile),
+            model = model,
+            backend = fakeBackend
+        )
+        imageFile.delete()
+
+        assertEquals(OcrResultStatus.SUCCESS, result.status)
+        assertEquals("# Verified Markdown", result.text)
+        assertEquals("OCR:", capturedPrompt)
     }
 
     @Test
@@ -75,5 +150,13 @@ class DeepReadOcrTest {
         assertTrue(stored.any { it.engine == "pp_ocrv5" })
         assertTrue(stored.any { it.engine == DeepReadOcrEngine.ENGINE_ID })
         assertTrue(TesseractOcr.searchCachedResults(context, "Darjeeling").contains(uri.toString()))
+    }
+
+    private fun writeDummyFile(file: File, magic: String, sizeBytes: Long) {
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(sizeBytes)
+            raf.seek(0L)
+            raf.write(magic.toByteArray(Charsets.US_ASCII))
+        }
     }
 }

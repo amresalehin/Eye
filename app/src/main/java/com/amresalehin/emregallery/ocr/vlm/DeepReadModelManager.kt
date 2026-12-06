@@ -1,9 +1,12 @@
 package com.amresalehin.emregallery.ocr.vlm
 
 import android.content.Context
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 
 /**
  * Manages optional on-demand GGUF + multimodal projector downloads for Tier-2 "Deep Read" OCR.
@@ -17,6 +20,17 @@ object DeepReadModelManager {
     private const val PREFS_NAME = "deep_read_ocr_prefs"
     private const val KEY_SELECTED_MODEL = "selected_model_id"
     private const val MIN_GGUF_BYTES = 1024L * 1024L // 1 MB sanity floor
+    private val GGUF_MAGIC = byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte())
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     fun getRootDir(context: Context): File =
         File(context.applicationContext.filesDir, STORAGE_SUBPATH)
@@ -40,12 +54,19 @@ object DeepReadModelManager {
         prefs.edit().putString(KEY_SELECTED_MODEL, model.id).apply()
     }
 
-    fun isModelInstalled(context: Context, model: DeepReadModel): Boolean {
-        val gguf = ggufFile(context, model)
-        val mmproj = mmprojFile(context, model)
-        return gguf.isFile && gguf.length() >= MIN_GGUF_BYTES &&
-            mmproj.isFile && mmproj.length() >= MIN_GGUF_BYTES
+    fun isValidGgufFile(file: File): Boolean {
+        if (!file.isFile || file.length() < MIN_GGUF_BYTES) return false
+        return runCatching {
+            val header = ByteArray(4)
+            RandomAccessFile(file, "r").use { raf ->
+                if (raf.read(header) != 4) return false
+            }
+            header.contentEquals(GGUF_MAGIC)
+        }.getOrDefault(false)
     }
+
+    fun isModelInstalled(context: Context, model: DeepReadModel): Boolean =
+        isValidGgufFile(ggufFile(context, model)) && isValidGgufFile(mmprojFile(context, model))
 
     fun getModelStorageBytes(context: Context, model: DeepReadModel): Long {
         val ggufBytes = ggufFile(context, model).let { if (it.isFile) it.length() else 0L }
@@ -82,8 +103,10 @@ object DeepReadModelManager {
         )
     }
 
-    fun deleteModel(context: Context, model: DeepReadModel): Boolean =
-        getModelDir(context, model).deleteRecursively()
+    fun deleteModel(context: Context, model: DeepReadModel): Boolean {
+        LlamaCppBridge.release()
+        return getModelDir(context, model).deleteRecursively()
+    }
 
     private fun downloadFile(
         urlString: String,
@@ -91,50 +114,62 @@ object DeepReadModelManager {
         stageLabel: String,
         onProgress: ((Long, Long, String) -> Unit)?
     ) {
-        if (destination.isFile && destination.length() >= MIN_GGUF_BYTES) return
-        val temp = File(destination.parentFile, "${destination.name}.tmp_${System.currentTimeMillis()}")
+        if (isValidGgufFile(destination)) return
+        val partFile = File(destination.parentFile, "${destination.name}.part")
+        val existingBytes = if (partFile.isFile) partFile.length() else 0L
         try {
-            val connection = URL(urlString).openConnection() as HttpURLConnection
-            connection.connectTimeout = 20_000
-            connection.readTimeout = 120_000
-            connection.instanceFollowRedirects = true
-            try {
-                connection.connect()
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                    error("HTTP ${connection.responseCode} while downloading $urlString")
+            val requestBuilder = Request.Builder()
+                .url(urlString)
+                .header("User-Agent", "EmreGallery/1.0 (Android)")
+            if (existingBytes > 0L) {
+                requestBuilder.header("Range", "bytes=$existingBytes-")
+            }
+
+            httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                val isPartial = response.code == 206 && existingBytes > 0L
+                if (!response.isSuccessful && !isPartial) {
+                    if (response.code == 416 && existingBytes > 0L) {
+                        partFile.delete()
+                    }
+                    error("HTTP ${response.code} while downloading $urlString")
                 }
-                val total = connection.contentLengthLong.coerceAtLeast(0L)
-                var downloaded = 0L
+
+                val body = response.body ?: error("Empty response body for $urlString")
+                val contentLength = body.contentLength()
+                val resumeOffset = if (isPartial) existingBytes else 0L
+                val totalBytes = if (contentLength > 0L) resumeOffset + contentLength else 0L
+
+                var downloaded = resumeOffset
                 var lastReportTime = 0L
                 val buffer = ByteArray(64 * 1024)
-                connection.inputStream.use { input ->
-                    temp.outputStream().use { output ->
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile, isPartial).use { output ->
                         while (true) {
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)
                             downloaded += read
                             val now = System.currentTimeMillis()
-                            if (now - lastReportTime >= 250L || (total > 0L && downloaded >= total)) {
+                            if (now - lastReportTime >= 250L || (totalBytes > 0L && downloaded >= totalBytes)) {
                                 lastReportTime = now
-                                onProgress?.invoke(downloaded, total, stageLabel)
+                                onProgress?.invoke(downloaded, totalBytes, stageLabel)
                             }
                         }
                     }
                 }
-            } finally {
-                connection.disconnect()
             }
-            if (temp.length() < MIN_GGUF_BYTES) {
-                error("Downloaded model file '${destination.name}' is incomplete.")
+
+            if (!isValidGgufFile(partFile)) {
+                partFile.delete()
+                error("Downloaded file '${destination.name}' is not a valid GGUF binary.")
             }
             if (destination.exists()) destination.delete()
-            if (!temp.renameTo(destination)) {
-                temp.copyTo(destination, overwrite = true)
-                temp.delete()
+            if (!partFile.renameTo(destination)) {
+                partFile.copyTo(destination, overwrite = true)
+                partFile.delete()
             }
         } catch (e: Exception) {
-            temp.delete()
             throw IllegalStateException("Deep Read download failed: ${e.message}", e)
         }
     }

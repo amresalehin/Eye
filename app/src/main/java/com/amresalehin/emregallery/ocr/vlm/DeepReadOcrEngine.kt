@@ -20,13 +20,11 @@ object DeepReadOcrEngine {
 
     const val ENGINE_ID = "deep_read_vlm"
     const val LANGUAGE_CODE = "markdown"
-    private const val MAX_VLM_IMAGE_DIMENSION = 1600
+    private const val MAX_VLM_IMAGE_DIMENSION = 1280
     private const val DEFAULT_MAX_TOKENS = 1024
     private const val DEFAULT_THREADS = 4
 
-    const val DEFAULT_PROMPT =
-        "Extract all text, tables, mathematical formulas, and handwritten notes from this image " +
-            "verbatim as clean Markdown. Preserve reading order and layout without adding commentary."
+    const val DEFAULT_PROMPT = "Text Recognition:"
 
     fun recognizeDocument(
         context: Context,
@@ -55,26 +53,52 @@ object DeepReadOcrEngine {
             )
         }
 
-        val tempImage = File(context.cacheDir, "deep_read_${System.currentTimeMillis()}.jpg")
+        val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
+        val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
+        val prompt = model.defaultPrompt
+        var tempImage: File? = null
+
         try {
             val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
                 ?: error("Could not decode image for Deep Read.")
-            try {
-                tempImage.outputStream().use { out ->
-                    decoded.bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                }
-            } finally {
-                decoded.bitmap.recycle()
-            }
 
-            val markdown = backend.extractDocument(
-                modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath,
-                mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath,
-                imagePath = tempImage.absolutePath,
-                prompt = DEFAULT_PROMPT,
-                maxTokens = DEFAULT_MAX_TOKENS,
-                threads = DEFAULT_THREADS
-            ).trim()
+            val markdown = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
+                val width = decoded.bitmap.width
+                val height = decoded.bitmap.height
+                val rgbBytes = try {
+                    LlamaCppBridge.bitmapToRgbBytes(decoded.bitmap)
+                } finally {
+                    decoded.bitmap.recycle()
+                }
+                backend.extractDocumentRgb(
+                    modelPath = modelPath,
+                    mmprojPath = mmprojPath,
+                    rgbBytes = rgbBytes,
+                    width = width,
+                    height = height,
+                    prompt = prompt,
+                    maxTokens = DEFAULT_MAX_TOKENS,
+                    threads = DEFAULT_THREADS
+                ).trim()
+            } else {
+                val jpegFile = File(context.cacheDir, "deep_read_${System.currentTimeMillis()}.jpg")
+                tempImage = jpegFile
+                try {
+                    jpegFile.outputStream().use { out ->
+                        decoded.bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    }
+                } finally {
+                    decoded.bitmap.recycle()
+                }
+                backend.extractDocument(
+                    modelPath = modelPath,
+                    mmprojPath = mmprojPath,
+                    imagePath = jpegFile.absolutePath,
+                    prompt = prompt,
+                    maxTokens = DEFAULT_MAX_TOKENS,
+                    threads = DEFAULT_THREADS
+                ).trim()
+            }
 
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
@@ -94,7 +118,7 @@ object DeepReadOcrEngine {
                 modelId = model.id
             )
         } finally {
-            runCatching { tempImage.delete() }
+            tempImage?.let { file -> runCatching { file.delete() } }
         }
     }
 }

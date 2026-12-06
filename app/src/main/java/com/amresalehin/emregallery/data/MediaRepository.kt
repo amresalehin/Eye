@@ -102,7 +102,7 @@ internal fun buildMediaPageSelection(
  */
 class MediaRepository(
     private val resolver: ContentResolver,
-    @Suppress("UNUSED_PARAMETER") appContext: Context? = null
+    private val appContext: Context? = appContext?.applicationContext
 ) {
     internal suspend fun loadMediaPage(pageSize: Int = DEFAULT_PAGE_SIZE, after: MediaPageCursor? = null): MediaPage =
         withContext(Dispatchers.IO) {
@@ -115,7 +115,13 @@ class MediaRepository(
     ): MediaPage {
         repeat(MAX_PAGE_QUERY_ATTEMPTS) { attempt ->
             val page = queryMediaPage(pageSize, after)
-            if (page.successful || !page.retryable || attempt == MAX_PAGE_QUERY_ATTEMPTS - 1) {
+            if (page.successful) {
+                val context = appContext ?: return page
+                // Resolve EXIF before exposing the page, but keep its already-computed
+                // MediaStore cursor untouched so keyset pagination stays consistent.
+                return page.copy(items = MediaCaptureDateResolver.resolveCaptureDates(context, page.items))
+            }
+            if (!page.retryable || attempt == MAX_PAGE_QUERY_ATTEMPTS - 1) {
                 return page
             }
             delay(PAGE_QUERY_RETRY_DELAY_MS * (attempt + 1))
@@ -133,7 +139,7 @@ class MediaRepository(
             cursor = page.nextCursor
             if (!page.hasMore) break
         } while (true)
-        MediaLoadResult(all.distinctBy { it.uri }, 1)
+        MediaLoadResult(all.distinctBy { it.uri }.sortedWith(mediaDisplayOrder), 1)
     }
 
     suspend fun loadMedia(): List<MediaItem> = loadMediaResult().items
@@ -160,6 +166,7 @@ class MediaRepository(
             add(MediaStore.MediaColumns.DISPLAY_NAME)
             add(MediaStore.MediaColumns.MIME_TYPE)
             add(MediaStore.MediaColumns.DATE_ADDED)
+            add(MediaStore.MediaColumns.DATE_MODIFIED)
             add(MediaStore.MediaColumns.SIZE)
             add(MediaStore.MediaColumns.WIDTH)
             add(MediaStore.MediaColumns.HEIGHT)
@@ -243,6 +250,7 @@ class MediaRepository(
                 val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeCol = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
                 val addedCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val modifiedCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
                 val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val widthCol = c.getColumnIndex(MediaStore.MediaColumns.WIDTH)
                 val heightCol = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
@@ -265,6 +273,7 @@ class MediaRepository(
                     rawRowsRead++
                     val id = c.getLong(idCol)
                     val dateAddedSeconds = if (addedCol >= 0 && !c.isNull(addedCol)) c.getLong(addedCol) else 0L
+                    val dateModifiedSeconds = if (modifiedCol >= 0 && !c.isNull(modifiedCol)) c.getLong(modifiedCol) else 0L
                     val dateTakenMillis = if (takenCol >= 0 && !c.isNull(takenCol)) c.getLong(takenCol) else 0L
                     val volumeName = if (volumeCol >= 0 && !c.isNull(volumeCol)) {
                         c.getString(volumeCol)?.takeIf { it.isNotBlank() } ?: LEGACY_EXTERNAL_VOLUME
@@ -301,6 +310,7 @@ class MediaRepository(
                             mimeType = mime,
                             dateAddedSeconds = dateAddedSeconds,
                             dateTakenMillis = dateTakenMillis,
+                            dateModifiedSeconds = dateModifiedSeconds,
                             sizeBytes = if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else 0L,
                             width = if (widthCol >= 0 && !c.isNull(widthCol)) c.getInt(widthCol) else 0,
                             height = if (heightCol >= 0 && !c.isNull(heightCol)) c.getInt(heightCol) else 0,

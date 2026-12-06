@@ -164,7 +164,7 @@ class AiPrivacyGuardTest {
 
             val result = client.analyzeImage(context, Uri.fromFile(sensitiveImage).toString(), config)
             assertTrue(result.isFailure)
-            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("excluded from cloud AI"))
+            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("Excluded Folder"))
             assertEquals("No HTTP requests should be sent for excluded folders", 0, server.requestCount)
         } finally {
             sensitiveImage.delete()
@@ -195,7 +195,7 @@ class AiPrivacyGuardTest {
             config = config
         )
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("Strict Local-Only"))
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("Local-Only Mode"))
     }
 
     @Test

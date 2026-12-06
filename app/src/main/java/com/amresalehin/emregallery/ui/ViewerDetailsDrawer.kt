@@ -54,15 +54,21 @@ class ViewerDetailsState(
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
     var ocrEngine by mutableStateOf(defaultOcrEngine)
+    var deepReadModelId by mutableStateOf(
+        com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+    )
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
             val isDeepRead = ocrEngine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
                 ocrEngine.equals("deep_read", ignoreCase = true) ||
                 ocrEngine.equals("deepread", ignoreCase = true)
             if (isDeepRead) {
-                return ocrResults.filter { result ->
-                    result.engine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true)
-                }
+                return com.amresalehin.emregallery.ocr.filterOcrLanguageResults(
+                    results = ocrResults,
+                    engineId = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
+                    modelId = deepReadModelId,
+                    languageCodes = setOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
+                )
             }
             val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
             val isMlKit = !isPpOcr && (ocrEngine.equals("google_mlkit", ignoreCase = true) || ocrEngine.equals("mlkit", ignoreCase = true))
@@ -81,25 +87,22 @@ class ViewerDetailsState(
                 isMlKit -> mlKitLanguages.toSet()
                 else -> ocrLanguages.toSet()
             }
-            return ocrResults.filter { result ->
-                result.engine.equals(engine, ignoreCase = true) &&
-                    result.modelId.equals(model, ignoreCase = true) &&
-                    languages.any { it.equals(result.languageCode, ignoreCase = true) }
-            }
+            return com.amresalehin.emregallery.ocr.filterOcrLanguageResults(
+                results = ocrResults,
+                engineId = engine,
+                modelId = model,
+                languageCodes = languages
+            )
         }
     val selectedOcrResult: OcrLanguageResult?
         get() = selectedOcrResults.lastOrNull { it.hasText }
             ?: selectedOcrResults.lastOrNull()
-            ?: ocrResults.lastOrNull { it.hasText }
-            ?: ocrResults.lastOrNull()
     val ocrText: String
         get() = selectedOcrResult?.text.orEmpty()
     var ocrError by mutableStateOf<String?>(null)
     var ocrBusy by mutableStateOf(false)
     var deepReadBusy by mutableStateOf(false)
     var deepReadError by mutableStateOf<String?>(null)
-    val deepReadResult: OcrLanguageResult?
-        get() = ocrResults.lastOrNull { it.engine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) }
     var ocrModel by mutableStateOf(initialOcrModel)
     val ocrLanguages = mutableStateListOf<String>().apply {
         addAll(if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng"))

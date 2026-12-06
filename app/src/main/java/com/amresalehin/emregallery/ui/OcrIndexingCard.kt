@@ -450,7 +450,7 @@ fun OcrIndexingCard(
 
                 // Show the full engine catalogue; selection is indicated by each language chip.
                 Text(
-                    text = if (isPpOcr) "Supported Languages (${PpOcrV5ScriptPack.entries.size})" else "Language(s)",
+                    text = "Language(s)",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,

@@ -1163,11 +1163,6 @@ fun AiSettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
-                            Text(
-                                text = "Block all external cloud AI requests; only local LAN or Ollama endpoints are allowed.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                         Switch(
                             checked = config.strictLocalOnly,
@@ -1193,11 +1188,6 @@ fun AiSettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
-                            Text(
-                                text = "Off by default. When enabled, GPS coordinates and recognized person names are included in analysis prompts.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                         Switch(
                             checked = config.shareSensitiveMetadataWithCloud,
@@ -1212,11 +1202,6 @@ fun AiSettingsScreen(
                             text = "Cloud-excluded folders",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Locked Folder, hidden items, and folders listed here are never sent to cloud AI.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),

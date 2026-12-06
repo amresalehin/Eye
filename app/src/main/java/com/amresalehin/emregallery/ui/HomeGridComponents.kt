@@ -916,7 +916,9 @@ internal fun HomeFastGridScrollbar(
         }
         val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
         val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
-        var thumbCoordinatesRef.get() by remember(gridState) { mutableStateOf<LayoutCoordinates?>(null) }
+        val thumbCoordinatesRef = remember(gridState) {
+            java.util.concurrent.atomic.AtomicReference<LayoutCoordinates?>(null)
+        }
         if (scrollbarVisible && scrollbarGeometry.canScroll && thumbHeightDp > 0.dp) {
             Box(
                 modifier = Modifier
@@ -932,7 +934,7 @@ internal fun HomeFastGridScrollbar(
                     }
                     .width(36.dp)
                     .height(thumbHeightDp)
-                    .onGloballyPositioned { thumbCoordinatesRef.get() = it }
+                    .onGloballyPositioned { thumbCoordinatesRef.set(it) }
                     .pointerInput(gridState) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)

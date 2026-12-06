@@ -64,6 +64,9 @@ import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine
 import kotlinx.coroutines.launch
 
 @Composable
@@ -255,7 +258,7 @@ fun WelcomeScreen(
                         onSkip = {
                             currentStep = 2
                         },
-                        onSave = { ocrEngine, mlKitLangs, ocrLangs, ppOcrPacks, ocrModel, faceEngineOption ->
+                        onSave = { ocrEngine, mlKitLangs, ocrLangs, ppOcrPacks, ocrModel, deepReadModel, faceEngineOption ->
                             coroutineScope.launch {
                                 // Persist every engine's selection so switching engines later
                                 // does not discard the choices made during onboarding.
@@ -264,6 +267,7 @@ fun WelcomeScreen(
                                 preferencesRepository.setOcrLanguages(ocrLangs)
                                 preferencesRepository.setPpOcrScriptPacks(ppOcrPacks)
                                 preferencesRepository.setOcrModel(ocrModel)
+                                DeepReadModelManager.setSelectedModel(context, deepReadModel)
 
                                 // Save Face Recognition configuration
                                 when (faceEngineOption) {
@@ -430,15 +434,18 @@ private fun PersonalizeStep(
         ocrLangs: Set<String>,
         ppOcrPacks: Set<String>,
         ocrModel: String,
+        deepReadModel: DeepReadModel,
         faceEngineOption: String
     ) -> Unit
 ) {
+    val context = LocalContext.current
     var ocrExpanded by remember { mutableStateOf(false) }
     var faceExpanded by remember { mutableStateOf(false) }
     var aiExpanded by remember { mutableStateOf(false) }
 
     var selectedOcrEngine by remember { mutableStateOf("mlkit") }
     var selectedTesseractModel by remember { mutableStateOf(TesseractModel.FAST.id) }
+    var selectedDeepReadModel by remember { mutableStateOf(DeepReadModelManager.getSelectedModel(context)) }
     var selectedMlKitLanguages by remember { mutableStateOf(setOf("latin")) }
     var selectedOcrLanguages by remember { mutableStateOf(setOf("eng")) }
     var selectedPpOcrScriptPacks by remember { mutableStateOf(PpOcrV5ScriptPack.DEFAULT_SELECTION) }
@@ -506,6 +513,8 @@ private fun PersonalizeStep(
                 onSelectEngine = { selectedOcrEngine = it },
                 selectedTesseractModel = selectedTesseractModel,
                 onSelectTesseractModel = { selectedTesseractModel = it },
+                selectedDeepReadModel = selectedDeepReadModel,
+                onSelectDeepReadModel = { selectedDeepReadModel = it },
                 selectedMlKitLangs = selectedMlKitLanguages,
                 onToggleMlKitLang = { langCode ->
                     selectedMlKitLanguages = if (langCode in selectedMlKitLanguages) {
@@ -626,6 +635,7 @@ private fun PersonalizeStep(
                                 selectedOcrLanguages,
                                 selectedPpOcrScriptPacks,
                                 selectedTesseractModel,
+                                selectedDeepReadModel,
                                 selectedFaceEngineOption
                             )
                         },
@@ -684,6 +694,8 @@ private fun PersonalizeOcrCard(
     onSelectEngine: (String) -> Unit,
     selectedTesseractModel: String,
     onSelectTesseractModel: (String) -> Unit,
+    selectedDeepReadModel: DeepReadModel,
+    onSelectDeepReadModel: (DeepReadModel) -> Unit,
     selectedMlKitLangs: Set<String>,
     onToggleMlKitLang: (String) -> Unit,
     selectedOcrLangs: Set<String>,
@@ -763,7 +775,7 @@ private fun PersonalizeOcrCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Engine Segmented Buttons: ML Kit | PP-OCRv5 | Tesseract
+                    // Engine Segmented Buttons: Deep Read | PP-OCRv5 | ML Kit | Tesseract
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = Color(0x0F000000),
@@ -775,30 +787,35 @@ private fun PersonalizeOcrCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .horizontalScroll(rememberScrollState())
                                 .padding(3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // ML Kit Option
                             SegmentButton(
-                                text = "ML Kit",
-                                isSelected = selectedEngine == "mlkit",
-                                onClick = { onSelectEngine("mlkit") },
-                                modifier = Modifier.weight(1f)
+                                text = "Deep Read",
+                                isSelected = selectedEngine == DeepReadOcrEngine.ENGINE_ID,
+                                onClick = { onSelectEngine(DeepReadOcrEngine.ENGINE_ID) },
+                                modifier = Modifier.testTag("welcome_ocr_engine_deep_read")
                             )
 
                             SegmentButton(
                                 text = "PP-OCRv5",
                                 isSelected = selectedEngine == PpOcrV5Engine.ENGINE_ID,
-                                onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) }
+                            )
+
+                            // ML Kit Option
+                            SegmentButton(
+                                text = "ML Kit",
+                                isSelected = selectedEngine == "mlkit",
+                                onClick = { onSelectEngine("mlkit") }
                             )
 
                             // Tesseract Option
                             SegmentButton(
                                 text = "Tesseract",
                                 isSelected = selectedEngine == "tesseract",
-                                onClick = { onSelectEngine("tesseract") },
-                                modifier = Modifier.weight(1f)
+                                onClick = { onSelectEngine("tesseract") }
                             )
                         }
                     }
@@ -846,9 +863,9 @@ private fun PersonalizeOcrCard(
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Language(s) Label
+                    // Language(s) or Model Label
                     Text(
-                        text = "Language(s)",
+                        text = if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) "Model" else "Language(s)",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -858,8 +875,47 @@ private fun PersonalizeOcrCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Language Chips Row
-                    if (selectedEngine == "mlkit") {
+                    // Language / Model Chips Row
+                    if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("welcome_deep_read_models_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeepReadModel.entries.forEach { model ->
+                                val isSelected = selectedDeepReadModel == model
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isSelected) Color(0xFF161A20) else Color.White.copy(alpha = 0.35f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) Color(0xFF161A20) else Color(0x33485666)
+                                    ),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .defaultMinSize(minWidth = 72.dp)
+                                        .clickable { onSelectDeepReadModel(model) }
+                                        .testTag("welcome_deep_read_model_${model.id}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = model.shortName,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isSelected) Color.White else Color(0xFF14171B)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (selectedEngine == "mlkit") {
                         val mlKitOptions = remember {
                             MlKitLanguage.entries
                                 .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
@@ -1510,10 +1566,14 @@ private fun SegmentButton(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = 12.dp)
             ) {
                 Text(
                     text = text,
+                    maxLines = 1,
+                    softWrap = false,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1528,9 +1588,12 @@ private fun SegmentButton(
             modifier = modifier
                 .fillMaxHeight()
                 .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp)
         ) {
             Text(
                 text = text,
+                maxLines = 1,
+                softWrap = false,
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal,

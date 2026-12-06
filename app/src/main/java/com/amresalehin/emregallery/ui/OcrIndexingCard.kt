@@ -29,6 +29,9 @@ import com.amresalehin.emregallery.ocr.MlKitLanguage
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelFamily
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
@@ -65,12 +68,16 @@ fun OcrIndexingCard(
     val animatedProgress by animateFloatAsState(targetValue = ocrProgress, label = "ocr_progress")
     val ocrPercent = (ocrProgress * 100f).roundToInt()
 
-    val isPpOcr = ocrState.engine.equals("pp_ocrv5", ignoreCase = true) || ocrState.engine.equals("ppocrv5", ignoreCase = true)
-    val isMlKit = !isPpOcr && (ocrState.engine.equals("google_mlkit", ignoreCase = true) || ocrState.engine.equals("mlkit", ignoreCase = true))
+    val isDeepRead = ocrState.engine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        ocrState.engine.equals("deep_read", ignoreCase = true) ||
+        ocrState.engine.equals("deepread", ignoreCase = true)
+    val isPpOcr = !isDeepRead && (ocrState.engine.equals("pp_ocrv5", ignoreCase = true) || ocrState.engine.equals("ppocrv5", ignoreCase = true))
+    val isMlKit = !isDeepRead && !isPpOcr && (ocrState.engine.equals("google_mlkit", ignoreCase = true) || ocrState.engine.equals("mlkit", ignoreCase = true))
     val isBestModel = ocrState.model.equals("best", ignoreCase = true)
     val activeTesseractModel = if (isBestModel) TesseractModel.BEST else TesseractModel.FAST
 
     val selectedEngineOption = when {
+        isDeepRead -> DeepReadOcrEngine.ENGINE_ID
         isPpOcr -> "pp_ocrv5"
         isMlKit -> "mlkit"
         isBestModel -> "tess_best"
@@ -88,6 +95,12 @@ fun OcrIndexingCard(
     var readyPpOcrPacks by remember(context) {
         mutableStateOf<Set<String>?>(null)
     }
+    var selectedDeepReadModel by remember(context) {
+        mutableStateOf(DeepReadModelManager.getSelectedModel(context))
+    }
+    var readyDeepReadModels by remember(context) {
+        mutableStateOf<Set<String>?>(null)
+    }
 
     LaunchedEffect(context, activeTesseractModel) {
         readyTesseractLanguages = withContext(Dispatchers.IO) {
@@ -103,6 +116,29 @@ fun OcrIndexingCard(
             PpOcrV5ModelFamily.entries.filterTo(mutableSetOf()) { family ->
                 PpOcrV5ModelManager.isFamilyReady(context, family)
             }.mapTo(mutableSetOf()) { it.code }
+        }
+        readyDeepReadModels = withContext(Dispatchers.IO) {
+            DeepReadModel.entries.filter { DeepReadModelManager.isModelInstalled(context, it) }
+                .mapTo(mutableSetOf()) { it.id }
+        }
+    }
+
+    fun downloadAndSelectDeepReadModel(model: DeepReadModel) {
+        if (downloadingLanguageCode != null) return
+        downloadingLanguageCode = model.id
+        scope.launch {
+            val success = runCatching {
+                withContext(Dispatchers.IO) {
+                    DeepReadModelManager.downloadModel(context, model)
+                }
+                true
+            }.getOrDefault(false)
+            if (success) {
+                readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
+                selectedDeepReadModel = model
+                DeepReadModelManager.setSelectedModel(context, model)
+            }
+            downloadingLanguageCode = null
         }
     }
 
@@ -372,7 +408,7 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Engine Segmented Buttons: ML Kit | Tess-Best | Tess-Fast
+                // Engine Segmented Buttons: Deep Read | PP-OCRv5 | ML Kit | Tess-Best | Tess-Fast
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -384,16 +420,30 @@ fun OcrIndexingCard(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
+                            .horizontalScroll(rememberScrollState())
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        SegmentOption(
+                            text = "Deep Read",
+                            isSelected = selectedEngineOption == DeepReadOcrEngine.ENGINE_ID,
+                            onClick = {
+                                if (!ocrState.isRunning) onEngineChange(DeepReadOcrEngine.ENGINE_ID)
+                            },
+                            modifier = Modifier.testTag("ocr_engine_deep_read")
+                        )
+
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
+                        )
+
                         SegmentOption(
                             text = "PP-OCRv5",
                             isSelected = selectedEngineOption == "pp_ocrv5",
                             onClick = {
                                 if (!ocrState.isRunning) onEngineChange(PpOcrV5Engine.ENGINE_ID)
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
 
                         VerticalDivider(
@@ -406,8 +456,7 @@ fun OcrIndexingCard(
                             isSelected = selectedEngineOption == "mlkit",
                             onClick = {
                                 if (!ocrState.isRunning) onEngineChange("google_mlkit")
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
 
                         VerticalDivider(
@@ -423,8 +472,7 @@ fun OcrIndexingCard(
                                     onEngineChange("tesseract")
                                     onModelChange("best")
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
 
                         VerticalDivider(
@@ -440,17 +488,16 @@ fun OcrIndexingCard(
                                     onEngineChange("tesseract")
                                     onModelChange("fast")
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
                     }
                 }
 
                 Spacer(Modifier.height(16.dp))
 
-                // Show the full engine catalogue; selection is indicated by each language chip.
+                // Show the full engine catalogue; selection is indicated by each language/model chip.
                 Text(
-                    text = "Language(s)",
+                    text = if (isDeepRead) "Model" else "Language(s)",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -460,8 +507,41 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Render every officially supported PP-OCRv5 language, not only the saved selection.
-                if (isPpOcr) {
+                if (isDeepRead) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ocr_models_deep_read_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DeepReadModel.entries.forEach { model ->
+                            val isSelected = selectedDeepReadModel == model
+                            val isReady = readyDeepReadModels?.contains(model.id) == true
+                            val availability = when {
+                                downloadingLanguageCode == model.id -> LanguageChipAvailability.PREPARING
+                                readyDeepReadModels == null || isReady -> LanguageChipAvailability.READY
+                                else -> LanguageChipAvailability.UNAVAILABLE
+                            }
+                            LanguageChip(
+                                label = model.shortName,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (downloadingLanguageCode != null) return@LanguageChip
+                                    if (isReady) {
+                                        selectedDeepReadModel = model
+                                        DeepReadModelManager.setSelectedModel(context, model)
+                                    } else {
+                                        downloadAndSelectDeepReadModel(model)
+                                    }
+                                },
+                                testTag = "ocr_deep_read_model_${model.id}",
+                                availability = availability,
+                                enabled = downloadingLanguageCode == null
+                            )
+                        }
+                    }
+                } else if (isPpOcr) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -583,10 +663,14 @@ internal fun SegmentOption(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = 12.dp)
             ) {
                 Text(
                     text = text,
+                    maxLines = 1,
+                    softWrap = false,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -602,9 +686,12 @@ internal fun SegmentOption(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(20.dp))
                 .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp)
         ) {
             Text(
                 text = text,
+                maxLines = 1,
+                softWrap = false,
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal,

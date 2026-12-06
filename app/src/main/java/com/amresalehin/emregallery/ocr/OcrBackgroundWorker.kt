@@ -96,6 +96,14 @@ class OcrBackgroundWorker(
             try {
                 val mediaUri = Uri.parse(item.uri)
                 val results = when (partition.engineId) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
+                        listOf(
+                            com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                                applicationContext,
+                                mediaUri,
+                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(applicationContext)
+                            )
+                        )
                     PpOcrV5Engine.ENGINE_ID ->
                         PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
                     "google_mlkit" ->
@@ -131,6 +139,11 @@ class OcrBackgroundWorker(
             mlKitLanguages: Set<String>,
             ppOcrPacks: Set<String>
         ): OcrPartition = when (OcrEngine.fromId(engineId)) {
+            OcrEngine.DEEP_READ_VLM -> OcrPartition(
+                engineId = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
+                modelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.DEFAULT.id,
+                codes = listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
+            )
             OcrEngine.PP_OCRV5 -> OcrPartition(
                 engineId = PpOcrV5Engine.ENGINE_ID,
                 modelId = PpOcrV5Engine.MODEL_ID,

@@ -168,21 +168,28 @@ class IndexingForegroundService : Service() {
         engineId: String = "tesseract"
     ) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        val isPpOcr = engineId.equals("pp_ocrv5", ignoreCase = true) || engineId.equals("ppocrv5", ignoreCase = true)
-        val isMlKit = !isPpOcr && (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
+        val isDeepRead = engineId.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+            engineId.equals("deep_read", ignoreCase = true) ||
+            engineId.equals("deepread", ignoreCase = true)
+        val isPpOcr = !isDeepRead && (engineId.equals("pp_ocrv5", ignoreCase = true) || engineId.equals("ppocrv5", ignoreCase = true))
+        val isMlKit = !isDeepRead && !isPpOcr && (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
         val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
+        val deepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(this)
         val photos = loadPhotos()
         val selectedCodes = when {
+            isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
             isPpOcr -> ppOcrPacks
             isMlKit -> mlKitLanguages
             else -> languages
         }
         val selectedEngineId = when {
+            isDeepRead -> com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
             isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID
             isMlKit -> "google_mlkit"
             else -> "tesseract"
         }
         val selectedModelId = when {
+            isDeepRead -> deepReadModel.id
             isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.MODEL_ID
             isMlKit -> ""
             else -> model.id
@@ -207,6 +214,7 @@ class IndexingForegroundService : Service() {
         pauseSignal.value = initialPaused
         updateState(task = TASK_OCR, running = true, paused = initialPaused, processed = photos.size - pending.size, total = photos.size, error = null)
         val engineLabel = when {
+            isDeepRead -> "Deep Read (${deepReadModel.shortName})"
             isPpOcr -> "PP-OCRv5 (${com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.getDisplayLabel(ppOcrPacks)})"
             isMlKit -> "Google ML Kit (${com.amresalehin.emregallery.ocr.MlKitLanguage.getDisplayLabel(mlKitLanguages)})"
             else -> model.shortName
@@ -222,6 +230,7 @@ class IndexingForegroundService : Service() {
             try {
                 val mediaUri = Uri.parse(item.uri)
                 val results = when {
+                    isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
                     isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
                     isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
                     else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
@@ -236,6 +245,7 @@ class IndexingForegroundService : Service() {
             updateState(processed = completed, total = photos.size)
             if (completed % 4 == 0 || completed == photos.size) {
                 val titleLabel = when {
+                    isDeepRead -> "Deep Read (${deepReadModel.shortName})"
                     isPpOcr -> "PP-OCRv5"
                     isMlKit -> "Google ML Kit"
                     else -> model.title

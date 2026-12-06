@@ -63,6 +63,9 @@ import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
+import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelFamily
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.TesseractModel
@@ -1745,16 +1748,46 @@ fun ActionsTabContent(
         // 3. OCR Section
         item(key = "actions_ocr") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val isPpOcr = detailsState.ocrEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) ||
-                    detailsState.ocrEngine.equals("ppocrv5", ignoreCase = true)
-                val isMlKit = !isPpOcr && detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
+                val isDeepRead = detailsState.ocrEngine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+                    detailsState.ocrEngine.equals("deep_read", ignoreCase = true) ||
+                    detailsState.ocrEngine.equals("deepread", ignoreCase = true)
+                val isPpOcr = !isDeepRead && (
+                    detailsState.ocrEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) ||
+                        detailsState.ocrEngine.equals("ppocrv5", ignoreCase = true)
+                    )
+                val isMlKit = !isDeepRead && !isPpOcr && detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
                 var readyPpOcrPacks by remember(context) { mutableStateOf<Set<String>?>(null) }
                 var preparingPpOcrPack by remember(context) { mutableStateOf<String?>(null) }
+                var selectedDeepReadModel by remember(context) {
+                    mutableStateOf(DeepReadModelManager.getSelectedModel(context))
+                }
+                var readyDeepReadModels by remember(context) { mutableStateOf<Set<String>?>(null) }
+                var preparingDeepReadModel by remember(context) { mutableStateOf<String?>(null) }
                 LaunchedEffect(context) {
                     readyPpOcrPacks = withContext(Dispatchers.IO) {
                         PpOcrV5ModelFamily.entries.filter { PpOcrV5ModelManager.isFamilyReady(context, it) }
                             .mapTo(mutableSetOf()) { it.code }
                     }
+                    readyDeepReadModels = withContext(Dispatchers.IO) {
+                        DeepReadModel.entries.filter { DeepReadModelManager.isModelInstalled(context, it) }
+                            .mapTo(mutableSetOf()) { it.id }
+                    }
+                }
+                suspend fun prepareViewerDeepReadModel(model: DeepReadModel): Boolean {
+                    if (model.id in readyDeepReadModels.orEmpty()) return true
+                    if (preparingDeepReadModel != null && preparingDeepReadModel != model.id) return false
+                    preparingDeepReadModel = model.id
+                    val ok = runCatching {
+                        withContext(Dispatchers.IO) {
+                            DeepReadModelManager.downloadModel(context, model)
+                        }
+                        true
+                    }.onFailure { err ->
+                        detailsState.deepReadError = err.message ?: "Failed to download ${model.shortName}"
+                    }.getOrDefault(false)
+                    if (ok) readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
+                    if (preparingDeepReadModel == model.id) preparingDeepReadModel = null
+                    return ok
                 }
                 suspend fun prepareViewerPpOcrPack(pack: PpOcrV5ScriptPack): Boolean {
                     val familyCode = pack.modelFamily.code
@@ -1773,12 +1806,16 @@ fun ActionsTabContent(
                     if (preparingPpOcrPack == familyCode) preparingPpOcrPack = null
                     return ok
                 }
-                val isPreparingLanguage = preparingViewerTesseractLanguage != null || preparingPpOcrPack != null
-                val canRunOcr = !item.isVideo && !detailsState.ocrBusy && !isPreparingLanguage
+                val isPreparingLanguage = preparingViewerTesseractLanguage != null ||
+                    preparingPpOcrPack != null ||
+                    preparingDeepReadModel != null
+                val canRunOcr = !item.isVideo && !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
                     if (canRunOcr) {
                         coroutineScope.launch {
-                            if (isPpOcr) {
+                            if (isDeepRead) {
+                                if (!prepareViewerDeepReadModel(selectedDeepReadModel)) return@launch
+                            } else if (isPpOcr) {
                                 val packs = PpOcrV5ScriptPack.resolveSelection(detailsState.ppOcrScriptPacks)
                                 for (pack in packs) {
                                     if (!prepareViewerPpOcrPack(pack)) return@launch
@@ -1791,6 +1828,7 @@ fun ActionsTabContent(
                             }
                             detailsState.runOcr(
                                 engine = when {
+                                    isDeepRead -> DeepReadOcrEngine.ENGINE_ID
                                     isPpOcr -> PpOcrV5Engine.ENGINE_ID
                                     isMlKit -> "google_mlkit"
                                     else -> "tesseract"
@@ -1813,44 +1851,28 @@ fun ActionsTabContent(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(
-                            onClick = { coroutineScope.launch { detailsState.runDeepRead() } },
-                            enabled = !item.isVideo && !detailsState.deepReadBusy && !detailsState.ocrBusy,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(30.dp).testTag("viewer_ocr_deep_read_button")
-                        ) {
-                            if (detailsState.deepReadBusy) {
-                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Deep Read", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        IconButton(
-                            onClick = runOcr,
-                            enabled = canRunOcr,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("viewer_ocr_action_button")
-                        ) {
-                            when {
-                                detailsState.ocrBusy || isPreparingLanguage -> CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                detailsState.selectedOcrResults.isNotEmpty() -> Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = "Re-run OCR",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                else -> Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "Run OCR",
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                    IconButton(
+                        onClick = runOcr,
+                        enabled = canRunOcr,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("viewer_ocr_action_button")
+                    ) {
+                        when {
+                            detailsState.ocrBusy || detailsState.deepReadBusy || isPreparingLanguage -> CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            detailsState.selectedOcrResults.isNotEmpty() -> Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = "Re-run OCR",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            else -> Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = "Run OCR",
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }
@@ -1871,21 +1893,37 @@ fun ActionsTabContent(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
+                            .horizontalScroll(rememberScrollState())
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SegmentOption(
+                            text = "Deep Read",
+                            isSelected = isDeepRead,
+                            onClick = {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
+                                    detailsState.ocrEngine = DeepReadOcrEngine.ENGINE_ID
+                                    onOcrSettingsChanged()
+                                }
+                            },
+                            modifier = Modifier.testTag("viewer_ocr_engine_deep_read")
+                        )
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxHeight(0.6f)
+                                .width(1.dp)
+                        )
+                        SegmentOption(
                             text = "PP-OCRv5",
                             isSelected = isPpOcr,
                             onClick = {
-                                if (!detailsState.ocrBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
                                     detailsState.ocrEngine = PpOcrV5Engine.ENGINE_ID
                                     onOcrSettingsChanged()
                                 }
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("viewer_ocr_engine_ppocrv5")
+                            modifier = Modifier.testTag("viewer_ocr_engine_ppocrv5")
                         )
                         VerticalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -1897,14 +1935,12 @@ fun ActionsTabContent(
                             text = "ML Kit",
                             isSelected = isMlKit,
                             onClick = {
-                                if (!detailsState.ocrBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
                                     detailsState.ocrEngine = "google_mlkit"
                                     onOcrSettingsChanged()
                                 }
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("viewer_ocr_engine_mlkit")
+                            modifier = Modifier.testTag("viewer_ocr_engine_mlkit")
                         )
                         VerticalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -1914,17 +1950,15 @@ fun ActionsTabContent(
                         )
                         SegmentOption(
                             text = "Tess-Best",
-                            isSelected = !isPpOcr && !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
+                            isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
                             onClick = {
-                                if (!detailsState.ocrBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "best"
                                     onOcrSettingsChanged()
                                 }
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("viewer_ocr_engine_tess_best")
+                            modifier = Modifier.testTag("viewer_ocr_engine_tess_best")
                         )
                         VerticalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -1934,23 +1968,60 @@ fun ActionsTabContent(
                         )
                         SegmentOption(
                             text = "Tess-Fast",
-                            isSelected = !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
+                            isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
                             onClick = {
-                                if (!detailsState.ocrBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "fast"
                                     onOcrSettingsChanged()
                                 }
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("viewer_ocr_engine_tess_fast")
+                            modifier = Modifier.testTag("viewer_ocr_engine_tess_fast")
                         )
                     }
                 }
 
-                // Language chips use the same size, shape, and selected state as Index Status.
-                if (isPpOcr) {
+                // Language / model chips use the same size, shape, and selected state as Index Status.
+                if (isDeepRead) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("viewer_ocr_models_deep_read_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DeepReadModel.entries.forEach { model ->
+                            val selected = selectedDeepReadModel == model
+                            val isReady = readyDeepReadModels?.contains(model.id) == true
+                            val availability = when {
+                                preparingDeepReadModel == model.id -> LanguageChipAvailability.PREPARING
+                                readyDeepReadModels == null || isReady -> LanguageChipAvailability.READY
+                                else -> LanguageChipAvailability.UNAVAILABLE
+                            }
+                            LanguageChip(
+                                label = model.shortName,
+                                isSelected = selected,
+                                onClick = {
+                                    if (isPreparingLanguage || detailsState.ocrBusy || detailsState.deepReadBusy) return@LanguageChip
+                                    if (isReady) {
+                                        selectedDeepReadModel = model
+                                        DeepReadModelManager.setSelectedModel(context, model)
+                                    } else {
+                                        coroutineScope.launch {
+                                            if (prepareViewerDeepReadModel(model)) {
+                                                selectedDeepReadModel = model
+                                                DeepReadModelManager.setSelectedModel(context, model)
+                                            }
+                                        }
+                                    }
+                                },
+                                testTag = "viewer_ocr_deep_read_model_${model.id}",
+                                availability = availability,
+                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
+                            )
+                        }
+                    }
+                } else if (isPpOcr) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2108,12 +2179,14 @@ fun ActionsTabContent(
                     )
                 }
 
-                detailsState.deepReadResult?.let { deepResult ->
-                    ExtractedTextCard(
-                        result = deepResult,
-                        onCopy = { detailsState.copyOcrText(deepResult) },
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
+                if (!isDeepRead) {
+                    detailsState.deepReadResult?.let { deepResult ->
+                        ExtractedTextCard(
+                            result = deepResult,
+                            onCopy = { detailsState.copyOcrText(deepResult) },
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
             }
         }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emregallery.ocr.OcrEngine
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.TesseractOcr
@@ -34,6 +35,8 @@ class DeepReadOcrTest {
 
     @Test
     fun resolvesModelsAndPersistsSelection() {
+        assertEquals(OcrEngine.DEEP_READ_VLM, OcrEngine.fromId("deep_read_vlm"))
+        assertEquals(OcrEngine.DEEP_READ_VLM, OcrEngine.fromId("deep_read"))
         assertEquals(DeepReadModel.GLM_OCR_0_9B, DeepReadModel.fromId(null))
         assertEquals(DeepReadModel.PADDLE_OCR_VL_1_6, DeepReadModel.fromId("paddleocr_vl_1_6_q4_k_m"))
 

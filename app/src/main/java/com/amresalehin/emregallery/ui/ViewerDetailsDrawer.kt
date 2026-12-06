@@ -56,6 +56,14 @@ class ViewerDetailsState(
     var ocrEngine by mutableStateOf(defaultOcrEngine)
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
+            val isDeepRead = ocrEngine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+                ocrEngine.equals("deep_read", ignoreCase = true) ||
+                ocrEngine.equals("deepread", ignoreCase = true)
+            if (isDeepRead) {
+                return ocrResults.filter { result ->
+                    result.engine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true)
+                }
+            }
             val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
             val isMlKit = !isPpOcr && (ocrEngine.equals("google_mlkit", ignoreCase = true) || ocrEngine.equals("mlkit", ignoreCase = true))
             val engine = when {
@@ -115,6 +123,14 @@ class ViewerDetailsState(
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
+        val isDeepRead = engine.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+            engine.equals("deep_read", ignoreCase = true) ||
+            engine.equals("deepread", ignoreCase = true)
+        if (isDeepRead) {
+            ocrEngine = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
+            runDeepRead()
+            return
+        }
         val isPpOcr = engine.equals("pp_ocrv5", ignoreCase = true) || engine.equals("ppocrv5", ignoreCase = true)
         val isMlKit = !isPpOcr && (engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true))
         ocrEngine = when {

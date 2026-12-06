@@ -1462,7 +1462,7 @@ private fun PersonalizeAiConfigCard(
                                 .height(50.dp)
                                 .testTag("welcome_ai_test_endpoint_button")
                         ) {
-                            Text(if (isTestingEndpoint) "Testing…" else "Test Endpoint")
+                            Text(if (isTestingEndpoint) "Testing…" else "Test")
                         }
 
                         Button(
@@ -1498,7 +1498,7 @@ private fun PersonalizeAiConfigCard(
                                 .height(50.dp)
                                 .testTag("welcome_ai_save_endpoint_button")
                         ) {
-                            Text(if (isSavingEndpoint) "Saving…" else "Save Configuration")
+                            Text(if (isSavingEndpoint) "Saving…" else "Save")
                         }
                     }
                 }

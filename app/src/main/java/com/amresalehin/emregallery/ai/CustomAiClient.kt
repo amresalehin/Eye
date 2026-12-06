@@ -292,7 +292,8 @@ class CustomAiClient(
     suspend fun analyzeImage(
         context: Context,
         mediaUri: String,
-        config: AiConfig
+        config: AiConfig,
+        relativePathHint: String? = null
     ): Result<AiMediaAnalysis> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
@@ -300,7 +301,8 @@ class CustomAiClient(
             val privacyDecision = AiPrivacyGuard.checkCloudUploadAllowed(
                 context = context,
                 mediaUri = mediaUri,
-                config = config
+                config = config,
+                relativePathHint = relativePathHint
             )
             if (privacyDecision is AiPrivacyDecision.Blocked) {
                 throw IllegalStateException(privacyDecision.reason)
@@ -316,13 +318,14 @@ class CustomAiClient(
                 mediaMetadata = mediaMetadata,
                 outputRequirements = config.analysisOutputRequirements
             )
-            val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
+            val encodedImage = encodeImageForCloud(context, mediaUri)
                 ?: error("Could not decode image for AI analysis.")
             val adapter = selectAdapter(config.normalizedBaseUrl)
             val rawResponse = executePrompt(
                 adapter = adapter,
                 prompt = prompt,
-                jpegBase64 = jpegBase64,
+                jpegBase64 = encodedImage.base64,
+                imageMimeType = encodedImage.mimeType,
                 config = config,
                 expectJson = true
             )
@@ -339,7 +342,8 @@ class CustomAiClient(
         context: Context,
         mediaUri: String,
         question: String,
-        config: AiConfig
+        config: AiConfig,
+        relativePathHint: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
@@ -347,7 +351,8 @@ class CustomAiClient(
             val privacyDecision = AiPrivacyGuard.checkCloudUploadAllowed(
                 context = context,
                 mediaUri = mediaUri,
-                config = config
+                config = config,
+                relativePathHint = relativePathHint
             )
             if (privacyDecision is AiPrivacyDecision.Blocked) {
                 throw IllegalStateException(privacyDecision.reason)
@@ -366,13 +371,14 @@ class CustomAiClient(
                 append(trimmedQuestion)
             }
 
-            val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
+            val encodedImage = encodeImageForCloud(context, mediaUri)
                 ?: error("Could not decode image.")
             val adapter = selectAdapter(config.normalizedBaseUrl)
             executePrompt(
                 adapter = adapter,
                 prompt = prompt,
-                jpegBase64 = jpegBase64,
+                jpegBase64 = encodedImage.base64,
+                imageMimeType = encodedImage.mimeType,
                 config = config,
                 expectJson = false
             ).trim()
@@ -503,12 +509,14 @@ class CustomAiClient(
         prompt: String,
         jpegBase64: String?,
         config: AiConfig,
-        expectJson: Boolean
+        expectJson: Boolean,
+        imageMimeType: String = "image/jpeg"
     ): String {
         return adapter.execute(
             httpClient = httpClient,
             prompt = prompt,
             jpegBase64 = jpegBase64,
+            imageMimeType = imageMimeType,
             config = config,
             expectJson = expectJson
         )
@@ -520,6 +528,7 @@ class CustomAiClient(
             httpClient: OkHttpClient,
             prompt: String,
             jpegBase64: String?,
+            imageMimeType: String,
             config: AiConfig,
             expectJson: Boolean
         ): String
@@ -532,6 +541,7 @@ class CustomAiClient(
             httpClient: OkHttpClient,
             prompt: String,
             jpegBase64: String?,
+            imageMimeType: String,
             config: AiConfig,
             expectJson: Boolean
         ): String {
@@ -549,7 +559,7 @@ class CustomAiClient(
                             put("type", "image_url")
                             put(
                                 "image_url",
-                                JSONObject().put("url", "data:image/jpeg;base64,$jpegBase64")
+                                JSONObject().put("url", "data:$imageMimeType;base64,$jpegBase64")
                             )
                         })
                     }
@@ -629,6 +639,7 @@ class CustomAiClient(
             httpClient: OkHttpClient,
             prompt: String,
             jpegBase64: String?,
+            imageMimeType: String,
             config: AiConfig,
             expectJson: Boolean
         ): String {
@@ -648,7 +659,7 @@ class CustomAiClient(
                             JSONObject().put(
                                 "inline_data",
                                 JSONObject().apply {
-                                    put("mime_type", "image/jpeg")
+                                    put("mime_type", imageMimeType)
                                     put("data", jpegBase64)
                                 }
                             )
@@ -731,6 +742,7 @@ class CustomAiClient(
             httpClient: OkHttpClient,
             prompt: String,
             jpegBase64: String?,
+            imageMimeType: String,
             config: AiConfig,
             expectJson: Boolean
         ): String {
@@ -750,7 +762,7 @@ class CustomAiClient(
                                 "source",
                                 JSONObject().apply {
                                     put("type", "base64")
-                                    put("media_type", "image/jpeg")
+                                    put("media_type", imageMimeType)
                                     put("data", jpegBase64)
                                 }
                             )
@@ -1028,13 +1040,37 @@ class CustomAiClient(
     ): AiMediaAnalysis {
         val parsedObj = runCatching { extractJsonObject(rawText) }.getOrNull()
         if (parsedObj != null) {
-            val title = parsedObj.optString("title", "").trim().ifBlank { "Analyzed Image" }
             val description = parsedObj.optString("description", "").trim()
-            val collections = parseCollectionNames(parsedObj)
+            val rawTitle = parsedObj.optString("title", "").trim()
+            val title = rawTitle.ifBlank {
+                description.substringBefore('.').trim().take(64).ifBlank { "Analyzed Image" }
+            }
+            val category = parsedObj.optString("category", "").trim().lowercase(Locale.ROOT)
+                .takeIf { it.isNotBlank() && it != "null" }
+                .orEmpty()
+            val parsedCollections = parseCollectionNames(parsedObj)
+            val collections = if (parsedCollections.isNotEmpty()) {
+                parsedCollections
+            } else if (category.isNotBlank()) {
+                MetadataNameNormalizer.normalizeCollectionNames(listOf(category))
+            } else {
+                emptyList()
+            }
             val tagsArr = parsedObj.optJSONArray("tags") ?: JSONArray()
             val tags = MetadataNameNormalizer.normalizeTags(
                 (0 until tagsArr.length()).map { tagsArr.optString(it, "") }
             )
+            val langsArr = parsedObj.optJSONArray("detected_languages") ?: JSONArray()
+            val detectedLanguages = (0 until langsArr.length())
+                .map { langsArr.optString(it, "").trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotBlank() }
+                .distinct()
+            val extractedTextMarkdown = if (parsedObj.isNull("extracted_text_markdown")) {
+                null
+            } else {
+                parsedObj.optString("extracted_text_markdown", "").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            }
             return AiMediaAnalysis(
                 mediaUri = mediaUri,
                 title = title,
@@ -1044,7 +1080,10 @@ class CustomAiClient(
                 suggestedCollections = collections,
                 modelUsed = modelUsed,
                 analyzedAtMillis = System.currentTimeMillis(),
-                status = AiMediaAnalysis.STATUS_COMPLETED
+                status = AiMediaAnalysis.STATUS_COMPLETED,
+                category = category,
+                detectedLanguages = detectedLanguages,
+                extractedTextMarkdown = extractedTextMarkdown
             )
         }
 
@@ -1181,12 +1220,40 @@ class CustomAiClient(
         }
     }
 
-    private fun encodeImageToJpegBase64(context: Context, uriString: String, maxDimension: Int = 1024): String? {
+    internal data class EncodedCloudImage(
+        val mimeType: String,
+        val base64: String
+    )
+
+    @Suppress("DEPRECATION")
+    internal fun encodeImageForCloud(
+        context: Context,
+        uriString: String,
+        maxDimension: Int = 1280
+    ): EncodedCloudImage? {
         val scaled = decodeOrientedScaledBitmap(context, uriString, maxDimension) ?: return null
         return try {
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            val webpOut = ByteArrayOutputStream()
+            val webpFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                Bitmap.CompressFormat.WEBP
+            }
+            val webpOk = runCatching { scaled.compress(webpFormat, 85, webpOut) }.getOrDefault(false)
+            val webpBytes = webpOut.toByteArray()
+            if (webpOk && webpBytes.isNotEmpty()) {
+                EncodedCloudImage(
+                    mimeType = "image/webp",
+                    base64 = Base64.encodeToString(webpBytes, Base64.NO_WRAP)
+                )
+            } else {
+                val jpegOut = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, jpegOut)
+                EncodedCloudImage(
+                    mimeType = "image/jpeg",
+                    base64 = Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP)
+                )
+            }
         } finally {
             scaled.recycle()
         }

@@ -21,9 +21,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
-import com.amresalehin.emregallery.ai.AiPrivacyGuard
 import com.amresalehin.emregallery.ai.AiStoreEvents
-import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.ai.HybridVisionRouter
+import com.amresalehin.emregallery.ai.VisionExecutionSource
+import com.amresalehin.emregallery.ai.VisionRoutePreview
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
@@ -43,7 +44,7 @@ fun AiViewerInsightsCard(
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
     val aiStore = remember(context) { AiMetadataStore.getInstance(context.applicationContext) }
-    val aiClient = remember { CustomAiClient() }
+    val visionRouter = remember { HybridVisionRouter() }
     val aiConfig by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
     val configuredProviders = aiProviders.filter { it.isConfigured }
@@ -51,19 +52,21 @@ fun AiViewerInsightsCard(
     var analysis by remember(item.uri) { mutableStateOf<AiMediaAnalysis?>(null) }
     var isAnalyzing by remember(item.uri) { mutableStateOf(false) }
     var analysisError by remember(item.uri) { mutableStateOf<String?>(null) }
-    var privacyBlockReason by remember(item.uri) { mutableStateOf<String?>(null) }
+    var routePreview by remember(item.uri) { mutableStateOf(VisionRoutePreview(preferredSource = null)) }
     var providerMenuExpanded by remember { mutableStateOf(false) }
 
-    LaunchedEffect(item.uri, item.relativePath, aiConfig.strictLocalOnly, aiConfig.baseUrl) {
-        privacyBlockReason = withContext(Dispatchers.IO) {
-            AiPrivacyGuard.checkCloudUploadAllowed(
+    LaunchedEffect(item.uri, item.relativePath, aiConfig.strictLocalOnly, aiConfig.baseUrl, aiConfig.enabled, aiConfig.modelId) {
+        routePreview = withContext(Dispatchers.IO) {
+            visionRouter.describeRoute(
                 context = context,
                 mediaUri = item.uri,
                 config = aiConfig,
                 relativePathHint = item.relativePath
-            ).blockedReason
+            )
         }
     }
+    val privacyBlockReason = if (routePreview.canAnalyze) null else routePreview.cloudBlockedReason
+    val canRunAnyAnalysis = routePreview.canAnalyze
 
     LaunchedEffect(item.uri) {
         suspend fun loadCached() {
@@ -79,24 +82,27 @@ fun AiViewerInsightsCard(
 
     fun triggerAnalysis() {
         if (item.isVideo || isAnalyzing) return
-        privacyBlockReason?.let { blocked ->
-            analysisError = blocked
-            return
-        }
-        if (!aiConfig.isConfigured) {
-            onOpenAiSettings?.invoke()
+        if (!canRunAnyAnalysis) {
+            val blocked = privacyBlockReason
+            if (blocked != null) {
+                analysisError = blocked
+            } else {
+                onOpenAiSettings?.invoke()
+            }
             return
         }
         isAnalyzing = true
         analysisError = null
         scope.launch {
             try {
-                val result = aiClient.analyzeImage(
+                val result = visionRouter.analyze(
                     context = context,
                     mediaUri = item.uri,
-                    config = aiConfig
+                    config = aiConfig,
+                    relativePathHint = item.relativePath
                 )
-                result.onSuccess { parsed ->
+                result.onSuccess { outcome ->
+                    val parsed = outcome.analysis
                     withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
                     if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
                         onAddTags(parsed.tags)
@@ -149,10 +155,10 @@ fun AiViewerInsightsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (aiConfig.hasCredentials && currentAnalysis != null) {
+                if ((aiConfig.hasCredentials || canRunAnyAnalysis) && currentAnalysis != null) {
                     IconButton(
                         onClick = ::triggerAnalysis,
-                        enabled = !isAnalyzing && privacyBlockReason == null,
+                        enabled = !isAnalyzing && canRunAnyAnalysis,
                         modifier = Modifier
                             .size(32.dp)
                             .testTag("viewer_ai_reanalyze_button")
@@ -269,11 +275,17 @@ fun AiViewerInsightsCard(
         }
 
 
-        if (aiConfig.hasCredentials && currentAnalysis == null) {
+        if ((aiConfig.hasCredentials || canRunAnyAnalysis) && currentAnalysis == null) {
             DetailCard {
+                val analyzeLabel = when {
+                    isAnalyzing -> "Analyzing..."
+                    routePreview.preferredSource == VisionExecutionSource.LOCAL_GGUF ->
+                        "Analyze Offline (${routePreview.localModelName ?: "Local VLM"})"
+                    else -> "Analyze This Photo"
+                }
                 Button(
                     onClick = ::triggerAnalysis,
-                    enabled = !isAnalyzing && privacyBlockReason == null,
+                    enabled = !isAnalyzing && canRunAnyAnalysis,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("viewer_ai_analyze_button")
@@ -291,12 +303,12 @@ fun AiViewerInsightsCard(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isAnalyzing) "Analyzing..." else "Analyze This Photo")
+                    Text(analyzeLabel)
                 }
             }
         }
 
-        if (!aiConfig.hasCredentials) {
+        if (!aiConfig.hasCredentials && !canRunAnyAnalysis) {
             DetailCard {
                 // Empty-state pill identical to "Add to album" / "Add tag" / "Add location"
                 Surface(

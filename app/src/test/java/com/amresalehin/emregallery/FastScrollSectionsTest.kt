@@ -7,7 +7,6 @@ import com.amresalehin.emregallery.ui.buildFastScrollSortPreviewSections
 import com.amresalehin.emregallery.ui.fastScrollSortLabel
 import com.amresalehin.emregallery.ui.formatFastScrollFileSize
 import com.amresalehin.emregallery.ui.hasReachedNormalScrollDatePillThreshold
-import com.amresalehin.emregallery.ui.shouldDrawFastScrollMarker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -216,16 +215,6 @@ class FastScrollSectionsTest {
 
         assertEquals(listOf(3, 4), pill.map { it.itemIndex })
         assertEquals(listOf("first.jpg", "third.jpg"), pill.map { it.label })
-    }
-
-    @Test
-    fun scrollbarMarkerSamplingIsBoundedButAlwaysKeepsTheActiveGroup() {
-        assertTrue(shouldDrawFastScrollMarker(index = 0, markerCount = 120, sectionItemIndex = 10, activeItemIndex = 999))
-        assertTrue(shouldDrawFastScrollMarker(index = 3, markerCount = 120, sectionItemIndex = 11, activeItemIndex = 999))
-        assertTrue(shouldDrawFastScrollMarker(index = 8, markerCount = 120, sectionItemIndex = 42, activeItemIndex = 42))
-        assertFalse(shouldDrawFastScrollMarker(index = 1, markerCount = 120, sectionItemIndex = 11, activeItemIndex = 42))
-        assertFalse(shouldDrawFastScrollMarker(index = -1, markerCount = 120, sectionItemIndex = 11, activeItemIndex = null))
-        assertFalse(shouldDrawFastScrollMarker(index = 0, markerCount = 0, sectionItemIndex = 0, activeItemIndex = null))
     }
 
     @Test

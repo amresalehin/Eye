@@ -1183,36 +1183,9 @@ class FaceClusterStore(context: Context) :
         readableDatabase.rawQuery(
             """SELECT p.id, p.name,
                       COUNT(DISTINCT f.media_uri || '#' || f.face_index) AS face_count,
-                      COALESCE(NULLIF(p.cover_media_uri, ''),
-                          (SELECT cover.media_uri FROM faces cover
-                           WHERE cover.face_id = p.cover_face_id AND cover.person_id = p.id
-                             AND cover.engine_id = p.engine_id LIMIT 1),
-                          (SELECT f2.media_uri FROM faces f2
-                           WHERE f2.person_id = p.id AND f2.engine_id = p.engine_id
-                           ORDER BY f2.quality_score DESC, f2.detection_confidence DESC,
-                                    ((f2.box_right - f2.box_left) * (f2.box_bottom - f2.box_top)) DESC,
-                                    f2.media_uri ASC, f2.face_index ASC LIMIT 1)
-                      ) AS sample_uri,
-                      COALESCE(
-                          (SELECT portrait.media_uri FROM faces portrait
-                           WHERE portrait.face_id = p.cover_face_id AND portrait.person_id = p.id
-                             AND portrait.engine_id = p.engine_id LIMIT 1),
-                          (SELECT f2.media_uri FROM faces f2
-                           WHERE f2.person_id = p.id AND f2.engine_id = p.engine_id
-                           ORDER BY f2.quality_score DESC, f2.detection_confidence DESC,
-                                    ((f2.box_right - f2.box_left) * (f2.box_bottom - f2.box_top)) DESC,
-                                    f2.media_uri ASC, f2.face_index ASC LIMIT 1)
-                      ) AS portrait_uri,
-                      COALESCE(
-                          (SELECT portrait.face_index FROM faces portrait
-                           WHERE portrait.face_id = p.cover_face_id AND portrait.person_id = p.id
-                             AND portrait.engine_id = p.engine_id LIMIT 1),
-                          (SELECT f2.face_index FROM faces f2
-                           WHERE f2.person_id = p.id AND f2.engine_id = p.engine_id
-                           ORDER BY f2.quality_score DESC, f2.detection_confidence DESC,
-                                    ((f2.box_right - f2.box_left) * (f2.box_bottom - f2.box_top)) DESC,
-                                    f2.media_uri ASC, f2.face_index ASC LIMIT 1)
-                      ) AS portrait_face_index,
+                      COALESCE(NULLIF(p.cover_media_uri, ''), portrait_bounds.media_uri) AS sample_uri,
+                      portrait_bounds.media_uri AS portrait_uri,
+                      portrait_bounds.face_index AS portrait_face_index,
                       p.is_hidden,
                       COUNT(DISTINCT c.id) AS cluster_count,
                       p.updated_at,

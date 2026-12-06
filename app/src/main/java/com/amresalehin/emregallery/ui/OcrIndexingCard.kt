@@ -29,6 +29,7 @@ import com.amresalehin.emregallery.ocr.MlKitLanguage
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.PpOcrV5ModelFamily
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
@@ -95,15 +96,16 @@ fun OcrIndexingCard(
 
     LaunchedEffect(context) {
         readyPpOcrPacks = withContext(Dispatchers.IO) {
-            PpOcrV5ScriptPack.entries.filterTo(mutableSetOf()) { pack ->
-                PpOcrV5ModelManager.isPackReady(context, pack)
+            PpOcrV5ModelFamily.entries.filterTo(mutableSetOf()) { family ->
+                PpOcrV5ModelManager.isFamilyReady(context, family)
             }.mapTo(mutableSetOf()) { it.code }
         }
     }
 
     fun downloadAndSelectPpOcrPack(pack: PpOcrV5ScriptPack, shouldSelect: Boolean) {
         if (downloadingLanguageCode != null) return
-        downloadingLanguageCode = pack.code
+        val familyCode = pack.modelFamily.code
+        downloadingLanguageCode = familyCode
         scope.launch {
             val success = runCatching {
                 withContext(Dispatchers.IO) {
@@ -112,7 +114,7 @@ fun OcrIndexingCard(
                 true
             }.getOrDefault(false)
             if (success) {
-                readyPpOcrPacks = readyPpOcrPacks.orEmpty() + pack.code
+                readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
                 if (shouldSelect) onTogglePpOcrScriptPack(pack.code)
             }
             downloadingLanguageCode = null
@@ -454,7 +456,7 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Language Chips Row (Horizontally scrollable with all supported languages)
+                // Compact chips for the selected PP-OCRv5 languages; use OCR Settings to manage the full catalogue.
                 if (isPpOcr) {
                     Row(
                         modifier = Modifier
@@ -463,11 +465,12 @@ fun OcrIndexingCard(
                             .testTag("ocr_languages_ppocr_row"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PpOcrV5ScriptPack.entries.forEach { pack ->
+                        PpOcrV5ScriptPack.resolveSelection(ocrState.ppOcrScriptPacks).forEach { pack ->
+                            val familyCode = pack.modelFamily.code
                             val isSelected = pack.code in ocrState.ppOcrScriptPacks
-                            val isReady = readyPpOcrPacks?.contains(pack.code) == true
+                            val isReady = readyPpOcrPacks?.contains(familyCode) == true
                             val availability = when {
-                                downloadingLanguageCode == pack.code -> LanguageChipAvailability.PREPARING
+                                downloadingLanguageCode == familyCode -> LanguageChipAvailability.PREPARING
                                 readyPpOcrPacks == null || isReady -> LanguageChipAvailability.READY
                                 else -> LanguageChipAvailability.UNAVAILABLE
                             }
@@ -482,7 +485,7 @@ fun OcrIndexingCard(
                                         downloadAndSelectPpOcrPack(pack, shouldSelect = !isSelected)
                                     }
                                 },
-                                testTag = "ocr_ppocr_pack_${pack.code}",
+                                testTag = "ocr_ppocr_language_${pack.code}",
                                 availability = availability,
                                 enabled = downloadingLanguageCode == null
                             )

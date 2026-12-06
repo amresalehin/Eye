@@ -48,7 +48,7 @@ fun IndexingStatusScreen(
     ocrModel: String = "fast",
     ocrEngine: String = "tesseract",
     mlKitLanguages: Set<String> = setOf("latin"),
-    ppOcrScriptPacks: Set<String> = setOf("latin"),
+    ppOcrScriptPacks: Set<String> = setOf("en"),
     onModelChange: ((String) -> Unit)? = null,
     onEngineChange: ((String) -> Unit)? = null,
     onToggleLanguage: ((String) -> Unit)? = null,

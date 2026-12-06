@@ -53,9 +53,9 @@ class GalleryPreferencesCoordinator(
         val updated = current.toMutableSet()
         when (code) {
             "all" -> updated.addAll(PpOcrV5ScriptPack.ALL_CODES)
-            "latin_only" -> {
+            "latin_only", "english_only" -> {
                 updated.clear()
-                updated.add(PpOcrV5ScriptPack.LATIN_CJK.code)
+                updated.addAll(PpOcrV5ScriptPack.DEFAULT_SELECTION)
             }
             else -> {
                 if (code in updated) {

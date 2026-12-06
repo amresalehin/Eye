@@ -118,8 +118,8 @@ class IndexingForegroundService : Service() {
                 when (action) {
                     ACTION_START_OCR -> runOcr(
                         languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
-                        mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf("latin") } ?: arrayListOf("latin"),
-                        ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("latin") } ?: arrayListOf("latin"),
+                        mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
+                        ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                         modelId = intent?.getStringExtra(EXTRA_MODEL) ?: "fast",
                         engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "tesseract"
@@ -161,8 +161,8 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runOcr(
         languages: List<String>,
-        mlKitLanguages: List<String> = listOf("latin"),
-        ppOcrPacks: List<String> = listOf("latin"),
+        mlKitLanguages: List<String> = listOf("en"),
+        ppOcrPacks: List<String> = listOf("en"),
         rescanAll: Boolean,
         modelId: String = "fast",
         engineId: String = "tesseract"
@@ -795,8 +795,8 @@ class IndexingForegroundService : Service() {
             rescanAll: Boolean = false,
             modelId: String = "fast",
             engineId: String = "tesseract",
-            mlKitLanguages: List<String> = listOf("latin"),
-            ppOcrPacks: List<String> = listOf("latin")
+            mlKitLanguages: List<String> = listOf("en"),
+            ppOcrPacks: List<String> = listOf("en")
         ) =
             command(context, ACTION_START_OCR) {
                 putStringArrayListExtra(EXTRA_LANGUAGES, ArrayList(languages))

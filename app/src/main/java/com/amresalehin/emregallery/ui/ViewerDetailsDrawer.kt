@@ -47,7 +47,7 @@ class ViewerDetailsState(
     defaultOcrLanguages: Set<String>,
     initialOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
-    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = setOf("en"),
     defaultOcrEngine: String = "tesseract"
 ) {
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
@@ -96,10 +96,10 @@ class ViewerDetailsState(
         addAll(if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng"))
     }
     val mlKitLanguages = mutableStateListOf<String>().apply {
-        addAll(if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("latin"))
+        addAll(if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("en"))
     }
     val ppOcrScriptPacks = mutableStateListOf<String>().apply {
-        addAll(if (defaultPpOcrScriptPacks.isNotEmpty()) defaultPpOcrScriptPacks else setOf("latin"))
+        addAll(if (defaultPpOcrScriptPacks.isNotEmpty()) defaultPpOcrScriptPacks else PpOcrV5ScriptPack.DEFAULT_SELECTION)
     }
 
     suspend fun loadData() {
@@ -193,7 +193,7 @@ fun rememberViewerDetailsState(
     defaultOcrLanguages: Set<String>,
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
-    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = PpOcrV5ScriptPack.DEFAULT_SELECTION,
     defaultOcrEngine: String = "tesseract"
 ): ViewerDetailsState {
     val context = LocalContext.current
@@ -238,7 +238,7 @@ fun ViewerDetailsDrawer(
     defaultOcrLanguages: Set<String> = setOf("eng"),
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
-    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = PpOcrV5ScriptPack.DEFAULT_SELECTION,
     defaultOcrEngine: String = "tesseract",
     onOpenPerson: ((personId: String, engineId: String) -> Unit)? = null,
     onAddTags: (Collection<String>) -> Unit = { tags -> tags.forEach(onAddTag) },

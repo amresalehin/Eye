@@ -93,25 +93,25 @@ object PpOcrV5Engine {
         }
     }
 
-    private fun getOrCreateRecSession(context: Context, pack: PpOcrV5ScriptPack): OrtSession {
-        recSessions[pack.code]?.let { return it }
+    private fun getOrCreateRecSession(context: Context, family: PpOcrV5ModelFamily): OrtSession {
+        recSessions[family.code]?.let { return it }
         synchronized(sessionLock) {
-            recSessions[pack.code]?.let { return it }
-            val recFile = PpOcrV5ModelManager.recModelFile(context, pack)
-            require(recFile.isFile) { "PP-OCRv5 recognizer for ${pack.title} is not installed." }
+            recSessions[family.code]?.let { return it }
+            val recFile = PpOcrV5ModelManager.recModelFile(context, family)
+            require(recFile.isFile) { "PP-OCRv5 recognizer ${family.modelName} is not installed." }
             val env = OrtEnvironment.getEnvironment()
             return createSessionOptions().use { opts ->
-                env.createSession(recFile.absolutePath, opts).also { recSessions[pack.code] = it }
+                env.createSession(recFile.absolutePath, opts).also { recSessions[family.code] = it }
             }
         }
     }
 
-    private fun getOrLoadDictionary(context: Context, pack: PpOcrV5ScriptPack): List<String> {
-        dictionaries[pack.code]?.let { return it }
-        val dictFile = PpOcrV5ModelManager.dictFile(context, pack)
-        require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${pack.title} is not installed." }
+    private fun getOrLoadDictionary(context: Context, family: PpOcrV5ModelFamily): List<String> {
+        dictionaries[family.code]?.let { return it }
+        val dictFile = PpOcrV5ModelManager.dictFile(context, family)
+        require(dictFile.isFile) { "PP-OCRv5 character dictionary for ${family.modelName} is not installed." }
         val loaded = loadDictionary(dictFile)
-        dictionaries[pack.code] = loaded
+        dictionaries[family.code] = loaded
         return loaded
     }
 
@@ -121,14 +121,14 @@ object PpOcrV5Engine {
             .filter { it.isNotEmpty() }
 
     /**
-     * Recognizes each selected PP-OCRv5 script pack against one decoded oriented bitmap.
-     * Stage 1 (detection) and Stage 2 (orientation classification) run once per image;
-     * Stage 3 (recognition) runs per selected script pack.
+     * Recognizes each selected official PP-OCRv5 language against one decoded bitmap.
+     * Detection and orientation run once; recognition runs once per distinct official model
+     * family, then the result is copied to each selected language as a separate cache entry.
      */
     fun recognizeResults(
         context: Context,
         uri: Uri,
-        packCodes: Collection<String> = listOf(PpOcrV5ScriptPack.LATIN_CJK.code)
+        packCodes: Collection<String> = PpOcrV5ScriptPack.DEFAULT_SELECTION
     ): List<OcrLanguageResult> {
         val packs = PpOcrV5ScriptPack.resolveSelection(packCodes)
         val bitmap = try {
@@ -158,14 +158,16 @@ object PpOcrV5Engine {
         bitmap: Bitmap,
         packs: List<PpOcrV5ScriptPack>
     ): List<OcrLanguageResult> {
+        val selectedLanguages = packs.distinctBy { it.code }
+            .ifEmpty { PpOcrV5ScriptPack.resolveSelection(PpOcrV5ScriptPack.DEFAULT_SELECTION) }
         try {
-            PpOcrV5ModelManager.prepareCoreAndPacks(context, packs)
+            PpOcrV5ModelManager.prepareCoreAndPacks(context, selectedLanguages)
         } catch (error: Exception) {
             val message = error.localizedMessage ?: error.message ?: "Could not prepare PP-OCRv5 models."
-            return packs.map { pack ->
+            return selectedLanguages.map { language ->
                 OcrLanguageResult(
-                    languageCode = pack.code,
-                    languageName = pack.title,
+                    languageCode = language.code,
+                    languageName = language.title,
                     engine = ENGINE_ID,
                     status = OcrResultStatus.FAILED,
                     errorMessage = message,
@@ -178,10 +180,10 @@ object PpOcrV5Engine {
             detectTextPolygons(context, bitmap)
         } catch (error: Exception) {
             val message = error.localizedMessage ?: error.message ?: "PP-OCRv5 detection failed."
-            return packs.map { pack ->
+            return selectedLanguages.map { language ->
                 OcrLanguageResult(
-                    languageCode = pack.code,
-                    languageName = pack.title,
+                    languageCode = language.code,
+                    languageName = language.title,
                     engine = ENGINE_ID,
                     status = OcrResultStatus.FAILED,
                     errorMessage = message,
@@ -191,10 +193,10 @@ object PpOcrV5Engine {
         }
 
         if (detectedPolygons.isEmpty()) {
-            return packs.map { pack ->
+            return selectedLanguages.map { language ->
                 OcrLanguageResult(
-                    languageCode = pack.code,
-                    languageName = pack.title,
+                    languageCode = language.code,
+                    languageName = language.title,
                     engine = ENGINE_ID,
                     status = OcrResultStatus.EMPTY,
                     text = "",
@@ -216,10 +218,13 @@ object PpOcrV5Engine {
                 orientedCrops.add(polygon to uprightCrop)
             }
 
-            return packs.map { pack ->
-                try {
-                    val recSession = getOrCreateRecSession(context, pack)
-                    val dict = getOrLoadDictionary(context, pack)
+            // A language is a distinct user selection/result, but PaddleOCR explicitly assigns
+            // several languages to the same recognition model. Run each family only once.
+            val familyResults = LinkedHashMap<PpOcrV5ModelFamily, OcrLanguageResult>()
+            for (family in selectedLanguages.map { it.modelFamily }.distinct()) {
+                familyResults[family] = try {
+                    val recSession = getOrCreateRecSession(context, family)
+                    val dict = getOrLoadDictionary(context, family)
                     val boxes = ArrayList<OcrTextBox>(orientedCrops.size)
                     for ((polygon, crop) in orientedCrops) {
                         val (lineText, confidence) = recognizeLine(recSession, dict, crop)
@@ -229,8 +234,8 @@ object PpOcrV5Engine {
                     }
                     val fullText = boxes.joinToString("\n") { it.text }.trim()
                     OcrLanguageResult(
-                        languageCode = pack.code,
-                        languageName = pack.title,
+                        languageCode = family.code,
+                        languageName = family.modelName,
                         engine = ENGINE_ID,
                         status = if (fullText.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
                         text = fullText,
@@ -239,14 +244,22 @@ object PpOcrV5Engine {
                     )
                 } catch (error: Exception) {
                     OcrLanguageResult(
-                        languageCode = pack.code,
-                        languageName = pack.title,
+                        languageCode = family.code,
+                        languageName = family.modelName,
                         engine = ENGINE_ID,
                         status = OcrResultStatus.FAILED,
                         errorMessage = error.localizedMessage ?: error.message ?: "PP-OCRv5 recognition failed.",
                         modelId = MODEL_ID
                     )
                 }
+            }
+
+            // Preserve one cacheable, independently selectable result for every official language.
+            return selectedLanguages.map { language ->
+                familyResults.getValue(language.modelFamily).copy(
+                    languageCode = language.code,
+                    languageName = language.title
+                )
             }
         } finally {
             orientedCrops.forEach { (_, bmp) -> bmp.recycle() }

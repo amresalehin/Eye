@@ -49,7 +49,7 @@ class OcrBackgroundWorker(
         val modelRaw = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
         val tessLanguages = runCatching { prefs.ocrLanguages.first() }.getOrDefault(setOf("eng"))
         val mlKitLanguages = runCatching { prefs.mlKitLanguages.first() }.getOrDefault(setOf("latin"))
-        val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }.getOrDefault(setOf("latin"))
+        val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }.getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
 
         val partition = resolvePartition(
             engineId = engineRaw,

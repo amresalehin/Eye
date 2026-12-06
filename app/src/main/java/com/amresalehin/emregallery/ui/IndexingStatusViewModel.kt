@@ -72,7 +72,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var currentPhotoUris: List<String> = emptyList()
     private var currentOcrLanguages: Set<String> = emptySet()
     private var currentMlKitLanguages: Set<String> = setOf("latin")
-    private var currentPpOcrScriptPacks: Set<String> = setOf("latin")
+    private var currentPpOcrScriptPacks: Set<String> = setOf("en")
     private var currentOcrModel: String = "fast"
     private var currentOcrEngine: String = "tesseract"
 
@@ -127,7 +127,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         ocrModel: String = "fast",
         ocrEngine: String = "tesseract",
         mlKitLanguages: Set<String> = setOf("latin"),
-        ppOcrScriptPacks: Set<String> = setOf("latin")
+        ppOcrScriptPacks: Set<String> = setOf("en")
     ) {
         val photos = media.filterNot { it.isVideo }
         val uris = photos.map { it.uri }

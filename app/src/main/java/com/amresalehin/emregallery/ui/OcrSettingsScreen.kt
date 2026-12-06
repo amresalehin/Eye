@@ -46,7 +46,7 @@ fun OcrSettingsScreen(
     currentModel: String,
     ocrLanguages: Set<String>,
     mlKitLanguages: Set<String> = setOf("latin"),
-    ppOcrScriptPacks: Set<String> = setOf("latin"),
+    ppOcrScriptPacks: Set<String> = setOf("en"),
     onSelectEngine: (String) -> Unit = {},
     onSelectModel: (String) -> Unit,
     onToggleLanguage: (String) -> Unit,
@@ -70,6 +70,7 @@ fun OcrSettingsScreen(
     var ppOcrStorageBytes by remember { mutableLongStateOf(0L) }
     var installedPpOcrPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var installingPpOcrPack by remember { mutableStateOf<String?>(null) }
+    var ppOcrLanguageQuery by remember { mutableStateOf("") }
     var selectedDeepReadModel by remember { mutableStateOf(DeepReadModelManager.getSelectedModel(context)) }
     var installedDeepReadModels by remember { mutableStateOf<Set<String>>(emptySet()) }
     var downloadingDeepReadModel by remember { mutableStateOf<String?>(null) }
@@ -295,76 +296,126 @@ fun OcrSettingsScreen(
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("PP-OCRv5 Mobile (ONNX Runtime)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "3-stage pipeline (det → 180° orientation cls → rec) with 2-thread CPU cap, exact polygon bounding boxes, and on-demand script packs (Latin/CJK, Devanagari, Arabic/Urdu, Tamil, Telugu, Cyrillic, and Korean).",
+                                "Official PP-OCRv5 language catalogue. Each language is selectable separately; languages assigned to the same official recognizer share one downloaded model and inference session.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "Installed storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${ppOcrScriptPacks.size} active pack(s)",
+                                "Installed model storage: ${"%.1f".format(ppOcrStorageBytes / (1024f * 1024f))} MB · ${ppOcrScriptPacks.size} language(s) selected",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
                 }
-                items(PpOcrV5ScriptPack.entries, key = { "ppocr_${it.code}" }) { pack ->
-                    val isSelected = pack.code in ppOcrScriptPacks
-                    val isInstalled = pack.code in installedPpOcrPacks
-                    val isInstalling = installingPpOcrPack == pack.code
-                    OutlinedCard(
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = installingPpOcrPack == null) {
-                            if (isInstalled) {
-                                onTogglePpOcrScriptPack(pack.code)
-                            } else {
-                                installingPpOcrPack = pack.code
-                                actionMessage = "Installing ${pack.title}…"
-                                scope.launch(Dispatchers.IO) {
-                                    val ok = runCatching {
-                                        PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
-                                        true
-                                    }.onFailure { err ->
-                                        withContext(Dispatchers.Main) { actionMessage = "Failed: ${err.message}" }
-                                    }.getOrDefault(false)
-                                    withContext(Dispatchers.Main) {
-                                        installingPpOcrPack = null
-                                        if (ok) {
-                                            actionMessage = "Installed ${pack.title}"
-                                            if (!isSelected) onTogglePpOcrScriptPack(pack.code)
-                                            refreshStats()
-                                        }
-                                    }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Supported Languages (${PpOcrV5ScriptPack.entries.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        TextButton(onClick = { onTogglePpOcrScriptPack("all") }) {
+                            Text(if (ppOcrScriptPacks.containsAll(PpOcrV5ScriptPack.ALL_CODES)) "All selected" else "Select all")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = ppOcrLanguageQuery,
+                        onValueChange = { ppOcrLanguageQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Search languages") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (ppOcrLanguageQuery.isNotEmpty()) {
+                                IconButton(onClick = { ppOcrLanguageQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
                                 }
                             }
                         }
+                    )
+                    TextButton(onClick = { onTogglePpOcrScriptPack("english_only") }) {
+                        Text("Select English only")
+                    }
+                }
+                items(
+                    PpOcrV5ScriptPack.entries.filter {
+                        ppOcrLanguageQuery.isBlank() ||
+                            it.title.contains(ppOcrLanguageQuery, ignoreCase = true) ||
+                            it.code.contains(ppOcrLanguageQuery, ignoreCase = true)
+                    },
+                    key = { "ppocr_${it.code}" }
+                ) { language ->
+                    val isSelected = language.code in ppOcrScriptPacks
+                    val familyCode = language.modelFamily.code
+                    val isInstalled = familyCode in installedPpOcrPacks
+                    val isInstalling = installingPpOcrPack == familyCode
+
+                    fun installRecognizerAndSelect() {
+                        if (installingPpOcrPack != null) return
+                        installingPpOcrPack = familyCode
+                        actionMessage = "Installing ${language.modelFamily.modelName}…"
+                        scope.launch(Dispatchers.IO) {
+                            val ok = runCatching {
+                                PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(language))
+                                true
+                            }.onFailure { err ->
+                                withContext(Dispatchers.Main) { actionMessage = "Failed: ${err.message}" }
+                            }.getOrDefault(false)
+                            withContext(Dispatchers.Main) {
+                                installingPpOcrPack = null
+                                if (ok) {
+                                    actionMessage = "Installed ${language.modelFamily.modelName}"
+                                    if (!isSelected) onTogglePpOcrScriptPack(language.code)
+                                    refreshStats()
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedCard(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = installingPpOcrPack == null) {
+                            if (isInstalled) onTogglePpOcrScriptPack(language.code)
+                            else installRecognizerAndSelect()
+                        }
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = {
+                                    if (isInstalled) onTogglePpOcrScriptPack(language.code)
+                                    else installRecognizerAndSelect()
+                                },
+                                enabled = installingPpOcrPack == null
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("${pack.title} (${pack.sizeLabel})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(pack.nativeScript, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                Text(pack.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(language.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    language.nativeScript,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    "${language.code} · ${language.modelFamily.modelName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Spacer(Modifier.width(8.dp))
                             when {
                                 isInstalling -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                isInstalled -> {
-                                    Checkbox(checked = isSelected, onCheckedChange = { onTogglePpOcrScriptPack(pack.code) })
-                                    IconButton(onClick = {
-                                        scope.launch(Dispatchers.IO) {
-                                            PpOcrV5ModelManager.deletePack(context, pack)
-                                            withContext(Dispatchers.Main) {
-                                                actionMessage = "Removed ${pack.title}"
-                                                refreshStats()
-                                            }
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete pack")
-                                    }
-                                }
-                                else -> Icon(Icons.Default.Download, contentDescription = "Download pack")
+                                isInstalled -> Icon(Icons.Default.CheckCircle, contentDescription = "Recognizer installed", tint = MaterialTheme.colorScheme.primary)
+                                else -> Icon(Icons.Default.Download, contentDescription = "Download recognizer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

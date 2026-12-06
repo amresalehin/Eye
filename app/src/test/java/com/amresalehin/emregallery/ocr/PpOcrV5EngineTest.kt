@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ocr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,16 +17,76 @@ class PpOcrV5EngineTest {
     }
 
     @Test
-    fun scriptPackResolutionCoversIndicAndGlobalScripts() {
-        assertEquals(listOf(PpOcrV5ScriptPack.LATIN_CJK), PpOcrV5ScriptPack.resolveSelection(null))
-        assertEquals(listOf(PpOcrV5ScriptPack.LATIN_CJK), PpOcrV5ScriptPack.resolveSelection(listOf("bengali")))
-        val resolved = PpOcrV5ScriptPack.resolveSelection(listOf("tamil", "devanagari", "arabic", "tamil"))
-        assertEquals(
-            listOf(PpOcrV5ScriptPack.TAMIL, PpOcrV5ScriptPack.DEVANAGARI, PpOcrV5ScriptPack.ARABIC),
-            resolved
+    fun catalogueMatchesOfficialPpOcrV5LanguageCodesWithoutCombiningLanguages() {
+        val expected = setOf(
+            "ch", "en", "fr", "de", "japan", "korean", "chinese_cht", "af", "it", "es",
+            "bs", "pt", "cs", "cy", "da", "et", "ga", "hr", "uz", "ru", "uk", "el", "ku",
+            "mt", "ro", "fi", "gl", "rm", "qu", "rs_cyrillic", "mn", "ab", "ady", "kbd",
+            "av", "dar", "inh", "ce", "lki", "lez", "tab", "kk", "ky", "tg", "mk", "tt",
+            "cv", "ba", "mhr", "mo", "udm", "kv", "os", "bua", "xal", "tyv", "sah", "kaa",
+            "ar", "fa", "ug", "ur", "ps", "sd", "bal", "hi", "mr", "ne", "bh", "mai",
+            "ang", "bho", "mah", "sck", "new", "gom", "sa", "bgc", "ta", "te", "hu",
+            "rs_latin", "id", "oc", "is", "lt", "mi", "ms", "nl", "no", "pl", "sk", "sl",
+            "sq", "sv", "sw", "tl", "tr", "la", "az", "lv", "pi", "vi", "eu", "lb", "ca",
+            "be", "bg", "th"
         )
-        assertEquals("Tamil (+2)", PpOcrV5ScriptPack.getDisplayLabel(listOf("tamil", "devanagari", "arabic")))
-        assertEquals("All Packs (${PpOcrV5ScriptPack.entries.size})", PpOcrV5ScriptPack.getDisplayLabel(PpOcrV5ScriptPack.ALL_CODES))
+        assertEquals(109, PpOcrV5ScriptPack.entries.size)
+        assertEquals(expected, PpOcrV5ScriptPack.ALL_CODES)
+        assertEquals(expected.size, PpOcrV5ScriptPack.entries.map { it.code }.distinct().size)
+        assertEquals(PpOcrV5ScriptPack.DEFAULT_SELECTION, setOf("en"))
+    }
+
+    @Test
+    fun eachOfficialLanguageMapsToTheModelFamilyDocumentedByPaddleOcr() {
+        fun family(code: String) = PpOcrV5ScriptPack.fromCode(code).modelFamily
+
+        assertEquals(PpOcrV5ModelFamily.CHINESE, family("ch"))
+        assertEquals(PpOcrV5ModelFamily.CHINESE, family("chinese_cht"))
+        assertEquals(PpOcrV5ModelFamily.CHINESE, family("japan"))
+        assertEquals(PpOcrV5ModelFamily.ENGLISH, family("en"))
+        assertEquals(PpOcrV5ModelFamily.LATIN, family("fr"))
+        assertEquals(PpOcrV5ModelFamily.LATIN, family("ku"))
+        assertEquals(PpOcrV5ModelFamily.EAST_SLAVIC, family("ru"))
+        assertEquals(PpOcrV5ModelFamily.EAST_SLAVIC, family("be"))
+        assertEquals(PpOcrV5ModelFamily.EAST_SLAVIC, family("uk"))
+        assertEquals(PpOcrV5ModelFamily.CYRILLIC, family("bg"))
+        assertEquals(PpOcrV5ModelFamily.ARABIC, family("ar"))
+        assertEquals(PpOcrV5ModelFamily.DEVANAGARI, family("hi"))
+        assertEquals(PpOcrV5ModelFamily.TAMIL, family("ta"))
+        assertEquals(PpOcrV5ModelFamily.TELUGU, family("te"))
+        assertEquals(PpOcrV5ModelFamily.THAI, family("th"))
+        assertEquals(PpOcrV5ModelFamily.GREEK, family("el"))
+        assertEquals(PpOcrV5ModelFamily.KOREAN, family("korean"))
+    }
+
+    @Test
+    fun selectedLanguageResolutionIsIndependentOrderedAndDeduplicated() {
+        val resolved = PpOcrV5ScriptPack.resolveSelection(listOf("te", "hi", "ar", "te"))
+        assertEquals(listOf("ar", "hi", "te"), resolved.map { it.code })
+        assertEquals("3 languages", PpOcrV5ScriptPack.getDisplayLabel(listOf("te", "hi", "ar")))
+        assertEquals("English", PpOcrV5ScriptPack.getDisplayLabel(listOf("en")))
+        assertFalse(resolved.any { it.code == "devanagari" || it.code == "arabic" })
+    }
+
+    @Test
+    fun legacyScriptPackPreferencesExpandToOfficialLanguageSelections() {
+        assertEquals(
+            setOf("ch", "chinese_cht", "japan", "en"),
+            PpOcrV5ScriptPack.normalizeSelection(setOf("latin"))
+        )
+        assertEquals(
+            setOf("hi", "mr", "ne", "bh", "mai", "ang", "bho", "mah", "sck", "new", "gom", "sa", "bgc"),
+            PpOcrV5ScriptPack.normalizeSelection(setOf("devanagari"))
+        )
+        assertEquals(
+            setOf("ar", "fa", "ug", "ur", "ps", "sd", "bal"),
+            PpOcrV5ScriptPack.normalizeSelection(setOf("arabic"))
+        )
+        assertEquals(setOf("ta"), PpOcrV5ScriptPack.normalizeSelection(setOf("tamil")))
+        assertEquals(setOf("te"), PpOcrV5ScriptPack.normalizeSelection(setOf("telugu")))
+        assertEquals(setOf("ru", "be", "uk"), PpOcrV5ScriptPack.normalizeSelection(setOf("cyrillic")))
+        assertEquals(setOf("korean"), PpOcrV5ScriptPack.normalizeSelection(setOf("korean")))
+        assertEquals(setOf("en"), PpOcrV5ScriptPack.normalizeSelection(setOf("unknown")))
     }
 
     @Test
@@ -66,26 +127,12 @@ class PpOcrV5EngineTest {
         val w = 64
         val h = 64
         val probMap = FloatArray(w * h)
-        // Bottom line (y = 40..48, x = 8..32)
-        for (y in 40..48) {
-            for (x in 8..32) {
-                probMap[y * w + x] = 0.9f
-            }
-        }
-        // Top line (y = 8..16, x = 10..40)
-        for (y in 8..16) {
-            for (x in 10..40) {
-                probMap[y * w + x] = 0.85f
-            }
-        }
+        for (y in 40..48) for (x in 8..32) probMap[y * w + x] = 0.9f
+        for (y in 8..16) for (x in 10..40) probMap[y * w + x] = 0.85f
 
         val boxes = PpOcrV5Engine.extractBoxesFromProbMap(probMap, mapHeight = h, mapWidth = w)
         assertEquals(2, boxes.size)
-        // Top line must come before bottom line
-        val firstTopY = boxes[0].minOf { it.y }
-        val secondTopY = boxes[1].minOf { it.y }
-        assertTrue(firstTopY < secondTopY)
-        // All coordinates normalized to [0f, 1f]
+        assertTrue(boxes[0].minOf { it.y } < boxes[1].minOf { it.y })
         assertTrue(boxes.flatten().all { it.x in 0f..1f && it.y in 0f..1f })
     }
 

@@ -121,7 +121,7 @@ fun ViewerScreen(
     defaultOcrLanguages: Set<String> = setOf("eng"),
     defaultOcrModel: String = "fast",
     defaultMlKitLanguages: Set<String> = setOf("latin"),
-    defaultPpOcrScriptPacks: Set<String> = setOf("latin"),
+    defaultPpOcrScriptPacks: Set<String> = setOf("en"),
     defaultOcrEngine: String = "tesseract",
     customTags: Set<String>,
     customPeople: Set<String>,

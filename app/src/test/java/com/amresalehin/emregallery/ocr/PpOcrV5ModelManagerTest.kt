@@ -38,24 +38,50 @@ class PpOcrV5ModelManagerTest {
     }
 
     @Test
-    fun defaultCandidateUrlsAvoidLegacy404ModelsPathAndCoverEveryPack() {
+    fun officialCandidateUrlsCoverEveryPaddleOcrMobileRecognitionFamily() {
         val detUrls = PpOcrV5ModelManager.resolveDetCandidateUrls(context)
-        assertTrue(detUrls.isNotEmpty())
-        assertTrue(detUrls.none { "/models/ppocrv5/" in it })
         assertTrue(detUrls.any { "PaddlePaddle/PP-OCRv5_mobile_det_onnx" in it })
-        assertTrue(detUrls.any { "monkt/paddleocr-onnx/resolve/main/detection/v5/det.onnx" in it })
+        assertTrue(detUrls.none { "/models/ppocrv5/" in it })
 
         val clsUrls = PpOcrV5ModelManager.resolveClsCandidateUrls(context)
         assertTrue(clsUrls.isNotEmpty())
         assertTrue(clsUrls.none { "/models/ppocrv5/" in it })
 
-        for (pack in PpOcrV5ScriptPack.entries) {
-            val sources = PpOcrV5ModelManager.resolvePackCandidateSources(context, pack)
-            assertTrue("Missing sources for ${pack.code}", sources.size >= 2)
-            assertTrue(sources.none { "/models/ppocrv5/" in it.recUrl || "/models/ppocrv5/" in it.dictUrl })
-            assertTrue(sources.first().dictIsInferenceYml)
-            assertTrue(sources.drop(1).any { "monkt/paddleocr-onnx/resolve/main/languages/" in it.recUrl })
+        assertEquals(12, PpOcrV5ModelFamily.entries.size)
+        for (family in PpOcrV5ModelFamily.entries) {
+            val language = PpOcrV5ScriptPack.languagesForFamily(family).first()
+            val sources = PpOcrV5ModelManager.resolvePackCandidateSources(context, language)
+            assertEquals("Exactly one official source is expected for ${family.modelName}", 1, sources.size)
+            val source = sources.single()
+            assertTrue(source.recUrl.contains("huggingface.co/PaddlePaddle/${family.repository}/resolve/main/inference.onnx"))
+            assertTrue(source.dictUrl.contains("huggingface.co/PaddlePaddle/${family.repository}/resolve/main/inference.yml"))
+            assertTrue(source.dictIsInferenceYml)
+            assertEquals(family.recModelFile, language.recModelFile)
+            assertEquals(family.dictFile, language.dictFile)
         }
+    }
+
+    @Test
+    fun languagesSharingARecognizerShareItsModelFiles() {
+        val hindi = PpOcrV5ScriptPack.fromCode("hi")
+        val marathi = PpOcrV5ScriptPack.fromCode("mr")
+        assertEquals(hindi.modelFamily, marathi.modelFamily)
+        assertEquals(
+            PpOcrV5ModelManager.recModelFile(context, hindi),
+            PpOcrV5ModelManager.recModelFile(context, marathi)
+        )
+        assertEquals(
+            PpOcrV5ModelManager.dictFile(context, hindi),
+            PpOcrV5ModelManager.dictFile(context, marathi)
+        )
+        assertEquals(
+            PpOcrV5ModelFamily.EAST_SLAVIC,
+            PpOcrV5ScriptPack.fromCode("ru").modelFamily
+        )
+        assertEquals(
+            PpOcrV5ModelFamily.CYRILLIC,
+            PpOcrV5ScriptPack.fromCode("bg").modelFamily
+        )
     }
 
     @Test
@@ -66,6 +92,7 @@ class PpOcrV5ModelManagerTest {
         )
         val detUrls = PpOcrV5ModelManager.resolveDetCandidateUrls(context)
         assertTrue(detUrls.none { "/models/ppocrv5/" in it })
+        assertTrue(detUrls.any { "PaddlePaddle/PP-OCRv5_mobile_det_onnx" in it })
     }
 
     @Test
@@ -108,7 +135,8 @@ class PpOcrV5ModelManagerTest {
     }
 
     @Test
-    fun prepareCoreAndPacksDownloadsWithRedirectsAgainstCustomMirror() {
+    fun prepareCoreAndLanguageDownloadsWithRedirectsAgainstCustomMirror() {
+        val language = PpOcrV5ScriptPack.ENGLISH
         val fakeOnnx = ByteArray(2048) { index -> (index % 251).toByte() }
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
@@ -119,10 +147,10 @@ class PpOcrV5ModelManagerTest {
                         .addHeader("Location", "/cdn/${PpOcrV5ModelManager.DET_MODEL_FILE}")
                     "/cdn/${PpOcrV5ModelManager.DET_MODEL_FILE}",
                     "/${PpOcrV5ModelManager.CLS_MODEL_FILE}",
-                    "/${PpOcrV5ScriptPack.LATIN_CJK.recModelFile}" -> MockResponse()
+                    "/${language.modelFamily.recModelFile}" -> MockResponse()
                         .setResponseCode(200)
                         .setBody(Buffer().write(fakeOnnx))
-                    "/${PpOcrV5ScriptPack.LATIN_CJK.dictFile}" -> MockResponse()
+                    "/${language.modelFamily.dictFile}" -> MockResponse()
                         .setResponseCode(200)
                         .setBody("0\n1\nA\nB\nC\nD\nE\nF\nG\nH\n")
                     else -> MockResponse().setResponseCode(404)
@@ -132,12 +160,13 @@ class PpOcrV5ModelManagerTest {
         server.start()
         try {
             PpOcrV5ModelManager.setModelBaseUrl(context, server.url("/").toString())
-            PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(PpOcrV5ScriptPack.LATIN_CJK))
+            PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(language))
 
             assertTrue(PpOcrV5ModelManager.isCoreInstalled(context))
             assertTrue(PpOcrV5ModelManager.isClsInstalled(context))
-            assertTrue(PpOcrV5ModelManager.isPackInstalled(context, PpOcrV5ScriptPack.LATIN_CJK))
-            assertFalse(PpOcrV5ModelManager.isPackInstalled(context, PpOcrV5ScriptPack.KOREAN))
+            assertTrue(PpOcrV5ModelManager.isPackInstalled(context, language))
+            assertTrue(PpOcrV5ModelManager.isPackInstalled(context, PpOcrV5ScriptPack.fromCode("en")))
+            assertFalse(PpOcrV5ModelManager.isPackInstalled(context, PpOcrV5ScriptPack.fromCode("korean")))
         } finally {
             server.shutdown()
         }
@@ -151,7 +180,7 @@ class PpOcrV5ModelManagerTest {
         try {
             PpOcrV5ModelManager.setModelBaseUrl(context, server.url("/").toString())
             val error = assertThrows(IllegalStateException::class.java) {
-                PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(PpOcrV5ScriptPack.LATIN_CJK))
+                PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(PpOcrV5ScriptPack.ENGLISH))
             }
             assertTrue(error.message.orEmpty().contains("HTTP 404"))
         } finally {

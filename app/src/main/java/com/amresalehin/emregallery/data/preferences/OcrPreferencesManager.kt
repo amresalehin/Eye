@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.amresalehin.emregallery.data.galleryDataStore
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -31,7 +32,9 @@ class OcrPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     val ppOcrScriptPacks: Flow<Set<String>> = context.galleryDataStore.data.map {
-        it[ppOcrScriptPacksKey] ?: setOf("latin")
+        PpOcrV5ScriptPack.normalizeSelection(
+            it[ppOcrScriptPacksKey] ?: PpOcrV5ScriptPack.DEFAULT_SELECTION
+        )
     }.distinctUntilChanged()
 
     val ocrModel: Flow<String> = context.galleryDataStore.data.map {

@@ -36,7 +36,7 @@ data class LibraryCollectionsState(
 data class OcrPreferencesState(
     val languages: Set<String> = setOf("eng"),
     val mlKitLanguages: Set<String> = setOf("latin"),
-    val ppOcrScriptPacks: Set<String> = setOf("latin"),
+    val ppOcrScriptPacks: Set<String> = setOf("en"),
     val model: String = "fast",
     val engine: String = "tesseract",
     val autoIndexEnabled: Boolean = false

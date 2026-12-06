@@ -12,8 +12,7 @@ import java.util.concurrent.TimeUnit
  * Lookup order for each model file:
  * 1. Already extracted/downloaded in private storage (`filesDir/ppocrv5/`).
  * 2. Bundled in APK assets (`assets/ppocrv5/`).
- * 3. On-demand HTTPS download from verified HuggingFace model repositories (official
- *    `PaddlePaddle` PP-OCRv5 mobile ONNX repos with `monkt/paddleocr-onnx` and mirror fallbacks),
+ * 3. On-demand HTTPS download from the official PaddlePaddle PP-OCRv5 mobile ONNX repositories,
  *    or a user-configured flat mirror URL if explicitly overridden.
  */
 object PpOcrV5ModelManager {
@@ -51,132 +50,20 @@ object PpOcrV5ModelManager {
     }
 
     private val defaultDetCandidateUrls = listOf(
-        "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx",
-        "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/detection/v5/det.onnx"
+        "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx"
     )
 
     private val defaultClsCandidateUrls = listOf(
-        "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-        "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv1/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-        "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/preprocessing/textline-orientation/PP-LCNet_x1_0_textline_ori.onnx"
+        "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_textline_ori_onnx/resolve/main/inference.onnx",
+        "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/ch_ppocr_mobile_v2.0_cls_infer.onnx"
     )
 
-    private val defaultPackSources: Map<PpOcrV5ScriptPack, List<PackDownloadSource>> = mapOf(
-        PpOcrV5ScriptPack.LATIN_CJK to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/chinese/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/chinese/dict.txt",
-                dictIsInferenceYml = false
-            )
-        ),
-        PpOcrV5ScriptPack.DEVANAGARI to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/hindi/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/hindi/dict.txt",
-                dictIsInferenceYml = false
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/devanagari_PP-OCRv3_rec/model.onnx",
-                dictUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/devanagari_PP-OCRv3_rec/dict.txt",
-                dictIsInferenceYml = false
-            )
-        ),
-        PpOcrV5ScriptPack.ARABIC to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/arabic/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/arabic/dict.txt",
-                dictIsInferenceYml = false
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/arabic_PP-OCRv3_rec/model.onnx",
-                dictUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/arabic_PP-OCRv3_rec/dict.txt",
-                dictIsInferenceYml = false
-            )
-        ),
-        PpOcrV5ScriptPack.TAMIL to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/tamil/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/tamil/dict.txt",
-                dictIsInferenceYml = false
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/ta_PP-OCRv3_rec/model.onnx",
-                dictUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/ta_PP-OCRv3_rec/dict.txt",
-                dictIsInferenceYml = false
-            )
-        ),
-        PpOcrV5ScriptPack.TELUGU to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/telugu/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/telugu/dict.txt",
-                dictIsInferenceYml = false
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/te_PP-OCRv3_rec/model.onnx",
-                dictUrl = "https://huggingface.co/deepghs/paddleocr/resolve/main/rec/te_PP-OCRv3_rec/dict.txt",
-                dictIsInferenceYml = false
-            )
-        ),
-        PpOcrV5ScriptPack.CYRILLIC to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/eslav/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/eslav/dict.txt",
-                dictIsInferenceYml = false
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/eslav/eslav_PP-OCRv5_mobile_rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/eslav/ppocrv5_eslav_dict.txt",
-                dictIsInferenceYml = false
-            )
-        ),
-        PpOcrV5ScriptPack.KOREAN to listOf(
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
-                dictUrl = "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
-                dictIsInferenceYml = true
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/korean/rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/korean/dict.txt",
-                dictIsInferenceYml = false
-            ),
-            PackDownloadSource(
-                recUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/korean/korean_PP-OCRv5_mobile_rec.onnx",
-                dictUrl = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/korean/ppocrv5_korean_dict.txt",
-                dictIsInferenceYml = false
-            )
+    private fun officialPackSource(family: PpOcrV5ModelFamily): PackDownloadSource =
+        PackDownloadSource(
+            recUrl = "https://huggingface.co/PaddlePaddle/${family.repository}/resolve/main/inference.onnx",
+            dictUrl = "https://huggingface.co/PaddlePaddle/${family.repository}/resolve/main/inference.yml",
+            dictIsInferenceYml = true
         )
-    )
 
     fun getStorageDir(context: Context): File =
         File(context.applicationContext.filesDir, STORAGE_DIR_NAME)
@@ -186,10 +73,29 @@ object PpOcrV5ModelManager {
     fun clsModelFile(context: Context): File = File(getStorageDir(context), CLS_MODEL_FILE)
 
     fun recModelFile(context: Context, pack: PpOcrV5ScriptPack): File =
-        File(getStorageDir(context), pack.recModelFile)
+        File(getStorageDir(context), pack.modelFamily.recModelFile)
 
     fun dictFile(context: Context, pack: PpOcrV5ScriptPack): File =
-        File(getStorageDir(context), pack.dictFile)
+        File(getStorageDir(context), pack.modelFamily.dictFile)
+
+    fun recModelFile(context: Context, family: PpOcrV5ModelFamily): File =
+        File(getStorageDir(context), family.recModelFile)
+
+    fun dictFile(context: Context, family: PpOcrV5ModelFamily): File =
+        File(getStorageDir(context), family.dictFile)
+
+    fun isFamilyInstalled(context: Context, family: PpOcrV5ModelFamily): Boolean {
+        val rec = recModelFile(context, family)
+        val dict = dictFile(context, family)
+        return rec.isFile && rec.length() >= MIN_ONNX_BYTES &&
+            dict.isFile && dict.length() >= MIN_DICT_BYTES
+    }
+
+    fun isFamilyReady(context: Context, family: PpOcrV5ModelFamily): Boolean =
+        (isCoreInstalled(context) || isFileBundledInAssets(context, DET_MODEL_FILE)) &&
+            (isFamilyInstalled(context, family) ||
+                (isFileBundledInAssets(context, family.recModelFile) &&
+                    isFileBundledInAssets(context, family.dictFile)))
 
     fun getModelBaseUrl(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -223,23 +129,28 @@ object PpOcrV5ModelManager {
         return if (baseUrl != DEFAULT_BASE_URL) listOf("$baseUrl/$CLS_MODEL_FILE") else defaultClsCandidateUrls
     }
 
-    internal fun resolvePackCandidateSources(
+    internal fun resolveFamilyCandidateSources(
         context: Context,
-        pack: PpOcrV5ScriptPack
+        family: PpOcrV5ModelFamily
     ): List<PackDownloadSource> {
         val baseUrl = getModelBaseUrl(context)
         return if (baseUrl != DEFAULT_BASE_URL) {
             listOf(
                 PackDownloadSource(
-                    recUrl = "$baseUrl/${pack.recModelFile}",
-                    dictUrl = "$baseUrl/${pack.dictFile}",
+                    recUrl = "$baseUrl/${family.recModelFile}",
+                    dictUrl = "$baseUrl/${family.dictFile}",
                     dictIsInferenceYml = false
                 )
             )
         } else {
-            defaultPackSources[pack].orEmpty()
+            listOf(officialPackSource(family))
         }
     }
+
+    internal fun resolvePackCandidateSources(
+        context: Context,
+        pack: PpOcrV5ScriptPack
+    ): List<PackDownloadSource> = resolveFamilyCandidateSources(context, pack.modelFamily)
 
     fun isFileBundledInAssets(context: Context, fileName: String): Boolean =
         runCatching {
@@ -257,28 +168,26 @@ object PpOcrV5ModelManager {
     }
 
     fun isPackBundledInAssets(context: Context, pack: PpOcrV5ScriptPack): Boolean =
-        isFileBundledInAssets(context, pack.recModelFile) && isFileBundledInAssets(context, pack.dictFile)
+        isFileBundledInAssets(context, pack.modelFamily.recModelFile) &&
+            isFileBundledInAssets(context, pack.modelFamily.dictFile)
 
-    fun isPackInstalled(context: Context, pack: PpOcrV5ScriptPack): Boolean {
-        val rec = recModelFile(context, pack)
-        val dict = dictFile(context, pack)
-        return rec.isFile && rec.length() >= MIN_ONNX_BYTES &&
-            dict.isFile && dict.length() >= MIN_DICT_BYTES
-    }
+    fun isPackInstalled(context: Context, pack: PpOcrV5ScriptPack): Boolean =
+        isFamilyInstalled(context, pack.modelFamily)
 
     fun isPackReady(context: Context, pack: PpOcrV5ScriptPack): Boolean =
-        (isCoreInstalled(context) || isFileBundledInAssets(context, DET_MODEL_FILE)) &&
-            (isPackInstalled(context, pack) || isPackBundledInAssets(context, pack))
+        isFamilyReady(context, pack.modelFamily)
 
+    /** Returns installed model-family IDs, not language IDs. */
     fun installedPackCodes(context: Context): Set<String> =
-        PpOcrV5ScriptPack.entries
-            .filter { isPackInstalled(context, it) }
+        PpOcrV5ModelFamily.entries
+            .filter { isFamilyInstalled(context, it) }
             .mapTo(mutableSetOf()) { it.code }
 
     fun getPackStorageBytes(context: Context, pack: PpOcrV5ScriptPack): Long {
-        val recBytes = recModelFile(context, pack).let { if (it.isFile) it.length() else 0L }
-        val dictBytes = dictFile(context, pack).let { if (it.isFile) it.length() else 0L }
-        return recBytes + dictBytes
+        val rec = recModelFile(context, pack.modelFamily)
+        val dict = dictFile(context, pack.modelFamily)
+        return (if (rec.isFile) rec.length() else 0L) +
+            (if (dict.isFile) dict.length() else 0L)
     }
 
     fun getTotalStorageBytes(context: Context): Long {
@@ -322,19 +231,22 @@ object PpOcrV5ModelManager {
                     )
                 }
             }
-            for (pack in packs.distinct()) {
-                if (!isPackInstalled(context, pack)) {
-                    onProgress?.invoke("Installing ${pack.title}…")
-                    ensurePackFiles(context, pack)
+            for (family in packs.map { it.modelFamily }.distinct()) {
+                if (!isFamilyInstalled(context, family)) {
+                    onProgress?.invoke("Installing ${family.modelName}…")
+                    ensureFamilyFiles(context, family)
                 }
             }
         }
     }
 
-    fun deletePack(context: Context, pack: PpOcrV5ScriptPack): Boolean {
-        PpOcrV5Engine.invalidatePack(pack.code)
-        val recDeleted = recModelFile(context, pack).let { !it.exists() || it.delete() }
-        val dictDeleted = dictFile(context, pack).let { !it.exists() || it.delete() }
+    fun deletePack(context: Context, pack: PpOcrV5ScriptPack): Boolean =
+        deleteFamily(context, pack.modelFamily)
+
+    fun deleteFamily(context: Context, family: PpOcrV5ModelFamily): Boolean {
+        PpOcrV5Engine.invalidatePack(family.code)
+        val recDeleted = recModelFile(context, family).let { !it.exists() || it.delete() }
+        val dictDeleted = dictFile(context, family).let { !it.exists() || it.delete() }
         return recDeleted && dictDeleted
     }
 
@@ -373,33 +285,33 @@ object PpOcrV5ModelManager {
         }
     }
 
-    private fun ensurePackFiles(context: Context, pack: PpOcrV5ScriptPack) {
-        val recDest = recModelFile(context, pack)
-        val dictDest = dictFile(context, pack)
-        if (isPackInstalled(context, pack)) return
+    private fun ensureFamilyFiles(context: Context, family: PpOcrV5ModelFamily) {
+        val recDest = recModelFile(context, family)
+        val dictDest = dictFile(context, family)
+        if (isFamilyInstalled(context, family)) return
 
-        val parent = recDest.parentFile ?: error("Invalid destination directory for ${pack.title}")
+        val parent = recDest.parentFile ?: error("Invalid destination directory for ${family.modelName}")
         if (!parent.exists() && !parent.mkdirs()) {
-            error("Could not create directory for ${pack.title}")
+            error("Could not create directory for ${family.modelName}")
         }
 
-        val recTemp = File(parent, "${pack.recModelFile}.tmp_${System.nanoTime()}")
-        val dictTemp = File(parent, "${pack.dictFile}.tmp_${System.nanoTime()}")
+        val recTemp = File(parent, "${family.recModelFile}.tmp_${System.nanoTime()}")
+        val dictTemp = File(parent, "${family.dictFile}.tmp_${System.nanoTime()}")
         try {
-            val bundledBoth = copyAssetToFile(context, pack.recModelFile, recTemp, MIN_ONNX_BYTES) &&
-                copyAssetToFile(context, pack.dictFile, dictTemp, MIN_DICT_BYTES)
+            val bundledBoth = copyAssetToFile(context, family.recModelFile, recTemp, MIN_ONNX_BYTES) &&
+                copyAssetToFile(context, family.dictFile, dictTemp, MIN_DICT_BYTES)
             if (!bundledBoth) {
                 recTemp.delete()
                 dictTemp.delete()
-                val sources = resolvePackCandidateSources(context, pack)
-                if (sources.isEmpty()) error("No download repository configured for ${pack.title}.")
+                val sources = resolveFamilyCandidateSources(context, family)
+                if (sources.isEmpty()) error("No download repository configured for ${family.modelName}.")
                 var lastError: Throwable? = null
                 var installed = false
                 for (source in sources) {
                     recTemp.delete()
                     dictTemp.delete()
                     val result = runCatching {
-                        downloadPackSource(source, parent, pack.dictFile, recTemp, dictTemp)
+                        downloadPackSource(source, parent, family.dictFile, recTemp, dictTemp)
                     }
                     if (result.isSuccess && recTemp.length() >= MIN_ONNX_BYTES && dictTemp.length() >= MIN_DICT_BYTES) {
                         installed = true
@@ -409,15 +321,15 @@ object PpOcrV5ModelManager {
                     }
                 }
                 if (!installed) {
-                    throw (lastError ?: IllegalStateException("All download sources failed for ${pack.title}."))
+                    throw (lastError ?: IllegalStateException("All download sources failed for ${family.modelName}."))
                 }
             }
-            commitTemporaryFile(recTemp, recDest, MIN_ONNX_BYTES, pack.recModelFile)
-            commitTemporaryFile(dictTemp, dictDest, MIN_DICT_BYTES, pack.dictFile)
+            commitTemporaryFile(recTemp, recDest, MIN_ONNX_BYTES, family.recModelFile)
+            commitTemporaryFile(dictTemp, dictDest, MIN_DICT_BYTES, family.dictFile)
         } catch (e: Exception) {
             recTemp.delete()
             dictTemp.delete()
-            throw IllegalStateException("PP-OCRv5 asset '${pack.recModelFile}' could not be installed: ${e.message}", e)
+            throw IllegalStateException("PP-OCRv5 asset '${family.recModelFile}' could not be installed: ${e.message}", e)
         }
     }
 

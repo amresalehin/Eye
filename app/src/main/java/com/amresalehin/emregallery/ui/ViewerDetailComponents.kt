@@ -63,6 +63,7 @@ import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.PpOcrV5ModelFamily
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.TesseractModel
 import kotlinx.coroutines.Dispatchers
@@ -1734,14 +1735,15 @@ fun ActionsTabContent(
                 var preparingPpOcrPack by remember(context) { mutableStateOf<String?>(null) }
                 LaunchedEffect(context) {
                     readyPpOcrPacks = withContext(Dispatchers.IO) {
-                        PpOcrV5ScriptPack.entries.filter { PpOcrV5ModelManager.isPackReady(context, it) }
+                        PpOcrV5ModelFamily.entries.filter { PpOcrV5ModelManager.isFamilyReady(context, it) }
                             .mapTo(mutableSetOf()) { it.code }
                     }
                 }
                 suspend fun prepareViewerPpOcrPack(pack: PpOcrV5ScriptPack): Boolean {
-                    if (pack.code in readyPpOcrPacks.orEmpty()) return true
-                    if (preparingPpOcrPack != null && preparingPpOcrPack != pack.code) return false
-                    preparingPpOcrPack = pack.code
+                    val familyCode = pack.modelFamily.code
+                    if (familyCode in readyPpOcrPacks.orEmpty()) return true
+                    if (preparingPpOcrPack != null && preparingPpOcrPack != familyCode) return false
+                    preparingPpOcrPack = familyCode
                     val ok = runCatching {
                         withContext(Dispatchers.IO) {
                             PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
@@ -1750,8 +1752,8 @@ fun ActionsTabContent(
                     }.onFailure { err ->
                         detailsState.ocrError = err.message ?: "Failed to install ${pack.title}"
                     }.getOrDefault(false)
-                    if (ok) readyPpOcrPacks = readyPpOcrPacks.orEmpty() + pack.code
-                    if (preparingPpOcrPack == pack.code) preparingPpOcrPack = null
+                    if (ok) readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
+                    if (preparingPpOcrPack == familyCode) preparingPpOcrPack = null
                     return ok
                 }
                 val isPreparingLanguage = preparingViewerTesseractLanguage != null || preparingPpOcrPack != null
@@ -1928,10 +1930,11 @@ fun ActionsTabContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         PpOcrV5ScriptPack.entries.forEach { pack ->
+                            val familyCode = pack.modelFamily.code
                             val selected = pack.code in detailsState.ppOcrScriptPacks
-                            val isReady = readyPpOcrPacks?.contains(pack.code) == true
+                            val isReady = readyPpOcrPacks?.contains(familyCode) == true
                             val availability = when {
-                                preparingPpOcrPack == pack.code -> LanguageChipAvailability.PREPARING
+                                preparingPpOcrPack == familyCode -> LanguageChipAvailability.PREPARING
                                 readyPpOcrPacks == null || isReady -> LanguageChipAvailability.READY
                                 else -> LanguageChipAvailability.UNAVAILABLE
                             }
@@ -1959,7 +1962,7 @@ fun ActionsTabContent(
                                         }
                                     }
                                 },
-                                testTag = "viewer_ocr_ppocr_pack_${pack.code}",
+                                testTag = "viewer_ocr_ppocr_language_${pack.code}",
                                 availability = availability,
                                 enabled = preparingPpOcrPack == null && !detailsState.ocrBusy
                             )

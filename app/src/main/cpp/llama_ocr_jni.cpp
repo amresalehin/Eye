@@ -20,6 +20,59 @@ constexpr const char * kLogTag = "EmreLlamaOcr";
 constexpr int32_t kContextSize = 4096;
 constexpr int32_t kBatchSize = 512;
 
+std::mutex g_log_mutex;
+std::string g_last_error_log;
+
+void clear_last_error_log() {
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    g_last_error_log.clear();
+}
+
+std::string get_last_error_log() {
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    std::string trimmed = g_last_error_log;
+    while (!trimmed.empty() && (trimmed.back() == '\n' || trimmed.back() == '\r' || trimmed.back() == ' ')) {
+        trimmed.pop_back();
+    }
+    return trimmed;
+}
+
+void android_llama_log_callback(enum ggml_log_level level, const char * text, void * /*user_data*/) {
+    if (text == nullptr || text[0] == '\0') {
+        return;
+    }
+
+    int prio = ANDROID_LOG_DEBUG;
+    switch (level) {
+        case GGML_LOG_LEVEL_ERROR:
+            prio = ANDROID_LOG_ERROR;
+            break;
+        case GGML_LOG_LEVEL_WARN:
+            prio = ANDROID_LOG_WARN;
+            break;
+        case GGML_LOG_LEVEL_INFO:
+            prio = ANDROID_LOG_INFO;
+            break;
+        case GGML_LOG_LEVEL_CONT:
+            prio = ANDROID_LOG_INFO;
+            break;
+        default:
+            return;
+    }
+
+    __android_log_print(prio, kLogTag, "%s", text);
+
+    if (level == GGML_LOG_LEVEL_ERROR) {
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        if (g_last_error_log.size() < 512) {
+            g_last_error_log.append(text);
+            if (g_last_error_log.size() > 512) {
+                g_last_error_log.resize(512);
+            }
+        }
+    }
+}
+
 struct MtmdBitmapDeleter {
     void operator()(mtmd_bitmap * ptr) const noexcept {
         if (ptr != nullptr) mtmd_bitmap_free(ptr);
@@ -40,38 +93,7 @@ struct LlamaSamplerDeleter {
 
 struct OcrRuntimeState {
     std::mutex mutex;
-    std::mutex log_mutex;
-    std::string last_error;
     bool backend_initialized = false;
-
-    void clear_last_error() {
-        std::lock_guard<std::mutex> lock(log_mutex);
-        last_error.clear();
-    }
-
-    void record_log(enum ggml_log_level level, const char * text) {
-        if (text == nullptr || text[0] == '\0') return;
-        if (level == GGML_LOG_LEVEL_ERROR) {
-            __android_log_print(ANDROID_LOG_ERROR, kLogTag, "%s", text);
-            std::lock_guard<std::mutex> lock(log_mutex);
-            std::string line(text);
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-            if (!line.empty()) {
-                if (!last_error.empty()) last_error += " | ";
-                last_error += line;
-                if (last_error.size() > 400) {
-                    last_error = last_error.substr(last_error.size() - 400);
-                }
-            }
-        } else if (level == GGML_LOG_LEVEL_WARN) {
-            __android_log_print(ANDROID_LOG_WARN, kLogTag, "%s", text);
-        }
-    }
-
-    std::string get_last_error() {
-        std::lock_guard<std::mutex> lock(log_mutex);
-        return last_error;
-    }
     std::string model_path;
     std::string mmproj_path;
     int32_t threads = 4;
@@ -102,14 +124,8 @@ struct OcrRuntimeState {
         int32_t new_threads
     ) {
         if (!backend_initialized) {
-            auto log_cb = [](enum ggml_log_level level, const char * text, void * user_data) {
-                auto * state = static_cast<OcrRuntimeState *>(user_data);
-                if (state != nullptr) {
-                    state->record_log(level, text);
-                }
-            };
-            llama_log_set(log_cb, this);
-            mtmd_log_set(log_cb, this);
+            llama_log_set(android_llama_log_callback, nullptr);
+            mtmd_helper_log_set(android_llama_log_callback, nullptr);
             llama_backend_init();
             backend_initialized = true;
         }
@@ -197,6 +213,98 @@ void throw_illegal_state(JNIEnv * env, const std::string & message) {
     }
 }
 
+jstring utf8_to_jstring(JNIEnv * env, const std::string & utf8) {
+    std::vector<jchar> utf16;
+    utf16.reserve(utf8.size());
+
+    const size_t len = utf8.size();
+    size_t i = 0;
+    while (i < len) {
+        uint32_t cp = 0xFFFD;
+        const uint8_t b0 = static_cast<uint8_t>(utf8[i]);
+        if (b0 < 0x80) {
+            cp = b0;
+            i += 1;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < len) {
+            const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1]);
+            if ((b1 & 0xC0) == 0x80) {
+                const uint32_t candidate = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
+                if (candidate >= 0x80) cp = candidate;
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < len) {
+            const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1]);
+            const uint8_t b2 = static_cast<uint8_t>(utf8[i + 2]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                const uint32_t candidate = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+                if (candidate >= 0x800 && !(candidate >= 0xD800 && candidate <= 0xDFFF)) {
+                    cp = candidate;
+                }
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < len) {
+            const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1]);
+            const uint8_t b2 = static_cast<uint8_t>(utf8[i + 2]);
+            const uint8_t b3 = static_cast<uint8_t>(utf8[i + 3]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                const uint32_t candidate =
+                    ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+                if (candidate >= 0x10000 && candidate <= 0x10FFFF) {
+                    cp = candidate;
+                }
+                i += 4;
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+
+        if (cp <= 0xFFFF) {
+            utf16.push_back(static_cast<jchar>(cp));
+        } else {
+            const uint32_t adj = cp - 0x10000;
+            utf16.push_back(static_cast<jchar>(0xD800 + (adj >> 10)));
+            utf16.push_back(static_cast<jchar>(0xDC00 + (adj & 0x3FF)));
+        }
+    }
+
+    static const jchar kEmptyUtf16 = 0;
+    return env->NewString(
+        utf16.empty() ? &kEmptyUtf16 : utf16.data(),
+        static_cast<jsize>(utf16.size())
+    );
+}
+
+bool should_add_special(const llama_model * model, const std::string & formatted_prompt) {
+    const llama_vocab * vocab = llama_model_get_vocab(model);
+    if (vocab == nullptr || !llama_vocab_get_add_bos(vocab)) {
+        return false;
+    }
+    const llama_token bos = llama_vocab_bos(vocab);
+    if (bos == LLAMA_TOKEN_NULL) {
+        return true;
+    }
+    char bos_buf[64];
+    const int32_t bos_len = llama_token_to_piece(
+        vocab,
+        bos,
+        bos_buf,
+        static_cast<int32_t>(sizeof(bos_buf)),
+        /*lstrip=*/0,
+        /*special=*/true
+    );
+    if (bos_len <= 0) {
+        return true;
+    }
+    const std::string bos_piece(bos_buf, static_cast<size_t>(bos_len));
+    return formatted_prompt.rfind(bos_piece, 0) != 0;
+}
+
 std::string build_formatted_prompt(const llama_model * model, const std::string & user_prompt) {
     const char * marker = mtmd_default_marker();
     const std::string user_content = std::string(marker) + user_prompt;
@@ -258,17 +366,13 @@ std::string run_inference_locked(
         throw std::runtime_error("Failed to create mtmd vision bitmap.");
     }
 
-    std::string formatted_prompt = build_formatted_prompt(g_runtime.model, prompt);
-    const char * marker = mtmd_default_marker();
-    if (formatted_prompt.find(marker) == std::string::npos) {
-        formatted_prompt = std::string(marker) + "\n" + formatted_prompt;
-    }
+    const std::string formatted_prompt = build_formatted_prompt(g_runtime.model, prompt);
     const mtmd_bitmap * bitmaps[1] = { bitmap.get() };
 
     mtmd_input_text text_input{};
     text_input.text = formatted_prompt.c_str();
     text_input.text_len = formatted_prompt.size();
-    text_input.add_special = true;
+    text_input.add_special = should_add_special(g_runtime.model, formatted_prompt);
     text_input.parse_special = true;
 
     std::unique_ptr<mtmd_input_chunks, MtmdChunksDeleter> chunks(mtmd_input_chunks_init());
@@ -276,20 +380,20 @@ std::string run_inference_locked(
         throw std::runtime_error("Failed to allocate mtmd input chunks.");
     }
 
-    g_runtime.clear_last_error();
+    clear_last_error_log();
     const int32_t tok_rc = mtmd_tokenize(g_runtime.mctx, chunks.get(), &text_input, bitmaps, 1);
     if (tok_rc != 0) {
-        const std::string detail = g_runtime.get_last_error();
+        const std::string detail = get_last_error_log();
         throw std::runtime_error(
-            "mtmd_tokenize failed with code " + std::to_string(tok_rc) +
-            " (" + std::to_string(width) + "x" + std::to_string(height) + ")" +
-            (detail.empty() ? "" : ": " + detail)
+            detail.empty()
+                ? ("mtmd_tokenize failed with code " + std::to_string(tok_rc))
+                : ("mtmd_tokenize failed with code " + std::to_string(tok_rc) + ": " + detail)
         );
     }
 
     llama_memory_clear(llama_get_memory(g_runtime.ctx), true);
 
-    g_runtime.clear_last_error();
+    clear_last_error_log();
     llama_pos n_past = 0;
     const int32_t eval_rc = mtmd_helper_eval_chunks(
         g_runtime.mctx,
@@ -302,10 +406,11 @@ std::string run_inference_locked(
         &n_past
     );
     if (eval_rc != 0) {
-        const std::string detail = g_runtime.get_last_error();
+        const std::string detail = get_last_error_log();
         throw std::runtime_error(
-            "mtmd_helper_eval_chunks failed with code " + std::to_string(eval_rc) +
-            (detail.empty() ? "" : ": " + detail)
+            detail.empty()
+                ? ("mtmd_helper_eval_chunks failed with code " + std::to_string(eval_rc))
+                : ("mtmd_helper_eval_chunks failed with code " + std::to_string(eval_rc) + ": " + detail)
         );
     }
 
@@ -419,7 +524,7 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb
             prompt,
             maxTokens
         );
-        return env->NewStringUTF(text.c_str());
+        return utf8_to_jstring(env, text);
     } catch (const std::exception & ex) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Deep Read native error: %s", ex.what());
         throw_illegal_state(env, ex.what());

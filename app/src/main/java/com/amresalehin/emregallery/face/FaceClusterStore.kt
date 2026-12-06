@@ -70,7 +70,8 @@ data class PersonSummary(
     val updatedAt: Long = 0L,
     val engineId: String = BuffaloLFaceEngine.ENGINE_ID,
     val portraitUri: String? = null,
-    val portraitFaceIndex: Int? = null
+    val portraitFaceIndex: Int? = null,
+    val portraitBounds: RectF? = null
 )
 
 data class PersonMediaIndex(
@@ -1215,10 +1216,31 @@ class FaceClusterStore(context: Context) :
                       p.is_hidden,
                       COUNT(DISTINCT c.id) AS cluster_count,
                       p.updated_at,
-                      p.engine_id
+                      p.engine_id,
+                      portrait_bounds.box_left,
+                      portrait_bounds.box_top,
+                      portrait_bounds.box_right,
+                      portrait_bounds.box_bottom
                FROM people p
                LEFT JOIN clusters c ON c.person_id = p.id AND c.engine_id = p.engine_id
                LEFT JOIN faces f ON f.person_id = p.id AND f.engine_id = p.engine_id
+               LEFT JOIN faces portrait_bounds
+                 ON portrait_bounds.face_id = COALESCE(
+                      (SELECT cover.face_id FROM faces cover
+                       WHERE cover.face_id = p.cover_face_id
+                         AND cover.person_id = p.id
+                         AND cover.engine_id = p.engine_id
+                       LIMIT 1),
+                      (SELECT best.face_id FROM faces best
+                       WHERE best.person_id = p.id
+                         AND best.engine_id = p.engine_id
+                       ORDER BY best.quality_score DESC, best.detection_confidence DESC,
+                                ((best.box_right - best.box_left) * (best.box_bottom - best.box_top)) DESC,
+                                best.media_uri ASC, best.face_index ASC
+                       LIMIT 1)
+                 )
+                 AND portrait_bounds.person_id = p.id
+                 AND portrait_bounds.engine_id = p.engine_id
                $hiddenClause
                GROUP BY p.id
                HAVING COUNT(DISTINCT f.media_uri || '#' || f.face_index) > 0
@@ -1236,6 +1258,18 @@ class FaceClusterStore(context: Context) :
                 val clusterCount = cursor.getInt(7)
                 val updatedAt = cursor.getLong(8)
                 val engId = cursor.getString(9).orEmpty()
+                val bounds = if (
+                    cursor.isNull(10) || cursor.isNull(11) ||
+                    cursor.isNull(12) || cursor.isNull(13)
+                ) {
+                    null
+                } else {
+                    val left = cursor.getFloat(10)
+                    val top = cursor.getFloat(11)
+                    val right = cursor.getFloat(12)
+                    val bottom = cursor.getFloat(13)
+                    if (right > left && bottom > top) RectF(left, top, right, bottom) else null
+                }
                 val isNamed = rawName.isNotBlank() && !rawName.equals("Unknown", ignoreCase = true)
                 result += PersonSummary(
                     id = id,
@@ -1248,7 +1282,8 @@ class FaceClusterStore(context: Context) :
                     updatedAt = updatedAt,
                     engineId = engId,
                     portraitUri = portraitUri,
-                    portraitFaceIndex = portraitFaceIndex
+                    portraitFaceIndex = portraitFaceIndex,
+                    portraitBounds = bounds
                 )
             }
         }

@@ -33,8 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -91,7 +89,6 @@ private data class FastScrollbarMetrics(
 
 internal const val FAST_SCROLLBAR_THUMB_HEIGHT_DP = 56f
 internal const val FAST_SCROLLBAR_THUMB_WIDTH_DP = 5f
-internal const val FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER = 1.5f
 
 /** Places the thumb symmetrically around the shared section-marker centerline. */
 internal fun calculateFastScrollbarThumbLeftPx(
@@ -129,31 +126,6 @@ internal fun gridFastScrollbarPositionPx(
     val rowIndex = firstVisibleItemIndex.coerceAtLeast(0) / columns
     return rowIndex * estimatedRowHeightPx.coerceAtLeast(1f) +
         firstVisibleItemScrollOffset.coerceAtLeast(0)
-}
-
-internal fun hasReachedFastScrollbarRevealDistance(
-    firstVisibleItemIndex: Int,
-    firstVisibleItemScrollOffset: Int,
-    estimatedItemHeightPx: Float,
-    revealDistancePx: Float
-): Boolean {
-    if (revealDistancePx <= 0f) return true
-    val estimatedDistancePx =
-        firstVisibleItemIndex.coerceAtLeast(0) * estimatedItemHeightPx.coerceAtLeast(1f) +
-            firstVisibleItemScrollOffset.coerceAtLeast(0)
-    return estimatedDistancePx >= revealDistancePx
-}
-
-internal fun shouldDrawFastScrollMarker(
-    index: Int,
-    markerCount: Int,
-    sectionItemIndex: Int,
-    activeItemIndex: Int?,
-    maxMarkers: Int = 48
-): Boolean {
-    if (markerCount <= 0 || maxMarkers <= 0 || index !in 0 until markerCount) return false
-    val stride = ((markerCount + maxMarkers - 1) / maxMarkers).coerceAtLeast(1)
-    return index % stride == 0 || sectionItemIndex == activeItemIndex
 }
 
 /**
@@ -237,45 +209,6 @@ private fun fastScrollbarMetrics(
     )
 }
 
-/** Static marker positions are represented as a Path so draw passes do not loop all sections. */
-private fun buildFastScrollbarMarkerPath(
-    sections: List<FastScrollSection>,
-    geometry: FastScrollbarGeometry,
-    markerX: Float,
-    markerRadius: Float
-): Path = Path().apply {
-    if (!geometry.canScroll || geometry.totalItemsCount <= 0 || geometry.visibleItemsCount <= 0) {
-        return@apply
-    }
-
-    sections.forEachIndexed { index, section ->
-        if (
-            shouldDrawFastScrollMarker(
-                index = index,
-                markerCount = sections.size,
-                sectionItemIndex = section.itemIndex,
-                activeItemIndex = null
-            ) &&
-            section.itemIndex in 0 until geometry.totalItemsCount
-        ) {
-            val markerTop = (
-                section.itemIndex.toFloat() / geometry.maxIndex
-            ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
-            val markerY = (
-                markerTop + geometry.thumbHeightPx / 2f
-            ).coerceIn(0f, geometry.maxThumbTravelPx + geometry.thumbHeightPx)
-            addOval(
-                Rect(
-                    left = markerX - markerRadius,
-                    top = markerY - markerRadius,
-                    right = markerX + markerRadius,
-                    bottom = markerY + markerRadius
-                )
-            )
-        }
-    }
-}
-
 // Ignore tiny touch/scroll nudges. Two list-item boundaries are a useful
 // threshold for meaningful movement without delaying the pill through a long fling.
 internal const val NORMAL_SCROLL_DATE_PILL_REVEAL_ITEM_DELTA = 2
@@ -319,7 +252,6 @@ internal fun HomeFastScrollbar(
     var dragging by remember { mutableStateOf(false) }
     var scrollbarVisible by remember { mutableStateOf(false) }
     var normalScrollPillVisible by remember(listState) { mutableStateOf(false) }
-    var hasScrolledPastRevealDistance by remember(listState) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
 
 
@@ -388,45 +320,6 @@ internal fun HomeFastScrollbar(
                 mutableStateOf(FastScrollbarGeometry())
             }
             val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
-            LaunchedEffect(
-                listState,
-                scrollbarGeometry.firstVisibleItemSizePx,
-                viewportHeightPx
-            ) {
-                val itemHeightPx = scrollbarGeometry.firstVisibleItemSizePx
-                    .coerceAtLeast(1f)
-                val revealDistancePx =
-                    viewportHeightPx * FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER
-                var scrollSessionStartPx: Float? = null
-
-                snapshotFlow { listState.isScrollInProgress }
-                    .distinctUntilChanged()
-                    .collectLatest { scrolling ->
-                        if (scrolling) {
-                            if (scrollSessionStartPx == null) {
-                                scrollSessionStartPx =
-                                    listState.firstVisibleItemIndex * itemHeightPx +
-                                        listState.firstVisibleItemScrollOffset
-                                hasScrolledPastRevealDistance = false
-                            }
-
-                            val sessionStartPx = scrollSessionStartPx ?: 0f
-                            snapshotFlow {
-                                listState.firstVisibleItemIndex * itemHeightPx +
-                                    listState.firstVisibleItemScrollOffset
-                            }.collect { currentPositionPx ->
-                                hasScrolledPastRevealDistance =
-                                    abs(currentPositionPx - sessionStartPx) >= revealDistancePx
-                            }
-                        } else {
-                            // Match the scrollbar's idle timeout. Brief fling gaps retain
-                            // the current session; a sustained pause resets the reveal trigger.
-                            delay(650)
-                            scrollSessionStartPx = null
-                            hasScrolledPastRevealDistance = false
-                        }
-                    }
-            }
             LaunchedEffect(listState, viewportHeightPx, density.density) {
                 // Visible-item count and first-row height can fluctuate as partially clipped
                 // variable-height rows cross the viewport. Do not feed those pixel-by-pixel
@@ -478,26 +371,7 @@ internal fun HomeFastScrollbar(
                 }
             }
 
-            val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
-            val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
             val markerX = remember(density) { with(density) { 32.dp.toPx() } }
-            val markerPath = remember(
-                sections,
-                scrollbarGeometry.totalItemsCount,
-                scrollbarGeometry.maxIndex,
-                scrollbarGeometry.thumbHeightPx,
-                scrollbarGeometry.maxThumbTravelPx,
-                scrollbarGeometry.canScroll,
-                markerX,
-                markerRadiusPx
-            ) {
-                buildFastScrollbarMarkerPath(
-                    sections = sections,
-                    geometry = scrollbarGeometry,
-                    markerX = markerX,
-                    markerRadius = markerRadiusPx
-                )
-            }
 
             Box(
                 modifier = Modifier
@@ -513,26 +387,6 @@ internal fun HomeFastScrollbar(
                     val geometry = scrollbarGeometry
                     val metrics = scrollbarMetricsState.value
                     if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
-
-                    // Marker layout is cached as a Path. Pixel-by-pixel scroll redraws only
-                    // translate the thumb; section positions are rebuilt at layout boundaries.
-                    drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
-                    val activeGroup = activeGroupSection
-                    if (activeGroup != null &&
-                        activeGroup.itemIndex in 0 until geometry.totalItemsCount
-                    ) {
-                        val activeMarkerTop = (
-                            activeGroup.itemIndex.toFloat() / geometry.maxIndex
-                        ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
-                        val activeMarkerY = (
-                            activeMarkerTop + geometry.thumbHeightPx / 2f
-                        ).coerceIn(0f, size.height)
-                        drawCircle(
-                            color = thumbColor.copy(alpha = 0.98f),
-                            radius = activeMarkerRadiusPx,
-                            center = Offset(markerX, activeMarkerY)
-                        )
-                    }
 
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
                     val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()
@@ -670,37 +524,6 @@ internal fun HomeFastScrollbar(
                             }
                         }
                 ) {
-                    // A compact vertical-scroll affordance sits beside the narrow thumb,
-                    // making the draggable control easier to discover without widening
-                    // the scrollbar's touch target into the empty rail.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            // Keep the outlined affordance centered in the gap between
-                            // the preview pill and the narrow scrollbar thumb.
-                            .padding(start = 2.dp)
-                            .size(22.dp)
-                            // Apply the layer before the draw modifiers so the surface fill,
-                            // outline and icon all fade together when the scrollbar is idle.
-                            .graphicsLayer { alpha = if (hasScrolledPastRevealDistance) scrollbarAlpha else 0f }
-                            .background(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = thumbColor,
-                                shape = RoundedCornerShape(6.dp)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.UnfoldMore,
-                            contentDescription = "Drag to scroll",
-                            tint = thumbColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                 }
             }
             val previewSection = activeSortPreviewSection
@@ -789,55 +612,6 @@ internal fun HomeFastGridScrollbar(
     var estimatedGridColumns by remember(gridState) { mutableIntStateOf(1) }
     val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
     val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
-    var hasScrolledPastRevealDistance by remember(gridState) { mutableStateOf(false) }
-
-    // Match Home's compact scroll affordance: reveal it after 1.5 viewports of
-    // meaningful movement, and reset it after the scrollbar's 650 ms idle period.
-    LaunchedEffect(
-        gridState,
-        viewportHeightPx,
-        estimatedGridColumns,
-        scrollbarGeometry.firstVisibleItemSizePx
-    ) {
-        if (viewportHeightPx <= 0f) return@LaunchedEffect
-        val columns = estimatedGridColumns.coerceAtLeast(1)
-        val estimatedRowHeightPx =
-            (scrollbarGeometry.firstVisibleItemSizePx * columns).coerceAtLeast(1f)
-        val revealDistancePx = viewportHeightPx * FAST_SCROLLBAR_REVEAL_SCREEN_MULTIPLIER
-        var scrollSessionStartPx: Float? = null
-
-        snapshotFlow { gridState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collectLatest { scrolling ->
-                if (scrolling) {
-                    if (scrollSessionStartPx == null) {
-                        scrollSessionStartPx = gridFastScrollbarPositionPx(
-                            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
-                            firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
-                            gridColumns = columns,
-                            estimatedRowHeightPx = estimatedRowHeightPx
-                        )
-                        hasScrolledPastRevealDistance = false
-                    }
-                    val sessionStartPx = scrollSessionStartPx ?: 0f
-                    snapshotFlow {
-                        gridFastScrollbarPositionPx(
-                            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
-                            firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
-                            gridColumns = columns,
-                            estimatedRowHeightPx = estimatedRowHeightPx
-                        )
-                    }.collect { currentPositionPx ->
-                        hasScrolledPastRevealDistance =
-                            abs(currentPositionPx - sessionStartPx) >= revealDistancePx
-                    }
-                } else {
-                    delay(650)
-                    scrollSessionStartPx = null
-                    hasScrolledPastRevealDistance = false
-                }
-            }
-    }
 
     LaunchedEffect(gridState, viewportHeightPx, density.density) {
         snapshotFlow {
@@ -910,26 +684,7 @@ internal fun HomeFastGridScrollbar(
             findActiveFastScrollSection(previewSections, gridState.firstVisibleItemIndex)
         }
     }
-    val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
-    val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
     val markerX = remember(density) { with(density) { 32.dp.toPx() } }
-    val markerPath = remember(
-        sections,
-        scrollbarGeometry.totalItemsCount,
-        scrollbarGeometry.maxIndex,
-        scrollbarGeometry.thumbHeightPx,
-        scrollbarGeometry.maxThumbTravelPx,
-        scrollbarGeometry.canScroll,
-        markerX,
-        markerRadiusPx
-    ) {
-        buildFastScrollbarMarkerPath(
-            sections = sections,
-            geometry = scrollbarGeometry,
-            markerX = markerX,
-            markerRadius = markerRadiusPx
-        )
-    }
 
     Box(
         modifier = Modifier
@@ -946,25 +701,6 @@ internal fun HomeFastGridScrollbar(
             val geometry = scrollbarGeometry
             val metrics = scrollbarMetricsState.value
             if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
-
-            drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
-            val activeGroup = activeGroupSection
-            if (
-                activeGroup != null &&
-                activeGroup.itemIndex in 0 until geometry.totalItemsCount
-            ) {
-                val activeMarkerTop = (
-                    activeGroup.itemIndex.toFloat() / geometry.maxIndex
-                ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
-                val activeMarkerY = (
-                    activeMarkerTop + geometry.thumbHeightPx / 2f
-                ).coerceIn(0f, size.height)
-                drawCircle(
-                    color = thumbColor.copy(alpha = 0.98f),
-                    radius = activeMarkerRadiusPx,
-                    center = Offset(markerX, activeMarkerY)
-                )
-            }
 
             val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
             val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()

@@ -1,10 +1,11 @@
 package com.amresalehin.emregallery.ui
 
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -12,13 +13,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import java.text.BreakIterator
 import java.util.Locale
 
+/**
+ * Single-line text with middle ellipsis that avoids [BoxWithConstraints] / [SubcomposeLayout]
+ * inside lazy lists. Short headers that fit on one line render in a single plain [Text] pass
+ * with zero [TextMeasurer] work; middle-ellipsis measurement runs only if [onTextLayout]
+ * reports an actual width overflow.
+ */
 @Composable
 internal fun MiddleEllipsizedText(
     text: String,
@@ -27,33 +34,43 @@ internal fun MiddleEllipsizedText(
     modifier: Modifier = Modifier,
     fontWeight: FontWeight? = null
 ) {
-    BoxWithConstraints(modifier) {
+    var overflowWidthPx by remember(text, style, fontWeight) { mutableIntStateOf(0) }
+    val displayText = if (overflowWidthPx <= 0) {
+        text
+    } else {
         val textMeasurer = rememberTextMeasurer()
         val measuredStyle = remember(style, fontWeight) {
             if (fontWeight == null) style else style.copy(fontWeight = fontWeight)
         }
-        val displayText = remember(text, constraints.maxWidth, measuredStyle) {
+        remember(text, overflowWidthPx, measuredStyle) {
             middleEllipsizeToWidth(
                 text = text,
-                maxWidthPx = constraints.maxWidth,
+                maxWidthPx = overflowWidthPx,
                 style = measuredStyle,
                 textMeasurer = textMeasurer
             )
         }
-
-        Text(
-            text = displayText,
-            style = style,
-            fontWeight = fontWeight,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = text }
-        )
     }
+
+    Text(
+        text = displayText,
+        style = style,
+        fontWeight = fontWeight,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+        onTextLayout = { layoutResult ->
+            if (
+                overflowWidthPx == 0 &&
+                layoutResult.didOverflowWidth &&
+                layoutResult.size.width > 0
+            ) {
+                overflowWidthPx = layoutResult.size.width
+            }
+        },
+        modifier = modifier.semantics { contentDescription = text }
+    )
 }
 
 private fun middleEllipsizeToWidth(

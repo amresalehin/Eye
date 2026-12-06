@@ -1890,13 +1890,19 @@ fun ActionsTabContent(
                         .height(44.dp)
                         .testTag("viewer_ocr_engine_selector")
                 ) {
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(3.dp)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = maxWidth),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                         SegmentOption(
                             text = "Deep Read",
                             isSelected = isDeepRead,
@@ -1978,18 +1984,20 @@ fun ActionsTabContent(
                             },
                             modifier = Modifier.testTag("viewer_ocr_engine_tess_fast")
                         )
+                        }
                     }
                 }
 
                 // Language / model chips use the same size, shape, and selected state as Index Status.
                 if (isDeepRead) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("viewer_ocr_models_deep_read_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = maxWidth)
+                                .testTag("viewer_ocr_models_deep_read_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
                         DeepReadModel.entries.forEach { model ->
                             val selected = selectedDeepReadModel == model
                             val isReady = readyDeepReadModels?.contains(model.id) == true
@@ -2019,6 +2027,7 @@ fun ActionsTabContent(
                                 availability = availability,
                                 enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
                             )
+                        }
                         }
                     }
                 } else if (isPpOcr) {

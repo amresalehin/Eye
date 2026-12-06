@@ -28,7 +28,7 @@ enum class OcrEngine(
         id = "deep_read_vlm",
         title = "Deep Read (VLM)",
         shortName = "Deep Read",
-        description = "On-device GGUF Vision-Language Model (GLM-OCR 0.9B / PaddleOCR-VL 1.6) via llama.cpp for complex documents, tables, formulas, and handwriting."
+        description = "On-device GGUF Vision-Language Model (LFM2.5-VL 450M / GLM-OCR 0.9B / PaddleOCR-VL 1.6) via llama.cpp for complex documents, tables, formulas, and handwriting."
     );
 
     companion object {

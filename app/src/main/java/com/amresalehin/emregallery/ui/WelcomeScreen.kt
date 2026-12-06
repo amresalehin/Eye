@@ -784,13 +784,19 @@ private fun PersonalizeOcrCard(
                             .fillMaxWidth()
                             .height(44.dp)
                     ) {
-                        Row(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(3.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(3.dp)
                         ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .horizontalScroll(rememberScrollState())
+                                    .widthIn(min = maxWidth),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             SegmentButton(
                                 text = "Deep Read",
                                 isSelected = selectedEngine == DeepReadOcrEngine.ENGINE_ID,
@@ -817,6 +823,7 @@ private fun PersonalizeOcrCard(
                                 isSelected = selectedEngine == "tesseract",
                                 onClick = { onSelectEngine("tesseract") }
                             )
+                            }
                         }
                     }
 
@@ -877,13 +884,14 @@ private fun PersonalizeOcrCard(
 
                     // Language / Model Chips Row
                     if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("welcome_deep_read_models_row"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .widthIn(min = maxWidth)
+                                    .testTag("welcome_deep_read_models_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                            ) {
                             DeepReadModel.entries.forEach { model ->
                                 val isSelected = selectedDeepReadModel == model
                                 Surface(
@@ -913,6 +921,7 @@ private fun PersonalizeOcrCard(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     } else if (selectedEngine == "mlkit") {

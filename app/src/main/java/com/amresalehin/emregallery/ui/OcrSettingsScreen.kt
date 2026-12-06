@@ -30,6 +30,7 @@ import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine
 import com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
@@ -59,8 +60,11 @@ fun OcrSettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isPpOcr = currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true)
-    val isMlKit = !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
+    val isDeepRead = currentEngine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        currentEngine.equals("deep_read", ignoreCase = true) ||
+        currentEngine.equals("deepread", ignoreCase = true)
+    val isPpOcr = !isDeepRead && (currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true))
+    val isMlKit = !isDeepRead && !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
     val activeModel = remember(currentModel) { TesseractModel.fromId(currentModel) }
     val numberFormat = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
 
@@ -141,6 +145,7 @@ fun OcrSettingsScreen(
                         )
                         Text(
                             when {
+                                isDeepRead -> "Deep Read (${selectedDeepReadModel.shortName})"
                                 isPpOcr -> "PP-OCRv5 Mobile (ONNX Runtime)"
                                 isMlKit -> "Google ML Kit (Multi-Language)"
                                 else -> "Tesseract Neural Engine"
@@ -218,7 +223,7 @@ fun OcrSettingsScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Choose between PP-OCRv5 Mobile (ONNX Runtime), Google ML Kit, or Tesseract LSTM.",
+                    "Choose between Deep Read (VLM), PP-OCRv5 Mobile, Google ML Kit, or Tesseract LSTM.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
@@ -228,9 +233,17 @@ fun OcrSettingsScreen(
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
                     SegmentedButton(
+                        selected = isDeepRead,
+                        onClick = { onSelectEngine(DeepReadOcrEngine.ENGINE_ID) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
+                        icon = {}
+                    ) {
+                        Text("Deep Read", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
                         selected = isPpOcr,
                         onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
                         icon = {}
                     ) {
                         Text("PP-OCRv5", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -238,15 +251,15 @@ fun OcrSettingsScreen(
                     SegmentedButton(
                         selected = isMlKit,
                         onClick = { onSelectEngine("google_mlkit") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
                         icon = {}
                     ) {
                         Text("ML Kit", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     SegmentedButton(
-                        selected = !isPpOcr && !isMlKit,
+                        selected = !isDeepRead && !isPpOcr && !isMlKit,
                         onClick = { onSelectEngine("tesseract") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                        shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
                         icon = {}
                     ) {
                         Text("Tesseract", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -286,7 +299,9 @@ fun OcrSettingsScreen(
                 }
             }
 
-            if (isPpOcr) {
+            if (isDeepRead) {
+                // Tier-2 Deep Read model cards render directly below.
+            } else if (isPpOcr) {
                 item {
                     ElevatedCard(
                         shape = RoundedCornerShape(16.dp),

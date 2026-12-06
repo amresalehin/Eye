@@ -417,13 +417,19 @@ fun OcrIndexingCard(
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(3.dp)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = maxWidth),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                         SegmentOption(
                             text = "Deep Read",
                             isSelected = selectedEngineOption == DeepReadOcrEngine.ENGINE_ID,
@@ -490,6 +496,7 @@ fun OcrIndexingCard(
                                 }
                             }
                         )
+                        }
                     }
                 }
 
@@ -508,13 +515,14 @@ fun OcrIndexingCard(
                 Spacer(Modifier.height(8.dp))
 
                 if (isDeepRead) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("ocr_models_deep_read_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = maxWidth)
+                                .testTag("ocr_models_deep_read_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
                         DeepReadModel.entries.forEach { model ->
                             val isSelected = selectedDeepReadModel == model
                             val isReady = readyDeepReadModels?.contains(model.id) == true
@@ -539,6 +547,7 @@ fun OcrIndexingCard(
                                 availability = availability,
                                 enabled = downloadingLanguageCode == null
                             )
+                        }
                         }
                     }
                 } else if (isPpOcr) {

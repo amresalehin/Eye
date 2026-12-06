@@ -118,6 +118,50 @@ internal fun calculateFastScrollbarDragScrollOffsetPx(
     return ((thumbTopPx - dragStartThumbTopPx) / maxThumbTravelPx) * estimatedScrollRangePx
 }
 
+internal data class FastScrollbarDragTarget(
+    val itemIndex: Int = 0,
+    val scrollOffsetPx: Int = 0
+)
+
+/**
+ * Maps a thumb top position on the track directly to a continuous (itemIndex, scrollOffsetPx)
+ * target so fast scrolling jumps in O(1) via scrollToItem() without walking intermediate items.
+ */
+internal fun calculateFastScrollbarDragTarget(
+    thumbTopPx: Float,
+    maxThumbTravelPx: Float,
+    maxIndex: Float,
+    itemSizePx: Float,
+    maxValidIndex: Int,
+    columns: Int = 1
+): FastScrollbarDragTarget {
+    if (
+        !thumbTopPx.isFinite() ||
+        !maxThumbTravelPx.isFinite() ||
+        maxThumbTravelPx <= 0f ||
+        !maxIndex.isFinite() ||
+        maxIndex <= 0f ||
+        !itemSizePx.isFinite() ||
+        itemSizePx <= 0f ||
+        maxValidIndex <= 0
+    ) {
+        return FastScrollbarDragTarget()
+    }
+    val safeColumns = columns.coerceAtLeast(1)
+    val fraction = (thumbTopPx / maxThumbTravelPx).coerceIn(0f, 1f)
+    val continuousIndex = fraction * maxIndex
+    val continuousRow = continuousIndex / safeColumns
+    val rowIndex = continuousRow.toInt().coerceAtLeast(0)
+    val itemIndex = (rowIndex * safeColumns).coerceIn(0, maxValidIndex)
+    val rowFraction = (continuousRow - rowIndex).coerceIn(0f, 1f)
+    val rowHeightPx = itemSizePx * safeColumns
+    val scrollOffsetPx = (rowFraction * rowHeightPx).roundToInt().coerceAtLeast(0)
+    return FastScrollbarDragTarget(
+        itemIndex = itemIndex,
+        scrollOffsetPx = scrollOffsetPx
+    )
+}
+
 /**
  * Returns the fixed 56 dp thumb height in pixels, capped to the available track.
  * Content size affects thumb travel, never its visual length.
@@ -522,6 +566,9 @@ internal fun HomeFastScrollbar(
                 val thumbHeightDp = remember(scrollbarGeometry.thumbHeightPx, density) {
                     with(density) { scrollbarGeometry.thumbHeightPx.coerceAtLeast(0f).toDp() }
                 }
+                val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
+                val currentScrollbarVisible by rememberUpdatedState(scrollbarVisible)
+                var thumbCoordinates by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -535,12 +582,11 @@ internal fun HomeFastScrollbar(
                         }
                         .fillMaxWidth()
                         .height(thumbHeightDp)
-                        .pointerInput(listState, sections, viewportHeightPx, scrollbarVisible) {
-                            var grabOffsetPx = 0f
-
+                        .onGloballyPositioned { thumbCoordinates = it }
+                        .pointerInput(listState) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                if (!scrollbarVisible && !dragging) {
+                                if (!currentScrollbarVisible && !dragging) {
                                     return@awaitEachGesture
                                 }
                                 val initialMetrics = scrollbarMetricsState.value
@@ -548,83 +594,95 @@ internal fun HomeFastScrollbar(
                                     return@awaitEachGesture
                                 }
 
-                                // Pointer coordinates are local to this moving thumb hitbox.
-                                grabOffsetPx = down.position.y
+                                // Capture the finger's window-space Y at touch-down. Because
+                                // localToWindow() uses the exact same committed graphicsLayer
+                                // matrix that produced change.position, the layer translation
+                                // cancels out and never drifts when frames are busy.
+                                val grabOffsetPx = down.position.y
+                                val downWindowY = thumbCoordinates
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToWindow(down.position)
+                                    ?.y
                                 val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
                                     change.consume()
                                 }
 
                                 if (dragStart != null) {
                                     dragging = true
-                                    var currentThumbTop = initialMetrics.thumbTopPx
                                     val dragStartThumbTop = initialMetrics.thumbTopPx
-                                    val dragGeometry = currentScrollbarGeometry
-                                    val dragMaxThumbTravel = (
-                                        viewportHeightPx - initialMetrics.thumbHeightPx
-                                    ).coerceAtLeast(1f)
-                                    val dragScrollRangePx = (
-                                        dragGeometry.maxIndex * dragGeometry.firstVisibleItemSizePx
-                                    ).coerceAtLeast(1f)
-                                    dragThumbTopState.floatValue = currentThumbTop
+                                    var currentThumbTop = dragStartThumbTop
 
-                                    // Send cumulative pixel targets through a conflated channel.
-                                    // scrollBy preserves the exact drag delta instead of re-aligning
-                                    // the list to a discrete item with scrollToItem().
-                                    val scrollTargets = Channel<Float>(Channel.CONFLATED)
+                                    // Jump directly via scrollToItem(index, offsetPx) in O(1)
+                                    // instead of scrollBy(), which walks and measures every
+                                    // skipped row on the main thread during fast drags.
+                                    val scrollTargets = Channel<FastScrollbarDragTarget>(Channel.CONFLATED)
                                     val scrollJob = scope.launch {
-                                        var appliedScrollPx = 0f
-                                        for (targetScrollPx in scrollTargets) {
-                                            val pendingDeltaPx = targetScrollPx - appliedScrollPx
-                                            if (abs(pendingDeltaPx) >= 0.01f) {
-                                                appliedScrollPx += listState.scrollBy(pendingDeltaPx)
+                                        var lastTarget: FastScrollbarDragTarget? = null
+                                        for (target in scrollTargets) {
+                                            if (target != lastTarget) {
+                                                lastTarget = target
+                                                listState.scrollToItem(target.itemIndex, target.scrollOffsetPx)
                                             }
                                         }
                                     }
+
+                                    fun updateDragPosition(position: Offset) {
+                                        val geometry = currentScrollbarGeometry
+                                        val totalItems = geometry.totalItemsCount
+                                        val visibleCount = geometry.visibleItemsCount
+                                        val trackHeight = currentViewportHeightPx
+                                        if (
+                                            totalItems > visibleCount &&
+                                            visibleCount > 0 &&
+                                            trackHeight > 0f
+                                        ) {
+                                            val thumbHeight = geometry.thumbHeightPx
+                                                .coerceAtMost(trackHeight).coerceAtLeast(1f)
+                                            val maxThumbTravel =
+                                                (trackHeight - thumbHeight).coerceAtLeast(1f)
+
+                                            val currentWindowY = thumbCoordinates
+                                                ?.takeIf { it.isAttached }
+                                                ?.localToWindow(position)
+                                                ?.y
+                                            val desiredThumbTop = if (downWindowY != null && currentWindowY != null) {
+                                                (dragStartThumbTop + (currentWindowY - downWindowY))
+                                                    .coerceIn(0f, maxThumbTravel)
+                                            } else {
+                                                val pointerYInTrack = currentThumbTop + position.y
+                                                (pointerYInTrack - grabOffsetPx)
+                                                    .coerceIn(0f, maxThumbTravel)
+                                            }
+                                            currentThumbTop = desiredThumbTop
+                                            dragThumbTopState.floatValue = desiredThumbTop
+
+                                            val target = calculateFastScrollbarDragTarget(
+                                                thumbTopPx = desiredThumbTop,
+                                                maxThumbTravelPx = maxThumbTravel,
+                                                maxIndex = geometry.maxIndex,
+                                                itemSizePx = geometry.firstVisibleItemSizePx,
+                                                maxValidIndex = (totalItems - 1).coerceAtLeast(0)
+                                            )
+                                            scrollTargets.trySend(target)
+                                        }
+                                    }
+
                                     var deferScrollCleanup = false
                                     try {
-                                        val dragCompleted = verticalDrag(down.id) { change ->
+                                        // Apply the touch-slop displacement immediately so the
+                                        // thumb snaps right under the finger on drag start.
+                                        updateDragPosition(dragStart.position)
+
+                                        verticalDrag(down.id) { change ->
                                             change.consume()
-                                            val geometry = currentScrollbarGeometry
-                                            val totalItems = geometry.totalItemsCount
-                                            val visibleCount = geometry.visibleItemsCount
-                                            val trackHeight = viewportHeightPx
-                                            if (
-                                                totalItems > visibleCount &&
-                                                visibleCount > 0 &&
-                                                trackHeight > 0f
-                                            ) {
-                                                val thumbHeight = geometry.thumbHeightPx
-                                                    .coerceAtMost(trackHeight).coerceAtLeast(1f)
-                                                val maxThumbTravel =
-                                                    (trackHeight - thumbHeight).coerceAtLeast(1f)
-
-                                                // Apply the exact finger delta against the synchronous
-                                                // thumb translation so the thumb follows 1:1 at finger speed.
-                                                val pointerYInTrack =
-                                                    currentThumbTop + change.position.y
-                                                val desiredThumbTop = (pointerYInTrack - grabOffsetPx)
-                                                    .coerceIn(0f, maxThumbTravel)
-                                                currentThumbTop = desiredThumbTop
-                                                dragThumbTopState.floatValue = desiredThumbTop
-
-                                                // Convert thumb travel directly into content pixels.
-                                                // This is continuous across item boundaries: no item index
-                                                // rounding or start-of-item alignment is involved.
-                                                val targetScrollPx = calculateFastScrollbarDragScrollOffsetPx(
-                                                    thumbTopPx = desiredThumbTop,
-                                                    dragStartThumbTopPx = dragStartThumbTop,
-                                                    maxThumbTravelPx = dragMaxThumbTravel,
-                                                    estimatedScrollRangePx = dragScrollRangePx
-                                                )
-                                                scrollTargets.trySend(targetScrollPx)
-                                            }
+                                            updateDragPosition(change.position)
                                         }
 
                                         scrollTargets.close()
                                         deferScrollCleanup = true
                                         scope.launch {
                                             // Let the worker drain the final finger-position target before
-                                            // restoring the thumb to its LazyGrid/LazyList-derived position.
+                                            // restoring the thumb to its LazyList-derived position.
                                             scrollJob.join()
                                             val settledGeometry = currentScrollbarGeometry
                                             scrollbarMetricsState.value = fastScrollbarMetrics(
@@ -649,45 +707,15 @@ internal fun HomeFastScrollbar(
                 ) {
                 }
             }
-            val previewSection = activeSortPreviewSection
-            val pillAlpha = scrollbarAlpha
-            if ((dragging || normalScrollPillVisible) && scrollbarGeometry.canScroll && previewSection != null) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .widthIn(min = 112.dp, max = 184.dp)
-                        .heightIn(min = 42.dp)
-                        .graphicsLayer {
-                            val metrics = scrollbarMetricsState.value
-                            val liveDragTop = dragThumbTopState.floatValue
-                            val effectiveThumbTop = if (!liveDragTop.isNaN()) liveDragTop else metrics.thumbTopPx
-                            val bubbleHeightPx = 42.dp.toPx()
-                            val bubbleTopPx = (
-                                effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                            ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                            translationX = -44.dp.toPx()
-                            translationY = bubbleTopPx
-                            alpha = pillAlpha
-                        },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 4.dp
-                ) {
-                    Text(
-                        text = previewSection.label,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            FastScrollbarPreviewPill(
+                visible = dragging || normalScrollPillVisible,
+                canScroll = scrollbarGeometry.canScroll,
+                activeSectionProvider = { activeSortPreviewSection },
+                scrollbarMetricsState = scrollbarMetricsState,
+                dragThumbTopState = dragThumbTopState,
+                viewportHeightPx = viewportHeightPx,
+                pillAlphaProvider = { scrollbarAlpha }
+            )
         }
     }
 }
@@ -736,7 +764,12 @@ internal fun HomeFastGridScrollbar(
     val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
 
     LaunchedEffect(gridState, viewportHeightPx, density.density) {
+        // Re-measure only when the backing grid item count or initial visibility changes,
+        // avoiding per-frame geometry churn and recompositions while scrolling.
         snapshotFlow {
+            val layout = gridState.layoutInfo
+            layout.totalItemsCount to layout.visibleItemsInfo.isNotEmpty()
+        }.distinctUntilChanged().collect {
             val layout = gridState.layoutInfo
             val visible = layout.visibleItemsInfo
             var maxRowCount = 0
@@ -754,7 +787,7 @@ internal fun HomeFastGridScrollbar(
             }
             if (currentRowCount > maxRowCount) maxRowCount = currentRowCount
             val estimatedColumns = maxRowCount.coerceIn(1, 6)
-            FastScrollbarLayoutSnapshot(
+            val snapshot = FastScrollbarLayoutSnapshot(
                 totalItemsCount = layout.totalItemsCount,
                 visibleItemsCount = visible.size,
                 // Grid indices advance by cells, but the scroll offset advances by rows.
@@ -763,9 +796,8 @@ internal fun HomeFastGridScrollbar(
                     (visible.firstOrNull()?.size?.height ?: 1).toFloat() / estimatedColumns
                 ).roundToInt().coerceAtLeast(1),
                 canScroll = gridState.canScrollBackward || gridState.canScrollForward
-            ) to estimatedColumns
-        }.distinctUntilChanged().collect { (snapshot, columns) ->
-            estimatedGridColumns = columns
+            )
+            estimatedGridColumns = estimatedColumns
             scrollbarGeometry = calculateFastScrollbarGeometry(
                 snapshot = snapshot,
                 viewportHeightPx = viewportHeightPx,
@@ -778,7 +810,7 @@ internal fun HomeFastGridScrollbar(
         mutableStateOf(FastScrollbarMetrics())
     }
     val dragThumbTopState = remember(gridState) { mutableFloatStateOf(Float.NaN) }
-    LaunchedEffect(gridState, scrollbarGeometry) {
+    LaunchedEffect(gridState) {
         snapshotFlow {
             Triple(
                 scrollbarGeometry,
@@ -878,6 +910,9 @@ internal fun HomeFastGridScrollbar(
         val thumbHeightDp = remember(scrollbarGeometry.thumbHeightPx, density) {
             with(density) { scrollbarGeometry.thumbHeightPx.coerceAtLeast(0f).toDp() }
         }
+        val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
+        val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
+        var thumbCoordinates by remember(gridState) { mutableStateOf<LayoutCoordinates?>(null) }
         if (scrollbarVisible && scrollbarGeometry.canScroll && thumbHeightDp > 0.dp) {
             Box(
                 modifier = Modifier
@@ -893,72 +928,87 @@ internal fun HomeFastGridScrollbar(
                     }
                     .width(36.dp)
                     .height(thumbHeightDp)
-                    .pointerInput(gridState, scrollbarVisible, viewportHeightPx) {
-                        var grabOffsetPx = 0f
+                    .onGloballyPositioned { thumbCoordinates = it }
+                    .pointerInput(gridState) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val initialMetrics = scrollbarMetricsState.value
                             if (!initialMetrics.canScroll || initialMetrics.thumbHeightPx <= 0f) {
                                 return@awaitEachGesture
                             }
-                            grabOffsetPx = down.position.y
+                            val grabOffsetPx = down.position.y
+                            val downWindowY = thumbCoordinates
+                                ?.takeIf { it.isAttached }
+                                ?.localToWindow(down.position)
+                                ?.y
                             val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
                                 change.consume()
                             }
                             if (dragStart != null) {
                                 dragging = true
-                                var currentThumbTop = initialMetrics.thumbTopPx
                                 val dragStartThumbTop = initialMetrics.thumbTopPx
-                                val dragGeometry = currentScrollbarGeometry
-                                val dragMaxThumbTravel = (
-                                    viewportHeightPx - initialMetrics.thumbHeightPx
-                                ).coerceAtLeast(1f)
-                                val dragScrollRangePx = (
-                                    dragGeometry.maxIndex * dragGeometry.firstVisibleItemSizePx
-                                ).coerceAtLeast(1f)
-                                dragThumbTopState.floatValue = currentThumbTop
+                                var currentThumbTop = dragStartThumbTop
 
-                                // Use incremental pixel scrolling instead of snapping to a grid
-                                // cell/row through scrollToItem().
-                                val scrollTargets = Channel<Float>(Channel.CONFLATED)
+                                // Jump directly via scrollToItem(index, offsetPx) in O(1)
+                                // instead of scrollBy(), which walks and measures every
+                                // skipped row on the main thread during fast drags.
+                                val scrollTargets = Channel<FastScrollbarDragTarget>(Channel.CONFLATED)
                                 val scrollJob = scope.launch {
-                                    var appliedScrollPx = 0f
-                                    for (targetScrollPx in scrollTargets) {
-                                        val pendingDeltaPx = targetScrollPx - appliedScrollPx
-                                        if (abs(pendingDeltaPx) >= 0.01f) {
-                                            appliedScrollPx += gridState.scrollBy(pendingDeltaPx)
+                                    var lastTarget: FastScrollbarDragTarget? = null
+                                    for (target in scrollTargets) {
+                                        if (target != lastTarget) {
+                                            lastTarget = target
+                                            gridState.scrollToItem(target.itemIndex, target.scrollOffsetPx)
                                         }
                                     }
                                 }
+
+                                fun updateDragPosition(position: Offset) {
+                                    val geometry = currentScrollbarGeometry
+                                    val trackHeight = currentViewportHeightPx
+                                    if (
+                                        geometry.totalItemsCount > geometry.visibleItemsCount &&
+                                        geometry.visibleItemsCount > 0 &&
+                                        trackHeight > 0f
+                                    ) {
+                                        val thumbHeight = geometry.thumbHeightPx
+                                            .coerceAtMost(trackHeight).coerceAtLeast(1f)
+                                        val maxThumbTravel =
+                                            (trackHeight - thumbHeight).coerceAtLeast(1f)
+                                        val currentWindowY = thumbCoordinates
+                                            ?.takeIf { it.isAttached }
+                                            ?.localToWindow(position)
+                                            ?.y
+                                        val desiredThumbTop = if (downWindowY != null && currentWindowY != null) {
+                                            (dragStartThumbTop + (currentWindowY - downWindowY))
+                                                .coerceIn(0f, maxThumbTravel)
+                                        } else {
+                                            val pointerYInTrack = currentThumbTop + position.y
+                                            (pointerYInTrack - grabOffsetPx)
+                                                .coerceIn(0f, maxThumbTravel)
+                                        }
+                                        currentThumbTop = desiredThumbTop
+                                        dragThumbTopState.floatValue = desiredThumbTop
+
+                                        val target = calculateFastScrollbarDragTarget(
+                                            thumbTopPx = desiredThumbTop,
+                                            maxThumbTravelPx = maxThumbTravel,
+                                            maxIndex = geometry.maxIndex,
+                                            itemSizePx = geometry.firstVisibleItemSizePx,
+                                            maxValidIndex = (geometry.totalItemsCount - 1).coerceAtLeast(0),
+                                            columns = currentEstimatedGridColumns
+                                        )
+                                        scrollTargets.trySend(target)
+                                    }
+                                }
+
                                 var deferScrollCleanup = false
                                 try {
+                                    updateDragPosition(dragStart.position)
+
                                     verticalDrag(down.id) { change ->
                                         change.consume()
-                                        val geometry = currentScrollbarGeometry
-                                        val trackHeight = viewportHeightPx
-                                        if (
-                                            geometry.totalItemsCount > geometry.visibleItemsCount &&
-                                            geometry.visibleItemsCount > 0 &&
-                                            trackHeight > 0f
-                                        ) {
-                                            val thumbHeight = geometry.thumbHeightPx
-                                                .coerceAtMost(trackHeight).coerceAtLeast(1f)
-                                            val maxThumbTravel =
-                                                (trackHeight - thumbHeight).coerceAtLeast(1f)
-                                            val pointerYInTrack = currentThumbTop + change.position.y
-                                            currentThumbTop = (pointerYInTrack - grabOffsetPx)
-                                                .coerceIn(0f, maxThumbTravel)
-                                            dragThumbTopState.floatValue = currentThumbTop
-
-                                            // Keep drag movement continuous across grid rows and cells.
-                                            val targetScrollPx = calculateFastScrollbarDragScrollOffsetPx(
-                                                thumbTopPx = currentThumbTop,
-                                                dragStartThumbTopPx = dragStartThumbTop,
-                                                maxThumbTravelPx = dragMaxThumbTravel,
-                                                estimatedScrollRangePx = dragScrollRangePx
-                                            )
-                                            scrollTargets.trySend(targetScrollPx)
-                                        }
+                                        updateDragPosition(change.position)
                                     }
 
                                     // Drain the final finger-position target outside the restricted
@@ -998,48 +1048,68 @@ internal fun HomeFastGridScrollbar(
             }
         }
 
-        val previewSection = activePreviewSection
-        if (dragging && scrollbarGeometry.canScroll && previewSection != null) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .widthIn(min = 112.dp, max = 184.dp)
-                    .heightIn(min = 42.dp)
-                    .graphicsLayer {
-                        val metrics = scrollbarMetricsState.value
-                        val liveDragTop = dragThumbTopState.floatValue
-                        val effectiveThumbTop = if (!liveDragTop.isNaN()) {
-                            liveDragTop
-                        } else {
-                            metrics.thumbTopPx
-                        }
-                        val bubbleHeightPx = 42.dp.toPx()
-                        val bubbleTopPx = (
-                            effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                        ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                        translationX = -44.dp.toPx()
-                        translationY = bubbleTopPx
-                        alpha = scrollbarAlpha
-                    },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 4.dp
-            ) {
-                Text(
-                    text = previewSection.label,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+        FastScrollbarPreviewPill(
+            visible = dragging,
+            canScroll = scrollbarGeometry.canScroll,
+            activeSectionProvider = { activePreviewSection },
+            scrollbarMetricsState = scrollbarMetricsState,
+            dragThumbTopState = dragThumbTopState,
+            viewportHeightPx = viewportHeightPx,
+            pillAlphaProvider = { scrollbarAlpha }
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.FastScrollbarPreviewPill(
+    visible: Boolean,
+    canScroll: Boolean,
+    activeSectionProvider: () -> FastScrollSection?,
+    scrollbarMetricsState: State<FastScrollbarMetrics>,
+    dragThumbTopState: FloatState,
+    viewportHeightPx: Float,
+    pillAlphaProvider: () -> Float
+) {
+    if (!visible || !canScroll) return
+    val previewSection = activeSectionProvider() ?: return
+    Surface(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .widthIn(min = 112.dp, max = 184.dp)
+            .heightIn(min = 42.dp)
+            .graphicsLayer {
+                val metrics = scrollbarMetricsState.value
+                val liveDragTop = dragThumbTopState.floatValue
+                val effectiveThumbTop = if (!liveDragTop.isNaN()) {
+                    liveDragTop
+                } else {
+                    metrics.thumbTopPx
+                }
+                val bubbleHeightPx = 42.dp.toPx()
+                val bubbleTopPx = (
+                    effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                translationX = -44.dp.toPx()
+                translationY = bubbleTopPx
+                alpha = pillAlphaProvider()
+            },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 4.dp
+    ) {
+        Text(
+            text = previewSection.label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 15.sp,
+                lineHeight = 20.sp
+            ),
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

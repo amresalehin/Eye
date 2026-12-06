@@ -198,4 +198,80 @@ class HomeFastScrollbarVisibilityTest {
             0.01f
         )
     }
+
+    @Test
+    fun fastScrollbarDragTargetMapsThumbPositionToContinuousListIndexAndOffset() {
+        val target = calculateFastScrollbarDragTarget(
+            thumbTopPx = 100f,
+            maxThumbTravelPx = 400f,
+            maxIndex = 100f,
+            itemSizePx = 200f,
+            maxValidIndex = 105
+        )
+        assertEquals(FastScrollbarDragTarget(itemIndex = 25, scrollOffsetPx = 0), target)
+
+        val fractionalTarget = calculateFastScrollbarDragTarget(
+            thumbTopPx = 102f,
+            maxThumbTravelPx = 400f,
+            maxIndex = 100f,
+            itemSizePx = 200f,
+            maxValidIndex = 105
+        )
+        assertEquals(FastScrollbarDragTarget(itemIndex = 25, scrollOffsetPx = 100), fractionalTarget)
+    }
+
+    @Test
+    fun fastScrollbarDragTargetMapsGridCellsMonotonicallyAcrossRow() {
+        val rowStart = calculateFastScrollbarDragTarget(
+            thumbTopPx = 90f,
+            maxThumbTravelPx = 1000f,
+            maxIndex = 100f,
+            itemSizePx = 100f,
+            maxValidIndex = 110,
+            columns = 3
+        )
+        val rowMiddle = calculateFastScrollbarDragTarget(
+            thumbTopPx = 100f,
+            maxThumbTravelPx = 1000f,
+            maxIndex = 100f,
+            itemSizePx = 100f,
+            maxValidIndex = 110,
+            columns = 3
+        )
+        val rowLate = calculateFastScrollbarDragTarget(
+            thumbTopPx = 110f,
+            maxThumbTravelPx = 1000f,
+            maxIndex = 100f,
+            itemSizePx = 100f,
+            maxValidIndex = 110,
+            columns = 3
+        )
+        assertEquals(FastScrollbarDragTarget(itemIndex = 9, scrollOffsetPx = 0), rowStart)
+        assertEquals(FastScrollbarDragTarget(itemIndex = 9, scrollOffsetPx = 100), rowMiddle)
+        assertEquals(FastScrollbarDragTarget(itemIndex = 9, scrollOffsetPx = 200), rowLate)
+    }
+
+    @Test
+    fun fastScrollbarDragTargetReturnsZeroForInvalidGeometry() {
+        assertEquals(
+            FastScrollbarDragTarget(),
+            calculateFastScrollbarDragTarget(
+                thumbTopPx = 100f,
+                maxThumbTravelPx = 0f,
+                maxIndex = 100f,
+                itemSizePx = 200f,
+                maxValidIndex = 105
+            )
+        )
+        assertEquals(
+            FastScrollbarDragTarget(),
+            calculateFastScrollbarDragTarget(
+                thumbTopPx = Float.NaN,
+                maxThumbTravelPx = 400f,
+                maxIndex = 100f,
+                itemSizePx = 200f,
+                maxValidIndex = 105
+            )
+        )
+    }
 }

@@ -645,7 +645,7 @@ internal fun HomeFastScrollbar(
                                             val maxThumbTravel =
                                                 (trackHeight - thumbHeight).coerceAtLeast(1f)
 
-                                            val currentWindowY = thumbCoordinates
+                                            val currentWindowY = thumbCoordinatesRef.get()
                                                 ?.takeIf { it.isAttached }
                                                 ?.localToWindow(position)
                                                 ?.y
@@ -916,7 +916,7 @@ internal fun HomeFastGridScrollbar(
         }
         val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
         val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
-        var thumbCoordinates by remember(gridState) { mutableStateOf<LayoutCoordinates?>(null) }
+        var thumbCoordinatesRef.get() by remember(gridState) { mutableStateOf<LayoutCoordinates?>(null) }
         if (scrollbarVisible && scrollbarGeometry.canScroll && thumbHeightDp > 0.dp) {
             Box(
                 modifier = Modifier
@@ -932,7 +932,7 @@ internal fun HomeFastGridScrollbar(
                     }
                     .width(36.dp)
                     .height(thumbHeightDp)
-                    .onGloballyPositioned { thumbCoordinates = it }
+                    .onGloballyPositioned { thumbCoordinatesRef.get() = it }
                     .pointerInput(gridState) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -941,7 +941,7 @@ internal fun HomeFastGridScrollbar(
                                 return@awaitEachGesture
                             }
                             val grabOffsetPx = down.position.y
-                            val downWindowY = thumbCoordinates
+                            val downWindowY = thumbCoordinatesRef.get()
                                 ?.takeIf { it.isAttached }
                                 ?.localToWindow(down.position)
                                 ?.y
@@ -979,7 +979,7 @@ internal fun HomeFastGridScrollbar(
                                             .coerceAtMost(trackHeight).coerceAtLeast(1f)
                                         val maxThumbTravel =
                                             (trackHeight - thumbHeight).coerceAtLeast(1f)
-                                        val currentWindowY = thumbCoordinates
+                                        val currentWindowY = thumbCoordinatesRef.get()
                                             ?.takeIf { it.isAttached }
                                             ?.localToWindow(position)
                                             ?.y

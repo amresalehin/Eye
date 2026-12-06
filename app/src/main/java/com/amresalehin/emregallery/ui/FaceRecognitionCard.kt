@@ -472,7 +472,7 @@ fun FaceRecognitionCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Engine Segmented Buttons: Disable | Yolo V5 | Buffalo L
+                // Engine Segmented Buttons: Yolo V5 | Buffalo L
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -487,20 +487,6 @@ fun FaceRecognitionCard(
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FaceSegmentOption(
-                            text = "Disable",
-                            isSelected = selectedOption == "disable",
-                            onClick = { selectOption("disable") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("face_engine_segment_disable")
-                        )
-
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
-                        )
-
                         FaceSegmentOption(
                             text = "Yolo V5",
                             isSelected = selectedOption == "yolo",

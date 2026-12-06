@@ -2,11 +2,15 @@ package com.amresalehin.emregallery.face
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
+import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.net.Uri
 import android.util.LruCache
-import androidx.exifinterface.media.ExifInterface
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -82,20 +86,54 @@ internal fun calculateFaceCropRectPx(
     return FaceCropRectPx(left, top, right - left, bottom - top)
 }
 
+/**
+ * Shared face-thumbnail pipeline.
+ *
+ * Memory caches are byte-weighted, generated crops survive process restarts in a bounded
+ * private disk cache, identical crop requests share one decode, and source images are
+ * decoded only once per URI at a time. The decode semaphore limits simultaneous expensive
+ * work so a fast fling cannot start an unbounded number of full image decodes.
+ */
 object FaceThumbnailHelper {
-    // Dynamic cache capacities: Space-Time tradeoff trades memory for zero-lag rendering.
-    // Rather than artificially capping at 100 face crops and 8 base images, allocate
-    // capacity scaled to the system memory class and only trim when Android requests it.
+    private const val CROP_SIZE = 128
+    private const val CACHE_VERSION = 3
+    private const val DISK_CACHE_DIRECTORY = "face-thumbnails-v3"
+    private const val MAX_DISK_CACHE_BYTES = 96L * 1024L * 1024L
+    private const val MAX_CONCURRENT_DECODES = 2
+
     private val maxHeapBytes = Runtime.getRuntime().maxMemory()
-    private val thumbnailCacheLimit = ((maxHeapBytes / (1024 * 1024)) * 3).toInt().coerceIn(500, 2500)
-    private val baseCacheLimit = ((maxHeapBytes / (1024 * 1024)) / 8).toInt().coerceIn(24, 96)
+    private val thumbnailCacheLimitKb = ((maxHeapBytes / 1024L) * 0.045)
+        .toInt()
+        .coerceIn(3 * 1024, 12 * 1024)
+    private val baseCacheLimitKb = ((maxHeapBytes / 1024L) * 0.06)
+        .toInt()
+        .coerceIn(4 * 1024, 16 * 1024)
 
-    private val memoryCache = LruCache<String, Bitmap>(thumbnailCacheLimit)
+    private val memoryCache = object : LruCache<String, Bitmap>(thumbnailCacheLimitKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
 
-    // Base downsampled image cache to avoid repeated expensive full-res decodes for group photos
-    private data class CachedBaseImage(val bitmap: Bitmap, val originalWidth: Int, val originalHeight: Int)
-    private val baseImageCache = LruCache<String, CachedBaseImage>(baseCacheLimit)
+    private data class CachedBaseImage(
+        val bitmap: Bitmap,
+        val originalWidth: Int,
+        val originalHeight: Int
+    )
 
+    private val baseImageCache = object : LruCache<String, CachedBaseImage>(baseCacheLimitKb) {
+        override fun sizeOf(key: String, value: CachedBaseImage): Int =
+            (value.bitmap.allocationByteCount / 1024).coerceAtLeast(1)
+    }
+
+    private val cropLocks = ConcurrentHashMap<String, Any>()
+    private val baseImageLocks = ConcurrentHashMap<String, Any>()
+    private val decodeSemaphore = Semaphore(MAX_CONCURRENT_DECODES)
+    private val diskCacheLock = Any()
+
+    private var diskCacheDirectory: File? = null
+    private var diskWritesSinceTrim = 0
+
+    /** Clears only decoded memory. Persisted crops are intentionally retained. */
     fun clearCache() {
         synchronized(memoryCache) { memoryCache.evictAll() }
         synchronized(baseImageCache) { baseImageCache.evictAll() }
@@ -110,18 +148,31 @@ object FaceThumbnailHelper {
         }
     }
 
+    /** Invalidates both decoded and persisted crops associated with a source media URI. */
     fun invalidate(uri: String) {
         synchronized(baseImageCache) { baseImageCache.remove(uri) }
         synchronized(memoryCache) {
-            val snapshot = memoryCache.snapshot()
-            for (key in snapshot.keys) {
-                if (key.contains(uri)) {
-                    memoryCache.remove(key)
-                }
+            memoryCache.snapshot().keys
+                .filter { it.contains(uri) }
+                .forEach(memoryCache::remove)
+        }
+
+        val directory = synchronized(diskCacheLock) { diskCacheDirectory }
+        if (directory != null) {
+            val prefix = "${sha256(uri)}_"
+            synchronized(diskCacheLock) {
+                directory.listFiles()
+                    ?.filter { it.isFile && it.name.startsWith(prefix) }
+                    ?.forEach(File::delete)
             }
         }
     }
 
+    /**
+     * Must be called from a background dispatcher. Existing callers already invoke this
+     * from Dispatchers.IO. A bounded semaphore prevents a burst of visible grid items from
+     * decoding many large source photos simultaneously.
+     */
     fun getFaceCrop(
         context: Context,
         uri: Uri,
@@ -132,57 +183,95 @@ object FaceThumbnailHelper {
         squareCrop: Boolean = false
     ): Bitmap? {
         val normalizedExpansion = cropExpansion.coerceIn(0f, 2f)
-        val cacheKey = "${engineId}_${uri}_${faceIndex}_e${normalizedExpansion}_s${squareCrop}"
+        val uriString = uri.toString()
+        val boundsKey = providedBounds?.let { bounds ->
+            listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                .joinToString("_") { it.toBits().toString(16) }
+        } ?: "database-bounds"
+        val cacheKey = "$CACHE_VERSION|$engineId|$uriString|$faceIndex|$normalizedExpansion|$squareCrop|$boundsKey"
+
         synchronized(memoryCache) {
             memoryCache.get(cacheKey)?.let { return it }
         }
 
-        return runCatching {
-            val store = FaceClusterStore(context.applicationContext)
-            val bounds = providedBounds ?: store.getFaceBounds(uri.toString(), faceIndex, engineId)
-            if (bounds == null || bounds.width() < 4f || bounds.height() < 4f) {
-                return null
+        val diskFile = diskCacheFile(context, uriString, cacheKey)
+        readDiskCache(diskFile)?.let { cached ->
+            synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
+            return cached
+        }
+
+        val cropLock = cropLocks.computeIfAbsent(cacheKey) { Any() }
+        return try {
+            synchronized(cropLock) {
+                val inMemory = synchronized(memoryCache) { memoryCache.get(cacheKey) }
+                if (inMemory != null) return@synchronized inMemory
+
+                readDiskCache(diskFile)?.let { cached ->
+                    synchronized(memoryCache) { memoryCache.put(cacheKey, cached) }
+                    return@synchronized cached
+                }
+
+                val acquired = try {
+                    decodeSemaphore.acquire()
+                    true
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                }
+                if (!acquired) return@synchronized null
+
+                try {
+                    val bounds = providedBounds
+                        ?: FaceClusterStore(context.applicationContext)
+                            .getFaceBounds(uriString, faceIndex, engineId)
+                    if (bounds == null || bounds.width() < 4f || bounds.height() < 4f) {
+                        return@synchronized null
+                    }
+
+                    val cachedBase = getOrDecodeBaseImage(context, uri) ?: return@synchronized null
+                    val baseBitmap = cachedBase.bitmap
+                    val scaleX = baseBitmap.width.toFloat() /
+                        cachedBase.originalWidth.toFloat().coerceAtLeast(1f)
+                    val scaleY = baseBitmap.height.toFloat() /
+                        cachedBase.originalHeight.toFloat().coerceAtLeast(1f)
+
+                    val scaledBounds = RectF(
+                        bounds.left * scaleX,
+                        bounds.top * scaleY,
+                        bounds.right * scaleX,
+                        bounds.bottom * scaleY
+                    )
+                    val cropRect = calculateFaceCropRectPx(
+                        imageWidth = baseBitmap.width,
+                        imageHeight = baseBitmap.height,
+                        faceLeft = scaledBounds.left,
+                        faceTop = scaledBounds.top,
+                        faceRight = scaledBounds.right,
+                        faceBottom = scaledBounds.bottom,
+                        expansion = normalizedExpansion,
+                        square = squareCrop
+                    ) ?: return@synchronized null
+
+                    val crop = Bitmap.createBitmap(
+                        baseBitmap,
+                        cropRect.left,
+                        cropRect.top,
+                        cropRect.width,
+                        cropRect.height
+                    )
+                    val scaled = Bitmap.createScaledBitmap(crop, CROP_SIZE, CROP_SIZE, true)
+                    if (scaled !== crop) crop.recycle()
+
+                    synchronized(memoryCache) { memoryCache.put(cacheKey, scaled) }
+                    writeDiskCache(diskFile, scaled)
+                    scaled
+                } finally {
+                    decodeSemaphore.release()
+                }
             }
-
-            val cachedBase = getOrDecodeBaseImage(context, uri) ?: return null
-            val baseBitmap = cachedBase.bitmap
-            val origW = cachedBase.originalWidth
-            val origH = cachedBase.originalHeight
-
-            val scaleX = baseBitmap.width.toFloat() / origW.toFloat().coerceAtLeast(1f)
-            val scaleY = baseBitmap.height.toFloat() / origH.toFloat().coerceAtLeast(1f)
-
-            val scaledBounds = RectF(
-                bounds.left * scaleX,
-                bounds.top * scaleY,
-                bounds.right * scaleX,
-                bounds.bottom * scaleY
-            )
-            val cropRect = calculateFaceCropRectPx(
-                imageWidth = baseBitmap.width,
-                imageHeight = baseBitmap.height,
-                faceLeft = scaledBounds.left,
-                faceTop = scaledBounds.top,
-                faceRight = scaledBounds.right,
-                faceBottom = scaledBounds.bottom,
-                expansion = normalizedExpansion,
-                square = squareCrop
-            ) ?: return null
-
-            val crop = Bitmap.createBitmap(
-                baseBitmap,
-                cropRect.left,
-                cropRect.top,
-                cropRect.width,
-                cropRect.height
-            )
-            val scaled = Bitmap.createScaledBitmap(crop, 128, 128, true)
-            if (scaled !== crop) crop.recycle()
-            synchronized(memoryCache) {
-                memoryCache.put(cacheKey, scaled)
-            }
-            scaled
-        }.getOrNull()
+        } finally {
+            cropLocks.remove(cacheKey, cropLock)
+        }
     }
 
     private fun getOrDecodeBaseImage(context: Context, uri: Uri): CachedBaseImage? {
@@ -191,11 +280,121 @@ object FaceThumbnailHelper {
             baseImageCache.get(uriKey)?.let { return it }
         }
 
-        val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 1280) ?: return null
-        val result = CachedBaseImage(decoded.bitmap, decoded.originalWidth, decoded.originalHeight)
-        synchronized(baseImageCache) {
-            baseImageCache.put(uriKey, result)
+        val lock = baseImageLocks.computeIfAbsent(uriKey) { Any() }
+        return try {
+            synchronized(lock) {
+                val cached = synchronized(baseImageCache) { baseImageCache.get(uriKey) }
+                if (cached != null) return@synchronized cached
+
+                val decoded = FaceImageDecoder.decodeOrientedImage(
+                    context,
+                    uri,
+                    maxDimension = 1280
+                ) ?: return@synchronized null
+
+                val result = CachedBaseImage(
+                    bitmap = decoded.bitmap,
+                    originalWidth = decoded.originalWidth,
+                    originalHeight = decoded.originalHeight
+                )
+                synchronized(baseImageCache) { baseImageCache.put(uriKey, result) }
+                result
+            }
+        } finally {
+            baseImageLocks.remove(uriKey, lock)
         }
-        return result
     }
+
+    private fun diskCacheFile(context: Context, uri: String, cacheKey: String): File? {
+        val directory = ensureDiskCacheDirectory(context) ?: return null
+        return File(directory, "${sha256(uri)}_${sha256(cacheKey)}.webp")
+    }
+
+    private fun ensureDiskCacheDirectory(context: Context): File? = runCatching {
+        synchronized(diskCacheLock) {
+            diskCacheDirectory?.takeIf(File::isDirectory)?.let { return@synchronized it }
+
+            val directory = File(context.filesDir, DISK_CACHE_DIRECTORY)
+            if (!directory.exists() && !directory.mkdirs()) return@synchronized null
+            diskCacheDirectory = directory
+            pruneDiskCache(directory)
+            directory
+        }
+    }.getOrNull()
+
+    private fun readDiskCache(file: File?): Bitmap? {
+        if (file == null || !file.isFile) return null
+        val bitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        if (bitmap == null) {
+            runCatching { file.delete() }
+        } else {
+            runCatching { file.setLastModified(System.currentTimeMillis()) }
+        }
+        return bitmap
+    }
+
+    private fun writeDiskCache(file: File?, bitmap: Bitmap) {
+        if (file == null) return
+        val directory = file.parentFile ?: return
+
+        synchronized(diskCacheLock) {
+            if (!directory.exists() && !directory.mkdirs()) return
+            val temporary = File(directory, "${file.name}.tmp")
+            val written = runCatching {
+                FileOutputStream(temporary).use { output ->
+                    val compressed = bitmap.compress(Bitmap.CompressFormat.WEBP, 90, output)
+                    output.flush()
+                    output.fd.sync()
+                    compressed
+                }
+            }.getOrDefault(false)
+
+            if (!written || temporary.length() <= 0L) {
+                runCatching { temporary.delete() }
+                return
+            }
+
+            if (file.exists()) runCatching { file.delete() }
+            if (!temporary.renameTo(file)) {
+                runCatching { temporary.delete() }
+                return
+            }
+
+            diskWritesSinceTrim++
+            if (diskWritesSinceTrim >= 24) {
+                pruneDiskCache(directory)
+                diskWritesSinceTrim = 0
+            }
+        }
+    }
+
+    /** Called only while [diskCacheLock] is held. */
+    private fun pruneDiskCache(directory: File) {
+        val files = directory.listFiles()
+            ?.filter { it.isFile && it.extension.equals("webp", ignoreCase = true) }
+            ?: return
+        var totalBytes = files.sumOf(File::length)
+        if (totalBytes <= MAX_DISK_CACHE_BYTES) return
+
+        for (file in files.sortedBy(File::lastModified)) {
+            if (totalBytes <= MAX_DISK_CACHE_BYTES) break
+            val length = file.length()
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                totalBytes -= length
+            }
+        }
+    }
+
+    private fun sha256(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            digest.forEach { byte ->
+                append(HEX_DIGITS[(byte.toInt() ushr 4) and 0x0f])
+                append(HEX_DIGITS[byte.toInt() and 0x0f])
+            }
+        }
+    }
+
+    private const val HEX_DIGITS = "0123456789abcdef"
 }

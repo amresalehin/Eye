@@ -45,13 +45,17 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.amresalehin.emregallery.R
+import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
@@ -431,6 +435,7 @@ private fun PersonalizeStep(
 ) {
     var ocrExpanded by remember { mutableStateOf(false) }
     var faceExpanded by remember { mutableStateOf(false) }
+    var aiExpanded by remember { mutableStateOf(false) }
 
     var selectedOcrEngine by remember { mutableStateOf("mlkit") }
     var selectedTesseractModel by remember { mutableStateOf(TesseractModel.FAST.id) }
@@ -439,7 +444,7 @@ private fun PersonalizeStep(
     var selectedPpOcrScriptPacks by remember { mutableStateOf(PpOcrV5ScriptPack.DEFAULT_SELECTION) }
     var selectedFaceEngineOption by remember { mutableStateOf("disable") } // "disable", "yolo", "buffalo"
 
-    val isAnyExpanded = ocrExpanded || faceExpanded
+    val isAnyExpanded = ocrExpanded || faceExpanded || aiExpanded
     val scrollState = rememberScrollState()
 
     Box(
@@ -544,8 +549,18 @@ private fun PersonalizeStep(
 
             Spacer(Modifier.height(14.dp))
 
-            // Card 3: AI Configuration (Disabled and greyed out per instructions)
-            PersonalizeAiConfigCard()
+            // Card 3: Custom AI API endpoint configuration
+            PersonalizeAiConfigCard(
+                isExpanded = aiExpanded,
+                onToggleExpand = {
+                    val willExpand = !aiExpanded
+                    aiExpanded = willExpand
+                    if (willExpand) {
+                        ocrExpanded = false
+                        faceExpanded = false
+                    }
+                }
+            )
 
             // Generous bottom spacer so that scrolled content never gets obscured behind buttons
             Spacer(Modifier.height(116.dp))
@@ -1103,56 +1118,395 @@ private fun PersonalizeFaceRecognitionCard(
 }
 
 @Composable
-private fun PersonalizeAiConfigCard() {
-    // "The AI config should be disabled and greyed out."
+private fun PersonalizeAiConfigCard(
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferences = remember { PreferencesRepository(context.applicationContext) }
+    val aiClient = remember { CustomAiClient() }
+
+    var providerName by remember { mutableStateOf("Custom API") }
+    var baseUrl by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var modelId by remember { mutableStateOf("") }
+    var availableModels by remember { mutableStateOf(emptyList<String>()) }
+    var isFetchingModels by remember { mutableStateOf(false) }
+    var isModelMenuExpanded by remember { mutableStateOf(false) }
+    var isTestingEndpoint by remember { mutableStateOf(false) }
+    var isSavingEndpoint by remember { mutableStateOf(false) }
+    var fetchError by remember { mutableStateOf<String?>(null) }
+    var endpointError by remember { mutableStateOf<String?>(null) }
+    var endpointFeedback by remember { mutableStateOf<String?>(null) }
+    var capabilityReport by remember {
+        mutableStateOf<com.amresalehin.emregallery.ai.EndpointCapabilityReport?>(null)
+    }
+    var testedEndpointSignature by remember { mutableStateOf<String?>(null) }
+    var savedProviderId by remember { mutableStateOf<String?>(null) }
+
+    val endpointSignature = baseUrl.trim().trimEnd('/') + "|" + apiKey.trim() + "|" + modelId.trim()
+    val isOllama = isOllamaEndpoint(baseUrl)
+    val canTest = providerName.isNotBlank() &&
+        baseUrl.isNotBlank() &&
+        (apiKey.isNotBlank() || isOllama) &&
+        modelId.isNotBlank() &&
+        !isTestingEndpoint &&
+        !isSavingEndpoint
+    val canSave = testedEndpointSignature == endpointSignature &&
+        capabilityReport?.fullyReady == true &&
+        !isTestingEndpoint &&
+        !isSavingEndpoint
+
+    fun clearEndpointValidation() {
+        capabilityReport = null
+        testedEndpointSignature = null
+        endpointError = null
+        endpointFeedback = null
+    }
+
     Surface(
         shape = RoundedCornerShape(26.dp),
-        color = Color(0x60F5F7FA),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+        color = Color(0x75F5F7FA),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(0.45f)
             .testTag("welcome_personalize_ai_config_card")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.45f),
-                modifier = Modifier.size(46.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        tint = Color(0xFF181C22)
-                    )
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.60f),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            tint = Color(0xFF181C22)
+                        )
+                    }
                 }
+
+                Spacer(Modifier.width(16.dp))
+
+                Text(
+                    text = "AI Configuration",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color(0xFF14171A)
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    modifier = Modifier.size(22.dp),
+                    tint = Color(0xFF38404A)
+                )
             }
 
-            Spacer(Modifier.width(16.dp))
+            if (isExpanded) {
+                HorizontalDivider(
+                    color = Color(0x1F000000),
+                    thickness = 1.dp,
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                )
 
-            Text(
-                text = "AI Configuration",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = Color(0xFF14171A)
-                ),
-                modifier = Modifier.weight(1f)
-            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Custom API Endpoint",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF14171B)
+                        )
+                    )
 
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = Color(0xFF38404A)
-            )
+                    OutlinedTextField(
+                        value = providerName,
+                        onValueChange = {
+                            providerName = it
+                            endpointFeedback = null
+                        },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("welcome_ai_provider_name_input")
+                    )
+
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = {
+                            baseUrl = it
+                            availableModels = emptyList()
+                            isModelMenuExpanded = false
+                            fetchError = null
+                            clearEndpointValidation()
+                        },
+                        label = { Text("Base URL") },
+                        placeholder = { Text("https://your-provider.example/v1") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("welcome_ai_base_url_input")
+                    )
+
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = {
+                            apiKey = it
+                            availableModels = emptyList()
+                            isModelMenuExpanded = false
+                            fetchError = null
+                            clearEndpointValidation()
+                        },
+                        label = { Text("API Key") },
+                        placeholder = { Text(if (isOllama) "Optional for Ollama" else "Enter API key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("welcome_ai_api_key_input")
+                    )
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = modelId,
+                            onValueChange = {
+                                modelId = it
+                                clearEndpointValidation()
+                            },
+                            label = { Text("Model") },
+                            placeholder = { Text("Enter or fetch model") },
+                            singleLine = true,
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            if (baseUrl.isBlank() || (!isOllama && apiKey.isBlank())) {
+                                                fetchError = "Enter a Base URL and API key before fetching models."
+                                                return@IconButton
+                                            }
+                                            isFetchingModels = true
+                                            availableModels = emptyList()
+                                            isModelMenuExpanded = false
+                                            fetchError = null
+                                            scope.launch {
+                                                try {
+                                                    aiClient.fetchAvailableModels(
+                                                        AiConfig(
+                                                            baseUrl = baseUrl.trim().trimEnd('/'),
+                                                            apiKey = apiKey.trim()
+                                                        )
+                                                    ).onSuccess { models ->
+                                                        availableModels = models
+                                                        if (models.isEmpty()) {
+                                                            fetchError = "The endpoint returned no models."
+                                                        } else {
+                                                            isModelMenuExpanded = true
+                                                        }
+                                                    }.onFailure { error ->
+                                                        fetchError = error.message ?: "Could not fetch models."
+                                                    }
+                                                } finally {
+                                                    isFetchingModels = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !isFetchingModels && baseUrl.isNotBlank() &&
+                                            (apiKey.isNotBlank() || isOllama),
+                                        modifier = Modifier.testTag("welcome_ai_fetch_models_button")
+                                    ) {
+                                        if (isFetchingModels) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Text("Fetch", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { isModelMenuExpanded = !isModelMenuExpanded },
+                                        enabled = !isFetchingModels && availableModels.isNotEmpty(),
+                                        modifier = Modifier.testTag("welcome_ai_model_dropdown_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "Show available models"
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("welcome_ai_model_input")
+                        )
+
+                        DropdownMenu(
+                            expanded = isModelMenuExpanded && !isFetchingModels && availableModels.isNotEmpty(),
+                            onDismissRequest = { isModelMenuExpanded = false },
+                            modifier = Modifier
+                                .width(maxWidth)
+                                .heightIn(max = 320.dp)
+                        ) {
+                            availableModels.forEach { model ->
+                                DropdownMenuItem(
+                                    text = { Text(model, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                    onClick = {
+                                        modelId = model
+                                        isModelMenuExpanded = false
+                                        clearEndpointValidation()
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (isOllama) {
+                            "Ollama endpoints can be used without an API key."
+                        } else {
+                            "Enter the provider's OpenAI-compatible or supported native API endpoint."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF48515C)
+                    )
+
+                    fetchError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFB3261E)
+                        )
+                    }
+
+                    endpointError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFB3261E)
+                        )
+                    }
+
+                    capabilityReport?.let { report ->
+                        Text(
+                            text = "Text: " + (if (report.text.supported) "Supported" else "Not supported") +
+                                "  ·  Vision: " + (if (report.vision.supported) "Supported" else "Not supported"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (report.fullyReady) Color(0xFF237A45) else Color(0xFFB26A00)
+                        )
+                    }
+
+                    endpointFeedback?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF237A45)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!canTest) return@OutlinedButton
+                                isTestingEndpoint = true
+                                clearEndpointValidation()
+                                scope.launch {
+                                    try {
+                                        aiClient.testEndpointCapabilities(
+                                            AiConfig(
+                                                baseUrl = baseUrl.trim().trimEnd('/'),
+                                                apiKey = apiKey.trim(),
+                                                modelId = modelId.trim()
+                                            )
+                                        ).onSuccess { report ->
+                                            capabilityReport = report
+                                            if (report.fullyReady) {
+                                                testedEndpointSignature = endpointSignature
+                                            } else {
+                                                endpointError = "The endpoint must support both text and vision requests."
+                                            }
+                                        }.onFailure { error ->
+                                            endpointError = error.message ?: "Endpoint test failed."
+                                        }
+                                    } finally {
+                                        isTestingEndpoint = false
+                                    }
+                                }
+                            },
+                            enabled = canTest,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("welcome_ai_test_endpoint_button")
+                        ) {
+                            Text(if (isTestingEndpoint) "Testing…" else "Test Endpoint")
+                        }
+
+                        Button(
+                            onClick = {
+                                if (!canSave) return@Button
+                                isSavingEndpoint = true
+                                endpointError = null
+                                endpointFeedback = null
+                                scope.launch {
+                                    try {
+                                        val savedId = preferences.saveAiProviderConfig(
+                                            providerId = savedProviderId ?: "__welcome_custom_api__",
+                                            name = providerName.trim(),
+                                            baseUrl = baseUrl.trim().trimEnd('/'),
+                                            apiKey = apiKey.trim(),
+                                            modelId = modelId.trim()
+                                        )
+                                        preferences.selectAiProvider(savedId)
+                                        preferences.setAiEnabled(true)
+                                        savedProviderId = savedId
+                                        endpointFeedback = "Saved and selected as the active AI provider."
+                                    } catch (error: Exception) {
+                                        endpointError = error.message ?: "Could not save AI provider."
+                                    } finally {
+                                        isSavingEndpoint = false
+                                    }
+                                }
+                            },
+                            enabled = canSave && providerName.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("welcome_ai_save_endpoint_button")
+                        ) {
+                            Text(if (isSavingEndpoint) "Saving…" else "Save Configuration")
+                        }
+                    }
+                }
+            }
         }
     }
 }

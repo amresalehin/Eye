@@ -20,7 +20,8 @@ object DeepReadOcrEngine {
 
     const val ENGINE_ID = "deep_read_vlm"
     const val LANGUAGE_CODE = "markdown"
-    private const val MAX_VLM_IMAGE_DIMENSION = 1280
+    private const val MAX_VLM_IMAGE_DIMENSION = 960
+    private const val MIN_VLM_IMAGE_DIMENSION = 56
     private const val DEFAULT_MAX_TOKENS = 1024
     private const val DEFAULT_THREADS = 4
 
@@ -62,13 +63,18 @@ object DeepReadOcrEngine {
             val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
                 ?: error("Could not decode image for Deep Read.")
 
+            val preparedBitmap = ensureSupportedDimensions(decoded.bitmap)
+            if (preparedBitmap !== decoded.bitmap) {
+                decoded.bitmap.recycle()
+            }
+
             val markdown = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
-                val width = decoded.bitmap.width
-                val height = decoded.bitmap.height
+                val width = preparedBitmap.width
+                val height = preparedBitmap.height
                 val rgbBytes = try {
-                    LlamaCppBridge.bitmapToRgbBytes(decoded.bitmap)
+                    LlamaCppBridge.bitmapToRgbBytes(preparedBitmap)
                 } finally {
-                    decoded.bitmap.recycle()
+                    preparedBitmap.recycle()
                 }
                 backend.extractDocumentRgb(
                     modelPath = modelPath,
@@ -85,10 +91,10 @@ object DeepReadOcrEngine {
                 tempImage = jpegFile
                 try {
                     jpegFile.outputStream().use { out ->
-                        decoded.bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        preparedBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
                     }
                 } finally {
-                    decoded.bitmap.recycle()
+                    preparedBitmap.recycle()
                 }
                 backend.extractDocument(
                     modelPath = modelPath,
@@ -120,5 +126,28 @@ object DeepReadOcrEngine {
         } finally {
             tempImage?.let { file -> runCatching { file.delete() } }
         }
+    }
+
+    private fun ensureSupportedDimensions(bitmap: Bitmap): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return bitmap
+        if (w in MIN_VLM_IMAGE_DIMENSION..MAX_VLM_IMAGE_DIMENSION &&
+            h in MIN_VLM_IMAGE_DIMENSION..MAX_VLM_IMAGE_DIMENSION
+        ) {
+            return bitmap
+        }
+        val scaleUp = maxOf(
+            if (w < MIN_VLM_IMAGE_DIMENSION) MIN_VLM_IMAGE_DIMENSION.toFloat() / w else 1f,
+            if (h < MIN_VLM_IMAGE_DIMENSION) MIN_VLM_IMAGE_DIMENSION.toFloat() / h else 1f
+        )
+        val scaleDown = minOf(
+            if (w > MAX_VLM_IMAGE_DIMENSION) MAX_VLM_IMAGE_DIMENSION.toFloat() / w else 1f,
+            if (h > MAX_VLM_IMAGE_DIMENSION) MAX_VLM_IMAGE_DIMENSION.toFloat() / h else 1f
+        )
+        val scale = if (scaleDown < 1f) scaleDown else scaleUp
+        val targetW = (w * scale).toInt().coerceIn(MIN_VLM_IMAGE_DIMENSION, MAX_VLM_IMAGE_DIMENSION)
+        val targetH = (h * scale).toInt().coerceIn(MIN_VLM_IMAGE_DIMENSION, MAX_VLM_IMAGE_DIMENSION)
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
     }
 }

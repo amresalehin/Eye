@@ -40,7 +40,38 @@ struct LlamaSamplerDeleter {
 
 struct OcrRuntimeState {
     std::mutex mutex;
+    std::mutex log_mutex;
+    std::string last_error;
     bool backend_initialized = false;
+
+    void clear_last_error() {
+        std::lock_guard<std::mutex> lock(log_mutex);
+        last_error.clear();
+    }
+
+    void record_log(enum ggml_log_level level, const char * text) {
+        if (text == nullptr || text[0] == '\0') return;
+        if (level == GGML_LOG_LEVEL_ERROR) {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag, "%s", text);
+            std::lock_guard<std::mutex> lock(log_mutex);
+            std::string line(text);
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+            if (!line.empty()) {
+                if (!last_error.empty()) last_error += " | ";
+                last_error += line;
+                if (last_error.size() > 400) {
+                    last_error = last_error.substr(last_error.size() - 400);
+                }
+            }
+        } else if (level == GGML_LOG_LEVEL_WARN) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag, "%s", text);
+        }
+    }
+
+    std::string get_last_error() {
+        std::lock_guard<std::mutex> lock(log_mutex);
+        return last_error;
+    }
     std::string model_path;
     std::string mmproj_path;
     int32_t threads = 4;
@@ -71,6 +102,14 @@ struct OcrRuntimeState {
         int32_t new_threads
     ) {
         if (!backend_initialized) {
+            auto log_cb = [](enum ggml_log_level level, const char * text, void * user_data) {
+                auto * state = static_cast<OcrRuntimeState *>(user_data);
+                if (state != nullptr) {
+                    state->record_log(level, text);
+                }
+            };
+            llama_log_set(log_cb, this);
+            mtmd_log_set(log_cb, this);
             llama_backend_init();
             backend_initialized = true;
         }
@@ -219,7 +258,11 @@ std::string run_inference_locked(
         throw std::runtime_error("Failed to create mtmd vision bitmap.");
     }
 
-    const std::string formatted_prompt = build_formatted_prompt(g_runtime.model, prompt);
+    std::string formatted_prompt = build_formatted_prompt(g_runtime.model, prompt);
+    const char * marker = mtmd_default_marker();
+    if (formatted_prompt.find(marker) == std::string::npos) {
+        formatted_prompt = std::string(marker) + "\n" + formatted_prompt;
+    }
     const mtmd_bitmap * bitmaps[1] = { bitmap.get() };
 
     mtmd_input_text text_input{};
@@ -232,13 +275,20 @@ std::string run_inference_locked(
         throw std::runtime_error("Failed to allocate mtmd input chunks.");
     }
 
+    g_runtime.clear_last_error();
     const int32_t tok_rc = mtmd_tokenize(g_runtime.mctx, chunks.get(), &text_input, bitmaps, 1);
     if (tok_rc != 0) {
-        throw std::runtime_error("mtmd_tokenize failed with code " + std::to_string(tok_rc));
+        const std::string detail = g_runtime.get_last_error();
+        throw std::runtime_error(
+            "mtmd_tokenize failed with code " + std::to_string(tok_rc) +
+            " (" + std::to_string(width) + "x" + std::to_string(height) + ")" +
+            (detail.empty() ? "" : ": " + detail)
+        );
     }
 
     llama_memory_clear(llama_get_memory(g_runtime.ctx), true);
 
+    g_runtime.clear_last_error();
     llama_pos n_past = 0;
     const int32_t eval_rc = mtmd_helper_eval_chunks(
         g_runtime.mctx,
@@ -251,7 +301,11 @@ std::string run_inference_locked(
         &n_past
     );
     if (eval_rc != 0) {
-        throw std::runtime_error("mtmd_helper_eval_chunks failed with code " + std::to_string(eval_rc));
+        const std::string detail = g_runtime.get_last_error();
+        throw std::runtime_error(
+            "mtmd_helper_eval_chunks failed with code " + std::to_string(eval_rc) +
+            (detail.empty() ? "" : ": " + detail)
+        );
     }
 
     const llama_vocab * vocab = llama_model_get_vocab(g_runtime.model);

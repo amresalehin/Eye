@@ -17,7 +17,10 @@ data class OcrState(
     val model: String = "fast",
     val engine: String = "tesseract",
     val mlKitLanguages: Set<String> = setOf("latin"),
-    val ppOcrScriptPacks: Set<String> = setOf("en")
+    val ppOcrScriptPacks: Set<String> = setOf("en"),
+    val isAllFolders: Boolean = true,
+    val selectedFolders: Set<String> = emptySet(),
+    val scopedTotalPhotos: Int = 0
 )
 
 data class FaceFindingState(

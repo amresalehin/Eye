@@ -3,7 +3,6 @@ package com.amresalehin.emregallery.ui
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.data.MediaItem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,50 +57,44 @@ class HomeGridStyleTest {
     }
 
     @Test
-    fun packTrueMosaicRowsPreservesOrderAndAdaptsRowCountsByAspectRatio() {
-        val items = listOf(
-            sampleItem(1, 1600, 900),   // 1.78
-            sampleItem(2, 1600, 900),   // 1.78 -> row 1 has 2 wide items
-            sampleItem(3, 900, 1600),   // 0.56
-            sampleItem(4, 900, 1600),   // 0.56
-            sampleItem(5, 900, 1600),   // 0.56
-            sampleItem(6, 900, 1600),   // 0.56
-            sampleItem(7, 900, 1600)    // 0.56 -> row 2 packs portraits together
-        )
-
-        val rows = packTrueMosaicRows(items, columns = 3)
-        assertEquals(items, rows.flatten())
-        assertEquals(2, rows[0].size)
-        assertTrue(rows[1].size >= 4)
+    fun packTrueMosaicRowsPreservesOrderAndAvoidsSingleItemOrphans() {
+        val items = (1L..6L).map { id -> sampleItem(id, 1600, 900) }
+        val blocks = packTrueMosaicRows(items, columns = 3)
+        assertEquals(items, blocks.flatten())
+        assertEquals(2, blocks.size)
+        assertEquals(3, blocks[0].size)
+        assertEquals(3, blocks[1].size)
     }
 
     @Test
-    fun computeTrueMosaicRowGeometryPreservesAspectRatioWithoutStretchingSparseTail() {
-        val fullRow = listOf(
-            sampleItem(1, 1600, 900),
-            sampleItem(2, 900, 1600),
-            sampleItem(3, 1200, 1600)
+    fun computeTrueMosaicQuiltLayoutCreatesTrue2DTilesPreservingAspectRatio() {
+        val mixed = listOf(
+            sampleItem(1, 1000, 1500),  // 0.67 portrait
+            sampleItem(2, 1500, 1000),  // 1.50 landscape
+            sampleItem(3, 1000, 1000),  // 1.00 square
+            sampleItem(4, 900, 1600),   // 0.56 portrait
+            sampleItem(5, 1600, 900)    // 1.78 landscape
         )
-        val fullGeometry = computeTrueMosaicRowGeometry(
-            items = fullRow,
+        val quilt = computeTrueMosaicQuiltLayout(
+            items = mixed,
             containerWidth = 360.dp,
             columns = 3,
-            isLastRowInGroup = false
+            blockIndex = 0,
+            isLastBlockInGroup = false
         )
-        assertTrue(fullGeometry.fillWidth)
-        val totalGap = 8f
-        val aspectSum = fullGeometry.aspectRatios.sum()
-        val expectedHeight = (360f - totalGap) / aspectSum
-        assertEquals(expectedHeight, fullGeometry.rowHeight.value, 0.05f)
+        assertEquals(mixed.size, quilt.tiles.size)
+        // True 2D layout: neither all tiles share the same y (horizontal strip)
+        // nor all tiles share the same width (uniform vertical column lanes).
+        val distinctYs = quilt.tiles.map { it.y.value.toInt() }.toSet()
+        val distinctWidths = quilt.tiles.map { it.width.value.toInt() }.toSet()
+        assertTrue("Expected multiple vertical offsets in 2D quilt", distinctYs.size >= 2)
+        assertTrue("Expected varied tile widths in 2D quilt", distinctWidths.size >= 2)
 
-        val sparseTail = listOf(sampleItem(4, 900, 1600))
-        val tailGeometry = computeTrueMosaicRowGeometry(
-            items = sparseTail,
-            containerWidth = 360.dp,
-            columns = 3,
-            isLastRowInGroup = true
-        )
-        assertFalse(tailGeometry.fillWidth)
-        assertTrue(tailGeometry.rowHeight.value < 150f)
+        // Every tile preserves its true aspect ratio within tight gap tolerance (< 5%).
+        quilt.tiles.forEach { tile ->
+            val renderedRatio = tile.width.value / tile.height.value
+            val relativeError = kotlin.math.abs(renderedRatio - tile.trueAspectRatio) / tile.trueAspectRatio
+            assertTrue("Tile ${tile.item.id} aspect ratio drift too high: $relativeError", relativeError < 0.05f)
+        }
     }
 }

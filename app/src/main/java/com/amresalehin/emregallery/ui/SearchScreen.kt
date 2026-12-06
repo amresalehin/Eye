@@ -17,10 +17,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -1399,21 +1395,14 @@ private fun SubmittedResultsContent(
 
     // Share the same lazy-list state and fast scrollbar behaviour as Home.
     val resultsListState = rememberLazyListState()
-    val resultsStaggeredState = rememberLazyStaggeredGridState()
     val resultsScope = rememberCoroutineScope()
     var selectedResultUris by remember(results) { mutableStateOf<Set<String>>(emptySet()) }
     val slideSelectionController = remember(results) { HomeSlideSelectionController() }
     val selectionMode = selectedResultUris.isNotEmpty()
-    val showResultsBackToTop by remember(resultsListState, resultsStaggeredState, gridStyle, listView) {
+    val showResultsBackToTop by remember(resultsListState) {
         derivedStateOf {
-            val useMosaic = !listView && normalizeHomeGridStyle(gridStyle) == "mosaic"
-            if (useMosaic) {
-                resultsStaggeredState.firstVisibleItemIndex > 4 ||
-                    resultsStaggeredState.firstVisibleItemScrollOffset > 1200
-            } else {
-                resultsListState.firstVisibleItemIndex > 4 ||
-                    resultsListState.firstVisibleItemScrollOffset > 1200
-            }
+            resultsListState.firstVisibleItemIndex > 4 ||
+                resultsListState.firstVisibleItemScrollOffset > 1200
         }
     }
     val homeGridColumns = gridColumns.coerceIn(1, 6)
@@ -1544,117 +1533,6 @@ private fun SubmittedResultsContent(
             }
     ) {
 
-        if (viewMode == SearchViewMode.MOSAIC) {
-            val searchMosaicThumbnailSizePx = when {
-                homeGridColumns >= 4 -> 256
-                homeGridColumns == 3 -> 360
-                else -> ThumbnailUtils.THUMBNAIL_DIMENSION
-            }
-            val searchMosaicScrollbarSections = remember(groupedRows, collapsedGroups) {
-                buildGroupedFastScrollSections(
-                    groups = groupedRows.map { (group, _) ->
-                        val count = if (collapsedGroups[group.dayKey] == true) 0 else group.items.size
-                        group.dayLabel.takeIf { it.isNotBlank() } to count
-                    },
-                    leadingItemCount = 1
-                )
-            }
-            val searchMosaicScrollbarPreviewSections = remember(groupedRows, collapsedGroups, sortOrder) {
-                buildGroupedGridSortPreviewSections(
-                    groups = groupedRows.map { (group, _) ->
-                        val visibleItems = if (collapsedGroups[group.dayKey] == true) emptyList() else group.items
-                        group.dayLabel.takeIf { it.isNotBlank() } to visibleItems
-                    },
-                    sortOrder = sortOrder,
-                    leadingItemCount = 1
-                )
-            }
-            LazyVerticalStaggeredGrid(
-                state = resultsStaggeredState,
-                columns = StaggeredGridCells.Fixed(homeGridColumns),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(rememberSlideSelectionGestureModifier(slideSelectionController, resultsStaggeredState)),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalItemSpacing = 4.dp
-            ) {
-                item(key = "search_results_header", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
-                    SearchResultsHeader(
-                        queryTitle = query.ifBlank { "All results" },
-                        totalCount = totalCount,
-                        photosCount = resultsData.totalPhotosCount,
-                        videosCount = resultsData.totalVideosCount,
-                        isDark = isDark
-                    )
-                }
-
-                groupedRows.forEach { (group, _) ->
-                    val isCollapsed = collapsedGroups[group.dayKey] == true
-                    if (group.dayLabel.isNotBlank()) {
-                        item(
-                            key = "search_date_group_${group.dayKey}",
-                            span = StaggeredGridItemSpan.FullLine,
-                            contentType = "date_header"
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                SearchDateGroupHeader(
-                                    label = group.dayLabel,
-                                    count = group.items.size,
-                                    isExpanded = !isCollapsed,
-                                    onToggleExpand = { onToggleGroupCollapse(group.dayKey) },
-                                    isDark = isDark
-                                )
-                                Spacer(Modifier.height(4.dp))
-                            }
-                        }
-                    }
-
-                    if (!isCollapsed) {
-                        items(
-                            count = group.items.size,
-                            key = { idx -> "search_mosaic_${group.dayKey}_${group.items[idx].uri}" },
-                            contentType = { "search_mosaic_item" }
-                        ) { idx ->
-                            val item = group.items[idx]
-                            MosaicMediaItem(
-                                item = item,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(trueMediaAspectRatio(item)),
-                                selected = item.uri in selectedResultUris,
-                                thumbnailSizePx = searchMosaicThumbnailSizePx,
-                                dragSelectionController = slideSelectionController,
-                                onToggleSelection = { clicked ->
-                                    selectedResultUris = if (clicked.uri in selectedResultUris) {
-                                        selectedResultUris - clicked.uri
-                                    } else {
-                                        selectedResultUris + clicked.uri
-                                    }
-                                },
-                                onOpen = onOpenMedia
-                            )
-                        }
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset(x = 16.dp)
-            ) {
-                HomeFastStaggeredGridScrollbar(
-                    staggeredGridState = resultsStaggeredState,
-                    columns = homeGridColumns,
-                    topContentPadding = 4.dp,
-                    bottomContentPadding = 32.dp,
-                    thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    sections = searchMosaicScrollbarSections,
-                    previewSections = searchMosaicScrollbarPreviewSections
-                )
-            }
-        } else {
         LazyColumn(
             state = resultsListState,
             modifier = Modifier
@@ -1828,7 +1706,7 @@ private fun SubmittedResultsContent(
                             key = { rowIndex ->
                                 "search_mosaic_${group.dayKey}_${rows[rowIndex].first().uri}"
                             },
-                            contentType = { rowIndex -> "search_mosaic_row_${rows[rowIndex].size}" }
+                            contentType = { rowIndex -> "search_mosaic_quilt_${rows[rowIndex].size}" }
                         ) { rowIndex ->
                             Column(
                                 modifier = Modifier
@@ -1845,6 +1723,7 @@ private fun SubmittedResultsContent(
                                     items = rows[rowIndex],
                                     containerWidth = containerWidth,
                                     columns = homeGridColumns,
+                                    blockIndex = rowIndex,
                                     isLastRowInGroup = (rowIndex == rows.lastIndex),
                                     selectedUris = selectedResultUris,
                                     dragSelectionController = slideSelectionController,
@@ -1929,7 +1808,6 @@ private fun SubmittedResultsContent(
                 previewSections = scrollPreviewSections
             )
         }
-        }
 
         AnimatedVisibility(
             visible = showResultsBackToTop && !selectionMode,
@@ -1941,13 +1819,7 @@ private fun SubmittedResultsContent(
         ) {
             SmallFloatingActionButton(
                 onClick = {
-                    resultsScope.launch {
-                    if (viewMode == SearchViewMode.MOSAIC) {
-                        resultsStaggeredState.scrollToItem(0)
-                    } else {
-                        resultsListState.scrollToItem(0)
-                    }
-                }
+                    resultsScope.launch { resultsListState.scrollToItem(0) }
                 },
                 shape = CircleShape,
                 elevation = FloatingActionButtonDefaults.elevation(

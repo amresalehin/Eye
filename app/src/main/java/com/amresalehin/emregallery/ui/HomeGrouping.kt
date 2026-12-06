@@ -40,9 +40,9 @@ internal fun trueMediaAspectRatio(item: MediaItem): Float {
 }
 
 /**
- * Packs [items] sequentially into justified mosaic rows whose summed true aspect ratios
- * closely match [columns], preserving exact media order so wide landscapes take fewer
- * slots per row and tall portraits sit side-by-side without cropping.
+ * Partitions [items] sequentially into balanced 2D quilt blocks for True Mosaic mode.
+ * Preserves exact media order while avoiding single-item orphan trailing blocks when
+ * a preceding block can be split evenly.
  */
 internal fun packTrueMosaicRows(
     items: List<MediaItem>,
@@ -52,56 +52,21 @@ internal fun packTrueMosaicRows(
     val columnCount = columns.coerceIn(1, 6)
     if (columnCount == 1) return items.map { listOf(it) }
 
-    val targetAspectSum = columnCount.toFloat()
-    val minFillAspectSum = targetAspectSum * 0.72f
-    val maxItemsPerRow = (columnCount * 2).coerceAtMost(8)
-    val rows = ArrayList<List<MediaItem>>()
-    var currentRow = ArrayList<MediaItem>()
-    var currentAspectSum = 0f
-
-    for (item in items) {
-        val itemAspect = trueMediaAspectRatio(item)
-        if (currentRow.isEmpty()) {
-            currentRow.add(item)
-            currentAspectSum = itemAspect
-            if (currentAspectSum >= targetAspectSum) {
-                rows.add(currentRow)
-                currentRow = ArrayList()
-                currentAspectSum = 0f
-            }
-            continue
-        }
-
-        val candidateSum = currentAspectSum + itemAspect
-        val currentDeviation = kotlin.math.abs(targetAspectSum - currentAspectSum)
-        val candidateDeviation = kotlin.math.abs(candidateSum - targetAspectSum)
-        val shouldAdd = currentRow.size < maxItemsPerRow &&
-            (currentAspectSum < minFillAspectSum || candidateDeviation <= currentDeviation)
-
-        if (shouldAdd) {
-            currentRow.add(item)
-            currentAspectSum = candidateSum
-            if (currentAspectSum >= targetAspectSum || currentRow.size >= maxItemsPerRow) {
-                rows.add(currentRow)
-                currentRow = ArrayList()
-                currentAspectSum = 0f
-            }
-        } else {
-            rows.add(currentRow)
-            currentRow = ArrayList<MediaItem>().apply { add(item) }
-            currentAspectSum = itemAspect
-            if (currentAspectSum >= targetAspectSum) {
-                rows.add(currentRow)
-                currentRow = ArrayList()
-                currentAspectSum = 0f
-            }
-        }
+    val blockSize = when (columnCount) {
+        2 -> 3
+        3 -> 5
+        4 -> 6
+        5 -> 7
+        else -> 8
     }
-
-    if (currentRow.isNotEmpty()) {
-        rows.add(currentRow)
+    val blocks = items.chunked(blockSize).toMutableList()
+    if (blocks.size >= 2 && blocks.last().size == 1) {
+        val combined = blocks[blocks.lastIndex - 1] + blocks.last()
+        val firstHalf = combined.size / 2
+        blocks[blocks.lastIndex - 1] = combined.subList(0, firstHalf)
+        blocks[blocks.lastIndex] = combined.subList(firstHalf, combined.size)
     }
-    return rows
+    return blocks
 }
 
 /**

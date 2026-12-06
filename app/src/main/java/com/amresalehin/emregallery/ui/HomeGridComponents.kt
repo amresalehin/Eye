@@ -1478,60 +1478,279 @@ internal fun mosaicRowHeight(
     return ((containerWidth - totalGap) / aspectSum).coerceIn(72.dp, 220.dp)
 }
 
-internal data class TrueMosaicRowGeometry(
-    val aspectRatios: List<Float>,
-    val rowHeight: Dp,
-    val fillWidth: Boolean
+internal data class TrueMosaicTilePlacement(
+    val item: MediaItem,
+    val x: Dp,
+    val y: Dp,
+    val width: Dp,
+    val height: Dp,
+    val trueAspectRatio: Float,
+    val thumbnailSizePx: Int
 )
 
+internal data class TrueMosaicQuiltLayout(
+    val tiles: List<TrueMosaicTilePlacement>,
+    val blockHeight: Dp
+)
+
+private sealed interface MosaicBspNode {
+    val aspectRatio: Float
+
+    data class Leaf(
+        val item: MediaItem,
+        override val aspectRatio: Float
+    ) : MosaicBspNode
+
+    data class Horizontal(
+        val left: MosaicBspNode,
+        val right: MosaicBspNode,
+        override val aspectRatio: Float
+    ) : MosaicBspNode
+
+    data class Vertical(
+        val top: MosaicBspNode,
+        val bottom: MosaicBspNode,
+        override val aspectRatio: Float
+    ) : MosaicBspNode
+}
+
+private fun buildMosaicBspTree(
+    items: List<MediaItem>,
+    aspects: List<Float>,
+    start: Int,
+    end: Int,
+    targetAspect: Float,
+    preferHorizontal: Boolean,
+    memo: HashMap<Int, MosaicBspNode>
+): MosaicBspNode {
+    val count = end - start
+    if (count == 1) {
+        return MosaicBspNode.Leaf(items[start], aspects[start])
+    }
+    val key = ((start * 31 + end) * 2) + if (preferHorizontal) 1 else 0
+    memo[key]?.let { return it }
+
+    if (count == 2) {
+        val left = MosaicBspNode.Leaf(items[start], aspects[start])
+        val right = MosaicBspNode.Leaf(items[start + 1], aspects[start + 1])
+        val hRatio = left.aspectRatio + right.aspectRatio
+        val vRatio = (left.aspectRatio * right.aspectRatio) / (left.aspectRatio + right.aspectRatio)
+        val hCost = kotlin.math.abs(kotlin.math.ln((hRatio / targetAspect).coerceAtLeast(0.05f))) +
+            if (!preferHorizontal) 0.06f else 0f
+        val vCost = kotlin.math.abs(kotlin.math.ln((vRatio / targetAspect).coerceAtLeast(0.05f))) +
+            if (preferHorizontal) 0.06f else 0f
+        val node = if (hCost <= vCost) {
+            MosaicBspNode.Horizontal(left, right, hRatio)
+        } else {
+            MosaicBspNode.Vertical(left, right, vRatio)
+        }
+        memo[key] = node
+        return node
+    }
+
+    var bestNode: MosaicBspNode? = null
+    var bestCost = Float.POSITIVE_INFINITY
+
+    for (split in (start + 1) until end) {
+        val leftFraction = (split - start).toFloat() / count.toFloat()
+        val rightFraction = 1f - leftFraction
+
+        // Candidate 1: Horizontal split (left | right) with alternating child preference
+        val hLeft = buildMosaicBspTree(
+            items, aspects, start, split,
+            targetAspect = (targetAspect * leftFraction).coerceIn(0.45f, 3.0f),
+            preferHorizontal = false,
+            memo = memo
+        )
+        val hRight = buildMosaicBspTree(
+            items, aspects, split, end,
+            targetAspect = (targetAspect * rightFraction).coerceIn(0.45f, 3.0f),
+            preferHorizontal = false,
+            memo = memo
+        )
+        val hRatio = hLeft.aspectRatio + hRight.aspectRatio
+        val hCost = kotlin.math.abs(kotlin.math.ln((hRatio / targetAspect).coerceAtLeast(0.05f))) +
+            if (!preferHorizontal) 0.08f else 0f
+        if (hCost < bestCost) {
+            bestCost = hCost
+            bestNode = MosaicBspNode.Horizontal(hLeft, hRight, hRatio)
+        }
+
+        // Candidate 2: Vertical split (top / bottom) with alternating child preference
+        val vTop = buildMosaicBspTree(
+            items, aspects, start, split,
+            targetAspect = (targetAspect / leftFraction).coerceIn(0.55f, 3.5f),
+            preferHorizontal = true,
+            memo = memo
+        )
+        val vBottom = buildMosaicBspTree(
+            items, aspects, split, end,
+            targetAspect = (targetAspect / rightFraction).coerceIn(0.55f, 3.5f),
+            preferHorizontal = true,
+            memo = memo
+        )
+        val vRatio = (vTop.aspectRatio * vBottom.aspectRatio) / (vTop.aspectRatio + vBottom.aspectRatio)
+        val vCost = kotlin.math.abs(kotlin.math.ln((vRatio / targetAspect).coerceAtLeast(0.05f))) +
+            if (preferHorizontal) 0.08f else 0f
+        if (vCost < bestCost) {
+            bestCost = vCost
+            bestNode = MosaicBspNode.Vertical(vTop, vBottom, vRatio)
+        }
+    }
+
+    val resolved = bestNode ?: MosaicBspNode.Leaf(items[start], aspects[start])
+    memo[key] = resolved
+    return resolved
+}
+
+private fun placeMosaicBspNode(
+    node: MosaicBspNode,
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float,
+    gap: Float,
+    out: MutableList<TrueMosaicTilePlacement>
+) {
+    when (node) {
+        is MosaicBspNode.Leaf -> {
+            val safeW = width.coerceAtLeast(16f)
+            val safeH = height.coerceAtLeast(16f)
+            val maxDim = maxOf(safeW, safeH)
+            val thumbPx = when {
+                maxDim >= 150f -> ThumbnailUtils.THUMBNAIL_DIMENSION
+                maxDim >= 95f -> 360
+                else -> 256
+            }
+            out.add(
+                TrueMosaicTilePlacement(
+                    item = node.item,
+                    x = x.dp,
+                    y = y.dp,
+                    width = safeW.dp,
+                    height = safeH.dp,
+                    trueAspectRatio = node.aspectRatio,
+                    thumbnailSizePx = thumbPx
+                )
+            )
+        }
+
+        is MosaicBspNode.Horizontal -> {
+            val availW = (width - gap).coerceAtLeast(32f)
+            val sumR = (node.left.aspectRatio + node.right.aspectRatio).coerceAtLeast(0.1f)
+            val leftW = availW * (node.left.aspectRatio / sumR)
+            val rightW = (availW - leftW).coerceAtLeast(16f)
+            placeMosaicBspNode(node.left, x, y, leftW, height, gap, out)
+            placeMosaicBspNode(node.right, x + leftW + gap, y, rightW, height, gap, out)
+        }
+
+        is MosaicBspNode.Vertical -> {
+            val availH = (height - gap).coerceAtLeast(32f)
+            val invTop = 1f / node.top.aspectRatio.coerceAtLeast(0.1f)
+            val invBot = 1f / node.bottom.aspectRatio.coerceAtLeast(0.1f)
+            val topH = availH * (invTop / (invTop + invBot))
+            val botH = (availH - topH).coerceAtLeast(16f)
+            placeMosaicBspNode(node.top, x, y, width, topH, gap, out)
+            placeMosaicBspNode(node.bottom, x, y + topH + gap, width, botH, gap, out)
+        }
+    }
+}
+
 /**
- * Computes exact aspect-ratio-preserving row geometry for True Mosaic mode.
- * Full rows (and nearly-full final rows) justify edge-to-edge so every tile's rendered
- * width / height equals its true display aspect ratio. Sparse trailing rows stay at the
- * target row height and left-align so single trailing items are never stretched or cropped.
+ * Computes a true 2D aspect-ratio-preserving Binary Space Partitioning (BSP) quilt layout.
+ * Neither uniform horizontal row seams nor uniform vertical column lanes are enforced:
+ * subtrees split both horizontally and vertically so every photo retains its exact natural
+ * aspect ratio edge-to-edge without cropping.
  */
-internal fun computeTrueMosaicRowGeometry(
+internal fun computeTrueMosaicQuiltLayout(
     items: List<MediaItem>,
     containerWidth: Dp,
     columns: Int,
-    isLastRowInGroup: Boolean,
+    blockIndex: Int,
+    isLastBlockInGroup: Boolean,
     gap: Dp = 4.dp
-): TrueMosaicRowGeometry {
-    if (items.isEmpty()) {
-        return TrueMosaicRowGeometry(emptyList(), 0.dp, fillWidth = false)
-    }
+): TrueMosaicQuiltLayout {
+    if (items.isEmpty()) return TrueMosaicQuiltLayout(emptyList(), 0.dp)
     val columnCount = columns.coerceIn(1, 6)
     val aspects = items.map(::trueMediaAspectRatio)
-    val aspectSum = aspects.sum().coerceAtLeast(0.1f)
-    val totalGap = gap * (items.size - 1).coerceAtLeast(0)
-    val availableWidth = (containerWidth - totalGap).coerceAtLeast(48.dp)
-    val targetAspectSum = columnCount.toFloat()
+    val widthDp = containerWidth.value.coerceAtLeast(120f)
+    val gapDp = gap.value
 
     if (columnCount == 1) {
-        val maxSingleHeight = (containerWidth * 2.2f).coerceAtLeast(220.dp)
-        val height = (availableWidth / aspectSum).coerceIn(72.dp, maxSingleHeight)
-        return TrueMosaicRowGeometry(
-            aspectRatios = aspects,
-            rowHeight = height,
-            fillWidth = true
+        val aspect = aspects[0]
+        val h = (widthDp / aspect).coerceIn(72f, (widthDp * 2.2f).coerceAtLeast(220f))
+        return TrueMosaicQuiltLayout(
+            tiles = listOf(
+                TrueMosaicTilePlacement(
+                    item = items[0],
+                    x = 0.dp,
+                    y = 0.dp,
+                    width = widthDp.dp,
+                    height = h.dp,
+                    trueAspectRatio = aspect,
+                    thumbnailSizePx = ThumbnailUtils.THUMBNAIL_DIMENSION
+                )
+            ),
+            blockHeight = h.dp
         )
     }
 
-    val shouldFillWidth = !isLastRowInGroup || aspectSum >= targetAspectSum * 0.72f
-    val rowHeight = if (shouldFillWidth) {
-        (availableWidth / aspectSum).coerceAtLeast(48.dp)
-    } else {
-        val targetGap = gap * (columnCount - 1).coerceAtLeast(0)
-        val targetHeight = ((containerWidth - targetGap).coerceAtLeast(48.dp) / targetAspectSum)
-            .coerceAtLeast(64.dp)
-        val maxFittingHeight = (availableWidth / aspectSum).coerceAtLeast(48.dp)
-        minOf(targetHeight, maxFittingHeight)
+    // Single trailing item in a multi-column group: preserve exact aspect ratio without stretching.
+    if (items.size == 1 && isLastBlockInGroup) {
+        val aspect = aspects[0]
+        val targetH = (widthDp / columnCount.toFloat()).coerceAtLeast(96f)
+        val tileW = (targetH * aspect).coerceAtMost(widthDp)
+        val tileH = (tileW / aspect).coerceAtLeast(64f)
+        return TrueMosaicQuiltLayout(
+            tiles = listOf(
+                TrueMosaicTilePlacement(
+                    item = items[0],
+                    x = 0.dp,
+                    y = 0.dp,
+                    width = tileW.dp,
+                    height = tileH.dp,
+                    trueAspectRatio = aspect,
+                    thumbnailSizePx = ThumbnailUtils.THUMBNAIL_DIMENSION
+                )
+            ),
+            blockHeight = tileH.dp
+        )
     }
-    return TrueMosaicRowGeometry(
-        aspectRatios = aspects,
-        rowHeight = rowHeight,
-        fillWidth = shouldFillWidth
+
+    val targetBlockAspect = when (columnCount) {
+        2 -> 1.15f
+        3 -> 1.30f
+        4 -> 1.45f
+        5 -> 1.60f
+        else -> 1.75f
+    }
+    val memo = HashMap<Int, MosaicBspNode>(items.size * items.size * 2)
+    val rootNode = buildMosaicBspTree(
+        items = items,
+        aspects = aspects,
+        start = 0,
+        end = items.size,
+        targetAspect = targetBlockAspect,
+        preferHorizontal = (blockIndex % 2 == 0),
+        memo = memo
     )
+
+    val compositeAspect = rootNode.aspectRatio.coerceAtLeast(0.35f)
+    val maxBlockHeight = (widthDp * 1.45f).coerceAtLeast(260f)
+    val idealHeight = widthDp / compositeAspect
+    val blockW: Float
+    val blockH: Float
+    if (isLastBlockInGroup && idealHeight > maxBlockHeight) {
+        blockH = maxBlockHeight
+        blockW = (blockH * compositeAspect).coerceAtMost(widthDp)
+    } else {
+        blockW = widthDp
+        blockH = idealHeight.coerceIn(72f, maxBlockHeight)
+    }
+
+    val placements = ArrayList<TrueMosaicTilePlacement>(items.size)
+    placeMosaicBspNode(rootNode, 0f, 0f, blockW, blockH, gapDp, placements)
+    return TrueMosaicQuiltLayout(tiles = placements, blockHeight = blockH.dp)
 }
 
 @Composable
@@ -2063,6 +2282,7 @@ fun TrueMosaicRow(
     items: List<MediaItem>,
     containerWidth: Dp,
     columns: Int,
+    blockIndex: Int = 0,
     isLastRowInGroup: Boolean,
     selectedUris: Set<String> = emptySet(),
     dragSelectionController: HomeSlideSelectionController? = null,
@@ -2073,46 +2293,35 @@ fun TrueMosaicRow(
     if (items.isEmpty()) return
 
     val gap = 4.dp
-    val geometry = remember(items, containerWidth, columns, isLastRowInGroup) {
-        computeTrueMosaicRowGeometry(
+    val quilt = remember(items, containerWidth, columns, blockIndex, isLastRowInGroup) {
+        computeTrueMosaicQuiltLayout(
             items = items,
             containerWidth = containerWidth,
             columns = columns,
-            isLastRowInGroup = isLastRowInGroup,
+            blockIndex = blockIndex,
+            isLastBlockInGroup = isLastRowInGroup,
             gap = gap
         )
     }
 
-    val thumbnailSizePx = when {
-        items.size >= 4 -> 256
-        items.size == 3 -> 360
-        else -> ThumbnailUtils.THUMBNAIL_DIMENSION
-    }
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(gap)
+            .padding(vertical = 2.dp)
+            .height(quilt.blockHeight)
     ) {
-        items.forEachIndexed { index, item ->
-            val aspect = geometry.aspectRatios[index]
-            val itemModifier = if (geometry.fillWidth) {
-                Modifier
-                    .weight(aspect)
-                    .height(geometry.rowHeight)
-            } else {
-                Modifier
-                    .width(geometry.rowHeight * aspect)
-                    .height(geometry.rowHeight)
-            }
+        quilt.tiles.forEach { tile ->
             MosaicMediaItem(
-                item = item,
-                modifier = itemModifier,
-                selected = item.uri in selectedUris,
-                thumbnailSizePx = thumbnailSizePx,
+                item = tile.item,
+                modifier = Modifier
+                    .offset(x = tile.x, y = tile.y)
+                    .width(tile.width)
+                    .height(tile.height),
+                selected = tile.item.uri in selectedUris,
+                thumbnailSizePx = tile.thumbnailSizePx,
                 dragSelectionController = dragSelectionController,
-                onLongPress = { onLongPress(item) },
-                onToggleSelection = { onToggleSelection(item) },
+                onLongPress = { onLongPress(tile.item) },
+                onToggleSelection = { onToggleSelection(tile.item) },
                 onOpen = onOpen
             )
         }

@@ -26,6 +26,7 @@ import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.face.*
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.TesseractOcr
@@ -96,7 +97,7 @@ class ViewerDetailsState(
         addAll(if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng"))
     }
     val mlKitLanguages = mutableStateListOf<String>().apply {
-        addAll(if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("en"))
+        addAll(if (defaultMlKitLanguages.isNotEmpty()) defaultMlKitLanguages else setOf("latin"))
     }
     val ppOcrScriptPacks = mutableStateListOf<String>().apply {
         addAll(if (defaultPpOcrScriptPacks.isNotEmpty()) defaultPpOcrScriptPacks else PpOcrV5ScriptPack.DEFAULT_SELECTION)

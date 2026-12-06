@@ -40,9 +40,16 @@ import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.FaceStoreEvents
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
@@ -184,7 +191,8 @@ fun PeopleScreen(
     var pendingSuggestions by remember { mutableStateOf(emptyList<ReviewSuggestion>()) }
     var personMediaIndex by remember { mutableStateOf<Map<String, com.amresalehin.emregallery.face.PersonMediaIndex>>(emptyMap()) }
     val reloadScope = rememberCoroutineScope()
-    var reloadGeneration by remember { mutableIntStateOf(0) }
+    val reloadGeneration = remember { AtomicInteger(0) }
+    val activeReloadJob = remember { AtomicReference<Job?>(null) }
 
     var selectedPersonId by remember(initialPersonId) { mutableStateOf<String?>(initialPersonId) }
     var searchQuery by remember { mutableStateOf("") }
@@ -216,26 +224,32 @@ fun PeopleScreen(
     var selectedMediaForAction by remember { mutableStateOf<MediaItem?>(null) }
 
     fun reload() {
-        reloadGeneration += 1
-        val request = reloadGeneration
+        val request = reloadGeneration.incrementAndGet()
         val engineId = selectedEngineId
-        val availableUris = photoByUri.keys.toList()
-        reloadScope.launch {
+        // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
+        val availableUris = photoByUri.keys
+        val job = reloadScope.launch(start = CoroutineStart.LAZY) {
             val snapshot = withContext(Dispatchers.IO) {
+                // One aggregate query supplies both visible and hidden people.
+                val summaries = store.personSummaries(includeHidden = true, engineId = engineId)
                 PeopleScreenSnapshot(
-                    people = store.personSummaries(includeHidden = false, engineId = engineId),
-                    hiddenPeople = store.personSummaries(includeHidden = true, engineId = engineId).filter { it.isHidden },
+                    people = summaries.filterNot { it.isHidden },
+                    hiddenPeople = summaries.filter { it.isHidden },
                     suggestions = store.getPendingSuggestions(engineId = engineId),
                     mediaIndex = store.personMediaIndex(engineId, availableUris)
                 )
             }
-            if (request == reloadGeneration && engineId == selectedEngineId) {
+            if (request == reloadGeneration.get() && engineId == selectedEngineId) {
                 allPeople = snapshot.people
                 hiddenPeople = snapshot.hiddenPeople
                 pendingSuggestions = snapshot.suggestions
                 personMediaIndex = snapshot.mediaIndex
             }
         }
+        // Cancel obsolete snapshots before starting another read. The generation check
+        // still protects against a blocking SQLite operation that cannot stop immediately.
+        activeReloadJob.getAndSet(job)?.cancel()
+        job.start()
     }
 
     LaunchedEffect(selectedEngineId) {
@@ -244,11 +258,18 @@ fun PeopleScreen(
         }
     }
 
-    LaunchedEffect(selectedEngineId, photoByUri) {
+    LaunchedEffect(selectedEngineId, photoByUri, isVisible) {
+        if (!isVisible) return@LaunchedEffect
         reload()
         kotlinx.coroutines.coroutineScope {
-            launch { FaceStoreEvents.peopleUpdates.collect { reload() } }
-            launch { FaceStoreEvents.mediaUpdates.collect { reload() } }
+            // Face indexing can emit both event streams in bursts. Coalesce them into one
+            // refresh so the People screen does not repeatedly queue full SQLite snapshots.
+            merge(
+                FaceStoreEvents.peopleUpdates.map { Unit },
+                FaceStoreEvents.mediaUpdates.map { Unit }
+            ).debounce(180L).collect {
+                reload()
+            }
         }
     }
 
@@ -1415,24 +1436,35 @@ private fun PersonAvatar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var faceBitmap by remember(person.id, person.portraitUri, person.portraitFaceIndex, person.sampleUri, person.engineId) {
+    var faceBitmap by remember(
+        person.id,
+        person.portraitUri,
+        person.portraitFaceIndex,
+        person.portraitBounds,
+        person.sampleUri,
+        person.engineId
+    ) {
         mutableStateOf<Bitmap?>(null)
     }
 
-    LaunchedEffect(person.id, person.portraitUri, person.portraitFaceIndex, person.sampleUri, person.engineId) {
+    LaunchedEffect(
+        person.id,
+        person.portraitUri,
+        person.portraitFaceIndex,
+        person.portraitBounds,
+        person.sampleUri,
+        person.engineId
+    ) {
         val targetUri = person.portraitUri ?: person.sampleUri
         if (targetUri != null) {
             val crop = withContext(Dispatchers.IO) {
                 val parsed = runCatching { Uri.parse(targetUri) }.getOrNull() ?: return@withContext null
-                val fIdx = person.portraitFaceIndex ?: run {
-                    val st = FaceClusterStore(context.applicationContext)
-                    st.facesForCluster(person.id, person.engineId).firstOrNull()?.faceIndex ?: 0
-                }
                 FaceThumbnailHelper.getFaceCrop(
                     context = context,
                     uri = parsed,
-                    faceIndex = fIdx,
+                    faceIndex = person.portraitFaceIndex ?: 0,
                     engineId = person.engineId,
+                    providedBounds = person.portraitBounds,
                     // Detector boxes tightly follow facial features; include the head and
                     // surrounding context in a square crop for a less zoomed avatar.
                     cropExpansion = 0.65f,
@@ -1440,6 +1472,8 @@ private fun PersonAvatar(
                 )
             }
             faceBitmap = crop
+        } else {
+            faceBitmap = null
         }
     }
 

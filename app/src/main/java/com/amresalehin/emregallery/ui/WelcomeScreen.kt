@@ -56,6 +56,9 @@ import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.MlKitLanguage
+import com.amresalehin.emregallery.ocr.PpOcrV5Engine
+import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.launch
 
@@ -248,16 +251,15 @@ fun WelcomeScreen(
                         onSkip = {
                             currentStep = 2
                         },
-                        onSave = { ocrEngine, mlKitLangs, ocrLangs, faceEngineOption ->
+                        onSave = { ocrEngine, mlKitLangs, ocrLangs, ppOcrPacks, ocrModel, faceEngineOption ->
                             coroutineScope.launch {
-                                // Save OCR configuration
-                                if (ocrEngine == "mlkit") {
-                                    preferencesRepository.setOcrEngine("mlkit")
-                                    preferencesRepository.setMlKitLanguages(mlKitLangs)
-                                } else {
-                                    preferencesRepository.setOcrEngine("tesseract")
-                                    preferencesRepository.setOcrLanguages(ocrLangs)
-                                }
+                                // Persist every engine's selection so switching engines later
+                                // does not discard the choices made during onboarding.
+                                preferencesRepository.setOcrEngine(ocrEngine)
+                                preferencesRepository.setMlKitLanguages(mlKitLangs)
+                                preferencesRepository.setOcrLanguages(ocrLangs)
+                                preferencesRepository.setPpOcrScriptPacks(ppOcrPacks)
+                                preferencesRepository.setOcrModel(ocrModel)
 
                                 // Save Face Recognition configuration
                                 when (faceEngineOption) {
@@ -418,14 +420,23 @@ fun WelcomeScreen(
 @Composable
 private fun PersonalizeStep(
     onSkip: () -> Unit,
-    onSave: (ocrEngine: String, mlKitLangs: Set<String>, ocrLangs: Set<String>, faceEngineOption: String) -> Unit
+    onSave: (
+        ocrEngine: String,
+        mlKitLangs: Set<String>,
+        ocrLangs: Set<String>,
+        ppOcrPacks: Set<String>,
+        ocrModel: String,
+        faceEngineOption: String
+    ) -> Unit
 ) {
     var ocrExpanded by remember { mutableStateOf(false) }
     var faceExpanded by remember { mutableStateOf(false) }
 
-    var selectedOcrEngine by remember { mutableStateOf("mlkit") } // "mlkit" or "tesseract"
+    var selectedOcrEngine by remember { mutableStateOf("mlkit") }
+    var selectedTesseractModel by remember { mutableStateOf(TesseractModel.FAST.id) }
     var selectedMlKitLanguages by remember { mutableStateOf(setOf("latin")) }
     var selectedOcrLanguages by remember { mutableStateOf(setOf("eng")) }
+    var selectedPpOcrScriptPacks by remember { mutableStateOf(PpOcrV5ScriptPack.DEFAULT_SELECTION) }
     var selectedFaceEngineOption by remember { mutableStateOf("disable") } // "disable", "yolo", "buffalo"
 
     val isAnyExpanded = ocrExpanded || faceExpanded
@@ -485,6 +496,8 @@ private fun PersonalizeStep(
                 },
                 selectedEngine = selectedOcrEngine,
                 onSelectEngine = { selectedOcrEngine = it },
+                selectedTesseractModel = selectedTesseractModel,
+                onSelectTesseractModel = { selectedTesseractModel = it },
                 selectedMlKitLangs = selectedMlKitLanguages,
                 onToggleMlKitLang = { langCode ->
                     selectedMlKitLanguages = if (langCode in selectedMlKitLanguages) {
@@ -499,6 +512,18 @@ private fun PersonalizeStep(
                         if (selectedOcrLanguages.size > 1) selectedOcrLanguages - langCode else selectedOcrLanguages
                     } else {
                         selectedOcrLanguages + langCode
+                    }
+                },
+                selectedPpOcrScriptPacks = selectedPpOcrScriptPacks,
+                onTogglePpOcrScriptPack = { languageCode ->
+                    selectedPpOcrScriptPacks = if (languageCode in selectedPpOcrScriptPacks) {
+                        if (selectedPpOcrScriptPacks.size > 1) {
+                            selectedPpOcrScriptPacks - languageCode
+                        } else {
+                            selectedPpOcrScriptPacks
+                        }
+                    } else {
+                        selectedPpOcrScriptPacks + languageCode
                     }
                 }
             )
@@ -578,6 +603,8 @@ private fun PersonalizeStep(
                                 selectedOcrEngine,
                                 selectedMlKitLanguages,
                                 selectedOcrLanguages,
+                                selectedPpOcrScriptPacks,
+                                selectedTesseractModel,
                                 selectedFaceEngineOption
                             )
                         },
@@ -634,10 +661,14 @@ private fun PersonalizeOcrCard(
     onToggleExpand: () -> Unit,
     selectedEngine: String,
     onSelectEngine: (String) -> Unit,
+    selectedTesseractModel: String,
+    onSelectTesseractModel: (String) -> Unit,
     selectedMlKitLangs: Set<String>,
     onToggleMlKitLang: (String) -> Unit,
     selectedOcrLangs: Set<String>,
-    onToggleOcrLang: (String) -> Unit
+    onToggleOcrLang: (String) -> Unit,
+    selectedPpOcrScriptPacks: Set<String>,
+    onTogglePpOcrScriptPack: (String) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(26.dp),
@@ -712,7 +743,7 @@ private fun PersonalizeOcrCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Engine Segmented Buttons: ML Kit | Tesseract
+                    // Engine Segmented Buttons: ML Kit | PP-OCRv5 | Tesseract
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = Color(0x0F000000),
@@ -735,6 +766,13 @@ private fun PersonalizeOcrCard(
                                 modifier = Modifier.weight(1f)
                             )
 
+                            SegmentButton(
+                                text = "PP-OCRv5",
+                                isSelected = selectedEngine == PpOcrV5Engine.ENGINE_ID,
+                                onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) },
+                                modifier = Modifier.weight(1f)
+                            )
+
                             // Tesseract Option
                             SegmentButton(
                                 text = "Tesseract",
@@ -742,6 +780,47 @@ private fun PersonalizeOcrCard(
                                 onClick = { onSelectEngine("tesseract") },
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                    }
+
+                    if (selectedEngine == "tesseract") {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Tesseract model",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF14171B)
+                            )
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0x0F000000),
+                            border = BorderStroke(1.dp, Color(0x1F000000)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SegmentButton(
+                                    text = "Tess-Fast",
+                                    isSelected = selectedTesseractModel == TesseractModel.FAST.id,
+                                    onClick = { onSelectTesseractModel(TesseractModel.FAST.id) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SegmentButton(
+                                    text = "Tess-Best",
+                                    isSelected = selectedTesseractModel == TesseractModel.BEST.id,
+                                    onClick = { onSelectTesseractModel(TesseractModel.BEST.id) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 
@@ -762,7 +841,9 @@ private fun PersonalizeOcrCard(
                     // Language Chips Row
                     if (selectedEngine == "mlkit") {
                         val mlKitOptions = remember {
-                            MlKitLanguage.entries.map { it.code to it.title }
+                            MlKitLanguage.entries
+                                .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
+                                .map { it.code to it.title }
                         }
                         Row(
                             modifier = Modifier
@@ -802,9 +883,11 @@ private fun PersonalizeOcrCard(
                                 }
                             }
                         }
-                    } else {
+                    } else if (selectedEngine == "tesseract") {
                         val tesseractOptions = remember {
-                            TesseractOcr.supportedLanguages.entries.map { it.value to it.key }
+                            TesseractOcr.supportedLanguages.entries
+                                .sortedBy { it.key.lowercase(java.util.Locale.ROOT) }
+                                .map { it.value to it.key }
                         }
                         Row(
                             modifier = Modifier
@@ -834,6 +917,49 @@ private fun PersonalizeOcrCard(
                                     ) {
                                         Text(
                                             text = label,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isSelected) Color.White else Color(0xFF14171B)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val ppOcrOptions = remember {
+                            PpOcrV5ScriptPack.entries
+                                .sortedBy { it.title.lowercase(java.util.Locale.ROOT) }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("welcome_ppocr_languages_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ppOcrOptions.forEach { pack ->
+                                val isSelected = pack.code in selectedPpOcrScriptPacks
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isSelected) Color(0xFF161A20) else Color.White.copy(alpha = 0.35f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) Color(0xFF161A20) else Color(0x33485666)
+                                    ),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .defaultMinSize(minWidth = 72.dp)
+                                        .clickable { onTogglePpOcrScriptPack(pack.code) }
+                                        .testTag("welcome_ppocr_lang_${pack.code}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = pack.title,
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontSize = 12.sp,
                                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,

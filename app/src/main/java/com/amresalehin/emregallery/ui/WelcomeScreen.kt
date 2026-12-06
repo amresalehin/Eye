@@ -497,7 +497,10 @@ private fun PersonalizeStep(
                 onToggleExpand = {
                     val willExpand = !ocrExpanded
                     ocrExpanded = willExpand
-                    if (willExpand) faceExpanded = false // Smart Accordion: keep one section open at a time
+                    if (willExpand) {
+                        faceExpanded = false
+                        aiExpanded = false
+                    }
                 },
                 selectedEngine = selectedOcrEngine,
                 onSelectEngine = { selectedOcrEngine = it },
@@ -541,7 +544,10 @@ private fun PersonalizeStep(
                 onToggleExpand = {
                     val willExpand = !faceExpanded
                     faceExpanded = willExpand
-                    if (willExpand) ocrExpanded = false // Smart Accordion: keep one section open at a time
+                    if (willExpand) {
+                        ocrExpanded = false
+                        aiExpanded = false
+                    }
                 },
                 selectedEngineOption = selectedFaceEngineOption,
                 onSelectEngineOption = { selectedFaceEngineOption = it }

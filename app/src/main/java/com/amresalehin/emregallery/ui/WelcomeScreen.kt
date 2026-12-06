@@ -786,7 +786,7 @@ private fun PersonalizeOcrCard(
                     if (selectedEngine == "tesseract") {
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "Tesseract model",
+                            text = "Tesseract Model",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,

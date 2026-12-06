@@ -26,6 +26,7 @@ import com.amresalehin.emregallery.ai.AiIndexingSettings
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.ocr.OcrIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -139,7 +140,23 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         currentOcrModel = ocrModel
         currentOcrEngine = ocrEngine
 
-        _uiState.update { it.copy(totalPhotos = photos.size, ocr = it.ocr.copy(model = ocrModel, engine = ocrEngine, mlKitLanguages = mlKitLanguages, ppOcrScriptPacks = ppOcrScriptPacks)) }
+        val ocrAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
+        val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
+        val scopedOcrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+        _uiState.update {
+            it.copy(
+                totalPhotos = photos.size,
+                ocr = it.ocr.copy(
+                    model = ocrModel,
+                    engine = ocrEngine,
+                    mlKitLanguages = mlKitLanguages,
+                    ppOcrScriptPacks = ppOcrScriptPacks,
+                    isAllFolders = ocrAllFolders,
+                    selectedFolders = ocrSelectedFolders,
+                    scopedTotalPhotos = scopedOcrPhotos.size
+                )
+            )
+        }
         refreshCounts()
     }
 
@@ -161,6 +178,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun setPpOcrScriptPacks(packs: Set<String>) {
         currentPpOcrScriptPacks = packs
         _uiState.update { it.copy(ocr = it.ocr.copy(ppOcrScriptPacks = packs)) }
+    }
+
+    fun setOcrIndexingFolders(allFolders: Boolean, folders: Set<String>) {
+        if (_uiState.value.ocr.isRunning) return
+        OcrIndexingSettings.setIndexAllFolders(context, allFolders)
+        OcrIndexingSettings.setSelectedFolders(context, folders)
+        refreshCounts()
     }
 
     fun updateEngineState() {
@@ -188,6 +212,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             _uiState.update { it.copy(countsReady = false) }
             val photos = currentPhotos
+            val ocrIsAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
+            val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
+            val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
             val isAll = FaceRecognitionSettings.isIndexAllFolders(context)
             val selectedFolders = FaceRecognitionSettings.getSelectedFolders(context)
             val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, photos) { it.relativePath }
@@ -199,7 +226,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val aiPhotoUris = aiPhotos.map { it.uri }
 
             val result = withContext(Dispatchers.IO) {
-                val oCount = photos.count { item ->
+                val oCount = ocrPhotos.count { item ->
                     TesseractOcr.hasCachedResult(context, Uri.parse(item.uri))
                 }
                 val oFiles = TesseractOcr.cachedResultCount(context)
@@ -246,8 +273,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     countsReady = true,
                     totalPhotos = totalPhotos,
                     ocr = state.ocr.copy(
-                        processed = result.ocrProcessed.coerceIn(0, totalPhotos),
-                        cachedCount = result.ocrCached
+                        processed = result.ocrProcessed.coerceIn(0, ocrPhotos.size),
+                        cachedCount = result.ocrCached,
+                        isAllFolders = ocrIsAllFolders,
+                        selectedFolders = ocrSelectedFolders,
+                        scopedTotalPhotos = ocrPhotos.size
                     ),
                     ai = state.ai.copy(
                         processed = result.aiProcessed.coerceIn(0, aiPhotos.size),
@@ -1052,7 +1082,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         if (state.location.isRunning || state.ai.isRunning || state.faceFinding.isRunning ||
             state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
         ) return
-        if (state.ocr.processed >= currentPhotos.size) return
+        val scopedOcrTotal = OcrIndexingSettings.filterMediaForOcrIndexing(
+            context,
+            currentPhotos
+        ) { it.relativePath }.size
+        if (state.ocr.processed >= scopedOcrTotal) return
 
         ocrStartTimeMillis = System.currentTimeMillis()
         ocrStartProcessed = state.ocr.processed

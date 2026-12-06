@@ -443,11 +443,27 @@ internal fun HomeFastScrollbar(
                                 if (dragStart != null) {
                                     dragging = true
                                     var currentThumbTop = initialMetrics.thumbTopPx
+                                    val dragStartThumbTop = initialMetrics.thumbTopPx
+                                    val dragGeometry = currentScrollbarGeometry
+                                    val dragMaxThumbTravel = (
+                                        viewportHeightPx - initialMetrics.thumbHeightPx
+                                    ).coerceAtLeast(1f)
+                                    val dragScrollRangePx = (
+                                        dragGeometry.maxIndex * dragGeometry.firstVisibleItemSizePx
+                                    ).coerceAtLeast(1f)
                                     dragThumbTopState.floatValue = currentThumbTop
-                                    val scrollTargets = Channel<Pair<Int, Int>>(Channel.CONFLATED)
+
+                                    // Send cumulative pixel targets through a conflated channel.
+                                    // scrollBy preserves the exact drag delta instead of re-aligning
+                                    // the list to a discrete item with scrollToItem().
+                                    val scrollTargets = Channel<Float>(Channel.CONFLATED)
                                     val scrollJob = scope.launch {
-                                        for ((targetIndex, targetOffsetPx) in scrollTargets) {
-                                            listState.scrollToItem(targetIndex, targetOffsetPx)
+                                        var appliedScrollPx = 0f
+                                        for (targetScrollPx in scrollTargets) {
+                                            val pendingDeltaPx = targetScrollPx - appliedScrollPx
+                                            if (abs(pendingDeltaPx) >= 0.01f) {
+                                                appliedScrollPx += listState.scrollBy(pendingDeltaPx)
+                                            }
                                         }
                                     }
                                     var deferScrollCleanup = false
@@ -477,23 +493,14 @@ internal fun HomeFastScrollbar(
                                                 currentThumbTop = desiredThumbTop
                                                 dragThumbTopState.floatValue = desiredThumbTop
 
-                                                val maxItemIndex =
-                                                    (totalItems - visibleCount).coerceAtLeast(1)
-                                                val targetItemPosition =
-                                                    desiredThumbTop / maxThumbTravel * maxItemIndex
-                                                val targetIndex = targetItemPosition
-                                                    .toInt()
-                                                    .coerceIn(0, totalItems - 1)
-                                                val targetOffsetPx = (
-                                                    (targetItemPosition - targetIndex).coerceIn(0f, 1f) *
-                                                        geometry.firstVisibleItemSizePx
-                                                ).roundToInt().coerceAtLeast(0)
-
-                                                // Keep one conflated scroll command consumer for the whole
-                                                // gesture. If layout takes longer than a pointer frame,
-                                                // intermediate targets are discarded and the newest finger
-                                                // position is applied next; commands never queue up.
-                                                scrollTargets.trySend(targetIndex to targetOffsetPx)
+                                                // Convert thumb travel directly into content pixels.
+                                                // This is continuous across item boundaries: no item index
+                                                // rounding or start-of-item alignment is involved.
+                                                val targetScrollPx = (
+                                                    (desiredThumbTop - dragStartThumbTop) /
+                                                        dragMaxThumbTravel
+                                                ) * dragScrollRangePx
+                                                scrollTargets.trySend(targetScrollPx)
                                             }
                                         }
 
@@ -610,7 +617,6 @@ internal fun HomeFastGridScrollbar(
         mutableStateOf(FastScrollbarGeometry())
     }
     var estimatedGridColumns by remember(gridState) { mutableIntStateOf(1) }
-    val currentEstimatedGridColumns by rememberUpdatedState(estimatedGridColumns)
     val currentScrollbarGeometry by rememberUpdatedState(scrollbarGeometry)
 
     LaunchedEffect(gridState, viewportHeightPx, density.density) {
@@ -748,11 +754,26 @@ internal fun HomeFastGridScrollbar(
                             if (dragStart != null) {
                                 dragging = true
                                 var currentThumbTop = initialMetrics.thumbTopPx
+                                val dragStartThumbTop = initialMetrics.thumbTopPx
+                                val dragGeometry = currentScrollbarGeometry
+                                val dragMaxThumbTravel = (
+                                    viewportHeightPx - initialMetrics.thumbHeightPx
+                                ).coerceAtLeast(1f)
+                                val dragScrollRangePx = (
+                                    dragGeometry.maxIndex * dragGeometry.firstVisibleItemSizePx
+                                ).coerceAtLeast(1f)
                                 dragThumbTopState.floatValue = currentThumbTop
-                                val scrollTargets = Channel<Pair<Int, Int>>(Channel.CONFLATED)
+
+                                // Use incremental pixel scrolling instead of snapping to a grid
+                                // cell/row through scrollToItem().
+                                val scrollTargets = Channel<Float>(Channel.CONFLATED)
                                 val scrollJob = scope.launch {
-                                    for ((targetIndex, targetOffsetPx) in scrollTargets) {
-                                        gridState.scrollToItem(targetIndex, targetOffsetPx)
+                                    var appliedScrollPx = 0f
+                                    for (targetScrollPx in scrollTargets) {
+                                        val pendingDeltaPx = targetScrollPx - appliedScrollPx
+                                        if (abs(pendingDeltaPx) >= 0.01f) {
+                                            appliedScrollPx += gridState.scrollBy(pendingDeltaPx)
+                                        }
                                     }
                                 }
                                 var deferScrollCleanup = false
@@ -775,18 +796,12 @@ internal fun HomeFastGridScrollbar(
                                                 .coerceIn(0f, maxThumbTravel)
                                             dragThumbTopState.floatValue = currentThumbTop
 
-                                            val targetItemPosition =
-                                                currentThumbTop / maxThumbTravel * geometry.maxIndex
-                                            val columns = currentEstimatedGridColumns.coerceAtLeast(1)
-                                            val targetRowPosition = targetItemPosition / columns
-                                            val targetRowIndex = targetRowPosition.toInt()
-                                            val targetIndex = (targetRowIndex * columns)
-                                                .coerceIn(0, geometry.totalItemsCount - 1)
-                                            val targetOffsetPx = (
-                                                (targetRowPosition - targetRowIndex).coerceIn(0f, 1f) *
-                                                    geometry.firstVisibleItemSizePx * columns
-                                            ).roundToInt().coerceAtLeast(0)
-                                            scrollTargets.trySend(targetIndex to targetOffsetPx)
+                                            // Keep drag movement continuous across grid rows and cells.
+                                            val targetScrollPx = (
+                                                (currentThumbTop - dragStartThumbTop) /
+                                                    dragMaxThumbTravel
+                                            ) * dragScrollRangePx
+                                            scrollTargets.trySend(targetScrollPx)
                                         }
                                     }
 

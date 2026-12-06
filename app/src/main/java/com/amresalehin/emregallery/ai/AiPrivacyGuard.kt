@@ -46,14 +46,14 @@ object AiPrivacyGuard {
         val isLocal = isLocalEndpoint(config.normalizedBaseUrl)
         if (config.strictLocalOnly && !isLocal) {
             return AiPrivacyDecision.Blocked(
-                reason = "Strict Local-Only mode is enabled. External cloud AI requests are blocked.",
+                reason = "Blocked: Local-Only Mode.",
                 code = BlockCode.STRICT_LOCAL_ONLY
             )
         }
 
         if (isLockedVaultUri(appContext, mediaUri)) {
             return AiPrivacyDecision.Blocked(
-                reason = "Locked Folder items are never sent to cloud AI.",
+                reason = "Blocked: Locked Folder.",
                 code = BlockCode.LOCKED_VAULT
             )
         }
@@ -63,7 +63,7 @@ object AiPrivacyGuard {
         val binUris = runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
         if (mediaUri in hiddenUris || mediaUri in binUris) {
             return AiPrivacyDecision.Blocked(
-                reason = "Hidden or binned items are never sent to cloud AI.",
+                reason = "Blocked: Hidden Or Binned Item.",
                 code = BlockCode.HIDDEN_OR_BIN
             )
         }
@@ -73,7 +73,7 @@ object AiPrivacyGuard {
             val resolvedFolder = resolveRelativeFolderPath(appContext, mediaUri, relativePathHint)
             if (resolvedFolder != null && AiIndexingSettings.isFolderExcluded(resolvedFolder, excludedFolders)) {
                 return AiPrivacyDecision.Blocked(
-                    reason = "Folder \"$resolvedFolder\" is excluded from cloud AI in Privacy settings.",
+                    reason = "Blocked: Excluded Folder ($resolvedFolder).",
                     code = BlockCode.EXCLUDED_FOLDER
                 )
             }
@@ -85,7 +85,7 @@ object AiPrivacyGuard {
     fun checkTextCloudRequestAllowed(config: AiConfig): AiPrivacyDecision {
         if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
             return AiPrivacyDecision.Blocked(
-                reason = "Strict Local-Only mode is enabled. External cloud AI requests are blocked.",
+                reason = "Blocked: Local-Only Mode.",
                 code = BlockCode.STRICT_LOCAL_ONLY
             )
         }
@@ -102,26 +102,26 @@ object AiPrivacyGuard {
     ): AiPrivacyDecision {
         if (strictLocalOnly && !isLocalEndpoint(endpointUrl)) {
             return AiPrivacyDecision.Blocked(
-                reason = "Strict Local-Only mode is enabled. External cloud AI requests are blocked.",
+                reason = "Blocked: Local-Only Mode.",
                 code = BlockCode.STRICT_LOCAL_ONLY
             )
         }
         if (isLockedVault) {
             return AiPrivacyDecision.Blocked(
-                reason = "Locked Folder items are never sent to cloud AI.",
+                reason = "Blocked: Locked Folder.",
                 code = BlockCode.LOCKED_VAULT
             )
         }
         if (isHiddenOrBin) {
             return AiPrivacyDecision.Blocked(
-                reason = "Hidden or binned items are never sent to cloud AI.",
+                reason = "Blocked: Hidden Or Binned Item.",
                 code = BlockCode.HIDDEN_OR_BIN
             )
         }
         if (!relativePath.isNullOrBlank() && AiIndexingSettings.isFolderExcluded(relativePath, excludedFolders)) {
             val normalized = AiIndexingSettings.normalizeFolderPath(relativePath)
             return AiPrivacyDecision.Blocked(
-                reason = "Folder \"$normalized\" is excluded from cloud AI in Privacy settings.",
+                reason = "Blocked: Excluded Folder ($normalized).",
                 code = BlockCode.EXCLUDED_FOLDER
             )
         }

@@ -688,6 +688,22 @@ fun HomeScreen(
                     return@collect
                 }
 
+                val direction = when {
+                    previousFirstItem < 0 -> 1
+                    firstItemIdx > previousFirstItem -> 1
+                    firstItemIdx < previousFirstItem -> -1
+                    else -> previousDirection
+                }
+                observedScrollDirection = direction
+
+                // Skip speculative look-ahead planning while a scroll/fling is active so
+                // CPU and Coil stay 100% dedicated to the currently visible viewport.
+                if (isScrolling) {
+                    previousFirstItem = firstItemIdx
+                    previousDirection = direction
+                    return@collect
+                }
+
                 val visibleRows = listState.layoutInfo.visibleItemsInfo
                     .mapNotNull { predictivePrefetchIndex[it.key.toString()] }
                     .distinct()
@@ -697,14 +713,6 @@ fun HomeScreen(
                     previousFirstItem = firstItemIdx
                     return@collect
                 }
-
-                val direction = when {
-                    previousFirstItem < 0 -> 1
-                    firstItemIdx > previousFirstItem -> 1
-                    firstItemIdx < previousFirstItem -> -1
-                    else -> previousDirection
-                }
-                observedScrollDirection = direction
                 val anchor = if (direction > 0) visibleRows.last() else visibleRows.first()
                 val fastScrollJump = isFastScrollJump(previousAnchor, anchor, isScrolling)
 

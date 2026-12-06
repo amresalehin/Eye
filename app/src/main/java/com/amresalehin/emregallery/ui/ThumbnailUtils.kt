@@ -60,15 +60,14 @@ object ThumbnailUtils {
         uri: String,
         widthPx: Int = THUMBNAIL_DIMENSION,
         heightPx: Int = THUMBNAIL_DIMENSION,
-        useRgb565: Boolean = false
+        useRgb565: Boolean = true
     ): ImageRequest {
         val builder = ImageRequest.Builder(context)
             .data(Uri.parse(uri))
             .size(widthPx, heightPx)
             .precision(Precision.INEXACT)
-            // Coil skips crossfade automatically for MEMORY_CACHE hits; a brief 70ms ramp
-            // for disk/decode loads snaps thumbnails in crisply without abrupt flicker.
-            .crossfade(70)
+            // Disable crossfade so decoded thumbnails snap in with zero GPU animation frames.
+            .crossfade(false)
             .diskCacheKey(mediaThumbnailKey(uri))
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCacheKey(mediaThumbnailKey(uri))

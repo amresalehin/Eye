@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -1543,6 +1544,11 @@ fun JustifiedMosaicRow(
         mosaicRowHeight(containerWidth, items.size, aspects)
     }
 
+    val thumbnailSizePx = when {
+        items.size >= 4 -> 256
+        items.size == 3 -> 360
+        else -> ThumbnailUtils.THUMBNAIL_DIMENSION
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1556,6 +1562,7 @@ fun JustifiedMosaicRow(
                     .weight(aspects[index])
                     .height(rowHeight),
                 selected = item.uri in selectedUris,
+                thumbnailSizePx = thumbnailSizePx,
                 dragSelectionController = dragSelectionController,
                 onLongPress = { onLongPress(item) },
                 onToggleSelection = { onToggleSelection(item) },
@@ -1574,6 +1581,7 @@ fun MosaicMediaItem(
     item: MediaItem,
     modifier: Modifier,
     selected: Boolean = false,
+    thumbnailSizePx: Int = ThumbnailUtils.THUMBNAIL_DIMENSION,
     dragSelectionController: HomeSlideSelectionController? = null,
     onLongPress: () -> Unit = {},
     onToggleSelection: () -> Unit = {},
@@ -1594,8 +1602,13 @@ fun MosaicMediaItem(
         }
     }
 
-    val imageRequest = remember(item.uri, context, videoRetryAttempt) {
-        val request = ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+    val imageRequest = remember(item.uri, context, thumbnailSizePx, videoRetryAttempt) {
+        val request = ThumbnailUtils.buildThumbnailRequest(
+            context = context,
+            uri = item.uri,
+            widthPx = thumbnailSizePx,
+            heightPx = thumbnailSizePx
+        )
         if (item.isVideo && videoRetryAttempt > 0) {
             // A bounded retry must reach the fetcher again rather than reusing a failed
             // decoded result from Coil's caches. The prepared WebP cache remains independent.
@@ -1618,14 +1631,16 @@ fun MosaicMediaItem(
             .trackThumbnailBounds(item.uri)
             .clip(MosaicTileShape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
+            .then(
+                if (selected) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = MosaicTileShape
+                    )
                 } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                },
-                shape = MosaicTileShape
+                    Modifier
+                }
             )
             .then(
                 if (dragSelectionController != null) {
@@ -1657,8 +1672,10 @@ fun MosaicMediaItem(
         AsyncImage(
             model = imageRequest,
             contentDescription = item.name,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                if (ThumbnailBoundsTracker.activeViewerUri != item.uri) {
+                    drawContent()
+                }
             },
             contentScale = ContentScale.Crop,
             onSuccess = {
@@ -1716,8 +1733,10 @@ fun MosaicMediaItem(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
-                    .graphicsLayer {
-                        alpha = if (ThumbnailBoundsTracker.activeViewerUri == item.uri) 0f else 1f
+                    .drawWithContent {
+                        if (ThumbnailBoundsTracker.activeViewerUri != item.uri) {
+                            drawContent()
+                        }
                     }
                     .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                     .padding(3.dp)

@@ -484,7 +484,7 @@ class IndexingForegroundService : Service() {
         val prefsRepo = PreferencesRepository.getInstance(applicationContext)
         val hiddenUris = runCatching { prefsRepo.hidden.first() }.getOrDefault(emptySet())
         val binUris = runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
-        return MediaRepository(contentResolver).loadMedia().filterNot {
+        return MediaRepository(contentResolver, applicationContext).loadMedia().filterNot {
             it.isVideo || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
         }
     }

@@ -267,6 +267,7 @@ std::string run_inference_locked(
 
     mtmd_input_text text_input{};
     text_input.text = formatted_prompt.c_str();
+    text_input.text_len = formatted_prompt.size();
     text_input.add_special = true;
     text_input.parse_special = true;
 

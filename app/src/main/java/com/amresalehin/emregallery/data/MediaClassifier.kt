@@ -662,6 +662,44 @@ object MediaClassifier {
     private val MEDIAWIKI_GENERIC_TRANSCODE_REGEX = Regex(
         """^(https?://[^/]+(?:/[^/]+)*?)/transcoded/([0-9a-fA-F]/[0-9a-fA-F]{2}/([^/]+))/.+"""
     )
+    private val PINTEREST_HEX_EXT_REGEX = Regex("""([0-9a-fA-F]{32})(?:\.([a-zA-Z0-9]+))?""")
+    private val PINTEREST_HEX_ONLY_REGEX = Regex("""([0-9a-fA-F]{32})""")
+    private val YT_THUMB_FULL_REGEX = Regex("""^https?://(?:i[0-4]?|img)\.ytimg\.com/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})/([a-zA-Z0-9_-]+)""")
+    private val YT_THUMB_DEDUP_REGEX = Regex("""(?:ytimg\.com|youtube\.com)/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})/""")
+    private val YT_THUMB_EXTRACT_REGEX = Regex("""(?:ytimg\.com|youtube\.com)/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})""")
+    private val YT_VIDEO_ID_REGEX = Regex("""(?:youtu\.be/|youtube\.com/(?:embed/|v/|shorts/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})""")
+    private val IMGUR_THUMB_SUFFIX_REGEX = Regex("""^([a-zA-Z0-9]{5,8})(?:[smlhbt]|_d)$""")
+    private val WP_PHOTON_CDN_REGEX = Regex("""https?://i[0-3]\.wp\.com/""")
+    private val WP_RESIZE_UPLOAD_REGEX = Regex("""-(?:\d{2,5}x\d{2,5}|scaled)\.([a-zA-Z0-9]+)$""", RegexOption.IGNORE_CASE)
+    private val WP_DEDUP_RESIZE_REGEX = Regex("""-(?:\d{2,5}x\d{2,5}|scaled|thumb|medium|large|small)\.([a-zA-Z0-9]+)$""")
+    private val SHOPIFY_RESIZE_REGEX = Regex("""_(?:\d{2,5}x\d{2,5}|\d{2,5}x|x\d{2,5}|pico|icon|thumb|small|compact|medium|large|grande|original|master|1024x1024|2048x2048)\.([a-zA-Z0-9]+)$""", RegexOption.IGNORE_CASE)
+    private val SHOPIFY_DEDUP_RESIZE_REGEX = Regex("""_(?:\d{2,5}x\d{2,5}|\d{2,5}x|x\d{2,5}|pico|icon|thumb|small|compact|medium|large|grande|original|master|1024x1024|2048x2048)\.([a-zA-Z0-9]+)$""")
+    private val REDDIT_PREVIEW_REGEX = Regex("""https?://preview\.redd\.it/""")
+    private val REDDIT_EXTERNAL_PREVIEW_REGEX = Regex("""https?://external-preview\.redd\.it/""")
+    private val RETINA_SUFFIX_REGEX = Regex("""@(?:\d+x|\d+\.\d+x)\.([a-zA-Z0-9]+)$""")
+    private val FOLDER_DIMENSION_DESCRIPTOR_REGEX = Regex("""/(?:\d{2,5}x\d{0,5}|\d{0,5}x\d{2,5}|w\d{2,5}|h\d{2,5}|s\d{2,5}|width[_-]\d+|height[_-]\d+)/""")
+    private val CLOUDFLARE_IMAGE_RESIZE_REGEX = Regex("""/cdn-cgi/image/[^/]+/""")
+    private val CLOUDINARY_TRANSFORM_REGEX = Regex("""/(?:[a-z]_[a-zA-Z0-9_-]+,?)+/""")
+    private val VIDEO_QUALITY_SUFFIX_REGEX = Regex("""(?:\.(?:144|240|360|480|720|1080|1440|2160)p(?:\.vp9|\.av1)?|[._-](?:144|240|360|480|720|1080|1440|2160)p)\.(webm|mp4|mkv)$""", RegexOption.IGNORE_CASE)
+    private val RASTER_IMAGE_EXT_REGEX = Regex("""\.(?:jpe?g|webp|png|avif)$""", RegexOption.IGNORE_CASE)
+    private val RESOLUTION_WH_REGEX = Regex("""(\d{2,5})\s*[xX*×]\s*(\d{2,5})""")
+    private val RESOLUTION_P_REGEX = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE)
+    private val RESOLUTION_W_REGEX = Regex("""(\d{2,5})[wW]""")
+    private val RESOLUTION_PX_REGEX = Regex("""(\d{2,5})px""", RegexOption.IGNORE_CASE)
+    private val URL_RESOLUTION_WH_REGEX = Regex("""[/_-](\d{2,5})x(\d{2,5})[._/-]""")
+    private val URL_FOLDER_DIM_REGEX = Regex("""/(\d{2,5})x/""")
+    private val URL_PX_DIM_REGEX = Regex("""[/_-](\d{2,5})px[._/-]""")
+    private val URL_QUERY_WIDTH_REGEX = Regex("""[?&](?:w|width)=(\d{2,5})""")
+    private val PLACEHOLDER_TITLE_REGEX = Regex("""(?i)^(?:media|video|file|item)_\d+(?:\.[a-z0-9]+)?$""")
+    private val UNSAFE_FILENAME_CHARS_REGEX = Regex("[^a-zA-Z0-9._-]")
+    private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
+    private val SIZING_QUERY_PARAMS = setOf(
+        "w", "width", "h", "height", "size", "s", "quality", "q",
+        "fit", "crop", "auto", "format", "fmt", "fm", "f", "dpr", "lossless", "strip",
+        "scale", "resize", "maxwidth", "maxheight",
+        "sqp", "rs", "sigh", "sig", "sparams",
+        "range", "ratebypass", "rn", "rbuf", "gir", "clen", "dur", "lmt"
+    )
 
     /**
      * Resolves a media URL to its original full-resolution master file URL across major CDNs
@@ -687,8 +725,7 @@ object MediaClassifier {
         // 0b. Pinterest image CDN (i.pinimg.com / *.pinimg.com -> originals full resolution master)
         if (normalized.contains("pinimg.com")) {
             val cleanUrl = normalized.substringBefore("?").substringBefore("#").trimEnd('/')
-            val pinHexRegex = Regex("""([0-9a-fA-F]{32})(?:\.([a-zA-Z0-9]+))?""")
-            val match = pinHexRegex.find(cleanUrl)
+            val match = PINTEREST_HEX_EXT_REGEX.find(cleanUrl)
             if (match != null) {
                 val hash = match.groupValues[1]
                 val rawExt = match.groupValues.getOrNull(2)?.lowercase(Locale.ROOT)
@@ -706,8 +743,7 @@ object MediaClassifier {
         }
 
         // 0c. YouTube video thumbnails (i.ytimg.com/vi/<id>/... -> clean master resolution)
-        val ytThumbRegex = Regex("""^https?://(?:i[0-4]?|img)\.ytimg\.com/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})/([a-zA-Z0-9_-]+)""")
-        val ytMatch = ytThumbRegex.find(normalized)
+        val ytMatch = YT_THUMB_FULL_REGEX.find(normalized)
         if (ytMatch != null) {
             val videoId = ytMatch.groupValues[1]
             val variant = ytMatch.groupValues[2]
@@ -739,8 +775,7 @@ object MediaClassifier {
             val fileName = cleanUrl.substringAfterLast('/')
             val baseId = fileName.substringBeforeLast('.')
             val ext = fileName.substringAfterLast('.', "")
-            val imgurThumbRegex = Regex("""^([a-zA-Z0-9]{5,8})(?:[smlhbt]|_d)$""")
-            val match = imgurThumbRegex.find(baseId)
+            val match = IMGUR_THUMB_SUFFIX_REGEX.find(baseId)
             if (match != null) {
                 val masterId = match.groupValues[1]
                 val originalExt = if (ext.equals("webp", ignoreCase = true) || ext.isEmpty()) "jpg" else ext
@@ -771,8 +806,8 @@ object MediaClassifier {
         }
 
         // 4. WordPress / Jetpack Photon CDN (i0.wp.com, i1.wp.com -> original unscaled image)
-        if (Regex("""https?://i[0-3]\.wp\.com/""").containsMatchIn(normalized)) {
-            val unwrapped = normalized.replace(Regex("""https?://i[0-3]\.wp\.com/"""), "https://")
+        if (WP_PHOTON_CDN_REGEX.containsMatchIn(normalized)) {
+            val unwrapped = normalized.replace(WP_PHOTON_CDN_REGEX, "https://")
             val cleanOriginal = unwrapped.substringBefore("?")
             val fileName = cleanOriginal.substringAfterLast('/')
             return ResolvedMediaInfo(
@@ -785,9 +820,8 @@ object MediaClassifier {
         // 4b. WordPress resized uploads (-WxH or -scaled before extension -> master file)
         if (normalized.contains("/wp-content/uploads/")) {
             val cleanUrl = normalized.substringBefore("?")
-            val wpResizeRegex = Regex("""-(?:\d{2,5}x\d{2,5}|scaled)\.([a-zA-Z0-9]+)$""", RegexOption.IGNORE_CASE)
-            if (wpResizeRegex.containsMatchIn(cleanUrl)) {
-                val masterUrl = wpResizeRegex.replace(cleanUrl, ".$1")
+            if (WP_RESIZE_UPLOAD_REGEX.containsMatchIn(cleanUrl)) {
+                val masterUrl = WP_RESIZE_UPLOAD_REGEX.replace(cleanUrl, ".$1")
                 val fileName = masterUrl.substringAfterLast('/')
                 return ResolvedMediaInfo(
                     mediaUrl = masterUrl,
@@ -800,9 +834,8 @@ object MediaClassifier {
         // 4c. Shopify CDN resized images (_WxH or _large etc. before extension)
         if (normalized.contains("cdn.shopify.com")) {
             val cleanUrl = normalized.substringBefore("?")
-            val shopifyRegex = Regex("""_(?:\d{2,5}x\d{2,5}|\d{2,5}x|x\d{2,5}|pico|icon|thumb|small|compact|medium|large|grande|original|master|1024x1024|2048x2048)\.([a-zA-Z0-9]+)$""", RegexOption.IGNORE_CASE)
-            if (shopifyRegex.containsMatchIn(cleanUrl)) {
-                val masterUrl = shopifyRegex.replace(cleanUrl, ".$1")
+            if (SHOPIFY_RESIZE_REGEX.containsMatchIn(cleanUrl)) {
+                val masterUrl = SHOPIFY_RESIZE_REGEX.replace(cleanUrl, ".$1")
                 val fileName = masterUrl.substringAfterLast('/')
                 return ResolvedMediaInfo(
                     mediaUrl = masterUrl,
@@ -935,20 +968,20 @@ object MediaClassifier {
 
             var normalizedHostAndPath = normalizedPath
                 .replace("thumb.wikimedia.org", "upload.wikimedia.org")
-                .replace(Regex("""https?://preview\.redd\.it/"""), "https://i.redd.it/")
-                .replace(Regex("""https?://external-preview\.redd\.it/"""), "https://i.redd.it/")
-                .replace(Regex("""https?://i[0-3]\.wp\.com/"""), "https://i.wp.com/")
+                .replace(REDDIT_PREVIEW_REGEX, "https://i.redd.it/")
+                .replace(REDDIT_EXTERNAL_PREVIEW_REGEX, "https://i.redd.it/")
+                .replace(WP_PHOTON_CDN_REGEX, "https://i.wp.com/")
 
             // 1. Pinterest Deduplication Key: Content-addressable 32-hex hash
             if (normalizedHostAndPath.contains("pinimg.com")) {
-                val pinHash = Regex("""([0-9a-fA-F]{32})""").find(normalizedHostAndPath)?.groupValues?.get(1)
+                val pinHash = PINTEREST_HEX_ONLY_REGEX.find(normalizedHostAndPath)?.groupValues?.get(1)
                 if (pinHash != null) {
                     return "pinimg:$pinHash"
                 }
             }
 
             // 1b. YouTube Video Thumbnails: All resolution, crop, and format variants of the same video's thumbnail
-            val ytThumbMatch = Regex("""(?:ytimg\.com|youtube\.com)/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})/""").find(normalizedHostAndPath)
+            val ytThumbMatch = YT_THUMB_DEDUP_REGEX.find(normalizedHostAndPath)
             if (ytThumbMatch != null) {
                 val videoId = ytThumbMatch.groupValues[1]
                 return "ytthumb:$videoId"
@@ -964,7 +997,7 @@ object MediaClassifier {
                 val fn = normalizedHostAndPath.substringAfterLast('/')
                 val id = fn.substringBeforeLast('.')
                 val ext = fn.substringAfterLast('.', "")
-                val m = Regex("""^([a-zA-Z0-9]{5,8})(?:[smlhbt]|_d)$""").find(id)
+                val m = IMGUR_THUMB_SUFFIX_REGEX.find(id)
                 if (m != null) {
                     val root = normalizedHostAndPath.substringBeforeLast('/')
                     normalizedHostAndPath = "$root/${m.groupValues[1]}.$ext"
@@ -973,59 +1006,51 @@ object MediaClassifier {
 
             // 4. WordPress / CMS resized image files (-300x200, -scaled, -thumb before extension)
             normalizedHostAndPath = normalizedHostAndPath.replace(
-                Regex("""-(?:\d{2,5}x\d{2,5}|scaled|thumb|medium|large|small)\.([a-zA-Z0-9]+)$"""),
+                WP_DEDUP_RESIZE_REGEX,
                 ".$1"
             )
 
             // 5. Shopify CDN image size suffix (_1024x1024, _grande, _medium etc. before extension)
             normalizedHostAndPath = normalizedHostAndPath.replace(
-                Regex("""_(?:\d{2,5}x\d{2,5}|\d{2,5}x|x\d{2,5}|pico|icon|thumb|small|compact|medium|large|grande|original|master|1024x1024|2048x2048)\.([a-zA-Z0-9]+)$"""),
+                SHOPIFY_DEDUP_RESIZE_REGEX,
                 ".$1"
             )
 
             // 6. Retina display image suffixes (@2x, @3x)
             normalizedHostAndPath = normalizedHostAndPath.replace(
-                Regex("""@(?:\d+x|\d+\.\d+x)\.([a-zA-Z0-9]+)$"""),
+                RETINA_SUFFIX_REGEX,
                 ".$1"
             )
 
             // 7. Generic path folder dimension descriptors (e.g. /736x/, /236x/, /474x/, /1200x/, /300x200/, /w1200/, /h800/)
             normalizedHostAndPath = normalizedHostAndPath.replace(
-                Regex("""/(?:\d{2,5}x\d{0,5}|\d{0,5}x\d{2,5}|w\d{2,5}|h\d{2,5}|s\d{2,5}|width[_-]\d+|height[_-]\d+)/"""),
+                FOLDER_DIMENSION_DESCRIPTOR_REGEX,
                 "/"
             )
 
             // 8. Cloudflare Image Resizing / Cloudinary / Imgix dynamic resize transform stripping (e.g. /cdn-cgi/image/.../ -> /, /c_scale,w_500/ -> /)
             normalizedHostAndPath = normalizedHostAndPath
-                .replace(Regex("""/cdn-cgi/image/[^/]+/"""), "/")
-                .replace(Regex("""/(?:[a-z]_[a-zA-Z0-9_-]+,?)+/"""), "/")
+                .replace(CLOUDFLARE_IMAGE_RESIZE_REGEX, "/")
+                .replace(CLOUDINARY_TRANSFORM_REGEX, "/")
 
             // 9. Strip video quality / transcode suffixes to deduplicate multiple transcode qualities of same video
-            val videoQualityRegex = Regex("""(?:\.(?:144|240|360|480|720|1080|1440|2160)p(?:\.vp9|\.av1)?|[._-](?:144|240|360|480|720|1080|1440|2160)p)\.(webm|mp4|mkv)$""", RegexOption.IGNORE_CASE)
-            val normalizedVideoPath = videoQualityRegex.replace(normalizedHostAndPath) { match ->
+            val normalizedVideoPath = VIDEO_QUALITY_SUFFIX_REGEX.replace(normalizedHostAndPath) { match ->
                 "." + match.groupValues[1]
             }
 
             // 10. Format variants normalization (raster image formats .jpg, .jpeg, .webp, .avif, .png of the same asset)
             // Deduplicate format variants by normalizing raster image extensions to .img
-            val normalizedFormatPath = if (Regex("""\.(?:jpe?g|webp|png|avif)$""", RegexOption.IGNORE_CASE).containsMatchIn(normalizedVideoPath)) {
-                normalizedVideoPath.replace(Regex("""\.(?:jpe?g|webp|png|avif)$""", RegexOption.IGNORE_CASE), ".img")
+            val normalizedFormatPath = if (RASTER_IMAGE_EXT_REGEX.containsMatchIn(normalizedVideoPath)) {
+                normalizedVideoPath.replace(RASTER_IMAGE_EXT_REGEX, ".img")
             } else {
                 normalizedVideoPath
             }
 
             // Note: 'itag' and 'mime' are intentionally preserved so /videoplayback video-only and audio-only streams remain distinct
-            val sizingParams = setOf(
-                "w", "width", "h", "height", "size", "s", "quality", "q",
-                "fit", "crop", "auto", "format", "fmt", "fm", "f", "dpr", "lossless", "strip",
-                "scale", "resize", "maxwidth", "maxheight",
-                "sqp", "rs", "sigh", "sig", "sparams",
-                "range", "ratebypass", "rn", "rbuf", "gir", "clen", "dur", "lmt"
-            )
             val filteredQuery = if (queryPart.isNotBlank()) {
                 queryPart.split("&").filter { param ->
                     val key = param.substringBefore("=").lowercase(Locale.ROOT)
-                    !TRACKING_QUERY_PARAMS.contains(key) && !sizingParams.contains(key)
+                    !TRACKING_QUERY_PARAMS.contains(key) && !SIZING_QUERY_PARAMS.contains(key)
                 }.sorted().joinToString("&")
             } else ""
 
@@ -1048,7 +1073,7 @@ object MediaClassifier {
      */
     fun parsePixelArea(resolutionHint: String?, url: String?): Long? {
         if (!resolutionHint.isNullOrBlank()) {
-            val resMatch = Regex("""(\d{2,5})\s*[xX*×]\s*(\d{2,5})""").find(resolutionHint)
+            val resMatch = RESOLUTION_WH_REGEX.find(resolutionHint)
             if (resMatch != null) {
                 val w = resMatch.groupValues[1].toLongOrNull()
                 val h = resMatch.groupValues[2].toLongOrNull()
@@ -1056,17 +1081,17 @@ object MediaClassifier {
                     return w * h
                 }
             }
-            val pMatch = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(resolutionHint)
+            val pMatch = RESOLUTION_P_REGEX.find(resolutionHint)
             if (pMatch != null) {
                 val h = pMatch.groupValues[1].toLongOrNull()
                 if (h != null && h > 0) return ((h * 16L) / 9L) * h
             }
-            val wMatch = Regex("""(\d{2,5})[wW]""").find(resolutionHint)
+            val wMatch = RESOLUTION_W_REGEX.find(resolutionHint)
             if (wMatch != null) {
                 val w = wMatch.groupValues[1].toLongOrNull()
                 if (w != null && w > 0) return w * w
             }
-            val pxMatch = Regex("""(\d{2,5})px""", RegexOption.IGNORE_CASE).find(resolutionHint)
+            val pxMatch = RESOLUTION_PX_REGEX.find(resolutionHint)
             if (pxMatch != null) {
                 val px = pxMatch.groupValues[1].toLongOrNull()
                 if (px != null && px > 0) return px * px
@@ -1077,7 +1102,7 @@ object MediaClassifier {
             if (url.contains("/originals/", ignoreCase = true)) {
                 return 25_000_000L // Original master file ranks highest
             }
-            val urlResMatch = Regex("""[/_-](\d{2,5})x(\d{2,5})[._/-]""").find(url)
+            val urlResMatch = URL_RESOLUTION_WH_REGEX.find(url)
             if (urlResMatch != null) {
                 val w = urlResMatch.groupValues[1].toLongOrNull()
                 val h = urlResMatch.groupValues[2].toLongOrNull()
@@ -1085,17 +1110,17 @@ object MediaClassifier {
                     return w * h
                 }
             }
-            val folderDimMatch = Regex("""/(\d{2,5})x/""").find(url)
+            val folderDimMatch = URL_FOLDER_DIM_REGEX.find(url)
             if (folderDimMatch != null) {
                 val w = folderDimMatch.groupValues[1].toLongOrNull()
                 if (w != null && w > 0) return w * w
             }
-            val pxUrlMatch = Regex("""[/_-](\d{2,5})px[._/-]""").find(url)
+            val pxUrlMatch = URL_PX_DIM_REGEX.find(url)
             if (pxUrlMatch != null) {
                 val px = pxUrlMatch.groupValues[1].toLongOrNull()
                 if (px != null && px > 0) return px * px
             }
-            val queryWidthMatch = Regex("""[?&](?:w|width)=(\d{2,5})""").find(url)
+            val queryWidthMatch = URL_QUERY_WIDTH_REGEX.find(url)
             if (queryWidthMatch != null) {
                 val w = queryWidthMatch.groupValues[1].toLongOrNull()
                 if (w != null && w > 0) return w * w
@@ -1190,7 +1215,7 @@ object MediaClassifier {
         fun isPlaceholderTitle(value: String): Boolean {
             val normalized = value.trim()
             return normalized.isBlank() ||
-                Regex("""(?i)^(?:media|video|file|item)_\d+(?:\.[a-z0-9]+)?$""").matches(normalized)
+                PLACEHOLDER_TITLE_REGEX.matches(normalized)
         }
         val mergedTitle = if (
             isPlaceholderTitle(preferred.title) && !isPlaceholderTitle(secondary.title)
@@ -1332,11 +1357,9 @@ object MediaClassifier {
      */
     fun extractYouTubeVideoId(url: String?): String? {
         if (url.isNullOrBlank()) return null
-        val regex = Regex("""(?:youtu\.be/|youtube\.com/(?:embed/|v/|shorts/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})""")
-        val m = regex.find(url)
+        val m = YT_VIDEO_ID_REGEX.find(url)
         if (m != null) return m.groupValues[1]
-        val thumbRegex = Regex("""(?:ytimg\.com|youtube\.com)/(?:vi|vi_webp)/([a-zA-Z0-9_-]{11})""")
-        return thumbRegex.find(url)?.groupValues?.get(1)
+        return YT_THUMB_EXTRACT_REGEX.find(url)?.groupValues?.get(1)
     }
 
     /**
@@ -1548,7 +1571,7 @@ object MediaClassifier {
                     } else {
                         val safeBase = nameCandidate
                             .substringBeforeLast(".")
-                            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                            .replace(UNSAFE_FILENAME_CHARS_REGEX, "_")
                             .trim('_', '.')
                             .take(96)
                         if (safeBase.isNotBlank()) "$safeBase.$ext" else "media_${fallbackIndex + 1}.$ext"
@@ -1568,7 +1591,7 @@ object MediaClassifier {
         val results = mutableListOf<Pair<String, String>>()
         val entries = srcset.split(",")
         for (entry in entries) {
-            val parts = entry.trim().split(Regex("\\s+"))
+            val parts = entry.trim().split(WHITESPACE_SPLIT_REGEX)
             if (parts.isNotEmpty() && parts[0].isNotBlank()) {
                 val resolved = resolveUrl(parts[0], baseUrl)
                 if (resolved != null && isValidMedia(resolved)) {

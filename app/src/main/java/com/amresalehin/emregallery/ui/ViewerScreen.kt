@@ -524,19 +524,21 @@ fun ViewerScreen(
             activeStoryIndex,
             isPaused,
             isCurrentItemVideo,
-            videoState.durationMs,
-            videoState.positionMs,
             videoState.isPlaying
         ) {
             if (showEndOfStory || isClosing || pagerState.isScrollInProgress) return@LaunchedEffect
 
             if (isCurrentItemVideo) {
-                if (videoState.durationMs > 0L) {
-                    storyProgress = (videoState.positionMs.toFloat() / videoState.durationMs.toFloat()).coerceIn(0f, 1f)
-                    if (videoState.positionMs >= videoState.durationMs - 150L && videoState.durationMs > 500L) {
-                        stepNext()
+                snapshotFlow { videoState.positionMs to videoState.durationMs }
+                    .collect { (positionMs, durationMs) ->
+                        if (showEndOfStory || isClosing || pagerState.isScrollInProgress) return@collect
+                        if (durationMs > 0L) {
+                            storyProgress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                            if (positionMs >= durationMs - 150L && durationMs > 500L) {
+                                stepNext()
+                            }
+                        }
                     }
-                }
             } else {
                 if (!isPaused) {
                     val totalDurationMs = 4500f

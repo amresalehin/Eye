@@ -78,8 +78,12 @@ object DownloadActivityManager {
 
     private var appContext: Context? = null
 
+    private const val PERSIST_DEBOUNCE_MS = 500L
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeRetryJobs = ConcurrentHashMap<String, Job>()
+    private val persistLock = Any()
+    private var pendingPersistJob: Job? = null
 
     fun initialize(context: Context) {
         if (appContext == null) {
@@ -108,7 +112,7 @@ object DownloadActivityManager {
                 updated
             }
             _activities.value = cleaned
-            persistActivities()
+            persistActivities(immediate = true)
             syncWithInboxRepository()
             resumePersistedRetries(context.applicationContext)
         }
@@ -133,7 +137,26 @@ object DownloadActivityManager {
         return appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    private fun persistActivities() {
+    /**
+     * Schedules persistence of non-finished activities off the caller's thread.
+     * Rapid bursts (e.g. batch queueing or retrying many items) coalesce into a single
+     * JSON serialization + SharedPreferences write, while terminal/destructive transitions
+     * pass [immediate] = true to flush right away on [Dispatchers.IO].
+     */
+    private fun persistActivities(immediate: Boolean = false) {
+        if (getPrefs() == null) return
+        synchronized(persistLock) {
+            pendingPersistJob?.cancel()
+            pendingPersistJob = scope.launch {
+                if (!immediate) {
+                    delay(PERSIST_DEBOUNCE_MS)
+                }
+                persistActivitiesNow()
+            }
+        }
+    }
+
+    private fun persistActivitiesNow() {
         val prefs = getPrefs() ?: return
         try {
             val jsonArray = JSONArray()
@@ -492,7 +515,7 @@ object DownloadActivityManager {
             )
         }
         _activities.value = current
-        persistActivities()
+        persistActivities(immediate = true)
         syncWithInboxRepository()
     }
 
@@ -595,7 +618,7 @@ object DownloadActivityManager {
                 errorMessage = errorMessage ?: "Download failed"
             )
             _activities.value = current
-            persistActivities()
+            persistActivities(immediate = true)
             return false
         }
     }
@@ -684,7 +707,7 @@ object DownloadActivityManager {
             )
         }
         _activities.value = current
-        persistActivities()
+        persistActivities(immediate = true)
     }
 
     fun pauseDownload(context: Context, itemId: String) {
@@ -775,7 +798,7 @@ object DownloadActivityManager {
         val current = _activities.value.toMutableList()
         current.removeAll { it.id == itemId }
         _activities.value = current
-        persistActivities()
+        persistActivities(immediate = true)
     }
 
     fun cancelAllActive(context: Context) {
@@ -799,14 +822,14 @@ object DownloadActivityManager {
             }
         }
         _activities.value = current
-        persistActivities()
+        persistActivities(immediate = true)
     }
 
     fun clearFinished() {
         val current = _activities.value.toMutableList()
         current.removeAll { it.status == DownloadActivityStatus.FINISHED }
         _activities.value = current
-        persistActivities()
+        persistActivities(immediate = true)
     }
 
     fun formatBytes(bytes: Long): String {

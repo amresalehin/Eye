@@ -33,11 +33,13 @@ import java.util.Locale
 object MediaCaptureDateResolver {
     private const val CACHE_FILE_NAME = "media_capture_dates.bin"
     private const val CACHE_MAGIC = 0x454D4443 // EMDC
-    private const val CACHE_VERSION = 1
+    private const val CACHE_VERSION = 2
     private const val MAX_CACHE_ENTRIES = 50_000
     private const val RESOLVE_CHUNK_SIZE = 24
+    private const val RESOLVE_PARALLEL_CHUNKS = 4
 
     private val cacheLock = Any()
+    private val persistenceLock = Any()
     private val cache = LinkedHashMap<String, CachedCaptureDate>(256, 0.75f, true)
     private var cacheLoaded = false
 
@@ -57,6 +59,7 @@ object MediaCaptureDateResolver {
     )
 
     private data class CachedCaptureDate(
+        val name: String,
         val dateTakenMillis: Long,
         val dateAddedSeconds: Long,
         val dateModifiedSeconds: Long,
@@ -64,7 +67,8 @@ object MediaCaptureDateResolver {
         val captureTimestampMillis: Long
     ) {
         fun matches(item: MediaItem): Boolean =
-            dateTakenMillis == item.dateTakenMillis &&
+            name == item.name &&
+                dateTakenMillis == item.dateTakenMillis &&
                 dateAddedSeconds == item.dateAddedSeconds &&
                 dateModifiedSeconds == item.dateModifiedSeconds &&
                 sizeBytes == item.sizeBytes
@@ -80,15 +84,21 @@ object MediaCaptureDateResolver {
             if (items.isEmpty()) return@withContext items
             ensureCacheLoaded(context)
 
-            val resolved = coroutineScope {
-                items.chunked(RESOLVE_CHUNK_SIZE).map { chunk ->
-                    async(Dispatchers.IO) {
-                        chunk.map { item ->
-                            runCatching { resolveOne(context, item) }.getOrDefault(item)
-                        }
+            val resolved = ArrayList<MediaItem>(items.size)
+            items.chunked(RESOLVE_CHUNK_SIZE)
+                .chunked(RESOLVE_PARALLEL_CHUNKS)
+                .forEach { chunkBatch ->
+                    val batch = coroutineScope {
+                        chunkBatch.map { chunk ->
+                            async(Dispatchers.IO) {
+                                chunk.map { item ->
+                                    runCatching { resolveOne(context, item) }.getOrDefault(item)
+                                }
+                            }
+                        }.awaitAll()
                     }
-                }.awaitAll().flatten()
-            }
+                    resolved.addAll(batch.flatten())
+                }
 
             persistCache(context)
             resolved
@@ -121,6 +131,7 @@ object MediaCaptureDateResolver {
         if (canCache && captureTimestamp > 0L) {
             synchronized(cacheLock) {
                 cache[item.uri] = CachedCaptureDate(
+                    name = item.name,
                     dateTakenMillis = item.dateTakenMillis,
                     dateAddedSeconds = item.dateAddedSeconds,
                     dateModifiedSeconds = item.dateModifiedSeconds,
@@ -194,6 +205,7 @@ object MediaCaptureDateResolver {
                         repeat(count) {
                             val uri = input.readUTF()
                             cache[uri] = CachedCaptureDate(
+                                name = input.readUTF(),
                                 dateTakenMillis = input.readLong(),
                                 dateAddedSeconds = input.readLong(),
                                 dateModifiedSeconds = input.readLong(),
@@ -210,11 +222,11 @@ object MediaCaptureDateResolver {
         }
     }
 
-    private fun persistCache(context: Context) {
+    private fun persistCache(context: Context) = synchronized(persistenceLock) {
         val entries = synchronized(cacheLock) { cache.entries.map { it.key to it.value } }
         val file = cacheFile(context)
-        val parent = file.parentFile ?: return
-        if (!parent.exists() && !parent.mkdirs()) return
+        val parent = file.parentFile ?: return@synchronized
+        if (!parent.exists() && !parent.mkdirs()) return@synchronized
 
         val atomicFile = AtomicFile(file)
         runCatching {
@@ -226,6 +238,7 @@ object MediaCaptureDateResolver {
                 output.writeInt(entries.size)
                 entries.forEach { (uri, value) ->
                     output.writeUTF(uri)
+                    output.writeUTF(value.name)
                     output.writeLong(value.dateTakenMillis)
                     output.writeLong(value.dateAddedSeconds)
                     output.writeLong(value.dateModifiedSeconds)

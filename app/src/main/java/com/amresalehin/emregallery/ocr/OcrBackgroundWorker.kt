@@ -7,6 +7,9 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.ai.HybridVisionRouter
+import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingEngine
+import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingModelManager
+import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingStore
 import com.amresalehin.emregallery.data.MediaRepository
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
@@ -62,6 +65,9 @@ class OcrBackgroundWorker(
         }
         val visionRouter = if (autoEscalateLowConfidence) HybridVisionRouter() else null
         val aiStore = if (autoEscalateLowConfidence) AiMetadataStore.getInstance(applicationContext) else null
+        val embeddingModel = VisionEmbeddingModelManager.getSelectedModel(applicationContext)
+        val embeddingReady = VisionEmbeddingEngine.isReady(applicationContext, embeddingModel)
+        val embeddingStore = if (embeddingReady) VisionEmbeddingStore.getInstance(applicationContext) else null
 
         val partition = resolvePartition(
             engineId = engineRaw,
@@ -128,6 +134,18 @@ class OcrBackgroundWorker(
                             TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
                     }
                     TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
+                    if (embeddingReady && embeddingStore != null &&
+                        !embeddingStore.hasMediaEmbedding(item.uri, embeddingModel.id)
+                    ) {
+                        runCatching {
+                            VisionEmbeddingEngine.indexImage(
+                                context = applicationContext,
+                                uri = mediaUri,
+                                model = embeddingModel,
+                                store = embeddingStore
+                            )
+                        }
+                    }
                     if (autoEscalateLowConfidence && visionRouter != null && aiStore != null &&
                         partition.engineId == PpOcrV5Engine.ENGINE_ID
                     ) {

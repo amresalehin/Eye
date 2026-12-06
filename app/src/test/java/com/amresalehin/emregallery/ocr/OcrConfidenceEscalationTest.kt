@@ -56,12 +56,19 @@ class OcrConfidenceEscalationTest {
         TesseractOcr.clearCachedResults(context)
     }
 
+    private fun boxRect(top: Float, bottom: Float, right: Float = 1f): List<OcrPoint> = listOf(
+        OcrPoint(0f, top),
+        OcrPoint(right, top),
+        OcrPoint(right, bottom),
+        OcrPoint(0f, bottom)
+    )
+
     @Test
     fun persistsAndReadsAverageConfidenceInOcrResultStore() {
         val uri = Uri.parse("content://media/external/images/media/conf-persist")
         val boxes = listOf(
-            OcrTextBox(text = "Line 1", points = listOf(0f to 0f, 1f to 0f, 1f to 0.1f, 0f to 0.1f), confidence = 0.60f),
-            OcrTextBox(text = "Line 2", points = listOf(0f to 0.2f, 1f to 0.2f, 1f to 0.3f, 0f to 0.3f), confidence = 0.70f)
+            OcrTextBox(text = "Line 1", points = boxRect(0f, 0.1f), confidence = 0.60f),
+            OcrTextBox(text = "Line 2", points = boxRect(0.2f, 0.3f), confidence = 0.70f)
         )
         val result = OcrLanguageResult(
             languageCode = "latin",
@@ -90,15 +97,15 @@ class OcrConfidenceEscalationTest {
             status = OcrResultStatus.SUCCESS,
             text = "Messy cursive note",
             boxes = listOf(
-                OcrTextBox("Messy", listOf(0f to 0f, 0.5f to 0f, 0.5f to 0.1f, 0f to 0.1f), confidence = 0.58f),
-                OcrTextBox("cursive", listOf(0f to 0.2f, 0.5f to 0.2f, 0.5f to 0.3f, 0f to 0.3f), confidence = 0.66f)
+                OcrTextBox("Messy", boxRect(0f, 0.1f, 0.5f), confidence = 0.58f),
+                OcrTextBox("cursive", boxRect(0.2f, 0.3f, 0.5f), confidence = 0.66f)
             )
         )
         assertTrue(OcrConfidenceEscalator.shouldEscalate(listOf(lowConfidence)))
 
         val highConfidence = lowConfidence.copy(
             boxes = listOf(
-                OcrTextBox("Clean", listOf(0f to 0f, 0.5f to 0f, 0.5f to 0.1f, 0f to 0.1f), confidence = 0.88f)
+                OcrTextBox("Clean", boxRect(0f, 0.1f, 0.5f), confidence = 0.88f)
             ),
             averageConfidence = 0.88f
         )
@@ -155,7 +162,7 @@ class OcrConfidenceEscalationTest {
                 status = OcrResultStatus.SUCCESS,
                 text = "React1on N0tes",
                 boxes = listOf(
-                    OcrTextBox("React1on", listOf(0f to 0f, 0.5f to 0f, 0.5f to 0.1f, 0f to 0.1f), confidence = 0.54f)
+                    OcrTextBox("React1on", boxRect(0f, 0.1f, 0.5f), confidence = 0.54f)
                 )
             )
         )

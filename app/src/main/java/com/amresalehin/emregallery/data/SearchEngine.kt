@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
+import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.PersonMediaIndex
@@ -795,9 +796,13 @@ class SearchEngine(private val context: Context) {
         // MediaStore supplies core metadata; Kotlin evaluates filename, folder, and
         // user-defined labels against the loaded snapshot. AI and OCR retain their own
         // enrichment stores because they contain derived text, not media rows.
-        data class QueryIndexHits(val ai: Map<String, AiMediaAnalysis>, val ocr: Set<String>)
+        data class QueryIndexHits(
+            val ai: Map<String, AiMediaAnalysis>,
+            val ocr: Set<String>,
+            val vectors: Map<String, Float>
+        )
         val indexHits = if (q.isBlank()) {
-            QueryIndexHits(ai = emptyMap(), ocr = emptySet())
+            QueryIndexHits(ai = emptyMap(), ocr = emptySet(), vectors = emptyMap())
         } else {
             coroutineScope {
                 val ai = async(Dispatchers.IO) {
@@ -810,11 +815,17 @@ class SearchEngine(private val context: Context) {
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptySet() }
                 }
-                QueryIndexHits(ai = ai.await(), ocr = ocr.await())
+                val vectors = async(Dispatchers.IO) {
+                    try { VisionEmbeddingEngine.semanticSearch(context, q) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyMap() }
+                }
+                QueryIndexHits(ai = ai.await(), ocr = ocr.await(), vectors = vectors.await())
             }
         }
         val aiQueryMatches = indexHits.ai
         val ocrMatchUris = indexHits.ocr
+        val vectorMatchScores = indexHits.vectors
         val coreMatchScores = if (q.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
                 val score = computeCoreMatchScore(item, q)
@@ -834,6 +845,7 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(coreMatchScores.keys)
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
+            matchingUris.addAll(vectorMatchScores.keys)
             matchingUris.addAll(customMetadataMatchUris)
             customAlbums.asSequence()
                 .filter { it.name.contains(q, ignoreCase = true) }
@@ -1026,7 +1038,8 @@ class SearchEngine(private val context: Context) {
                     aiAnalysis = aiQueryMatches[item.uri],
                     ocrMatched = item.uri in ocrMatchUris
                 )
-                val score = coreScore + enrichmentScore
+                val vectorScore = ((vectorMatchScores[item.uri] ?: 0f) * 120f).toInt()
+                val score = coreScore + enrichmentScore + vectorScore
                 if (score > 0) item to score else null
             }
             scoredItems.sortedByDescending { it.second }.map { it.first }

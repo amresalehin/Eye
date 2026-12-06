@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun OcrIndexingCard(
     totalPhotos: Int,

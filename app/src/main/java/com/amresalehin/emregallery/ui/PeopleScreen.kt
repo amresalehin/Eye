@@ -171,7 +171,7 @@ internal fun buildPeopleSortPreviewSections(
     return sections
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun PeopleScreen(
     media: List<MediaItem>,

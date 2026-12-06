@@ -231,6 +231,65 @@ class FaceClusterStore(context: Context) :
         val indexedAt: Long
     )
 
+    data class EngineIndexingSnapshot(
+        val indexedCount: Int,
+        val mediaWithFacesCount: Int,
+        val totalFacesCount: Int,
+        val failedCount: Int,
+        val failedMedia: List<Pair<String, String>>
+    )
+
+    /**
+     * Computes indexed, with-faces, failed counts and failed-media list in a single chunked scan
+     * of indexed_media + one faces count query, replacing 5 separate round-trips per engine.
+     */
+    fun getEngineIndexingSnapshot(
+        mediaUris: List<String>,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): EngineIndexingSnapshot {
+        val totalFaces = indexedFaceCount(engineId)
+        val uniqueUris = mediaUris.distinct()
+        if (uniqueUris.isEmpty()) {
+            return EngineIndexingSnapshot(0, 0, totalFaces, 0, emptyList())
+        }
+        var indexed = 0
+        var withFaces = 0
+        var failed = 0
+        val failedList = mutableListOf<Pair<String, String>>()
+        for (batch in uniqueUris.chunked(800)) {
+            val placeholders = batch.joinToString(",") { "?" }
+            val args = arrayOf(engineId, *batch.toTypedArray())
+            readableDatabase.rawQuery(
+                "SELECT media_uri, status, face_count, error_message FROM indexed_media WHERE engine_id=? AND media_uri IN ($placeholders)",
+                args
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = cursor.getString(0)
+                    val status = cursor.getString(1)
+                    val faceCount = cursor.getInt(2)
+                    val err = if (!cursor.isNull(3)) cursor.getString(3) else null
+                    when (status) {
+                        "done" -> {
+                            indexed++
+                            if (faceCount > 0) withFaces++
+                        }
+                        "failed" -> {
+                            failed++
+                            failedList.add(uri to (err ?: "Detection failed"))
+                        }
+                    }
+                }
+            }
+        }
+        return EngineIndexingSnapshot(
+            indexedCount = indexed,
+            mediaWithFacesCount = withFaces,
+            totalFacesCount = totalFaces,
+            failedCount = failed,
+            failedMedia = failedList
+        )
+    }
+
     fun isMediaIndexed(uri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Boolean =
         readableDatabase.rawQuery(
             "SELECT 1 FROM indexed_media WHERE media_uri=? AND engine_id=? AND status='done' LIMIT 1",

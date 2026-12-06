@@ -191,6 +191,19 @@ internal class OcrResultStore(
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
+    fun cachedMediaUris(): Set<String> = synchronized(DATABASE_LOCK) {
+        val uris = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT media_uri FROM ocr_results",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                uris.add(cursor.getString(0))
+            }
+        }
+        uris
+    }
+
     private fun writeResults(
         db: SQLiteDatabase,
         mediaUri: String,

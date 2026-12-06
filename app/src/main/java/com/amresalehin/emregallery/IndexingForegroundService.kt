@@ -39,6 +39,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +81,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_PAUSE) {
             pauseSignal.value = true
             prefs.edit().putBoolean(KEY_PAUSED, true).apply()
+            _stateVersion.value = _stateVersion.value + 1L
             updateState(paused = true)
             refreshNotification("Paused")
             return START_NOT_STICKY
@@ -86,6 +89,8 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_RESUME) {
             pauseSignal.value = false
             prefs.edit().putBoolean(KEY_PAUSED, false).apply()
+        _stateVersion.value = _stateVersion.value + 1L
+            _stateVersion.value = _stateVersion.value + 1L
             updateState(paused = false)
             refreshNotification("Resuming")
             return START_NOT_STICKY
@@ -144,6 +149,7 @@ class IndexingForegroundService : Service() {
                     )
                 }
                 prefs.edit().putBoolean(KEY_PAUSED, false).apply()
+                _stateVersion.value = _stateVersion.value + 1L
                 updateState(running = false, paused = false, error = null)
             } catch (cancelled: CancellationException) {
                 updateState(running = false, paused = false, error = "Cancelled")
@@ -530,6 +536,7 @@ class IndexingForegroundService : Service() {
             putString(KEY_ERROR, error)
             apply()
         }
+        _stateVersion.value = _stateVersion.value + 1L
         FaceProcessingCoordinator.refreshState()
     }
 
@@ -738,6 +745,9 @@ class IndexingForegroundService : Service() {
     }
 
     companion object {
+        private val _stateVersion = MutableStateFlow(0L)
+        val stateVersion: StateFlow<Long> = _stateVersion.asStateFlow()
+
         const val STATE_PREFS = "indexing_service_state"
         const val KEY_TASK = "task"
         const val KEY_RUNNING = "running"

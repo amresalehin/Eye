@@ -385,6 +385,23 @@ object TesseractOcr {
         return databaseCount + legacyFileCount
     }
 
+    /**
+     * Counts how many of [mediaUris] have a cached OCR result using a single bulk DB query
+     * instead of per-photo SQLite/filesystem checks.
+     */
+    fun countCachedResults(context: Context, mediaUris: Collection<String>): Int {
+        if (mediaUris.isEmpty()) return 0
+        val dbUris = runCatching { OcrResultStore.get(context).cachedMediaUris() }.getOrDefault(emptySet())
+        val hasLegacyFiles = File(context.filesDir, "ocr-results").listFiles()
+            ?.any { it.isFile && (it.extension == "txt" || it.extension == "json") } == true
+        if (!hasLegacyFiles) {
+            return mediaUris.count { it in dbUris }
+        }
+        return mediaUris.count { uri ->
+            uri in dbUris || hasCachedResult(context, Uri.parse(uri))
+        }
+    }
+
     fun clearCachedResults(context: Context): Int {
         val legacyDirectory = File(context.filesDir, "ocr-results")
         val legacyFileCount = legacyDirectory.listFiles()

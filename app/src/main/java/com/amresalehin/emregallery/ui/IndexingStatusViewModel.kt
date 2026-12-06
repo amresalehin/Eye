@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -226,26 +227,26 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val aiPhotoUris = aiPhotos.map { it.uri }
 
             val result = withContext(Dispatchers.IO) {
-                val oCount = ocrPhotos.count { item ->
-                    TesseractOcr.hasCachedResult(context, Uri.parse(item.uri))
-                }
+                val oCount = TesseractOcr.countCachedResults(context, ocrPhotos.map { it.uri })
                 val oFiles = TesseractOcr.cachedResultCount(context)
 
-                // Buffalo_L counts (scoped to chosen folders)
-                val bCount = faceStore.indexedMediaCount(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID)
-                val bWithFaces = faceStore.mediaWithFacesCount(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID)
-                val bFaces = faceStore.indexedFaceCount(BuffaloLFaceEngine.ENGINE_ID)
-                val bFailures = faceStore.failedMediaCount(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID)
+                // Buffalo_L counts (single-pass aggregated SQL scan)
+                val buffaloSnap = faceStore.getEngineIndexingSnapshot(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID)
+                val bCount = buffaloSnap.indexedCount
+                val bWithFaces = buffaloSnap.mediaWithFacesCount
+                val bFaces = buffaloSnap.totalFacesCount
+                val bFailures = buffaloSnap.failedCount
                 val bSummaries = faceStore.summaries(BuffaloLFaceEngine.ENGINE_ID)
-                val bFailedList = faceStore.getFailedMedia(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID).map { it.first to (it.second ?: "Detection failed") }
+                val bFailedList = buffaloSnap.failedMedia
 
-                // Ente-Style counts (scoped to chosen folders)
-                val eCount = faceStore.indexedMediaCount(facePhotoUris, EnteFaceConstants.ENGINE_ID)
-                val eWithFaces = faceStore.mediaWithFacesCount(facePhotoUris, EnteFaceConstants.ENGINE_ID)
-                val eFaces = faceStore.indexedFaceCount(EnteFaceConstants.ENGINE_ID)
-                val eFailures = faceStore.failedMediaCount(facePhotoUris, EnteFaceConstants.ENGINE_ID)
+                // Ente-Style counts (single-pass aggregated SQL scan)
+                val enteSnap = faceStore.getEngineIndexingSnapshot(facePhotoUris, EnteFaceConstants.ENGINE_ID)
+                val eCount = enteSnap.indexedCount
+                val eWithFaces = enteSnap.mediaWithFacesCount
+                val eFaces = enteSnap.totalFacesCount
+                val eFailures = enteSnap.failedCount
                 val eSummaries = faceStore.summaries(EnteFaceConstants.ENGINE_ID)
-                val eFailedList = faceStore.getFailedMedia(facePhotoUris, EnteFaceConstants.ENGINE_ID).map { it.first to (it.second ?: "Detection failed") }
+                val eFailedList = enteSnap.failedMedia
 
                 val locCache = com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(context.applicationContext)
                 val locMap = locCache.loadAll()
@@ -363,11 +364,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             IndexingForegroundService.status(context)
             var wasRunning = false
-            while (isActive) {
-                val prefs = context.getSharedPreferences(
-                    IndexingForegroundService.STATE_PREFS,
-                    Context.MODE_PRIVATE
-                )
+            val prefs = context.getSharedPreferences(
+                IndexingForegroundService.STATE_PREFS,
+                Context.MODE_PRIVATE
+            )
+            IndexingForegroundService.stateVersion.conflate().collect {
+                // Event-driven: wakes up only when IndexingForegroundService writes state (zero idle polling)
                 val task = prefs.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
                 val running = prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false)
                 val paused = prefs.getBoolean(IndexingForegroundService.KEY_PAUSED, false)
@@ -562,7 +564,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     refreshCounts()
                 }
                 wasRunning = running
-                delay(1000)
+                if (running) {
+                    delay(250L)
+                }
             }
         }
     }

@@ -84,7 +84,7 @@ class PpOcrV5EngineTest {
         )
         assertEquals(setOf("ta"), PpOcrV5ScriptPack.normalizeSelection(setOf("tamil")))
         assertEquals(setOf("te"), PpOcrV5ScriptPack.normalizeSelection(setOf("telugu")))
-        assertEquals(setOf("ru", "be", "uk"), PpOcrV5ScriptPack.normalizeSelection(setOf("cyrillic")))
+        assertEquals(setOf("ru", "be", "uk", "rs_cyrillic", "bg"), PpOcrV5ScriptPack.normalizeSelection(setOf("cyrillic")))
         assertEquals(setOf("korean"), PpOcrV5ScriptPack.normalizeSelection(setOf("korean")))
         assertEquals(setOf("en"), PpOcrV5ScriptPack.normalizeSelection(setOf("unknown")))
     }

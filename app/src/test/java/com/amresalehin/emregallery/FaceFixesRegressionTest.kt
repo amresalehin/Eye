@@ -368,6 +368,9 @@ class FaceFixesRegressionTest {
         assertNotNull("Person record Charlie must be preserved across model version updates", charlie)
         assertEquals("Charlie", charlie!!.displayName)
         assertEquals(photoUri, charlie.sampleUri)
+        assertEquals(photoUri, charlie.portraitUri)
+        assertEquals(0, charlie.portraitFaceIndex)
+        assertEquals(RectF(12f, 12f, 52f, 52f), charlie.portraitBounds)
     }
 
     @Test

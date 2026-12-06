@@ -75,6 +75,9 @@ fun OcrIndexingCard(
         isBestModel -> "tess_best"
         else -> "tess_fast"
     }
+    val selectedPpOcrLanguages = remember(ocrState.ppOcrScriptPacks) {
+        PpOcrV5ScriptPack.normalizeSelection(ocrState.ppOcrScriptPacks)
+    }
 
     var showActionMenu by remember { mutableStateOf(false) }
     var downloadingLanguageCode by remember { mutableStateOf<String?>(null) }
@@ -444,9 +447,9 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Language(s) Label (No explanatory text)
+                // Show the full engine catalogue; selection is indicated by each language chip.
                 Text(
-                    text = "Language(s)",
+                    text = if (isPpOcr) "Supported Languages (${PpOcrV5ScriptPack.entries.size})" else "Language(s)",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -456,18 +459,18 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Compact chips for the selected PP-OCRv5 languages; use OCR Settings to manage the full catalogue.
+                // Render every officially supported PP-OCRv5 language, not only the saved selection.
                 if (isPpOcr) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .testTag("ocr_languages_ppocr_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PpOcrV5ScriptPack.resolveSelection(ocrState.ppOcrScriptPacks).forEach { pack ->
+                        PpOcrV5ScriptPack.entries.forEach { pack ->
                             val familyCode = pack.modelFamily.code
-                            val isSelected = pack.code in ocrState.ppOcrScriptPacks
+                            val isSelected = pack.code in selectedPpOcrLanguages
                             val isReady = readyPpOcrPacks?.contains(familyCode) == true
                             val availability = when {
                                 downloadingLanguageCode == familyCode -> LanguageChipAvailability.PREPARING

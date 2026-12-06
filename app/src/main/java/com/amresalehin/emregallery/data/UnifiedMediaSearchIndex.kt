@@ -258,7 +258,113 @@ class UnifiedMediaSearchIndex(
             if (ok && results.isNotEmpty()) return results
         }
 
-        return emptyMap()
+        return searchLike(db, trimmed, limit)
+    }
+
+    private fun searchLike(db: SQLiteDatabase, query: String, limit: Int?): Map<String, Float> {
+        val tokens = Regex("[\\p{L}\\p{N}]+")
+            .findAll(query.lowercase(Locale.ROOT))
+            .map { it.value }
+            .toList()
+        if (tokens.isEmpty()) return emptyMap()
+        val columns = listOf("ocr_text", "vlm_description", "tags", "category", "extracted_text_markdown")
+        val predicates = tokens.map {
+            "(" + columns.joinToString(" OR ") { col -> "$col COLLATE NOCASE LIKE ? ESCAPE char(92)" } + ")"
+        }
+        val args = buildList {
+            tokens.forEach { token ->
+                val pattern = "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                columns.forEach { add(pattern) }
+            }
+        }
+        val sql = buildString {
+            append("SELECT media_uri FROM $TABLE_DOCS WHERE ${predicates.joinToString(" AND ")} ORDER BY updated_at DESC")
+            if (limit != null && limit > 0) append(" LIMIT ").append(limit)
+        }
+        val results = LinkedHashMap<String, Float>()
+        runCatching {
+            db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+                var rank = 0
+                while (cursor.moveToNext()) {
+                    results[cursor.getString(0)] = 1.0f / (1f + rank * 0.05f)
+                    rank++
+                }
+            }
+        }
+        return results
+    }
+
+    @Synchronized
+    fun clearAiMetadataForUri(mediaUri: String) {
+        upsertPartial(
+            mediaUri = mediaUri,
+            vlmDescription = "",
+            tags = "",
+            category = "",
+            extractedTextMarkdown = ""
+        )
+    }
+
+    @Synchronized
+    fun clearAllAiMetadata() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply {
+                put("vlm_description", "")
+                put("tags", "")
+                put("category", "")
+                put("extracted_text_markdown", "")
+            }
+            db.update(TABLE_DOCS, cv, null, null)
+            rebuildFts(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun clearAllOcrText() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply { put("ocr_text", "") }
+            db.update(TABLE_DOCS, cv, null, null)
+            rebuildFts(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun rebuildFts(db: SQLiteDatabase) {
+        if (!hasFtsTable(db)) return
+        db.delete(TABLE_FTS, null, null)
+        db.rawQuery(
+            "SELECT rowid, media_uri, ocr_text, vlm_description, tags, category, extracted_text_markdown FROM $TABLE_DOCS",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val ocr = cursor.getString(2).orEmpty()
+                val desc = cursor.getString(3).orEmpty()
+                val tags = cursor.getString(4).orEmpty()
+                val cat = cursor.getString(5).orEmpty()
+                val md = cursor.getString(6).orEmpty()
+                if (ocr.isNotBlank() || desc.isNotBlank() || tags.isNotBlank() || cat.isNotBlank() || md.isNotBlank()) {
+                    val ftsCv = ContentValues().apply {
+                        put("rowid", cursor.getLong(0))
+                        put("media_uri", cursor.getString(1))
+                        put("ocr_text", ocr)
+                        put("vlm_description", desc)
+                        put("tags", tags)
+                        put("category", cat)
+                        put("extracted_text_markdown", md)
+                    }
+                    db.insert(TABLE_FTS, null, ftsCv)
+                }
+            }
+        }
     }
 
     @Synchronized

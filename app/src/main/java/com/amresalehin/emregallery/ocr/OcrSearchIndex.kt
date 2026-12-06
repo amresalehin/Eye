@@ -254,6 +254,10 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
+        runCatching {
+            com.amresalehin.emregallery.data.UnifiedMediaSearchIndex.getInstance(appContext)
+                .clearAllOcrText()
+        }
     }
 
     @Synchronized

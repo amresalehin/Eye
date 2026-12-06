@@ -162,10 +162,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         }
 
     private fun createAiSearchIndex(db: SQLiteDatabase) {
-        // Android's platform SQLite supports FTS4, but FTS5 availability varies by
-        // API level and system image. Robolectric may not expose FTS5 even when the
-        // target device does; keep the real capability fallback instead of assuming
-        // a particular tokenizer/module is available.
         val fts5Created = runCatching {
             db.execSQL(
                 """
@@ -185,21 +181,23 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         }.getOrDefault(false)
 
         if (!fts5Created) {
-            db.execSQL(
-                """
-                CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
-                    media_uri,
-                    title,
-                    description,
-                    tags,
-                    collections,
-                    search_grams,
-                    notindexed=media_uri,
-                    tokenize=unicode61 "remove_diacritics=2",
-                    prefix='1,2,3,4,5'
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
+                        media_uri,
+                        title,
+                        description,
+                        tags,
+                        collections,
+                        search_grams,
+                        notindexed=media_uri,
+                        tokenize=unicode61 "remove_diacritics=2",
+                        prefix='1,2,3,4,5'
+                    )
+                    """.trimIndent()
                 )
-                """.trimIndent()
-            )
+            }
         }
     }
 
@@ -645,6 +643,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
+        runCatching { UnifiedMediaSearchIndex.getInstance(appContext).clearAiMetadataForUri(uri) }
         AiStoreEvents.notifyMediaUpdated(uri)
     }
 
@@ -722,6 +721,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         if (hasAiSearchIndex(db)) db.delete("ai_search_fts", null, null)
         db.delete(TABLE_ANALYSIS, null, null)
+        runCatching { UnifiedMediaSearchIndex.getInstance(appContext).clearAllAiMetadata() }
         AiStoreEvents.notifyMediaUpdated()
     }
 

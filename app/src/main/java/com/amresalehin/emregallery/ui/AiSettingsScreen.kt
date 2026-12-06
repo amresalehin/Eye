@@ -185,14 +185,14 @@ fun AiSettingsScreen(
         (apiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) && modelInput.isNotBlank()
     val testActionLabel = when {
         isTestingCapabilities -> "Testing…"
-        testError != null || capabilityReport?.fullyReady == false -> "Retry test"
+        testError != null || capabilityReport?.fullyReady == false -> "Retry Test"
         endpointTestPassed -> "Tested"
         else -> "Test"
     }
     val saveActionLabel = when {
         isSavingConfig -> "Saving…"
         actionFeedback == "Saved" -> "Saved"
-        saveError != null -> "Retry save"
+        saveError != null -> "Retry Save"
         else -> "Save"
     }
     val testButtonEnabled = canTest && actionFeedback != "Saved"
@@ -259,7 +259,7 @@ fun AiSettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = defaultProvider?.let { "${it.name} · ${it.modelId}" } ?: "No model configured",
+                                    text = defaultProvider?.let { "${it.name} · ${it.modelId}" } ?: "No Model Configured",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -268,7 +268,7 @@ fun AiSettingsScreen(
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Choose default model",
+                                    contentDescription = "Choose Default Model",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -300,7 +300,7 @@ fun AiSettingsScreen(
                                         {
                                             Icon(
                                                 Icons.Default.Check,
-                                                contentDescription = "Default model",
+                                                contentDescription = "Default Model",
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
                                         }
@@ -365,7 +365,7 @@ fun AiSettingsScreen(
                                 },
                                 modifier = Modifier.testTag("ai_add_provider_button")
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "Add model")
+                                Icon(Icons.Default.Add, contentDescription = "Add Model")
                             }
                         }
 
@@ -463,7 +463,7 @@ fun AiSettingsScreen(
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Text(
-                                                text = "Edit model",
+                                                text = "Edit Model",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold
                                             )
@@ -478,7 +478,7 @@ fun AiSettingsScreen(
                                             nameFocusRequester.requestFocus()
                                             keyboardController?.show()
                                         }) {
-                                                        Icon(Icons.Default.Close, contentDescription = "Clear name")
+                                                        Icon(Icons.Default.Close, contentDescription = "Clear Name")
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
@@ -503,7 +503,7 @@ fun AiSettingsScreen(
                                                         baseUrlInput = ""; capabilityReport = null; testError = null
                                                         actionFeedback = null; saveError = null; testedEndpointSignature = null
                                                         baseUrlFocusRequester.requestFocus(); keyboardController?.show()
-                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear base URL") }
+                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear Base URL") }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(baseUrlFocusRequester)
@@ -527,7 +527,7 @@ fun AiSettingsScreen(
                                                         apiKeyInput = ""; capabilityReport = null; testError = null
                                                         actionFeedback = null; saveError = null; testedEndpointSignature = null
                                                         apiKeyFocusRequester.requestFocus(); keyboardController?.show()
-                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear API key") }
+                                                    }) { Icon(Icons.Default.Close, contentDescription = "Clear API Key") }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier.fillMaxWidth().focusRequester(apiKeyFocusRequester)
@@ -597,7 +597,7 @@ fun AiSettingsScreen(
                                                                         testedEndpointSignature = if (report.fullyReady) endpointSignature else null
                                                                     }
                                                                     .onFailure { error ->
-                                                                        testError = error.message ?: "Endpoint test failed"
+                                                                        testError = error.message ?: "Endpoint Test Failed"
                                                                     }
                                                             } finally {
                                                                 isTestingCapabilities = false
@@ -630,7 +630,7 @@ fun AiSettingsScreen(
                                                                 actionFeedback = "Saved"
                                                                 testedEndpointSignature = null
                                                             } catch (error: Exception) {
-                                                                saveError = error.message ?: "Could not save model"
+                                                                saveError = error.message ?: "Could Not Save Model"
                                                             } finally {
                                                                 isSavingConfig = false
                                                             }
@@ -696,7 +696,7 @@ fun AiSettingsScreen(
                                                             nameFocusRequester.requestFocus()
                                                             keyboardController?.show()
                                                         }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear name")
+                                            Icon(Icons.Default.Close, contentDescription = "Clear Name")
                                         }
                                     }
                                 },
@@ -736,7 +736,7 @@ fun AiSettingsScreen(
                                             actionFeedback = null
                                             saveError = null
                                             testedEndpointSignature = null
-                                        }) { Icon(Icons.Default.Close, contentDescription = "Clear base URL") }
+                                        }) { Icon(Icons.Default.Close, contentDescription = "Clear Base URL") }
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -775,7 +775,7 @@ fun AiSettingsScreen(
                                             actionFeedback = null
                                             saveError = null
                                             testedEndpointSignature = null
-                                        }) { Icon(Icons.Default.Close, contentDescription = "Clear API key") }
+                                        }) { Icon(Icons.Default.Close, contentDescription = "Clear API Key") }
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -799,7 +799,7 @@ fun AiSettingsScreen(
                                     },
                                     singleLine = true,
                                     label = { Text("Model") },
-                                    placeholder = { Text("Enter or select model") },
+                                    placeholder = { Text("Enter Or Select Model") },
                                     trailingIcon = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             if (modelInput.isNotEmpty() && isModelFocused) {
@@ -835,7 +835,7 @@ fun AiSettingsScreen(
                                                                     isModelMenuExpanded = false
                                                                 }
                                                                 .onFailure { error ->
-                                                                    modelFetchError = error.message ?: "Could not fetch models"
+                                                                    modelFetchError = error.message ?: "Could Not Fetch Models"
                                                                     isModelMenuExpanded = false
                                                                 }
                                                         } finally {
@@ -856,7 +856,7 @@ fun AiSettingsScreen(
                                                 } else {
                                                     Icon(
                                                         imageVector = Icons.Default.Refresh,
-                                                        contentDescription = "Fetch models",
+                                                        contentDescription = "Fetch Models",
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
@@ -868,7 +868,7 @@ fun AiSettingsScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.ArrowDropDown,
-                                                    contentDescription = "Show available models"
+                                                    contentDescription = "Show Available Models"
                                                 )
                                             }
                                         }
@@ -946,7 +946,7 @@ fun AiSettingsScreen(
                                                         }
                                                     }
                                                     .onFailure { err ->
-                                                        testError = err.message ?: "Endpoint test failed"
+                                                        testError = err.message ?: "Endpoint Test Failed"
                                                     }
                                             } finally {
                                                 isTestingCapabilities = false
@@ -1009,7 +1009,7 @@ fun AiSettingsScreen(
                                                     testError = null
                                                 }.onFailure { error ->
                                                     actionFeedback = null
-                                                    saveError = error.message ?: "Could not save AI provider"
+                                                    saveError = error.message ?: "Could Not Save AI Provider"
                                                 }
                                             } finally {
                                                 isSavingConfig = false
@@ -1143,7 +1143,7 @@ fun AiSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Privacy & guardrails",
+                        text = "Privacy & Guardrails",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1184,7 +1184,7 @@ fun AiSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Share GPS & face names with cloud",
+                                text = "Share GPS & Face Names With Cloud",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1199,7 +1199,7 @@ fun AiSettingsScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Cloud-excluded folders",
+                            text = "Cloud-Excluded Folders",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
@@ -1211,7 +1211,7 @@ fun AiSettingsScreen(
                             OutlinedTextField(
                                 value = excludedFolderInput,
                                 onValueChange = { excludedFolderInput = it },
-                                label = { Text("Folder path (e.g. DCIM/IDs)") },
+                                label = { Text("Folder Path (Example: DCIM/IDs)") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -1263,7 +1263,7 @@ fun AiSettingsScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Close,
-                                                    contentDescription = "Remove excluded folder $folder",
+                                                    contentDescription = "Remove Excluded Folder $folder",
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
@@ -1294,7 +1294,7 @@ fun AiSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Request delay",
+                            text = "Request Delay",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1352,8 +1352,8 @@ fun AiSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("No delay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("5 s max", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No Delay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("5 s Max", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1371,7 +1371,7 @@ fun AiSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Custom prompt",
+                        text = "Custom Prompt",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1382,7 +1382,7 @@ fun AiSettingsScreen(
                             promptSaveMessage = null
                             promptSaveError = null
                         },
-                        label = { Text("Editable prompt") },
+                        label = { Text("Editable Prompt") },
                         minLines = 12,
                         maxLines = 20,
                         shape = RoundedCornerShape(14.dp),
@@ -1397,7 +1397,7 @@ fun AiSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Output requirements",
+                            text = "Output Requirements",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1408,7 +1408,7 @@ fun AiSettingsScreen(
                                 promptSaveMessage = null
                                 promptSaveError = null
                             },
-                            label = { Text("Output requirements sent to API") },
+                            label = { Text("Output Requirements Sent To API") },
                             minLines = 8,
                             maxLines = 18,
                             shape = RoundedCornerShape(14.dp),
@@ -1428,7 +1428,7 @@ fun AiSettingsScreen(
                                 savePromptSettings(
                                     template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
                                     requirements = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
-                                    successMessage = "Default prompt restored"
+                                    successMessage = "Default Prompt Restored"
                                 )
                             },
                             enabled = !isSavingPrompt,
@@ -1436,14 +1436,14 @@ fun AiSettingsScreen(
                                 .weight(1f)
                                 .testTag("ai_custom_prompt_reset_button")
                         ) {
-                            Text("Reset to Default")
+                            Text("Reset To Default")
                         }
                         Button(
                             onClick = {
                                 savePromptSettings(
                                     template = promptInput,
                                     requirements = outputRequirementsInput,
-                                    successMessage = "Custom prompt saved"
+                                    successMessage = "Custom Prompt Saved"
                                 )
                             },
                             enabled = !isSavingPrompt,
@@ -1513,8 +1513,8 @@ fun AiSettingsScreen(
     providerToDelete?.let { (providerId, providerName) ->
         AlertDialog(
             onDismissRequest = { providerToDelete = null },
-            title = { Text("Delete model?") },
-            text = { Text("Delete $providerName and its saved API key? This cannot be undone.") },
+            title = { Text("Delete Model?") },
+            text = { Text("Delete $providerName And Its Saved API Key? This Cannot Be Undone.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1560,7 +1560,7 @@ private fun CapabilityResultRow(
     ) {
         Icon(
             imageVector = if (result.supported) Icons.Default.CheckCircle else Icons.Default.Cancel,
-            contentDescription = if (result.supported) "$label supported" else "$label failed",
+            contentDescription = if (result.supported) "$label Supported" else "$label Failed",
             tint = if (result.supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             modifier = Modifier.size(16.dp)
         )

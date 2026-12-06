@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
+import com.amresalehin.emregallery.data.UnifiedMediaSearchIndex
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -63,6 +64,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     null,
     DB_VERSION
 ) {
+    private val appContext: Context = context.applicationContext
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -140,6 +142,8 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             if (!hasColumn(db, TABLE_ANALYSIS, "extracted_text_markdown")) {
                 db.execSQL("ALTER TABLE $TABLE_ANALYSIS ADD COLUMN extracted_text_markdown TEXT")
             }
+        }
+        if (oldVersion < 7) {
             db.execSQL("DROP TABLE IF EXISTS ai_search_fts")
             createAiSearchIndex(db)
             rebuildAiSearchIndex(db)
@@ -158,24 +162,55 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         }
 
     private fun createAiSearchIndex(db: SQLiteDatabase) {
-        runCatching {
+        val fts5Created = runCatching {
             db.execSQL(
                 """
-                CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
-                    media_uri,
+                CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts5(
+                    media_uri UNINDEXED,
                     title,
                     description,
                     tags,
                     collections,
                     search_grams,
-                    notindexed=media_uri,
-                    tokenize=unicode61 "remove_diacritics=2",
-                    prefix='1,2,3,4,5'
+                    tokenize='unicode61 remove_diacritics 2',
+                    prefix='1 2 3 4 5'
                 )
                 """.trimIndent()
             )
+            true
+        }.getOrDefault(false)
+
+        if (!fts5Created) {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
+                        media_uri,
+                        title,
+                        description,
+                        tags,
+                        collections,
+                        search_grams,
+                        notindexed=media_uri,
+                        tokenize=unicode61 "remove_diacritics=2",
+                        prefix='1,2,3,4,5'
+                    )
+                    """.trimIndent()
+                )
+            }
         }
     }
+
+    internal fun isUsingFts5(): Boolean = isFts5Table(readableDatabase)
+
+    private fun isFts5Table(db: SQLiteDatabase): Boolean =
+        db.rawQuery(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_search_fts' LIMIT 1",
+            null
+        ).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) return@use false
+            cursor.getString(0).contains("fts5", ignoreCase = true)
+        }
 
     private fun hasAiSearchIndex(db: SQLiteDatabase): Boolean =
         db.rawQuery(
@@ -353,6 +388,18 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
+        if (analysis.isCompleted) {
+            runCatching {
+                UnifiedMediaSearchIndex.getInstance(appContext).upsertAiMetadata(
+                    mediaUri = analysis.mediaUri,
+                    title = analysis.title,
+                    description = analysis.description,
+                    tags = analysis.tags,
+                    category = analysis.category,
+                    extractedTextMarkdown = analysis.extractedTextMarkdown
+                )
+            }
+        }
         AiStoreEvents.notifyMediaUpdated(analysis.mediaUri)
     }
 
@@ -409,6 +456,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         val matchQuery = buildAiFtsQuery(trimmed)
         if (hasAiSearchDocuments(db) && matchQuery != null) {
+            val useBm25 = isFts5Table(db)
             val sql = buildString {
                 append(
                     """
@@ -421,9 +469,13 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                     WHERE ai_search_fts MATCH ? AND a.status = ?
                     ORDER BY
                         CASE WHEN a.title COLLATE NOCASE LIKE ? THEN 0 ELSE 1 END,
-                        a.analyzed_at_millis DESC
                     """.trimIndent()
                 )
+                if (useBm25) {
+                    append(" bm25(ai_search_fts) ASC, a.analyzed_at_millis DESC")
+                } else {
+                    append(" a.analyzed_at_millis DESC")
+                }
                 if (limit != null && limit > 0) append(" LIMIT ").append(limit)
             }
             val results = LinkedHashMap<String, AiMediaAnalysis>()
@@ -723,7 +775,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "emre_ai_metadata.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
         private const val TABLE_ANALYSIS = "ai_media_analysis"
 
         @Volatile

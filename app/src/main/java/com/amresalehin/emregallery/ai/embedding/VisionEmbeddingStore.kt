@@ -28,6 +28,7 @@ class VisionEmbeddingStore(
     null,
     DB_VERSION
 ) {
+    private val appContext: Context = context.applicationContext
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -95,6 +96,12 @@ class VisionEmbeddingStore(
             cv,
             SQLiteDatabase.CONFLICT_REPLACE
         )
+        if (zeroShotTags.isNotEmpty()) {
+            runCatching {
+                com.amresalehin.emregallery.data.UnifiedMediaSearchIndex.getInstance(appContext)
+                    .upsertZeroShotTags(mediaUri, zeroShotTags)
+            }
+        }
     }
 
     fun hasMediaEmbedding(mediaUri: String, modelId: String): Boolean =

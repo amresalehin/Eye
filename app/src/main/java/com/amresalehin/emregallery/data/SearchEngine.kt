@@ -243,6 +243,7 @@ class SearchEngine(private val context: Context) {
     private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
     private val locationCache = PhotoMapLocationCache.getInstance(context.applicationContext)
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
+    private val unifiedIndex = UnifiedMediaSearchIndex.getInstance(context.applicationContext)
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!
@@ -799,10 +800,11 @@ class SearchEngine(private val context: Context) {
         data class QueryIndexHits(
             val ai: Map<String, AiMediaAnalysis>,
             val ocr: Set<String>,
-            val vectors: Map<String, Float>
+            val vectors: Map<String, Float>,
+            val unified: Map<String, Float>
         )
         val indexHits = if (q.isBlank()) {
-            QueryIndexHits(ai = emptyMap(), ocr = emptySet(), vectors = emptyMap())
+            QueryIndexHits(ai = emptyMap(), ocr = emptySet(), vectors = emptyMap(), unified = emptyMap())
         } else {
             coroutineScope {
                 val ai = async(Dispatchers.IO) {
@@ -820,12 +822,23 @@ class SearchEngine(private val context: Context) {
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptyMap() }
                 }
-                QueryIndexHits(ai = ai.await(), ocr = ocr.await(), vectors = vectors.await())
+                val unified = async(Dispatchers.IO) {
+                    try { unifiedIndex.search(q) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyMap() }
+                }
+                QueryIndexHits(
+                    ai = ai.await(),
+                    ocr = ocr.await(),
+                    vectors = vectors.await(),
+                    unified = unified.await()
+                )
             }
         }
         val aiQueryMatches = indexHits.ai
         val ocrMatchUris = indexHits.ocr
         val vectorMatchScores = indexHits.vectors
+        val unifiedFtsScores = indexHits.unified
         val coreMatchScores = if (q.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
                 val score = computeCoreMatchScore(item, q)
@@ -846,6 +859,7 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
             matchingUris.addAll(vectorMatchScores.keys)
+            matchingUris.addAll(unifiedFtsScores.keys)
             matchingUris.addAll(customMetadataMatchUris)
             customAlbums.asSequence()
                 .filter { it.name.contains(q, ignoreCase = true) }
@@ -1039,7 +1053,8 @@ class SearchEngine(private val context: Context) {
                     ocrMatched = item.uri in ocrMatchUris
                 )
                 val vectorScore = ((vectorMatchScores[item.uri] ?: 0f) * 120f).toInt()
-                val score = coreScore + enrichmentScore + vectorScore
+                val unifiedScore = ((unifiedFtsScores[item.uri] ?: 0f) * 80f).toInt()
+                val score = coreScore + enrichmentScore + vectorScore + unifiedScore
                 if (score > 0) item to score else null
             }
             scoredItems.sortedByDescending { it.second }.map { it.first }

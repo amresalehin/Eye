@@ -119,8 +119,32 @@ class VisionEmbeddingPipelineTest {
 
             // Verify SearchEngine finds unanalyzed photos purely via local vector similarity.
             val media = listOf(
-                MediaItem(id = 1L, uri = sunsetUri, name = "IMG_8831.JPG", mimeType = "image/png", dateAddedSeconds = 100L),
-                MediaItem(id = 2L, uri = receiptUri, name = "IMG_8832.JPG", mimeType = "image/png", dateAddedSeconds = 101L)
+                MediaItem(
+                    id = 1L,
+                    uri = sunsetUri,
+                    name = "IMG_8831.JPG",
+                    mimeType = "image/png",
+                    dateAddedSeconds = 100L,
+                    dateTakenMillis = 100_000L,
+                    sizeBytes = 1024L,
+                    width = 16,
+                    height = 16,
+                    relativePath = "DCIM/Camera",
+                    isVideo = false
+                ),
+                MediaItem(
+                    id = 2L,
+                    uri = receiptUri,
+                    name = "IMG_8832.JPG",
+                    mimeType = "image/png",
+                    dateAddedSeconds = 101L,
+                    dateTakenMillis = 101_000L,
+                    sizeBytes = 1024L,
+                    width = 16,
+                    height = 16,
+                    relativePath = "DCIM/Camera",
+                    isVideo = false
+                )
             )
             val searchResult = SearchEngine(context).searchMedia(
                 query = "sunset at the beach",

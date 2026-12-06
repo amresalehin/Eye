@@ -18,5 +18,7 @@ data class MediaItem(
     val durationMillis: Long = 0L,
     val isTrashed: Boolean = false,
     /** Clockwise video-track rotation from MediaStore (0, 90, 180, or 270 degrees). */
-    val orientationDegrees: Int = 0
+    val orientationDegrees: Int = 0,
+    /** MediaStore row modification time, in seconds since epoch; used to invalidate EXIF date cache. */
+    val dateModifiedSeconds: Long = 0L
 )

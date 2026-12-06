@@ -1,11 +1,57 @@
 package com.amresalehin.emregallery.ui
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeFastScrollbarVisibilityTest {
+
+    @Test
+    fun fastScrollbarDragMapsThumbMovementToContinuousContentPixels() {
+        assertEquals(
+            28.125f,
+            calculateFastScrollbarDragScrollOffsetPx(
+                thumbTopPx = 101.25f,
+                dragStartThumbTopPx = 100f,
+                maxThumbTravelPx = 400f,
+                estimatedScrollRangePx = 9_000f
+            ),
+            0.001f
+        )
+        assertEquals(
+            -28.125f,
+            calculateFastScrollbarDragScrollOffsetPx(
+                thumbTopPx = 98.75f,
+                dragStartThumbTopPx = 100f,
+                maxThumbTravelPx = 400f,
+                estimatedScrollRangePx = 9_000f
+            ),
+            0.001f
+        )
+    }
+
+    @Test
+    fun fastScrollbarDragReturnsZeroForInvalidGeometry() {
+        assertEquals(
+            0f,
+            calculateFastScrollbarDragScrollOffsetPx(
+                thumbTopPx = 110f,
+                dragStartThumbTopPx = 100f,
+                maxThumbTravelPx = 0f,
+                estimatedScrollRangePx = 9_000f
+            ),
+            0.001f
+        )
+        assertEquals(
+            0f,
+            calculateFastScrollbarDragScrollOffsetPx(
+                thumbTopPx = 110f,
+                dragStartThumbTopPx = 100f,
+                maxThumbTravelPx = 400f,
+                estimatedScrollRangePx = Float.NaN
+            ),
+            0.001f
+        )
+    }
 
     @Test
     fun fastScrollbarThumbUsesFixed56DpLength() {
@@ -88,9 +134,9 @@ class HomeFastScrollbarVisibilityTest {
     }
 
     @Test
-    fun fastScrollbarThumbCenterMatchesGroupMarkerCenterlineAtAnyDensity() {
+    fun fastScrollbarThumbIsCenteredOnRailAtAnyDensity() {
         val density = 3f
-        val markerCenterPx = 32f * density
+        val thumbCenterPx = 32f * density
         val thumbWidthPx = FAST_SCROLLBAR_THUMB_WIDTH_DP * density
 
         val thumbLeftPx = calculateFastScrollbarThumbLeftPx(

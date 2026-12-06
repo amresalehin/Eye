@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -239,6 +240,58 @@ internal fun hasReachedNormalScrollDatePillThreshold(
     currentItemIndex: Int
 ): Boolean = abs(currentItemIndex - startingItemIndex) >= NORMAL_SCROLL_DATE_PILL_REVEAL_ITEM_DELTA
 
+/** Keep group markers legible on long timelines without drawing an excessive number of dots. */
+internal fun shouldDrawFastScrollMarker(
+    index: Int,
+    markerCount: Int,
+    sectionItemIndex: Int,
+    activeItemIndex: Int?,
+    maxMarkers: Int = 48
+): Boolean {
+    if (markerCount <= 0 || maxMarkers <= 0 || index !in 0 until markerCount) return false
+    val stride = ((markerCount + maxMarkers - 1) / maxMarkers).coerceAtLeast(1)
+    return index % stride == 0 || sectionItemIndex == activeItemIndex
+}
+
+/** Build marker geometry only when section/layout geometry changes, not on every scroll pixel. */
+private fun buildFastScrollbarMarkerPath(
+    sections: List<FastScrollSection>,
+    geometry: FastScrollbarGeometry,
+    markerCenterX: Float,
+    markerRadius: Float
+): Path = Path().apply {
+    if (!geometry.canScroll || geometry.totalItemsCount <= 0 || geometry.visibleItemsCount <= 0) {
+        return@apply
+    }
+
+    sections.forEachIndexed { index, section ->
+        if (
+            shouldDrawFastScrollMarker(
+                index = index,
+                markerCount = sections.size,
+                sectionItemIndex = section.itemIndex,
+                activeItemIndex = null
+            ) &&
+            section.itemIndex in 0 until geometry.totalItemsCount
+        ) {
+            val markerTop = (
+                section.itemIndex.toFloat() / geometry.maxIndex
+            ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+            val markerY = (
+                markerTop + geometry.thumbHeightPx / 2f
+            ).coerceIn(0f, geometry.maxThumbTravelPx + geometry.thumbHeightPx)
+            addOval(
+                Rect(
+                    left = markerCenterX - markerRadius,
+                    top = markerY - markerRadius,
+                    right = markerCenterX + markerRadius,
+                    bottom = markerY + markerRadius
+                )
+            )
+        }
+    }
+}
+
 private fun findActiveFastScrollSection(
     sections: List<FastScrollSection>,
     firstVisibleItemIndex: Int
@@ -393,6 +446,25 @@ internal fun HomeFastScrollbar(
             }
 
             val thumbCenterX = remember(density) { with(density) { 32.dp.toPx() } }
+            val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
+            val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
+            val markerPath = remember(
+                sections,
+                scrollbarGeometry.totalItemsCount,
+                scrollbarGeometry.maxIndex,
+                scrollbarGeometry.thumbHeightPx,
+                scrollbarGeometry.maxThumbTravelPx,
+                scrollbarGeometry.canScroll,
+                thumbCenterX,
+                markerRadiusPx
+            ) {
+                buildFastScrollbarMarkerPath(
+                    sections = sections,
+                    geometry = scrollbarGeometry,
+                    markerCenterX = thumbCenterX,
+                    markerRadius = markerRadiusPx
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -408,6 +480,27 @@ internal fun HomeFastScrollbar(
                     val geometry = scrollbarGeometry
                     val metrics = scrollbarMetricsState.value
                     if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
+
+                    // Group dots stay on the scrollbar's centerline; the active group is
+                    // emphasized separately. Neither indicator affects thumb drag behavior.
+                    drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
+                    val activeGroup = activeGroupSection
+                    if (
+                        activeGroup != null &&
+                        activeGroup.itemIndex in 0 until geometry.totalItemsCount
+                    ) {
+                        val activeMarkerTop = (
+                            activeGroup.itemIndex.toFloat() / geometry.maxIndex
+                        ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                        val activeMarkerY = (
+                            activeMarkerTop + geometry.thumbHeightPx / 2f
+                        ).coerceIn(0f, size.height)
+                        drawCircle(
+                            color = thumbColor.copy(alpha = 0.98f),
+                            radius = activeMarkerRadiusPx,
+                            center = Offset(thumbCenterX, activeMarkerY)
+                        )
+                    }
 
                     val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
                     val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()
@@ -714,6 +807,25 @@ internal fun HomeFastGridScrollbar(
         }
     }
     val thumbCenterX = remember(density) { with(density) { 32.dp.toPx() } }
+    val markerRadiusPx = remember(density) { with(density) { 1.6.dp.toPx() } }
+    val activeMarkerRadiusPx = remember(density) { with(density) { 2.25.dp.toPx() } }
+    val markerPath = remember(
+        sections,
+        scrollbarGeometry.totalItemsCount,
+        scrollbarGeometry.maxIndex,
+        scrollbarGeometry.thumbHeightPx,
+        scrollbarGeometry.maxThumbTravelPx,
+        scrollbarGeometry.canScroll,
+        thumbCenterX,
+        markerRadiusPx
+    ) {
+        buildFastScrollbarMarkerPath(
+            sections = sections,
+            geometry = scrollbarGeometry,
+            markerCenterX = thumbCenterX,
+            markerRadius = markerRadiusPx
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -730,6 +842,25 @@ internal fun HomeFastGridScrollbar(
             val geometry = scrollbarGeometry
             val metrics = scrollbarMetricsState.value
             if (!metrics.canScroll || geometry.totalItemsCount <= 0) return@Canvas
+
+            drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
+            val activeGroup = activeGroupSection
+            if (
+                activeGroup != null &&
+                activeGroup.itemIndex in 0 until geometry.totalItemsCount
+            ) {
+                val activeMarkerTop = (
+                    activeGroup.itemIndex.toFloat() / geometry.maxIndex
+                ).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+                val activeMarkerY = (
+                    activeMarkerTop + geometry.thumbHeightPx / 2f
+                ).coerceIn(0f, size.height)
+                drawCircle(
+                    color = thumbColor.copy(alpha = 0.98f),
+                    radius = activeMarkerRadiusPx,
+                    center = Offset(thumbCenterX, activeMarkerY)
+                )
+            }
 
             val thumbHeight = metrics.thumbHeightPx.coerceAtMost(size.height)
             val thumbWidth = FAST_SCROLLBAR_THUMB_WIDTH_DP.dp.toPx()

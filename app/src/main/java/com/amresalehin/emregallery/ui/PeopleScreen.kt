@@ -9,7 +9,16 @@ import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -24,8 +33,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -179,7 +192,10 @@ fun PeopleScreen(
     onOpenMedia: (MediaItem) -> Unit,
     onOpenIndexStatus: () -> Unit,
     initialPersonId: String? = null,
-    isVisible: Boolean = true
+    isVisible: Boolean = true,
+    gridColumns: Int = 3,
+    gridStyle: String = "square",
+    onOpenPersonMedia: ((MediaItem, List<MediaItem>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val store = remember { FaceClusterStore.getInstance(context.applicationContext) }
@@ -360,11 +376,153 @@ fun PeopleScreen(
         }.orEmpty()
     }
 
-    val dayGroups = remember(detailMedia) {
-        groupMediaByDay(detailMedia)
+    var detailPinchGridColumns by remember(gridColumns) {
+        mutableIntStateOf(gridColumns.coerceIn(1, 6))
     }
+    var detailPinchZoomRemainder by remember { mutableFloatStateOf(1f) }
+    var detailGridStyle by remember(gridStyle) {
+        mutableStateOf(normalizeHomeGridStyle(gridStyle))
+    }
+    var detailSortOrder by remember { mutableStateOf("date_taken_desc") }
+    var detailGroupBy by remember { mutableStateOf("day") }
+    var detailFolderSortOrder by remember { mutableStateOf("name_asc") }
+    var detailListView by remember { mutableStateOf(false) }
+    var showPersonDetailViewOptions by remember(selectedPersonId) { mutableStateOf(false) }
 
-    val collapsedDayKeys = remember(selectedPersonId) { mutableStateListOf<Long>() }
+    val normalizedDetailGridStyle = normalizeHomeGridStyle(detailGridStyle)
+    val isDetailTrueMosaic = normalizedDetailGridStyle == "mosaic"
+
+    val detailListState = remember(selectedPersonId) { LazyListState() }
+    val detailStaggeredState = remember(selectedPersonId) { LazyStaggeredGridState() }
+    val useDetailTrueMosaicStaggered = isDetailTrueMosaic && !detailListView
+    val collapsedDayLabels = remember(selectedPersonId) { mutableStateListOf<String>() }
+
+    val detailGroupedRows by produceState<List<Pair<DayGroup, List<List<MediaItem>>>>>(
+        initialValue = emptyList(),
+        detailMedia,
+        detailSortOrder,
+        detailGroupBy,
+        detailFolderSortOrder,
+        detailPinchGridColumns,
+        isDetailTrueMosaic,
+        detailListView
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val sorted = when (detailSortOrder) {
+                "date_asc", "date_taken_asc" -> detailMedia.sortedWith(
+                    compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id })
+                )
+                "date_added_asc" -> detailMedia.sortedWith(compareBy({ it.dateAddedSeconds * 1000L }, { it.id }))
+                "date_added_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds * 1000L }.thenBy { it.id })
+                "name_asc" -> detailMedia.sortedWith(compareBy({ it.name.lowercase(Locale.getDefault()) }, { it.id }))
+                "name_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
+                "size_asc" -> detailMedia.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+                "size_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+                else -> detailMedia.sortedWith(
+                    compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id }
+                )
+            }
+            val groups = groupMediaBy(sorted, detailGroupBy, detailFolderSortOrder)
+            if (detailListView) {
+                groups.map { group -> group to emptyList() }
+            } else {
+                buildGroupedRows(
+                    groups = groups,
+                    columns = detailPinchGridColumns,
+                    isTrueMosaic = isDetailTrueMosaic
+                )
+            }
+        }
+    }
+    val detailViewerOrderedMedia = remember(detailGroupedRows, detailListView) {
+        if (detailListView) {
+            detailGroupedRows.flatMap { (group, _) -> group.items }
+        } else {
+            flattenHomeGridRows(detailGroupedRows)
+        }
+    }
+    val collapsedLabelSet = collapsedDayLabels.toSet()
+    val detailLeadingCount = if (selectedPerson != null) 1 else 0
+    val detailScrollbarSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        detailGroupedRows,
+        detailGroupBy,
+        detailListView,
+        collapsedLabelSet,
+        detailLeadingCount
+    ) {
+        value = withContext(Dispatchers.Default) {
+            buildFastScrollSections(
+                groupedRows = detailGroupedRows,
+                groupBy = detailGroupBy,
+                listMode = detailListView,
+                leadingItemCount = detailLeadingCount,
+                collapsedGroupLabels = collapsedLabelSet
+            )
+        }
+    }
+    val detailScrollbarPreviewSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        detailGroupedRows,
+        detailSortOrder,
+        detailListView,
+        collapsedLabelSet,
+        detailLeadingCount
+    ) {
+        value = withContext(Dispatchers.Default) {
+            buildFastScrollSortPreviewSections(
+                groupedRows = detailGroupedRows,
+                sortOrder = detailSortOrder,
+                listMode = detailListView,
+                leadingItemCount = detailLeadingCount,
+                collapsedGroupLabels = collapsedLabelSet
+            )
+        }
+    }
+    val detailMosaicScrollbarSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        detailGroupedRows,
+        useDetailTrueMosaicStaggered,
+        collapsedLabelSet,
+        detailLeadingCount
+    ) {
+        value = if (!useDetailTrueMosaicStaggered) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                buildGroupedFastScrollSections(
+                    groups = detailGroupedRows.map { (group, _) ->
+                        val count = if (group.dayLabel in collapsedLabelSet) 0 else group.items.size
+                        group.dayLabel.takeIf { it.isNotBlank() } to count
+                    },
+                    leadingItemCount = detailLeadingCount
+                )
+            }
+        }
+    }
+    val detailMosaicScrollbarPreviewSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        detailGroupedRows,
+        useDetailTrueMosaicStaggered,
+        detailSortOrder,
+        collapsedLabelSet,
+        detailLeadingCount
+    ) {
+        value = if (!useDetailTrueMosaicStaggered) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                buildGroupedGridSortPreviewSections(
+                    groups = detailGroupedRows.map { (group, _) ->
+                        val visibleItems = if (group.dayLabel in collapsedLabelSet) emptyList() else group.items
+                        group.dayLabel.takeIf { it.isNotBlank() } to visibleItems
+                    },
+                    sortOrder = detailSortOrder,
+                    leadingItemCount = detailLeadingCount
+                )
+            }
+        }
+    }
 
     BackHandler(enabled = isVisible && selectedPersonId != null) {
         if (initialPersonId != null && selectedPersonId == initialPersonId) {
@@ -618,6 +776,14 @@ fun PeopleScreen(
                     }
                 }
 
+                // View options button (Grid, Masonry, Mosaic, List, Columns, Sort, Group by)
+                IconButton(
+                    onClick = { showPersonDetailViewOptions = true },
+                    modifier = Modifier.testTag("person_detail_view_options_button")
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = "View options")
+                }
+
                 // 3-dots overflow menu (Merge, Hide, etc.)
                 Box {
                     IconButton(onClick = { personMenuExpanded = true }) {
@@ -658,169 +824,433 @@ fun PeopleScreen(
                 }
             }
 
-            // Person Profile Header (Matching Image 2)
-            if (selectedPerson != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Circular avatar with camera picker badge
-                    Box(contentAlignment = Alignment.BottomEnd) {
-                        PersonAvatar(person = selectedPerson, size = 90.dp)
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clickable { showAvatarPicker = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.PhotoCamera,
-                                    contentDescription = "Pick avatar",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
+            val detailDensity = LocalDensity.current
+            val initialDetailWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
+            var detailContainerWidth by remember(initialDetailWidth) { mutableStateOf(initialDetailWidth) }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { size ->
+                        if (size.width > 0) {
+                            detailContainerWidth = (with(detailDensity) { size.width.toDp() } - 32.dp)
+                                .coerceAtLeast(120.dp)
+                        }
+                    }
+            ) {
+                if (useDetailTrueMosaicStaggered) {
+                    val detailMosaicThumbnailSizePx = when {
+                        detailPinchGridColumns >= 4 -> 256
+                        detailPinchGridColumns == 3 -> 360
+                        else -> ThumbnailUtils.THUMBNAIL_DIMENSION
+                    }
+                    LazyVerticalStaggeredGrid(
+                        state = detailStaggeredState,
+                        columns = StaggeredGridCells.Fixed(detailPinchGridColumns.coerceIn(1, 6)),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.size >= 2) {
+                                            val zoomChange = event.calculateZoom()
+                                            if (zoomChange != 1f) {
+                                                detailPinchZoomRemainder *= zoomChange
+                                                if (detailPinchZoomRemainder < 0.82f) {
+                                                    detailPinchGridColumns = (detailPinchGridColumns + 1).coerceAtMost(6)
+                                                    detailPinchZoomRemainder = 1f
+                                                } else if (detailPinchZoomRemainder > 1.22f) {
+                                                    detailPinchGridColumns = (detailPinchGridColumns - 1).coerceAtLeast(1)
+                                                    detailPinchZoomRemainder = 1f
+                                                }
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            },
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalItemSpacing = 4.dp
+                    ) {
+                        if (selectedPerson != null) {
+                            item(
+                                key = "person_profile_header_${selectedPerson.id}",
+                                span = StaggeredGridItemSpan.FullLine,
+                                contentType = "person_profile_header"
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(contentAlignment = Alignment.BottomEnd) {
+                                        PersonAvatar(person = selectedPerson, size = 90.dp)
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clickable { showAvatarPicker = true }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PhotoCamera,
+                                                    contentDescription = "Pick avatar",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(Modifier.width(18.dp))
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = if (selectedPerson.isNamed) selectedPerson.displayName else "Add name",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selectedPerson.isNamed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable {
+                                                    renamePersonId = selectedPerson.id
+                                                    renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
+                                                }
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            IconButton(
+                                                onClick = {
+                                                    renamePersonId = selectedPerson.id
+                                                    renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Edit,
+                                                    contentDescription = "Edit name",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "${java.text.NumberFormat.getInstance().format(detailMedia.size)} ${if (detailMedia.size == 1) "photo" else "photos"}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (detailMedia.isEmpty()) {
+                            item(key = "person_empty_state", span = StaggeredGridItemSpan.FullLine, contentType = "person_empty_state") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "No photos in this group",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        } else {
+                            detailGroupedRows.forEach { (group, _) ->
+                                val isExpanded = group.dayLabel !in collapsedLabelSet
+                                if (group.dayLabel.isNotBlank()) {
+                                    item(key = "header_${group.dayKey}", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
+                                        Box(modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) {
+                                            HomeGroupHeader(
+                                                group = group,
+                                                isExpanded = isExpanded,
+                                                onToggleExpand = {
+                                                    if (isExpanded) collapsedDayLabels.add(group.dayLabel)
+                                                    else collapsedDayLabels.remove(group.dayLabel)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isExpanded) {
+                                    items(
+                                        count = group.items.size,
+                                        key = { idx -> "person_mosaic_${group.dayKey}_${group.items[idx].uri}" },
+                                        contentType = { "mosaic_item" }
+                                    ) { idx ->
+                                        val item = group.items[idx]
+                                        MosaicMediaItem(
+                                            item = item,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(trueMediaAspectRatio(item)),
+                                            thumbnailSizePx = detailMosaicThumbnailSizePx,
+                                            onOpen = { clicked ->
+                                                if (onOpenPersonMedia != null) {
+                                                    onOpenPersonMedia(clicked, detailViewerOrderedMedia)
+                                                } else {
+                                                    onOpenMedia(clicked)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    Spacer(Modifier.width(18.dp))
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = if (selectedPerson.isNamed) selectedPerson.displayName else "Add name",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selectedPerson.isNamed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable {
-                                    renamePersonId = selectedPerson.id
-                                    renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
-                                }
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            IconButton(
-                                onClick = {
-                                    renamePersonId = selectedPerson.id
-                                    renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = "Edit name",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "${java.text.NumberFormat.getInstance().format(detailMedia.size)} ${if (detailMedia.size == 1) "photo" else "photos"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (detailMedia.isNotEmpty()) {
+                        HomeFastStaggeredGridScrollbar(
+                            staggeredGridState = detailStaggeredState,
+                            columns = detailPinchGridColumns,
+                            topContentPadding = 4.dp,
+                            bottomContentPadding = 28.dp,
+                            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            sections = detailMosaicScrollbarSections,
+                            previewSections = detailMosaicScrollbarPreviewSections
                         )
                     }
-                }
-            }
-
-            // Photos grouped by date headers ("Today", "Yesterday", "Sunday", etc.) matching Image 2
-            if (detailMedia.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        "No photos in this group",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                } else {
+                LazyColumn(
+                    state = detailListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.size >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        if (zoomChange != 1f) {
+                                            detailPinchZoomRemainder *= zoomChange
+                                            if (detailPinchZoomRemainder < 0.82f) {
+                                                detailPinchGridColumns = (detailPinchGridColumns + 1).coerceAtMost(6)
+                                                detailPinchZoomRemainder = 1f
+                                            } else if (detailPinchZoomRemainder > 1.22f) {
+                                                detailPinchGridColumns = (detailPinchGridColumns - 1).coerceAtLeast(1)
+                                                detailPinchZoomRemainder = 1f
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    dayGroups.forEach { group ->
-                        val isCollapsed = group.dayKey in collapsedDayKeys
-                        item(key = "header_${group.dayKey}") {
+                    if (selectedPerson != null) {
+                        item(
+                            key = "person_profile_header_${selectedPerson.id}",
+                            contentType = "person_profile_header"
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        if (isCollapsed) collapsedDayKeys.remove(group.dayKey)
-                                        else collapsedDayKeys.add(group.dayKey)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = group.dayLabel,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                IconButton(
-                                    onClick = {
-                                        if (isCollapsed) collapsedDayKeys.remove(group.dayKey)
-                                        else collapsedDayKeys.add(group.dayKey)
-                                    },
-                                    modifier = Modifier.size(24.dp)
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    PersonAvatar(person = selectedPerson, size = 90.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clickable { showAvatarPicker = true }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.PhotoCamera,
+                                                contentDescription = "Pick avatar",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.width(18.dp))
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (isCollapsed) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                        contentDescription = if (isCollapsed) "Expand group" else "Collapse group",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = if (selectedPerson.isNamed) selectedPerson.displayName else "Add name",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selectedPerson.isNamed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.clickable {
+                                                renamePersonId = selectedPerson.id
+                                                renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
+                                            }
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        IconButton(
+                                            onClick = {
+                                                renamePersonId = selectedPerson.id
+                                                renameValue = if (selectedPerson.isNamed) selectedPerson.displayName else ""
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit name",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "${java.text.NumberFormat.getInstance().format(detailMedia.size)} ${if (detailMedia.size == 1) "photo" else "photos"}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
+                    }
 
-                        if (!isCollapsed) {
-                            val chunkedRows = group.items.chunked(3)
-                            items(chunkedRows.size, key = { rowIndex -> "row_${group.dayKey}_$rowIndex" }) { rowIndex ->
-                                val rowItems = chunkedRows[rowIndex]
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 2.dp, vertical = 1.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    for (col in 0 until 3) {
-                                        val item = rowItems.getOrNull(col)
-                                        if (item != null) {
-                                            Box(modifier = Modifier.weight(1f).aspectRatio(1f)) {
-                                                val context = LocalContext.current
-                                                AsyncImage(
-                                                    model = remember(item.uri, context) {
-                                                        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                                                    },
-                                                    contentDescription = item.name,
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .clickable { onOpenMedia(item) },
-                                                    contentScale = ContentScale.Crop
-                                                )
-                                            }
-                                        } else {
-                                            Spacer(modifier = Modifier.weight(1f))
+                    if (detailMedia.isEmpty()) {
+                        item(key = "person_empty_state", contentType = "person_empty_state") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp, horizontal = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "No photos in this group",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        detailGroupedRows.forEach { (group, rowChunks) ->
+                            val isExpanded = group.dayLabel !in collapsedLabelSet
+                            if (group.dayLabel.isNotBlank()) {
+                                item(key = "header_${group.dayKey}", contentType = "header") {
+                                    HomeGroupHeader(
+                                        group = group,
+                                        isExpanded = isExpanded,
+                                        onToggleExpand = {
+                                            if (isExpanded) collapsedDayLabels.add(group.dayLabel)
+                                            else collapsedDayLabels.remove(group.dayLabel)
                                         }
+                                    )
+                                }
+                            }
+
+                            if (isExpanded && detailListView) {
+                                items(
+                                    count = group.items.size,
+                                    key = { itemIndex -> "person_list_${group.dayKey}_${group.items[itemIndex].uri}" },
+                                    contentType = { "person_list_row" }
+                                ) { itemIndex ->
+                                    val item = group.items[itemIndex]
+                                    CollectionMediaListRow(
+                                        item = item,
+                                        selected = false,
+                                        onClick = {
+                                            if (onOpenPersonMedia != null) {
+                                                onOpenPersonMedia(item, detailViewerOrderedMedia)
+                                            } else {
+                                                onOpenMedia(item)
+                                            }
+                                        },
+                                        onLongClick = {}
+                                    )
+                                }
+                            } else if (isExpanded) {
+                                items(
+                                    count = rowChunks.size,
+                                    key = { rIdx -> "person_day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
+                                    contentType = { rIdx ->
+                                        if (isDetailTrueMosaic) "mosaic_row_${rowChunks[rIdx].size}" else "photo_row"
+                                    }
+                                ) { rowIndex ->
+                                    val openHandler: (MediaItem) -> Unit = { clicked ->
+                                        if (onOpenPersonMedia != null) {
+                                            onOpenPersonMedia(clicked, detailViewerOrderedMedia)
+                                        } else {
+                                            onOpenMedia(clicked)
+                                        }
+                                    }
+                                    if (isDetailTrueMosaic) {
+                                        TrueMosaicRow(
+                                            items = rowChunks[rowIndex],
+                                            containerWidth = detailContainerWidth,
+                                            columns = detailPinchGridColumns,
+                                            isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
+                                            onOpen = openHandler
+                                        )
+                                    } else {
+                                        JustifiedMosaicRow(
+                                            items = rowChunks[rowIndex],
+                                            containerWidth = detailContainerWidth,
+                                            rowIndex = rowIndex,
+                                            isSquare = (normalizedDetailGridStyle == "square"),
+                                            onOpen = openHandler
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+
+                if (detailMedia.isNotEmpty()) {
+                    HomeFastScrollbar(
+                        listState = detailListState,
+                        topContentPadding = 4.dp,
+                        bottomContentPadding = 28.dp,
+                        thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        sections = detailScrollbarSections,
+                        previewSections = detailScrollbarPreviewSections
+                    )
+                }
+                }
             }
         }
+    }
+
+    if (showPersonDetailViewOptions && selectedPersonId != null) {
+        HomeViewOptionsBottomSheet(
+            sortOrder = detailSortOrder,
+            groupBy = detailGroupBy,
+            folderSortOrder = detailFolderSortOrder,
+            gridColumns = detailPinchGridColumns,
+            gridStyle = detailGridStyle,
+            onSortOrderChange = { detailSortOrder = it },
+            onGroupByChange = { detailGroupBy = it },
+            onFolderSortOrderChange = { detailFolderSortOrder = it },
+            onGridColumnsChange = { detailPinchGridColumns = it.coerceIn(1, 6) },
+            onGridStyleChange = { detailGridStyle = normalizeHomeGridStyle(it) },
+            onDismiss = { showPersonDetailViewOptions = false },
+            showListOption = true,
+            listViewSelected = detailListView,
+            onListViewSelected = { detailListView = it }
+        )
     }
 
     // People view options use the same modal-sheet/card visual language as Home.

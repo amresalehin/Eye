@@ -10,6 +10,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -171,6 +176,7 @@ fun FavouritesScreen(
     val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
     val gridState = rememberLazyGridState()
+    val staggeredGridState = rememberLazyStaggeredGridState()
     val slideSelectionController = remember { HomeSlideSelectionController() }
 
     SideEffect {
@@ -428,6 +434,65 @@ fun FavouritesScreen(
                 }
                 else -> {
                     Box(Modifier.fillMaxSize()) {
+                    if (!listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic") {
+                        LazyVerticalStaggeredGrid(
+                            state = staggeredGridState,
+                            columns = StaggeredGridCells.Fixed(gridColumns.coerceIn(1, 6)),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(rememberSlideSelectionGestureModifier(slideSelectionController, staggeredGridState))
+                                .testTag("favourites_items_grid"),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalItemSpacing = 12.dp
+                        ) {
+                            sections.forEachIndexed { sectionIndex, section ->
+                                section.title?.let { title ->
+                                    item(
+                                        key = "favourites_section_${section.key}_$sectionIndex",
+                                        span = StaggeredGridItemSpan.FullLine
+                                    ) {
+                                        Text(
+                                            title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp, bottom = 2.dp)
+                                                .testTag("favourites_group_header_$sectionIndex")
+                                        )
+                                    }
+                                }
+                            staggeredItems(section.items, key = { it.uri }) { item ->
+                                val isSelected = item.uri in selectedUris
+                                FavouriteItemCard(
+                                    item = item,
+                                    isSelected = isSelected,
+                                    selectionMode = selectionMode,
+                                    dragSelectionController = slideSelectionController,
+                                    gridStyle = gridStyle,
+                                    listViewSelected = listViewSelected,
+                                    onOpen = {
+                                        if (selectionMode) {
+                                            selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
+                                        } else {
+                                            onOpen(item)
+                                        }
+                                    },
+                                    onRemoveFavourite = { onRemoveFavourite(item) }
+                                )
+                            }
+                            }
+                        }
+                        HomeFastStaggeredGridScrollbar(
+                            staggeredGridState = staggeredGridState,
+                            columns = gridColumns.coerceIn(1, 6),
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            sections = scrollbarSections,
+                            previewSections = scrollbarPreviewSections
+                        )
+                    } else {
                         LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(if (listViewSelected) 1 else gridColumns.coerceIn(1, 6)),
@@ -484,6 +549,7 @@ fun FavouritesScreen(
                             sections = scrollbarSections,
                             previewSections = scrollbarPreviewSections
                         )
+                    }
                     }
                 }
             }

@@ -18,6 +18,10 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -264,9 +268,16 @@ fun HomeScreen(
     val toggleGroupCollapse: (String) -> Unit = { groupLabel ->
         collapsedGroupLabels = toggleCollapsedGroupLabel(collapsedGroupLabels, groupLabel)
     }
-    val showCollectionBackToTop by remember(listState, isCollectionMediaView) {
+    val staggeredGridState = rememberLazyStaggeredGridState()
+    val useTrueMosaicStaggered = isTrueMosaic && !(isCollectionMediaView && collectionListView)
+
+    val showCollectionBackToTop by remember(listState, staggeredGridState, isCollectionMediaView, useTrueMosaicStaggered) {
         derivedStateOf {
-            isCollectionMediaView && (listState.firstVisibleItemIndex > 4 || listState.firstVisibleItemScrollOffset > 1200)
+            isCollectionMediaView && if (useTrueMosaicStaggered) {
+                staggeredGridState.firstVisibleItemIndex > 4 || staggeredGridState.firstVisibleItemScrollOffset > 1200
+            } else {
+                listState.firstVisibleItemIndex > 4 || listState.firstVisibleItemScrollOffset > 1200
+            }
         }
     }
     // Keep collection media clear of the solid search-and-filter header overlay.
@@ -550,6 +561,8 @@ fun HomeScreen(
     LaunchedEffect(
         isVisible,
         listState,
+        staggeredGridState,
+        useTrueMosaicStaggered,
         sortedMedia.size,
         hasMoreMedia,
         isLoadingMoreMedia,
@@ -574,10 +587,17 @@ fun HomeScreen(
         if (sortedMedia.isEmpty() || onLoadMoreMedia == null) return@LaunchedEffect
 
         snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val totalItems = layoutInfo.totalItemsCount
-            totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+            if (useTrueMosaicStaggered) {
+                val layoutInfo = staggeredGridState.layoutInfo
+                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val totalItems = layoutInfo.totalItemsCount
+                totalItems >= 5 && lastVisibleIndex >= totalItems - 8
+            } else {
+                val layoutInfo = listState.layoutInfo
+                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val totalItems = layoutInfo.totalItemsCount
+                totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+            }
         }.distinctUntilChanged().collect { nearEnd ->
             if (nearEnd) {
                 onLoadMoreMedia()
@@ -625,6 +645,52 @@ fun HomeScreen(
                 leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
                 collapsedGroupLabels = collapsedGroupLabels
             )
+        }
+    }
+    val mosaicScrollbarSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        groupedRows,
+        useTrueMosaicStaggered,
+        collapsedGroupLabels,
+        isCollectionMediaView,
+        albumTitle
+    ) {
+        value = if (!useTrueMosaicStaggered) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                buildGroupedFastScrollSections(
+                    groups = groupedRows.map { (group, _) ->
+                        val count = if (group.dayLabel in collapsedGroupLabels) 0 else group.items.size
+                        group.dayLabel.takeIf { it.isNotBlank() } to count
+                    },
+                    leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
+                )
+            }
+        }
+    }
+    val mosaicScrollbarPreviewSections by produceState<List<FastScrollSection>>(
+        initialValue = emptyList(),
+        groupedRows,
+        useTrueMosaicStaggered,
+        sortOrder,
+        collapsedGroupLabels,
+        isCollectionMediaView,
+        albumTitle
+    ) {
+        value = if (!useTrueMosaicStaggered) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                buildGroupedGridSortPreviewSections(
+                    groups = groupedRows.map { (group, _) ->
+                        val visibleItems = if (group.dayLabel in collapsedGroupLabels) emptyList() else group.items
+                        group.dayLabel.takeIf { it.isNotBlank() } to visibleItems
+                    },
+                    sortOrder = sortOrder,
+                    leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0
+                )
+            }
         }
     }
     val predictivePrefetchRows = gridData.predictivePrefetchRows
@@ -833,6 +899,194 @@ fun HomeScreen(
                 }
                 .nestedScroll(predictivePrefetchConnection)
         ) {
+        if (useTrueMosaicStaggered) {
+            val mosaicThumbnailSizePx = when {
+                pinchGridColumns >= 4 -> 256
+                pinchGridColumns == 3 -> 360
+                else -> ThumbnailUtils.THUMBNAIL_DIMENSION
+            }
+            LazyVerticalStaggeredGrid(
+                state = staggeredGridState,
+                columns = StaggeredGridCells.Fixed(pinchGridColumns.coerceIn(1, 6)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (slideSelectionController != null) {
+                            rememberSlideSelectionGestureModifier(slideSelectionController, staggeredGridState)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.size >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    if (zoomChange != 1f) {
+                                        pinchZoomRemainder *= zoomChange
+                                        if (pinchZoomRemainder < 0.82f) {
+                                            pinchGridColumns = (pinchGridColumns + 1).coerceAtMost(6)
+                                            pinchZoomRemainder = 1f
+                                        } else if (pinchZoomRemainder > 1.22f) {
+                                            pinchGridColumns = (pinchGridColumns - 1).coerceAtLeast(1)
+                                            pinchZoomRemainder = 1f
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    },
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = listTopContentPadding,
+                    bottom = bottomContentPadding
+                ),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalItemSpacing = 4.dp
+            ) {
+                if (!isCollectionMediaView && albumTitle != null) {
+                    val isCollection = albumTitle in listOf("Locked folder", "Bin", "Archive", "Favourites", "Videos", "Recently added")
+                    val collectionIcon = when (albumTitle) {
+                        "Favourites" -> Icons.Default.Favorite
+                        "Videos" -> Icons.Default.PlayCircle
+                        "Recently added" -> Icons.Default.Schedule
+                        "Locked folder" -> Icons.Default.Lock
+                        "Bin" -> Icons.Default.Delete
+                        "Archive" -> Icons.Default.Archive
+                        else -> Icons.Default.Folder
+                    }
+                    item(key = "mosaic_album_banner", span = StaggeredGridItemSpan.FullLine, contentType = "banner") {
+                        val returnProgress = LocalViewerCoordinatedProgress.current
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .destinationTopBarEntrance(returnProgress),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(collectionIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (isCollection) "Collection" else "Album", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f))
+                                    Text(albumTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (onAddPhotosToAlbum != null) {
+                                    FilledTonalButton(
+                                        onClick = onAddPhotosToAlbum,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Add photos", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                IconButton(onClick = onClearAlbumFilter, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.Close, "Clear filter", tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (sortedMedia.isEmpty() && mediaLoadError) {
+                    item(key = "home_media_load_error", span = StaggeredGridItemSpan.FullLine, contentType = "home_media_load_error") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Couldn't load media", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(6.dp))
+                            Text("Your gallery couldn't be read. Check media access and try again.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                            if (onRefresh != null) {
+                                Spacer(Modifier.height(14.dp))
+                                OutlinedButton(onClick = { onRefresh.invoke() }) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Try again")
+                                }
+                            }
+                        }
+                    }
+                } else if (sortedMedia.isEmpty() && !loading && collectionDisplayMedia.isEmpty()) {
+                    item(key = "home_mosaic_empty", span = StaggeredGridItemSpan.FullLine, contentType = "empty") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), contentAlignment = Alignment.Center) {
+                            Text("No photos or videos found", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else if (sortedMedia.isNotEmpty()) {
+                    groupedRows.forEach { (group, _) ->
+                        val isGroupExpanded = group.dayLabel !in collapsedGroupLabels
+                        if (group.dayLabel.isNotBlank()) {
+                            item(key = "header_${group.dayKey}", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
+                                Box(modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) {
+                                    HomeGroupHeader(
+                                        group = group,
+                                        isExpanded = isGroupExpanded,
+                                        onToggleExpand = { toggleGroupCollapse(group.dayLabel) }
+                                    )
+                                }
+                            }
+                        }
+                        if (isGroupExpanded) {
+                            items(
+                                count = group.items.size,
+                                key = { idx -> "mosaic_${group.dayKey}_${group.items[idx].uri}" },
+                                contentType = { "mosaic_item" }
+                            ) { idx ->
+                                val item = group.items[idx]
+                                MosaicMediaItem(
+                                    item = item,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(trueMediaAspectRatio(item)),
+                                    selected = item.uri in selectedUris,
+                                    thumbnailSizePx = mosaicThumbnailSizePx,
+                                    dragSelectionController = slideSelectionController,
+                                    onLongPress = { onSelectionChange(selectedUris + item.uri) },
+                                    onToggleSelection = { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
+                                    onOpen = { clicked ->
+                                        if (selectionMode) {
+                                            onSelectionChange(if (clicked.uri in selectedUris) selectedUris - clicked.uri else selectedUris + clicked.uri)
+                                        } else {
+                                            onOpen(clicked, viewerOrderedMedia)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLoadingMoreMedia) {
+                    item(key = "media_page_loading", span = StaggeredGridItemSpan.FullLine, contentType = "media_page_loading") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+
+            HomeFastStaggeredGridScrollbar(
+                staggeredGridState = staggeredGridState,
+                columns = pinchGridColumns,
+                topContentPadding = listTopContentPadding,
+                bottomContentPadding = bottomContentPadding,
+                thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                sections = mosaicScrollbarSections,
+                previewSections = mosaicScrollbarPreviewSections
+            )
+        } else {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1174,6 +1428,7 @@ fun HomeScreen(
             sections = scrollbarSections,
             previewSections = scrollPreviewSections
         )
+        }
 
         AnimatedVisibility(
             visible = showCollectionBackToTop,
@@ -1185,7 +1440,13 @@ fun HomeScreen(
         ) {
             SmallFloatingActionButton(
                 onClick = {
-                    homeScope.launch { listState.scrollToItem(0) }
+                    homeScope.launch {
+                        if (useTrueMosaicStaggered) {
+                            staggeredGridState.scrollToItem(0)
+                        } else {
+                            listState.scrollToItem(0)
+                        }
+                    }
                 },
                 shape = CircleShape,
                 elevation = FloatingActionButtonDefaults.elevation(

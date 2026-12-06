@@ -406,6 +406,7 @@ private fun PersistentPeopleHost(
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit
 ) {
+    val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -419,11 +420,14 @@ private fun PersistentPeopleHost(
             media = peopleMedia,
             initialPersonId = activePersonId,
             isVisible = peopleVisible,
+            gridColumns = homeAndCollections.home.gridColumns,
+            gridStyle = homeAndCollections.home.gridStyle,
             onBack = {
                 viewModel.navigation.setActivePersonId(null)
                 onBack()
             },
             onOpenMedia = { item -> onOpenInViewer(item, peopleMedia) },
+            onOpenPersonMedia = { item, personOrderedMedia -> onOpenInViewer(item, personOrderedMedia) },
             onOpenIndexStatus = { viewModel.navigation.navigateTo(Destination.INDEXING_STATUS) }
         )
     }

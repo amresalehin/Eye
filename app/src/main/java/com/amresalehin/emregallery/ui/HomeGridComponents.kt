@@ -570,7 +570,9 @@ internal fun HomeFastScrollbar(
                 }
                 val currentViewportHeightPx by rememberUpdatedState(viewportHeightPx)
                 val currentScrollbarVisible by rememberUpdatedState(scrollbarVisible)
-                var thumbCoordinates by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
+                val thumbCoordinatesRef = remember(listState) {
+                    java.util.concurrent.atomic.AtomicReference<LayoutCoordinates?>(null)
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -584,7 +586,7 @@ internal fun HomeFastScrollbar(
                         }
                         .fillMaxWidth()
                         .height(thumbHeightDp)
-                        .onGloballyPositioned { thumbCoordinates = it }
+                        .onGloballyPositioned { thumbCoordinatesRef.set(it) }
                         .pointerInput(listState) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -601,7 +603,7 @@ internal fun HomeFastScrollbar(
                                 // matrix that produced change.position, the layer translation
                                 // cancels out and never drifts when frames are busy.
                                 val grabOffsetPx = down.position.y
-                                val downWindowY = thumbCoordinates
+                                val downWindowY = thumbCoordinatesRef.get()
                                     ?.takeIf { it.isAttached }
                                     ?.localToWindow(down.position)
                                     ?.y
@@ -1156,12 +1158,14 @@ fun HomeGroupHeader(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit
 ) {
+    val headerInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
             .clickable(
+                interactionSource = headerInteractionSource,
+                indication = null,
                 role = Role.Button,
                 onClick = onToggleExpand
             )

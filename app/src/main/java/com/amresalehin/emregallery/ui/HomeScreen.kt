@@ -1072,7 +1072,7 @@ fun HomeScreen(
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
-                            contentType = { rIdx -> "photo_row_${rowChunks[rIdx].size}" }
+                            contentType = { "photo_row" }
                         ) { rowIndex ->
                             JustifiedMosaicRow(
                                 items = rowChunks[rowIndex],

@@ -210,8 +210,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             .joinToString(" ")
         val combinedDescription = listOf(description, extractedTextMarkdown)
             .filter { it.isNotBlank() }
-            .joinToString("
-")
+            .joinToString("\n")
         val values = ContentValues().apply {
             put("rowid", rowId)
             put("media_uri", uri)

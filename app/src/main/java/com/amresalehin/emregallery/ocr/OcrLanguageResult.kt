@@ -18,7 +18,8 @@ data class OcrLanguageResult(
     val text: String = "",
     val errorMessage: String? = null,
     val modelId: String = "",
-    val boxes: List<OcrTextBox> = emptyList()
+    val boxes: List<OcrTextBox> = emptyList(),
+    val averageConfidence: Float? = computeAverageConfidence(boxes)
 ) {
     val id: String
         get() = "${engine.lowercase(Locale.ROOT)}:${modelId.lowercase(Locale.ROOT)}:${languageCode.lowercase(Locale.ROOT)}"
@@ -28,6 +29,21 @@ data class OcrLanguageResult(
 
     val hasBoxes: Boolean
         get() = boxes.isNotEmpty()
+
+    companion object {
+        fun computeAverageConfidence(boxes: List<OcrTextBox>): Float? {
+            if (boxes.isEmpty()) return null
+            var sum = 0f
+            var count = 0
+            for (box in boxes) {
+                if (box.confidence.isFinite()) {
+                    sum += box.confidence.coerceIn(0f, 1f)
+                    count++
+                }
+            }
+            return if (count > 0) sum / count else null
+        }
+    }
 }
 
 /**

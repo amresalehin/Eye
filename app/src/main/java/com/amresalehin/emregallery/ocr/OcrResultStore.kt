@@ -41,6 +41,7 @@ internal class OcrResultStore(
                 error_message TEXT,
                 updated_at INTEGER NOT NULL,
                 boxes_json TEXT,
+                avg_confidence REAL,
                 PRIMARY KEY(media_uri, engine_id, model_id, language_code)
             )
             """.trimIndent()
@@ -55,6 +56,11 @@ internal class OcrResultStore(
         if (oldVersion < 2) {
             if (!hasColumn(db, "ocr_results", "boxes_json")) {
                 db.execSQL("ALTER TABLE ocr_results ADD COLUMN boxes_json TEXT")
+            }
+        }
+        if (oldVersion < 3) {
+            if (!hasColumn(db, "ocr_results", "avg_confidence")) {
+                db.execSQL("ALTER TABLE ocr_results ADD COLUMN avg_confidence REAL")
             }
         }
     }
@@ -75,7 +81,7 @@ internal class OcrResultStore(
         readableDatabase.rawQuery(
             """
             SELECT language_code, language_name, engine_id, model_id,
-                   status, recognized_text, error_message, boxes_json
+                   status, recognized_text, error_message, boxes_json, avg_confidence
             FROM ocr_results
             WHERE media_uri = ?
             ORDER BY updated_at ASC, rowid ASC
@@ -87,6 +93,12 @@ internal class OcrResultStore(
                     OcrResultStatus.valueOf(cursor.getString(4))
                 }.getOrDefault(OcrResultStatus.FAILED)
                 val boxesJson = if (cursor.isNull(7)) null else cursor.getString(7)
+                val decodedBoxes = OcrTextBoxCodec.decode(boxesJson)
+                val avgConfidence = if (cursor.columnCount > 8 && !cursor.isNull(8)) {
+                    cursor.getFloat(8)
+                } else {
+                    OcrLanguageResult.computeAverageConfidence(decodedBoxes)
+                }
                 results += OcrLanguageResult(
                     languageCode = cursor.getString(0),
                     languageName = cursor.getString(1),
@@ -95,7 +107,8 @@ internal class OcrResultStore(
                     status = status,
                     text = cursor.getString(5).orEmpty(),
                     errorMessage = if (cursor.isNull(6)) null else cursor.getString(6),
-                    boxes = OcrTextBoxCodec.decode(boxesJson)
+                    boxes = decodedBoxes,
+                    averageConfidence = avgConfidence
                 )
             }
         }
@@ -231,6 +244,9 @@ internal class OcrResultStore(
                 put("updated_at", baseTimestamp + index)
                 if (encodedBoxes == null) putNull("boxes_json")
                 else put("boxes_json", encodedBoxes)
+                val avgConf = result.averageConfidence ?: OcrLanguageResult.computeAverageConfidence(result.boxes)
+                if (avgConf == null || !avgConf.isFinite()) putNull("avg_confidence")
+                else put("avg_confidence", avgConf)
             }
             db.insertWithOnConflict("ocr_results", null, values, conflict)
         }
@@ -240,7 +256,7 @@ internal class OcrResultStore(
 
     companion object {
         private const val DATABASE_NAME = "ocr_results.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private val DATABASE_LOCK = Any()
 
         @Volatile

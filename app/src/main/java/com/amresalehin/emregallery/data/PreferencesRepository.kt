@@ -174,12 +174,15 @@ class PreferencesRepository(context: Context) {
     val ocrModel: Flow<String> get() = ocrPrefs.ocrModel
     val ocrEngine: Flow<String> get() = ocrPrefs.ocrEngine
     val ocrAutoIndexEnabled: Flow<Boolean> get() = ocrPrefs.ocrAutoIndexEnabled
+    val ocrAutoEscalateLowConfidence: Flow<Boolean> get() = ocrPrefs.ocrAutoEscalateLowConfidence
     suspend fun setOcrLanguages(languages: Set<String>) = ocrPrefs.setOcrLanguages(languages)
     suspend fun setMlKitLanguages(languages: Set<String>) = ocrPrefs.setMlKitLanguages(languages)
     suspend fun setPpOcrScriptPacks(packs: Set<String>) = ocrPrefs.setPpOcrScriptPacks(packs)
     suspend fun setOcrModel(modelId: String) = ocrPrefs.setOcrModel(modelId)
     suspend fun setOcrEngine(engine: String) = ocrPrefs.setOcrEngine(engine)
     suspend fun setOcrAutoIndexEnabled(enabled: Boolean) = ocrPrefs.setOcrAutoIndexEnabled(enabled)
+    suspend fun setOcrAutoEscalateLowConfidence(enabled: Boolean) =
+        ocrPrefs.setOcrAutoEscalateLowConfidence(enabled)
 
     // --- Media Collections & Metadata ---
     val favourites: Flow<Set<String>> get() = mediaPrefs.favourites

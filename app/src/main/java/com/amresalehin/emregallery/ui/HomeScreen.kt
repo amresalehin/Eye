@@ -75,7 +75,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.yield
@@ -248,8 +250,9 @@ fun HomeScreen(
     val slideSelectionController = remember(enableSlideSelection) {
         if (enableSlideSelection) HomeSlideSelectionController() else null
     }
-    var lazyListCoordinates by remember(listState) { mutableStateOf<LayoutCoordinates?>(null) }
-    val latestLazyListCoordinates = rememberUpdatedState(lazyListCoordinates)
+    val lazyListCoordinatesRef = remember(listState) {
+        java.util.concurrent.atomic.AtomicReference<LayoutCoordinates?>(null)
+    }
     // Each grouped section can be collapsed independently. Stable labels survive list
     // reordering; changing the grouping or collection intentionally resets this state.
     var collapsedGroupLabels by rememberSaveable(groupBy, collectionMediaType, albumTitle) {
@@ -631,6 +634,7 @@ fun HomeScreen(
         val appContext = context.applicationContext
         val imageLoader = Coil.imageLoader(appContext)
         val ramPrefetchWindows = Channel<List<MediaItem>>(Channel.CONFLATED)
+        val isScrollingFlow = MutableStateFlow(false)
         var previousFirstItem = -1
         var previousAnchor = -1
         var previousDirection = 1
@@ -640,6 +644,10 @@ fun HomeScreen(
             while (true) {
                 if (pendingItems.isEmpty()) {
                     pendingItems = ramPrefetchWindows.receiveCatching().getOrNull() ?: break
+                }
+                // Let visible on-screen tiles own 100% of Coil's decode threads during active scroll/fling.
+                if (isScrollingFlow.value) {
+                    isScrollingFlow.first { !it }
                 }
                 ramPrefetchWindows.tryReceive().getOrNull()?.let { latestWindow ->
                     pendingItems = latestWindow
@@ -673,6 +681,7 @@ fun HomeScreen(
                 val last = if (info.isEmpty()) -1 else info.last().index
                 Triple(first, last, listState.isScrollInProgress)
             }.distinctUntilChanged().conflate().collect { (firstItemIdx, _, isScrolling) ->
+                isScrollingFlow.value = isScrolling
                 if (firstItemIdx < 0 || predictivePrefetchRows.isEmpty()) {
                     ramPrefetchWindows.trySend(emptyList())
                     previousFirstItem = firstItemIdx
@@ -773,7 +782,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { coordinates ->
-                    lazyListCoordinates = coordinates
+                    lazyListCoordinatesRef.set(coordinates)
                     slideSelectionController?.updateViewport(
                         bounds = coordinates.boundsInRoot(),
                         edgeZonePx = with(density) { 160.dp.toPx() },
@@ -790,7 +799,7 @@ fun HomeScreen(
                                 requireUnconsumed = false,
                                 pass = PointerEventPass.Initial
                             )
-                            val startCoordinates = latestLazyListCoordinates.value
+                            val startCoordinates = lazyListCoordinatesRef.get()
                                 ?: return@awaitEachGesture
                             val startPositionInRoot = startCoordinates.localToRoot(down.position)
                             val startItem = controller.itemAt(startPositionInRoot)
@@ -847,7 +856,7 @@ fun HomeScreen(
                                         if (!change.pressed) break
                                         if (event.changes.any { it.id != down.id && it.pressed }) break
 
-                                        val coordinates = latestLazyListCoordinates.value ?: break
+                                        val coordinates = lazyListCoordinatesRef.get() ?: break
                                         pointerPositionInRoot = coordinates.localToRoot(change.position)
                                         change.consume()
                                         controller.selectAt(pointerPositionInRoot)

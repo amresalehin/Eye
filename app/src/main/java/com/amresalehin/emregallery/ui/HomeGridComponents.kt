@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1320,8 +1321,12 @@ internal fun rememberSlideSelectionTargetModifier(
 class HomeSlideSelectionController {
     private data class PositionedMedia(
         val item: MediaItem,
-        val bounds: Rect
-    )
+        val bounds: Rect? = null,
+        val coordinates: LayoutCoordinates? = null
+    ) {
+        fun resolveBounds(): Rect? =
+            bounds ?: coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+    }
 
     private val positionedMedia = linkedMapOf<String, PositionedMedia>()
     private var orderedMedia: List<MediaItem> = emptyList()
@@ -1347,7 +1352,7 @@ class HomeSlideSelectionController {
     }
 
     fun itemAt(positionInRoot: Offset): MediaItem? =
-        positionedMedia.values.lastOrNull { it.bounds.contains(positionInRoot) }?.item
+        positionedMedia.values.lastOrNull { it.resolveBounds()?.contains(positionInRoot) == true }?.item
 
     fun edgeScrollVelocity(positionInRoot: Offset): Float {
         val bounds = viewportBounds ?: return 0f
@@ -1389,7 +1394,11 @@ class HomeSlideSelectionController {
     }
 
     fun register(item: MediaItem, bounds: Rect) {
-        positionedMedia[item.uri] = PositionedMedia(item, bounds)
+        positionedMedia[item.uri] = PositionedMedia(item = item, bounds = bounds)
+    }
+
+    fun registerCoordinates(item: MediaItem, coordinates: LayoutCoordinates) {
+        positionedMedia[item.uri] = PositionedMedia(item = item, coordinates = coordinates)
     }
 
     fun unregister(uri: String) {
@@ -1416,7 +1425,8 @@ class HomeSlideSelectionController {
         } else {
             positionedMedia.values
                 .mapNotNull { positioned ->
-                    segmentEntryFraction(previous, positionInRoot, positioned.bounds)
+                    val rect = positioned.resolveBounds() ?: return@mapNotNull null
+                    segmentEntryFraction(previous, positionInRoot, rect)
                         ?.let { fraction -> fraction to positioned.item }
                 }
                 .sortedBy { it.first }
@@ -1570,9 +1580,6 @@ fun MosaicMediaItem(
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
-    var thumbnailLoaded by remember(item.uri) {
-        mutableStateOf(ThumbnailUtils.isThumbnailInMemoryCache(context, item.uri))
-    }
     var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
     var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
     var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
@@ -1610,25 +1617,25 @@ fun MosaicMediaItem(
         modifier = modifier
             .trackThumbnailBounds(item.uri)
             .clip(MosaicTileShape)
-            .background(
-                if (thumbnailLoaded) {
-                    MaterialTheme.colorScheme.surfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                }
-            )
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = when {
-                    selected -> MaterialTheme.colorScheme.primary
-                    !thumbnailLoaded -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 },
                 shape = MosaicTileShape
             )
-            .onGloballyPositioned { coordinates ->
-                dragSelectionController?.register(item, coordinates.boundsInRoot())
-            }
+            .then(
+                if (dragSelectionController != null) {
+                    Modifier.onPlaced { coordinates ->
+                        dragSelectionController.registerCoordinates(item, coordinates)
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .then(
                 if (dragSelectionController == null) {
                     Modifier.combinedClickable(
@@ -1647,17 +1654,6 @@ fun MosaicMediaItem(
                 }
             )
     ) {
-        if (!thumbnailLoaded && !videoPreviewUnavailable) {
-            // Immediate lightweight outline/skeleton placeholder: zero animation overhead so
-            // scrolling stays locked at display refresh rate while thumbnails stream in.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(6.dp)
-                    .clip(SkeletonInnerOutlineShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.42f))
-            )
-        }
         AsyncImage(
             model = imageRequest,
             contentDescription = item.name,
@@ -1666,8 +1662,7 @@ fun MosaicMediaItem(
             },
             contentScale = ContentScale.Crop,
             onSuccess = {
-                thumbnailLoaded = true
-                videoPreviewUnavailable = false
+                if (videoPreviewUnavailable) videoPreviewUnavailable = false
             },
             onError = {
                 if (item.isVideo) {

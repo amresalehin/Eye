@@ -198,11 +198,26 @@ fun rememberViewerDetailsState(
     defaultOcrEngine: String = "tesseract"
 ): ViewerDetailsState {
     val context = LocalContext.current
-    val state = remember(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine) {
+    val state = remember(item.uri) {
         ViewerDetailsState(context, item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine)
     }
 
-    LaunchedEffect(item.uri, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine) {
+    // Keep the viewer's editable controls aligned with the shared preferences
+    // without recreating the state holder or reloading cached OCR results.
+    LaunchedEffect(defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine) {
+        if (!state.ocrBusy) {
+            state.ocrLanguages.clear()
+            state.ocrLanguages.addAll(defaultOcrLanguages.ifEmpty { setOf("eng") })
+            state.ocrModel = defaultOcrModel
+            state.mlKitLanguages.clear()
+            state.mlKitLanguages.addAll(defaultMlKitLanguages.ifEmpty { setOf("latin") })
+            state.ppOcrScriptPacks.clear()
+            state.ppOcrScriptPacks.addAll(defaultPpOcrScriptPacks.ifEmpty { PpOcrV5ScriptPack.DEFAULT_SELECTION })
+            state.ocrEngine = defaultOcrEngine
+        }
+    }
+
+    LaunchedEffect(item.uri) {
         state.loadData()
     }
 
@@ -252,6 +267,23 @@ fun ViewerDetailsDrawer(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine)
+    val ocrPreferences = remember(context) {
+        com.amresalehin.emregallery.data.PreferencesRepository(context.applicationContext)
+    }
+    fun persistOcrSettings() {
+        val engine = detailsState.ocrEngine
+        val model = detailsState.ocrModel
+        val tesseractLanguages = detailsState.ocrLanguages.toSet()
+        val mlKitLanguages = detailsState.mlKitLanguages.toSet()
+        val ppOcrScriptPacks = detailsState.ppOcrScriptPacks.toSet()
+        coroutineScope.launch {
+            ocrPreferences.setOcrEngine(engine)
+            ocrPreferences.setOcrModel(model)
+            ocrPreferences.setOcrLanguages(tesseractLanguages)
+            ocrPreferences.setMlKitLanguages(mlKitLanguages)
+            ocrPreferences.setPpOcrScriptPacks(ppOcrScriptPacks)
+        }
+    }
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
     val faceStore = remember(context) { FaceClusterStore(context.applicationContext) }
@@ -653,6 +685,7 @@ fun ViewerDetailsDrawer(
                             detectedFaces = detectedFaces,
                             metadata = detailsState.metadata,
                             detailsState = detailsState,
+                            onOcrSettingsChanged = { persistOcrSettings() },
                             onRenameFaceClick = { renamingFace = it },
                             onRescanPhoto = { startScan(false) },
                             listState = actionsListState

@@ -1633,6 +1633,7 @@ fun ActionsTabContent(
     detectedFaces: List<DetectedMediaFace>,
     metadata: Map<String, String>,
     detailsState: ViewerDetailsState,
+    onOcrSettingsChanged: () -> Unit = {},
     onRenameFaceClick: (DetectedMediaFace) -> Unit,
     onAddTo: (() -> Unit)? = null,
     onAddLocationClick: (() -> Unit)? = null,
@@ -1876,7 +1877,12 @@ fun ActionsTabContent(
                         SegmentOption(
                             text = "PP-OCRv5",
                             isSelected = isPpOcr,
-                            onClick = { if (!detailsState.ocrBusy) detailsState.ocrEngine = PpOcrV5Engine.ENGINE_ID },
+                            onClick = {
+                                if (!detailsState.ocrBusy) {
+                                    detailsState.ocrEngine = PpOcrV5Engine.ENGINE_ID
+                                    onOcrSettingsChanged()
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("viewer_ocr_engine_ppocrv5")
@@ -1890,7 +1896,12 @@ fun ActionsTabContent(
                         SegmentOption(
                             text = "ML Kit",
                             isSelected = isMlKit,
-                            onClick = { if (!detailsState.ocrBusy) detailsState.ocrEngine = "google_mlkit" },
+                            onClick = {
+                                if (!detailsState.ocrBusy) {
+                                    detailsState.ocrEngine = "google_mlkit"
+                                    onOcrSettingsChanged()
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("viewer_ocr_engine_mlkit")
@@ -1908,6 +1919,7 @@ fun ActionsTabContent(
                                 if (!detailsState.ocrBusy) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "best"
+                                    onOcrSettingsChanged()
                                 }
                             },
                             modifier = Modifier
@@ -1927,6 +1939,7 @@ fun ActionsTabContent(
                                 if (!detailsState.ocrBusy) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "fast"
+                                    onOcrSettingsChanged()
                                 }
                             },
                             modifier = Modifier
@@ -1965,9 +1978,11 @@ fun ActionsTabContent(
                                             if (selected) {
                                                 if (detailsState.ppOcrScriptPacks.size > 1) {
                                                     detailsState.ppOcrScriptPacks.remove(pack.code)
+                                                    onOcrSettingsChanged()
                                                 }
                                             } else {
                                                 detailsState.ppOcrScriptPacks.add(pack.code)
+                                                onOcrSettingsChanged()
                                             }
                                         }
                                     } else if (preparingPpOcrPack == null) {
@@ -1976,6 +1991,7 @@ fun ActionsTabContent(
                                             val ok = prepareViewerPpOcrPack(pack)
                                             if (ok && selectAfter && pack.code !in detailsState.ppOcrScriptPacks) {
                                                 detailsState.ppOcrScriptPacks.add(pack.code)
+                                                onOcrSettingsChanged()
                                             }
                                         }
                                     }
@@ -2004,9 +2020,11 @@ fun ActionsTabContent(
                                         if (selected) {
                                             if (detailsState.mlKitLanguages.size > 1) {
                                                 detailsState.mlKitLanguages.remove(language.code)
+                                                onOcrSettingsChanged()
                                             }
                                         } else {
                                             detailsState.mlKitLanguages.add(language.code)
+                                            onOcrSettingsChanged()
                                         }
                                     }
                                 },
@@ -2041,9 +2059,11 @@ fun ActionsTabContent(
                                         if (selected) {
                                             if (detailsState.ocrLanguages.size > 1) {
                                                 detailsState.ocrLanguages.remove(code)
+                                                onOcrSettingsChanged()
                                             }
                                         } else {
                                             detailsState.ocrLanguages.add(code)
+                                            onOcrSettingsChanged()
                                         }
                                     } else if (preparingViewerTesseractLanguage == null) {
                                         val selectAfterPreparation = !selected
@@ -2051,6 +2071,7 @@ fun ActionsTabContent(
                                             val prepared = prepareViewerTesseractLanguage(code)
                                             if (prepared && selectAfterPreparation && code !in detailsState.ocrLanguages) {
                                                 detailsState.ocrLanguages.add(code)
+                                                onOcrSettingsChanged()
                                             }
                                         }
                                     }

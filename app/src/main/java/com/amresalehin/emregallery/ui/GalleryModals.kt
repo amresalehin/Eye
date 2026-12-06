@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PreferencesRepository
@@ -49,12 +50,13 @@ fun rememberGalleryModalState(): GalleryModalState = remember { GalleryModalStat
 /**
  * Renders app-wide modal dialogs and bottom sheets (Locked Folder PIN setup prompt,
  * Create Album, Add to Album, Add Photos to Album, and Home/Collection View Options).
+ * Collects preference slices only inside active modal branches.
  */
 @Composable
 fun GalleryModalsHost(
     modalState: GalleryModalState,
     navState: GalleryNavigationState,
-    prefsState: GalleryPreferencesState,
+    prefsSlices: GalleryPreferencesStateHolder,
     allMedia: List<MediaItem>,
     isInPipMode: Boolean,
     prefs: PreferencesRepository,
@@ -69,7 +71,6 @@ fun GalleryModalsHost(
     onListViewSelected: (Destination, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val collections = prefsState.collections
 
     if (modalState.showLockedFolderSetupPrompt && !isInPipMode) {
         AlertDialog(
@@ -107,9 +108,10 @@ fun GalleryModalsHost(
     }
 
     if (modalState.showCreateAlbumDialog && !isInPipMode) {
+        val customAlbums by prefsSlices.customAlbums.collectAsStateWithLifecycle()
         CreateAlbumDialog(
             presetParent = modalState.createAlbumPresetParent,
-            existingAlbums = collections.customAlbums,
+            existingAlbums = customAlbums,
             onDismiss = { modalState.showCreateAlbumDialog = false },
             onConfirm = { name, parentPath ->
                 scope.launch {
@@ -125,9 +127,10 @@ fun GalleryModalsHost(
 
     val activeMediaForAlbum = modalState.mediaForAddToAlbum
     if (modalState.showAddToAlbumSheet && activeMediaForAlbum != null && !isInPipMode) {
+        val customAlbums by prefsSlices.customAlbums.collectAsStateWithLifecycle()
         AddToAlbumBottomSheet(
             item = activeMediaForAlbum,
-            customAlbums = collections.customAlbums,
+            customAlbums = customAlbums,
             onDismiss = { modalState.showAddToAlbumSheet = false },
             onToggleAlbum = { album ->
                 scope.launch {
@@ -150,9 +153,13 @@ fun GalleryModalsHost(
 
     val activeAlbumForPicker = modalState.showAddPhotosPickerForAlbum
     if (activeAlbumForPicker != null && !isInPipMode) {
+        val collections by prefsSlices.collections.collectAsStateWithLifecycle()
+        val pickableMedia = remember(allMedia, collections.hidden, collections.inBin) {
+            allMedia.filter { it.uri !in collections.hidden && it.uri !in collections.inBin }
+        }
         AddPhotosToAlbumDialog(
             album = activeAlbumForPicker,
-            allMedia = allMedia.filter { it.uri !in collections.hidden && it.uri !in collections.inBin },
+            allMedia = pickableMedia,
             onDismiss = { modalState.showAddPhotosPickerForAlbum = null },
             onAddSelected = { uris ->
                 val target = modalState.showAddPhotosPickerForAlbum ?: activeAlbumForPicker
@@ -169,7 +176,7 @@ fun GalleryModalsHost(
         !isInPipMode &&
         (destination != Destination.LOCKED_FOLDER || navState.isLockedFolderUnlocked)
     ) {
-        val presentation = prefsState.presentation
+        val homeAndCollections by prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
         val isBinScreen = destination == Destination.BIN
@@ -178,23 +185,28 @@ fun GalleryModalsHost(
         val isArchiveScreen = destination == Destination.ARCHIVE
 
         val activeOptions = when {
-            isDeviceFoldersCatalogue -> presentation.deviceFoldersCatalogue
-            isBinScreen -> presentation.bin
-            isFavouritesScreen -> presentation.favourites
-            isLockedFolderScreen -> presentation.lockedFolder
-            isArchiveScreen -> presentation.archive
-            else -> presentation.home
+            isDeviceFoldersCatalogue -> prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle().value
+            isBinScreen -> prefsSlices.bin.collectAsStateWithLifecycle().value
+            isFavouritesScreen -> prefsSlices.favourites.collectAsStateWithLifecycle().value
+            isLockedFolderScreen -> prefsSlices.lockedFolder.collectAsStateWithLifecycle().value
+            isArchiveScreen -> prefsSlices.archive.collectAsStateWithLifecycle().value
+            else -> homeAndCollections.home
+        }
+        val albumCatalogue = if (isAlbumCatalogue) {
+            prefsSlices.albumCatalogue.collectAsStateWithLifecycle().value
+        } else {
+            null
         }
 
-        val activeGroupBy = if (isAlbumCatalogue) {
-            presentation.albumCatalogueGroupBy
+        val activeGroupBy = if (albumCatalogue != null) {
+            albumCatalogue.groupBy
         } else {
             activeOptions.groupBy
         }
         val activeFolderSortOrder = when {
-            isDeviceFoldersCatalogue -> presentation.deviceFoldersCatalogue.sortOrder
-            isAlbumCatalogue -> presentation.albumCatalogueSortOrder
-            else -> presentation.folderSortOrder
+            isDeviceFoldersCatalogue -> activeOptions.sortOrder
+            albumCatalogue != null -> albumCatalogue.sortOrder
+            else -> homeAndCollections.folderSortOrder
         }
         val activeListView = if (isAlbumCatalogue) {
             navState.albumCatalogListView
@@ -205,12 +217,12 @@ fun GalleryModalsHost(
         HomeViewOptionsBottomSheet(
             sortOrder = when {
                 isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen -> activeOptions.sortOrder
-                else -> presentation.home.sortOrder
+                else -> homeAndCollections.home.sortOrder
             },
             groupBy = activeGroupBy,
             folderSortOrder = activeFolderSortOrder,
-            gridColumns = if (isAlbumCatalogue) presentation.home.gridColumns else activeOptions.gridColumns,
-            gridStyle = if (isAlbumCatalogue) presentation.home.gridStyle else activeOptions.gridStyle,
+            gridColumns = if (isAlbumCatalogue) homeAndCollections.home.gridColumns else activeOptions.gridColumns,
+            gridStyle = if (isAlbumCatalogue) homeAndCollections.home.gridStyle else activeOptions.gridStyle,
             onSortOrderChange = { onSortOrderChange(destination, it) },
             onGroupByChange = { onGroupByChange(destination, it) },
             onFolderSortOrderChange = { onFolderSortOrderChange(destination, it) },

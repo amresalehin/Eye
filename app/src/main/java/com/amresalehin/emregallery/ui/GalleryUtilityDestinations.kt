@@ -4,21 +4,23 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.SuggestionType
 
 /**
  * Renders utility, settings, indexing, inbox, and search destinations.
+ * Each branch collects only the preference slices it actually reads.
  */
 @Composable
 fun GalleryUtilityDestinationHost(
     baseDestination: Destination,
     navState: GalleryNavigationState,
     mediaState: MediaLibraryState,
-    prefsState: GalleryPreferencesState,
     bottomContentPadding: Dp,
     settingsTopPadding: Dp,
     viewModel: GalleryViewModel,
@@ -29,73 +31,90 @@ fun GalleryUtilityDestinationHost(
 ) {
     val context = LocalContext.current
     val media = mediaState.media
-    val collections = prefsState.collections
-    val presentation = prefsState.presentation
 
     when (baseDestination) {
-        Destination.SETTINGS -> SettingsScreen(
-            total = media.size,
-            onMenuClick = { viewModel.navigation.setSidePanelVisible(true) },
-            theme = prefsState.theme,
-            topContentPadding = settingsTopPadding,
-            bottomContentPadding = bottomContentPadding,
-            onTheme = { viewModel.setTheme(it) },
-            onRefresh = { viewModel.refreshMedia() },
-            onSettings = { label ->
-                when (label) {
-                    "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
-                    "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
-                    "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
-                    "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
+        Destination.SETTINGS -> {
+            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+            SettingsScreen(
+                total = media.size,
+                onMenuClick = { viewModel.navigation.setSidePanelVisible(true) },
+                theme = generalPrefs.theme,
+                topContentPadding = settingsTopPadding,
+                bottomContentPadding = bottomContentPadding,
+                onTheme = { viewModel.setTheme(it) },
+                onRefresh = { viewModel.refreshMedia() },
+                onSettings = { label ->
+                    when (label) {
+                        "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
+                        "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
+                        "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
+                        "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
+                    }
+                },
+                onPermissionSettings = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                    )
                 }
-            },
-            onPermissionSettings = {
-                context.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                )
+            )
+        }
+
+        Destination.LIBRARY_OVERVIEW -> {
+            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+            val visibleMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
+                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
             }
-        )
+            LibraryOverviewScreen(
+                media = visibleMedia,
+                loading = mediaState.loading,
+                isRefreshing = mediaState.isRefreshing,
+                onBack = onBack,
+                onRefresh = { viewModel.refreshMedia(userInitiated = true) }
+            )
+        }
 
-        Destination.LIBRARY_OVERVIEW -> LibraryOverviewScreen(
-            media = GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive),
-            loading = mediaState.loading,
-            isRefreshing = mediaState.isRefreshing,
-            onBack = onBack,
-            onRefresh = { viewModel.refreshMedia(userInitiated = true) }
-        )
+        Destination.INDEXING_STATUS -> {
+            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+            val ocr by viewModel.prefsSlices.ocr.collectAsStateWithLifecycle()
+            val visibleMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
+                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
+            }
+            IndexingStatusScreen(
+                media = visibleMedia,
+                ocrLanguages = ocr.languages,
+                ocrModel = ocr.model,
+                ocrEngine = ocr.engine,
+                mlKitLanguages = ocr.mlKitLanguages,
+                ppOcrScriptPacks = ocr.ppOcrScriptPacks,
+                onModelChange = { viewModel.setOcrModel(it) },
+                onEngineChange = { viewModel.setOcrEngine(it) },
+                onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
+                onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
+                onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
+                onOpenMap = { viewModel.navigation.navigateTo(Destination.MAP) },
+                onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
+                onBack = onBack
+            )
+        }
 
-        Destination.INDEXING_STATUS -> IndexingStatusScreen(
-            media = GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive),
-            ocrLanguages = prefsState.ocr.languages,
-            ocrModel = prefsState.ocr.model,
-            ocrEngine = prefsState.ocr.engine,
-            mlKitLanguages = prefsState.ocr.mlKitLanguages,
-            ppOcrScriptPacks = prefsState.ocr.ppOcrScriptPacks,
-            onModelChange = { viewModel.setOcrModel(it) },
-            onEngineChange = { viewModel.setOcrEngine(it) },
-            onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
-            onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
-            onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
-            onOpenMap = { viewModel.navigation.navigateTo(Destination.MAP) },
-            onOpenAiSettings = { viewModel.navigation.navigateTo(Destination.AI_SETTINGS) },
-            onBack = onBack
-        )
-
-        Destination.OCR_SETTINGS -> OcrSettingsScreen(
-            currentEngine = prefsState.ocr.engine,
-            currentModel = prefsState.ocr.model,
-            ocrLanguages = prefsState.ocr.languages,
-            mlKitLanguages = prefsState.ocr.mlKitLanguages,
-            ppOcrScriptPacks = prefsState.ocr.ppOcrScriptPacks,
-            onSelectEngine = { viewModel.setOcrEngine(it) },
-            onSelectModel = { viewModel.setOcrModel(it) },
-            onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
-            onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
-            onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
-            autoIndexEnabled = prefsState.ocr.autoIndexEnabled,
-            onToggleAutoIndex = { viewModel.setOcrAutoIndexEnabled(it) },
-            onBack = onBack
-        )
+        Destination.OCR_SETTINGS -> {
+            val ocr by viewModel.prefsSlices.ocr.collectAsStateWithLifecycle()
+            OcrSettingsScreen(
+                currentEngine = ocr.engine,
+                currentModel = ocr.model,
+                ocrLanguages = ocr.languages,
+                mlKitLanguages = ocr.mlKitLanguages,
+                ppOcrScriptPacks = ocr.ppOcrScriptPacks,
+                onSelectEngine = { viewModel.setOcrEngine(it) },
+                onSelectModel = { viewModel.setOcrModel(it) },
+                onToggleLanguage = { viewModel.toggleOcrLanguage(it) },
+                onToggleMlKitLanguage = { viewModel.toggleMlKitLanguage(it) },
+                onTogglePpOcrScriptPack = { viewModel.togglePpOcrScriptPack(it) },
+                autoIndexEnabled = ocr.autoIndexEnabled,
+                onToggleAutoIndex = { viewModel.setOcrAutoIndexEnabled(it) },
+                onBack = onBack
+            )
+        }
 
         Destination.AI_SETTINGS -> AiSettingsScreen(onBack = onBack)
         Destination.ABOUT -> AboutScreen(onBack = onBack)
@@ -120,17 +139,21 @@ fun GalleryUtilityDestinationHost(
         )
 
         Destination.SEARCH -> {
+            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+            val searchPresentation by viewModel.prefsSlices.search.collectAsStateWithLifecycle()
+            val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
+            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             val searchScopeMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
                 GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
             }
             SearchScreen(
                 query = navState.searchQuery,
-                sortOrder = presentation.search.sortOrder,
-                groupBy = presentation.search.groupBy,
-                folderSortOrder = presentation.folderSortOrder,
-                gridColumns = presentation.search.gridColumns,
-                gridStyle = presentation.search.gridStyle,
-                listView = presentation.search.listView,
+                sortOrder = searchPresentation.sortOrder,
+                groupBy = searchPresentation.groupBy,
+                folderSortOrder = homeAndCollections.folderSortOrder,
+                gridColumns = searchPresentation.gridColumns,
+                gridStyle = searchPresentation.gridStyle,
+                listView = searchPresentation.listView,
                 onSortOrderChange = { viewModel.setSearchSortOrder(it) },
                 onGroupByChange = { viewModel.setSearchGroupBy(it) },
                 onFolderSortOrderChange = { viewModel.setFolderSortOrder(it) },
@@ -144,7 +167,7 @@ fun GalleryUtilityDestinationHost(
                 customTagsMap = collections.customTagsMap,
                 customPeopleMap = collections.customPeopleMap,
                 favourites = collections.favourites,
-                themePref = prefsState.theme,
+                themePref = generalPrefs.theme,
                 onQueryChange = { viewModel.navigation.updateSearchQuery(it) },
                 onSubmitSearch = { submitted ->
                     val clean = submitted.trim()
@@ -178,7 +201,7 @@ fun GalleryUtilityDestinationHost(
                 },
                 onShareSelected = { actions.shareItems(it) },
                 onMoveSelectedToLocked = { selectedItems ->
-                    actions.moveItemsToLocked(selectedItems.map { it.uri }.toSet(), prefsState.lockedFolderPinHash) {
+                    actions.moveItemsToLocked(selectedItems.map { it.uri }.toSet(), generalPrefs.lockedFolderPinHash) {
                         modalState.showLockedFolderSetupPrompt = true
                     }
                 },

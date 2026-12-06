@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 @Immutable
@@ -18,6 +20,13 @@ data class PresentationOptions(
     val gridColumns: Int = 3,
     val gridStyle: String = "square",
     val listView: Boolean = false
+)
+
+@Immutable
+data class GeneralPreferencesState(
+    val theme: String = "system",
+    val lockedFolderPinHash: String? = null,
+    val hasCompletedWelcomeFlow: Boolean = LaunchState.welcomeCompleted
 )
 
 @Immutable
@@ -43,75 +52,60 @@ data class OcrPreferencesState(
 )
 
 @Immutable
-data class GalleryPresentationPreferences(
+data class HomeAndCollectionPresentationState(
     val home: PresentationOptions = PresentationOptions(),
     val folderSortOrder: String = "name_asc",
-    val deviceFoldersCatalogue: PresentationOptions = PresentationOptions(
-        sortOrder = "name_asc",
-        groupBy = "initial",
-        gridColumns = 3,
-        gridStyle = "square",
-        listView = true
-    ),
-    val albumCatalogueSortOrder: String = "name_asc",
-    val albumCatalogueGroupBy: String = "initial",
-    val search: PresentationOptions = PresentationOptions(gridStyle = "masonry"),
     val albumContent: PresentationOptions = PresentationOptions(gridStyle = "masonry"),
-    val folderContent: PresentationOptions = PresentationOptions(gridStyle = "masonry"),
-    val bin: PresentationOptions = PresentationOptions(
-        sortOrder = "date_taken_desc",
-        groupBy = "none",
-        gridColumns = 2
-    ),
-    val lockedFolder: PresentationOptions = PresentationOptions(
-        sortOrder = "date_taken_desc",
-        groupBy = "none",
-        gridColumns = 2
-    ),
-    val archive: PresentationOptions = PresentationOptions(
-        sortOrder = "date_taken_desc",
-        groupBy = "none",
-        gridColumns = 2
-    ),
-    val favourites: PresentationOptions = PresentationOptions(
-        sortOrder = "date_taken_desc",
-        groupBy = "none",
-        gridColumns = 2
-    )
+    val folderContent: PresentationOptions = PresentationOptions(gridStyle = "masonry")
 )
 
 @Immutable
-data class GalleryPreferencesState(
-    val theme: String = "system",
-    val lockedFolderPinHash: String? = null,
-    val hasCompletedWelcomeFlow: Boolean = LaunchState.welcomeCompleted,
-    val collections: LibraryCollectionsState = LibraryCollectionsState(),
-    val ocr: OcrPreferencesState = OcrPreferencesState(),
-    val presentation: GalleryPresentationPreferences = GalleryPresentationPreferences()
+data class AlbumCataloguePresentationState(
+    val sortOrder: String = "name_asc",
+    val groupBy: String = "initial"
 )
 
-fun observeGalleryPreferencesState(
+/**
+ * Domain-scoped preference state slices replacing the former monolithic 50-flow combine.
+ * Each screen or overlay collects only its own slice, preventing unrelated preference
+ * mutations from recomposing GalleryApp or off-screen persistent subtrees.
+ */
+class GalleryPreferencesStateHolder(
     prefs: PreferencesRepository,
     scope: CoroutineScope
-): StateFlow<GalleryPreferencesState> {
-    val collectionsPart1 = combine(
-        prefs.favourites,
-        prefs.hidden,
-        prefs.bin,
-        prefs.archive,
-        prefs.recentSearches
-    ) { favourites, hidden, inBin, archive, recentSearches ->
-        LibraryCollectionsState(
-            favourites = favourites,
-            hidden = hidden,
-            inBin = inBin,
-            archive = archive,
-            recentSearches = recentSearches
+) {
+    val general: StateFlow<GeneralPreferencesState> = combine(
+        prefs.theme,
+        prefs.lockedFolderPinHash,
+        prefs.hasCompletedWelcome
+    ) { theme, pinHash, welcomeCompleted ->
+        GeneralPreferencesState(
+            theme = theme,
+            lockedFolderPinHash = pinHash,
+            hasCompletedWelcomeFlow = welcomeCompleted
         )
-    }
+    }.distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = GeneralPreferencesState()
+    )
 
-    val collectionsFlow = combine(
-        collectionsPart1,
+    val collections: StateFlow<LibraryCollectionsState> = combine(
+        combine(
+            prefs.favourites,
+            prefs.hidden,
+            prefs.bin,
+            prefs.archive,
+            prefs.recentSearches
+        ) { favourites, hidden, inBin, archive, recentSearches ->
+            LibraryCollectionsState(
+                favourites = favourites,
+                hidden = hidden,
+                inBin = inBin,
+                archive = archive,
+                recentSearches = recentSearches
+            )
+        },
         prefs.customAlbums,
         prefs.customTagsMap,
         prefs.customPeopleMap
@@ -121,168 +115,195 @@ fun observeGalleryPreferencesState(
             customTagsMap = customTagsMap,
             customPeopleMap = customPeopleMap
         )
-    }
-
-    val ocrBaseFlow = combine(
-        prefs.ocrLanguages,
-        prefs.mlKitLanguages,
-        prefs.ppOcrScriptPacks,
-        prefs.ocrModel,
-        prefs.ocrEngine
-    ) { languages, mlKitLanguages, ppOcrScriptPacks, model, engine ->
-        OcrPreferencesState(
-            languages = languages,
-            mlKitLanguages = mlKitLanguages,
-            ppOcrScriptPacks = ppOcrScriptPacks,
-            model = model,
-            engine = engine
-        )
-    }
-    val ocrFlow = combine(ocrBaseFlow, prefs.ocrAutoIndexEnabled) { base, autoIndexEnabled ->
-        base.copy(autoIndexEnabled = autoIndexEnabled)
-    }
-
-    val homePresentationFlow = combine(
-        prefs.sortOrder,
-        prefs.groupBy,
-        prefs.gridColumns,
-        prefs.gridStyle
-    ) { sortOrder, groupBy, gridColumns, gridStyle ->
-        PresentationOptions(
-            sortOrder = sortOrder,
-            groupBy = groupBy,
-            gridColumns = gridColumns,
-            gridStyle = normalizeHomeGridStyle(gridStyle),
-            listView = false
-        )
-    }
-
-    val deviceFoldersCatalogueFlow = combinePresentationOptions(
-        prefs.deviceFoldersCatalogueSortOrder,
-        prefs.deviceFoldersCatalogueGroupBy,
-        prefs.deviceFoldersCatalogueGridColumns,
-        prefs.deviceFoldersCatalogueGridStyle,
-        prefs.deviceFoldersCatalogueListView
+    }.distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = LibraryCollectionsState()
     )
-    val searchFlow = combinePresentationOptions(
+
+    val customAlbums: StateFlow<List<CustomAlbum>> = collections
+        .map { it.customAlbums }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
+        )
+
+    val ocr: StateFlow<OcrPreferencesState> = combine(
+        combine(
+            prefs.ocrLanguages,
+            prefs.mlKitLanguages,
+            prefs.ppOcrScriptPacks,
+            prefs.ocrModel,
+            prefs.ocrEngine
+        ) { languages, mlKitLanguages, ppOcrScriptPacks, model, engine ->
+            OcrPreferencesState(
+                languages = languages,
+                mlKitLanguages = mlKitLanguages,
+                ppOcrScriptPacks = ppOcrScriptPacks,
+                model = model,
+                engine = engine
+            )
+        },
+        prefs.ocrAutoIndexEnabled
+    ) { base, autoIndexEnabled ->
+        base.copy(autoIndexEnabled = autoIndexEnabled)
+    }.distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = OcrPreferencesState()
+    )
+
+    val homeAndCollections: StateFlow<HomeAndCollectionPresentationState> = combine(
+        combine(
+            prefs.sortOrder,
+            prefs.groupBy,
+            prefs.gridColumns,
+            prefs.gridStyle
+        ) { sortOrder, groupBy, gridColumns, gridStyle ->
+            PresentationOptions(
+                sortOrder = sortOrder,
+                groupBy = groupBy,
+                gridColumns = gridColumns,
+                gridStyle = normalizeHomeGridStyle(gridStyle),
+                listView = false
+            )
+        },
+        prefs.folderSortOrder,
+        combinePresentationOptions(
+            prefs.albumContentSortOrder,
+            prefs.albumContentGroupBy,
+            prefs.albumContentGridColumns,
+            prefs.albumContentGridStyle,
+            prefs.albumContentListView
+        ),
+        combinePresentationOptions(
+            prefs.folderContentSortOrder,
+            prefs.folderContentGroupBy,
+            prefs.folderContentGridColumns,
+            prefs.folderContentGridStyle,
+            prefs.folderContentListView
+        )
+    ) { home, folderSortOrder, albumContent, folderContent ->
+        HomeAndCollectionPresentationState(
+            home = home,
+            folderSortOrder = folderSortOrder,
+            albumContent = albumContent,
+            folderContent = folderContent
+        )
+    }.distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = HomeAndCollectionPresentationState()
+    )
+
+    val search: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.searchSortOrder,
         prefs.searchGroupBy,
         prefs.searchGridColumns,
         prefs.searchGridStyle,
         prefs.searchListView
+    ).distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PresentationOptions(gridStyle = "masonry")
     )
-    val albumContentFlow = combinePresentationOptions(
-        prefs.albumContentSortOrder,
-        prefs.albumContentGroupBy,
-        prefs.albumContentGridColumns,
-        prefs.albumContentGridStyle,
-        prefs.albumContentListView
+
+    val deviceFoldersCatalogue: StateFlow<PresentationOptions> = combinePresentationOptions(
+        prefs.deviceFoldersCatalogueSortOrder,
+        prefs.deviceFoldersCatalogueGroupBy,
+        prefs.deviceFoldersCatalogueGridColumns,
+        prefs.deviceFoldersCatalogueGridStyle,
+        prefs.deviceFoldersCatalogueListView
+    ).distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PresentationOptions(
+            sortOrder = "name_asc",
+            groupBy = "initial",
+            gridColumns = 3,
+            gridStyle = "square",
+            listView = true
+        )
     )
-    val folderContentFlow = combinePresentationOptions(
-        prefs.folderContentSortOrder,
-        prefs.folderContentGroupBy,
-        prefs.folderContentGridColumns,
-        prefs.folderContentGridStyle,
-        prefs.folderContentListView
+
+    val albumCatalogue: StateFlow<AlbumCataloguePresentationState> = combine(
+        prefs.albumCatalogueSortOrder,
+        prefs.albumCatalogueGroupBy
+    ) { sortOrder, groupBy ->
+        AlbumCataloguePresentationState(
+            sortOrder = sortOrder,
+            groupBy = groupBy
+        )
+    }.distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = AlbumCataloguePresentationState()
     )
-    val binFlow = combinePresentationOptions(
+
+    val bin: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.binSortOrder,
         prefs.binGroupBy,
         prefs.binGridColumns,
         prefs.binGridStyle,
         prefs.binListView
+    ).distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PresentationOptions(
+            sortOrder = "date_taken_desc",
+            groupBy = "none",
+            gridColumns = 2
+        )
     )
-    val lockedFolderFlow = combinePresentationOptions(
+
+    val lockedFolder: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.lockedFolderSortOrder,
         prefs.lockedFolderGroupBy,
         prefs.lockedFolderGridColumns,
         prefs.lockedFolderGridStyle,
         prefs.lockedFolderListView
+    ).distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PresentationOptions(
+            sortOrder = "date_taken_desc",
+            groupBy = "none",
+            gridColumns = 2
+        )
     )
-    val archiveFlow = combinePresentationOptions(
+
+    val archive: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.archiveSortOrder,
         prefs.archiveGroupBy,
         prefs.archiveGridColumns,
         prefs.archiveGridStyle,
         prefs.archiveListView
+    ).distinctUntilChanged().stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PresentationOptions(
+            sortOrder = "date_taken_desc",
+            groupBy = "none",
+            gridColumns = 2
+        )
     )
-    val favouritesFlow = combinePresentationOptions(
+
+    val favourites: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.favouritesSortOrder,
         prefs.favouritesGroupBy,
         prefs.favouritesGridColumns,
         prefs.favouritesGridStyle,
         prefs.favouritesListView
-    )
-
-    val presentationPart1 = combine(
-        homePresentationFlow,
-        prefs.folderSortOrder,
-        deviceFoldersCatalogueFlow,
-        prefs.albumCatalogueSortOrder,
-        prefs.albumCatalogueGroupBy
-    ) { home, folderSortOrder, deviceFolders, albumCatSort, albumCatGroup ->
-        GalleryPresentationPreferences(
-            home = home,
-            folderSortOrder = folderSortOrder,
-            deviceFoldersCatalogue = deviceFolders,
-            albumCatalogueSortOrder = albumCatSort,
-            albumCatalogueGroupBy = albumCatGroup
-        )
-    }
-
-    val presentationPart2 = combine(
-        searchFlow,
-        albumContentFlow,
-        folderContentFlow,
-        binFlow,
-        lockedFolderFlow
-    ) { search, albumContent, folderContent, bin, lockedFolder ->
-        Triple(search, albumContent, Triple(folderContent, bin, lockedFolder))
-    }
-
-    val presentationFlow = combine(
-        presentationPart1,
-        presentationPart2,
-        archiveFlow,
-        favouritesFlow
-    ) { part1, part2, archive, favourites ->
-        part1.copy(
-            search = part2.first,
-            albumContent = part2.second,
-            folderContent = part2.third.first,
-            bin = part2.third.second,
-            lockedFolder = part2.third.third,
-            archive = archive,
-            favourites = favourites
-        )
-    }
-
-    val generalFlow = combine(
-        prefs.theme,
-        prefs.lockedFolderPinHash,
-        prefs.hasCompletedWelcome
-    ) { theme, pinHash, welcomeCompleted ->
-        Triple(theme, pinHash, welcomeCompleted)
-    }
-
-    return combine(
-        generalFlow,
-        collectionsFlow,
-        ocrFlow,
-        presentationFlow
-    ) { general, collections, ocr, presentation ->
-        GalleryPreferencesState(
-            theme = general.first,
-            lockedFolderPinHash = general.second,
-            hasCompletedWelcomeFlow = general.third,
-            collections = collections,
-            ocr = ocr,
-            presentation = presentation
-        )
-    }.stateIn(
+    ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.Eagerly,
-        initialValue = GalleryPreferencesState()
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PresentationOptions(
+            sortOrder = "date_taken_desc",
+            groupBy = "none",
+            gridColumns = 2
+        )
     )
 }
 

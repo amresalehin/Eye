@@ -3,20 +3,22 @@ package com.amresalehin.emregallery.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.face.FaceEngineRegistry
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 
 /**
  * Hosts the full-screen media viewer overlay with saveable state per media URI.
+ * Collects its own preference slices only when the viewer is active.
  */
 @Composable
 fun GalleryViewerHost(
     navState: GalleryNavigationState,
-    prefsState: GalleryPreferencesState,
     lockedVaultItems: List<MediaItem>,
     viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
     viewerSaveableStateHolder: SaveableStateHolder,
@@ -29,8 +31,9 @@ fun GalleryViewerHost(
     if (navState.destination != Destination.VIEWER || activeViewerMedia == null) return
 
     val context = LocalContext.current
-    val collections = prefsState.collections
-    val ocr = prefsState.ocr
+    val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+    val ocr by viewModel.prefsSlices.ocr.collectAsStateWithLifecycle()
+    val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
     val isItemBinned = activeViewerMedia.isTrashed || activeViewerMedia.uri in collections.inBin
     val itemsForViewer = remember(navState.viewerMediaList, activeViewerMedia) {
         if (navState.viewerMediaList.any { it.uri == activeViewerMedia.uri }) {
@@ -78,7 +81,7 @@ fun GalleryViewerHost(
                 actions.toggleViewerLock(
                     item = activeViewerMedia,
                     isAlreadyLocked = isAlreadyLocked,
-                    lockedFolderPinHash = prefsState.lockedFolderPinHash,
+                    lockedFolderPinHash = generalPrefs.lockedFolderPinHash,
                     onRequirePinSetup = { modalState.showLockedFolderSetupPrompt = true },
                     onNavigateBack = onBack
                 )

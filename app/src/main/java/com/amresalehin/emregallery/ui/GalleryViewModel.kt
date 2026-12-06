@@ -66,7 +66,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     )
 
     val mediaState: StateFlow<MediaLibraryState> = mediaLoader.state
-    val preferencesState: StateFlow<GalleryPreferencesState> = observeGalleryPreferencesState(prefs, viewModelScope)
+    val prefsSlices = GalleryPreferencesStateHolder(prefs, viewModelScope)
     val navigationState: StateFlow<GalleryNavigationState> = navigation.state
 
     private val _isWelcomeCompletedInit = MutableStateFlow<Boolean?>(null)
@@ -128,7 +128,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun observeVisibleMedia() {
         val inputsFlow = combine(
             mediaState.map { it.media },
-            preferencesState.map { it.collections },
+            prefsSlices.collections,
             navigationState.map { Triple(it.albumFilter, it.albumFilterReturnDestination, it.isDeviceFolderCollection) }
         ) { media, collections, navFilter ->
             VisibleFilterInputs(
@@ -179,7 +179,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             folderLoader.preparedCollection.collect { prepared ->
                 val nav = navigationState.value
-                val collections = preferencesState.value.collections
+                val collections = prefsSlices.collections.value
                 val inputs = VisibleFilterInputs(
                     media = mediaState.value.media,
                     hidden = collections.hidden,
@@ -247,7 +247,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             combine(
                 navigationState.map { it.hasOpenedPeopleScreen }.distinctUntilChanged(),
                 mediaState.map { it.media },
-                preferencesState.map { it.collections }
+                prefsSlices.collections
             ) { hasOpenedPeople, media, collections ->
                 Triple(hasOpenedPeople, media, collections)
             }.collect { (hasOpenedPeople, media, collections) ->
@@ -303,7 +303,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             requestedPath = requestedPath,
             returnDestination = returnDestination,
             snapshotProvider = {
-                val c = preferencesState.value.collections
+                val c = prefsSlices.collections.value
                 FolderSnapshotInputs(
                     media = mediaState.value.media,
                     hidden = c.hidden,
@@ -387,13 +387,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleOcrLanguage(code: String) =
-        prefsCoordinator.toggleOcrLanguage(preferencesState.value.ocr.languages, code)
+        prefsCoordinator.toggleOcrLanguage(prefsSlices.ocr.value.languages, code)
 
     fun toggleMlKitLanguage(code: String) =
-        prefsCoordinator.toggleMlKitLanguage(preferencesState.value.ocr.mlKitLanguages, code)
+        prefsCoordinator.toggleMlKitLanguage(prefsSlices.ocr.value.mlKitLanguages, code)
 
     fun togglePpOcrScriptPack(code: String) =
-        prefsCoordinator.togglePpOcrScriptPack(preferencesState.value.ocr.ppOcrScriptPacks, code)
+        prefsCoordinator.togglePpOcrScriptPack(prefsSlices.ocr.value.ppOcrScriptPacks, code)
 
     fun setOcrAutoIndexEnabled(enabled: Boolean) {
         viewModelScope.launch {

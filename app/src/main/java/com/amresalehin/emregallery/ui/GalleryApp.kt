@@ -59,7 +59,8 @@ fun GalleryApp(
     val scope = rememberCoroutineScope()
 
     val mediaState by viewModel.mediaState.collectAsStateWithLifecycle()
-    val prefsState by viewModel.preferencesState.collectAsStateWithLifecycle()
+    val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+    val customAlbums by viewModel.prefsSlices.customAlbums.collectAsStateWithLifecycle()
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
     val visibleMediaState by viewModel.visibleMediaState.collectAsStateWithLifecycle()
     val isWelcomeCompletedInit by viewModel.isWelcomeCompletedInit.collectAsStateWithLifecycle()
@@ -122,11 +123,11 @@ fun GalleryApp(
         }
     }
 
-    val hasCompletedWelcome = prefsState.hasCompletedWelcomeFlow ||
+    val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow ||
         isWelcomeCompletedInit == true ||
         LaunchState.welcomeCompleted
 
-    if (isWelcomeCompletedInit == null && !prefsState.hasCompletedWelcomeFlow) {
+    if (isWelcomeCompletedInit == null && !generalPrefs.hasCompletedWelcomeFlow) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -152,9 +153,8 @@ fun GalleryApp(
         return
     }
 
-    val collections = prefsState.collections
-    val activeCustomAlbum = remember(navState.albumFilter, collections.customAlbums) {
-        collections.customAlbums.firstOrNull {
+    val activeCustomAlbum = remember(navState.albumFilter, customAlbums) {
+        customAlbums.firstOrNull {
             it.id == navState.albumFilter || it.fullPath == navState.albumFilter || it.name == navState.albumFilter
         }
     }
@@ -233,7 +233,6 @@ fun GalleryApp(
                     GalleryDestinationHost(
                         navState = navState,
                         mediaState = mediaState,
-                        prefsState = prefsState,
                         visibleMediaState = visibleMediaState,
                         scrollStates = scrollStates,
                         activeCustomAlbum = activeCustomAlbum,
@@ -253,7 +252,6 @@ fun GalleryApp(
 
             GalleryViewerHost(
                 navState = navState,
-                prefsState = prefsState,
                 lockedVaultItems = mediaState.lockedVaultItems,
                 viewerTransitionProgress = viewerTransitionProgress,
                 viewerSaveableStateHolder = viewerSaveableStateHolder,
@@ -286,7 +284,7 @@ fun GalleryApp(
                 onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
                 onShareSelected = { actions.shareItems(it) },
                 onMoveSelectedToLocked = { uris ->
-                    actions.moveItemsToLocked(uris, prefsState.lockedFolderPinHash) {
+                    actions.moveItemsToLocked(uris, generalPrefs.lockedFolderPinHash) {
                         modalState.showLockedFolderSetupPrompt = true
                     }
                 },
@@ -299,7 +297,7 @@ fun GalleryApp(
     GalleryModalsHost(
         modalState = modalState,
         navState = navState,
-        prefsState = prefsState,
+        prefsSlices = viewModel.prefsSlices,
         allMedia = mediaState.media,
         isInPipMode = isInPipMode,
         prefs = viewModel.prefs,

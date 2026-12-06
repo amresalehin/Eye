@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import com.amresalehin.emregallery.ocr.OcrIndexingSettings
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -175,7 +176,10 @@ class IndexingForegroundService : Service() {
         val isMlKit = !isDeepRead && !isPpOcr && (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
         val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
         val deepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(this)
-        val photos = loadPhotos()
+        val photos = OcrIndexingSettings.filterMediaForOcrIndexing(
+            context = applicationContext,
+            media = loadPhotos()
+        ) { it.relativePath }
         val selectedCodes = when {
             isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
             isPpOcr -> ppOcrPacks

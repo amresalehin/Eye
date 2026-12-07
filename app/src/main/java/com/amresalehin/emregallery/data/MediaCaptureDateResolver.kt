@@ -73,6 +73,8 @@ object MediaCaptureDateResolver {
     private const val CACHE_MAGIC = 0x454D4443 // EMDC
     private const val CACHE_VERSION = 4
     private const val MAX_CACHE_ENTRIES = 50_000
+    // Avoid rewriting the entire persistent map after every 400-item gallery page.
+    private const val CACHE_PERSIST_ENTRY_INTERVAL = 1_600
     private const val RESOLVE_CHUNK_SIZE = 24
     private const val RESOLVE_PARALLEL_CHUNKS = 4
     private const val MAX_SIDECAR_BYTES = 512 * 1024
@@ -86,6 +88,7 @@ object MediaCaptureDateResolver {
     private var cacheLoaded = false
     // Protected by cacheLock. Persist only after cache entries actually change.
     private var cacheDirty = false
+    private var cacheDirtyEntryCount = 0
 
     private val exifDateTimeFormatter: DateTimeFormatter =
         DateTimeFormatterBuilder()
@@ -212,6 +215,7 @@ object MediaCaptureDateResolver {
                 if (cache[item.uri] != entry) {
                     cache[item.uri] = entry
                     cacheDirty = true
+                    cacheDirtyEntryCount++
                     trimCacheLocked()
                 }
             }
@@ -463,25 +467,35 @@ object MediaCaptureDateResolver {
     }
 
     private fun persistCache(context: Context) = synchronized(persistenceLock) {
+        val file = cacheFile(context)
         var shouldWrite = false
         val entries = synchronized(cacheLock) {
-            if (!cacheDirty) {
+            val cacheFileMissing = !file.isFile || file.length() <= 0L
+            if (!cacheDirty ||
+                (!cacheFileMissing && cacheDirtyEntryCount < CACHE_PERSIST_ENTRY_INTERVAL)
+            ) {
                 emptyList()
             } else {
                 cacheDirty = false
+                cacheDirtyEntryCount = 0
                 shouldWrite = true
                 cache.entries.map { it.key to it.value }
             }
         }
         if (!shouldWrite) return@synchronized
 
-        val file = cacheFile(context)
         val parent = file.parentFile ?: run {
-            synchronized(cacheLock) { cacheDirty = true }
+            synchronized(cacheLock) {
+                cacheDirty = true
+                cacheDirtyEntryCount = maxOf(cacheDirtyEntryCount, CACHE_PERSIST_ENTRY_INTERVAL)
+            }
             return@synchronized
         }
         if (!parent.exists() && !parent.mkdirs()) {
-            synchronized(cacheLock) { cacheDirty = true }
+            synchronized(cacheLock) {
+                cacheDirty = true
+                cacheDirtyEntryCount = maxOf(cacheDirtyEntryCount, CACHE_PERSIST_ENTRY_INTERVAL)
+            }
             return@synchronized
         }
         val atomicFile = AtomicFile(file)
@@ -510,7 +524,10 @@ object MediaCaptureDateResolver {
             }
         }
         if (writeResult.isFailure) {
-            synchronized(cacheLock) { cacheDirty = true }
+            synchronized(cacheLock) {
+                cacheDirty = true
+                cacheDirtyEntryCount = maxOf(cacheDirtyEntryCount, CACHE_PERSIST_ENTRY_INTERVAL)
+            }
         }
     }
 

@@ -481,35 +481,3 @@ fun MediaStoreObserverEffect(
 
 }
 
-/**
- * Watches MediaStore image and video content changes with a 450ms debounce to keep the
- * paged index fresh without scanning redundantly during batch file operations.
- */
-@Composable
-fun MediaStoreObserverEffect(
-    context: Context,
-    onMediaStoreChanged: () -> Unit
-) {
-    DisposableEffect(context) {
-        val handler = Handler(Looper.getMainLooper())
-        var pendingRefresh: Runnable? = null
-        val observer = object : ContentObserver(handler) {
-            override fun onChange(selfChange: Boolean, uri: Uri?) {
-                pendingRefresh?.let(handler::removeCallbacks)
-                val task = Runnable {
-                    pendingRefresh = null
-                    onMediaStoreChanged()
-                }
-                pendingRefresh = task
-                handler.postDelayed(task, 450L)
-            }
-        }
-        val resolver = context.contentResolver
-        resolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
-        resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
-        onDispose {
-            pendingRefresh?.let(handler::removeCallbacks)
-            resolver.unregisterContentObserver(observer)
-        }
-    }
-}

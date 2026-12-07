@@ -396,40 +396,46 @@ class GalleryMediaLoader(
      */
     private fun enrichCaptureDatesInBackground(items: List<MediaItem>) {
         if (items.isEmpty()) return
-        val requestedItems = items.toList()
         scope.launch(Dispatchers.IO) {
             captureDateEnrichmentMutex.withLock {
-                val resolved = runCatching {
-                    MediaCaptureDateResolver.resolveCaptureDates(appContext, requestedItems)
-                }.getOrNull() ?: return@withLock
-                if (resolved.isEmpty()) return@withLock
-
-                val resolvedByUri = resolved.associateBy { it.uri }
-                _state.update { state ->
-                    if (state.media.isEmpty()) return@update state
-                    var changed = false
-                    val updatedMedia = state.media.map { current ->
-                        val enriched = resolvedByUri[current.uri] ?: return@map current
-                        val sameMediaVersion = current.id == enriched.id &&
-                            current.name == enriched.name &&
-                            current.sizeBytes == enriched.sizeBytes &&
-                            current.dateAddedSeconds == enriched.dateAddedSeconds &&
-                            current.dateModifiedSeconds == enriched.dateModifiedSeconds
-                        if (sameMediaVersion && enriched.dateTakenMillis > 0L &&
-                            enriched.dateTakenMillis != current.dateTakenMillis
-                        ) {
-                            changed = true
-                            enriched
-                        } else {
-                            current
+                // Keep sidecar queries and EXIF working sets bounded even when a refresh
+                // replaces a previously large, already-loaded window.
+                var start = 0
+                while (start < items.size) {
+                    val end = minOf(start + MEDIA_INDEX_PAGE_SIZE, items.size)
+                    val batch = items.subList(start, end)
+                    val resolved = runCatching {
+                        MediaCaptureDateResolver.resolveCaptureDates(appContext, batch)
+                    }.getOrNull()
+                    if (!resolved.isNullOrEmpty()) {
+                        val resolvedByUri = resolved.associateBy { it.uri }
+                        _state.update { state ->
+                            if (state.media.isEmpty()) return@update state
+                            var changed = false
+                            val updatedMedia = state.media.map { current ->
+                                val enriched = resolvedByUri[current.uri] ?: return@map current
+                                val sameMediaVersion = current.id == enriched.id &&
+                                    current.name == enriched.name &&
+                                    current.sizeBytes == enriched.sizeBytes &&
+                                    current.dateAddedSeconds == enriched.dateAddedSeconds &&
+                                    current.dateModifiedSeconds == enriched.dateModifiedSeconds
+                                if (sameMediaVersion && enriched.dateTakenMillis > 0L &&
+                                    enriched.dateTakenMillis != current.dateTakenMillis
+                                ) {
+                                    changed = true
+                                    enriched
+                                } else {
+                                    current
+                                }
+                            }
+                            if (changed) state.copy(media = updatedMedia) else state
                         }
                     }
-                    if (changed) state.copy(media = updatedMedia) else state
+                    start = end
                 }
             }
         }
     }
-
 }
 
 /**

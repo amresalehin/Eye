@@ -479,5 +479,3 @@ fun MediaStoreObserverEffect(
     }
 }
 
-}
-

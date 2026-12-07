@@ -404,9 +404,10 @@ class GalleryMediaLoader(
                 if (requestGeneration == mediaPaginationGeneration) {
                     mediaPageCursor = cursor
                     _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
-                    val snapshotSource = loadedItems.take(180)
                     scope.launch(Dispatchers.IO) {
-                        MediaSnapshotCache.writeRecent(appContext, snapshotSource)
+                        // Select the newest entries using the resolved capture timestamps, not
+                        // the first rows in MediaStore's pre-resolution keyset order.
+                        MediaSnapshotCache.writeRecent(appContext, loadedItems)
                     }
                 }
             } catch (cancelled: CancellationException) {

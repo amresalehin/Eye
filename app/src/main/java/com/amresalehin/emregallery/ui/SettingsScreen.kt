@@ -19,6 +19,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -31,17 +35,39 @@ fun SettingsScreen(
     onRefresh: () -> Unit,
     onSettings: (String) -> Unit,
     onPermissionSettings: () -> Unit,
-    onMenuClick: () -> Unit
+    onMenuClick: () -> Unit,
+    showHiddenFiles: Boolean = false,
+    onShowHiddenFilesChange: (Boolean) -> Unit = {},
+    onRescanHiddenFiles: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
+    DisposableEffect(lifecycleOwner, showHiddenFiles) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = hasAllFilesAccess()
+                val newlyGranted = !allFilesGranted && nowGranted
+                allFilesGranted = nowGranted
+                if (newlyGranted && showHiddenFiles) {
+                    onRescanHiddenFiles()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var query by remember { mutableStateOf("") }
 
     val entries = listOf(
         "Theme" to Icons.Default.Palette,
+        "Show Hidden Files & Folders" to if (showHiddenFiles) Icons.Default.Visibility else Icons.Default.VisibilityOff,
         "AI & API Key" to Icons.Outlined.AutoAwesome,
         "Indexing Status" to Icons.Default.Storage,
         "About" to Icons.Default.Info
-    ).filter { it.first.contains(query, true) }
+    ).filter {
+        query.isBlank() || FuzzySearchMatcher.matches(it.first, query)
+    }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -216,6 +242,87 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                } else if (label == "Show Hidden Files & Folders") {
+                    ElevatedCard(
+                        onClick = {
+                            if (showHiddenFiles && !allFilesGranted) {
+                                requestAllFilesAccess(context)
+                            } else {
+                                val next = !showHiddenFiles
+                                onShowHiddenFilesChange(next)
+                                if (next && !allFilesGranted) {
+                                    requestAllFilesAccess(context)
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_tile_show_hidden_files"),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            icon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (showHiddenFiles && !allFilesGranted) {
+                                            "Grant All Files Access to read .folders & Android/media"
+                                        } else {
+                                            "Include .folders, .nomedia & Android/media"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (showHiddenFiles && !allFilesGranted) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Switch(
+                                checked = showHiddenFiles,
+                                onCheckedChange = { enabled ->
+                                    onShowHiddenFilesChange(enabled)
+                                    if (enabled && !allFilesGranted) {
+                                        requestAllFilesAccess(context)
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_switch_show_hidden_files")
+                            )
                         }
                     }
                 } else {

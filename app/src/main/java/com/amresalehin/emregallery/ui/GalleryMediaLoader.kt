@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaCatalogCache
 import com.amresalehin.emregallery.data.MediaCatalogDatabase
@@ -18,6 +19,7 @@ import com.amresalehin.emregallery.data.MediaStoreCatalogRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +67,55 @@ class GalleryMediaLoader(
     val state: StateFlow<MediaLibraryState> = _state.asStateFlow()
 
     private var lastPaginationDestination: Destination = Destination.HOME
+    @Volatile
+    private var showHiddenFilesEnabled: Boolean = false
+    @Volatile
+    private var mediaStoreItems: List<MediaItem> = emptyList()
+    @Volatile
+    private var hiddenItems: List<MediaItem> = emptyList()
+    private var hiddenScanJob: Job? = null
+
+    private fun combinedMedia(): List<MediaItem> {
+        val base = mediaStoreItems
+        val hidden = hiddenItems
+        return if (showHiddenFilesEnabled && hidden.isNotEmpty()) {
+            base + hidden
+        } else {
+            base
+        }
+    }
+
+    fun setShowHiddenFiles(enabled: Boolean) {
+        if (showHiddenFilesEnabled == enabled && (!enabled || hiddenItems.isNotEmpty())) return
+        showHiddenFilesEnabled = enabled
+        hiddenScanJob?.cancel()
+        if (!enabled) {
+            hiddenItems = emptyList()
+            if (mediaStoreItems.isNotEmpty()) {
+                _state.update { it.copy(media = mediaStoreItems) }
+            }
+            return
+        }
+        triggerHiddenFilesScan()
+    }
+
+    fun triggerHiddenFilesScan() {
+        if (!showHiddenFilesEnabled) return
+        hiddenScanJob?.cancel()
+        hiddenScanJob = scope.launch {
+            val scanned = runCatching {
+                HiddenMediaScanner.scanHiddenMedia(appContext, mediaStoreItems)
+            }.getOrDefault(emptyList())
+            if (!showHiddenFilesEnabled) return@launch
+            hiddenItems = scanned
+            _state.update { current ->
+                current.copy(
+                    media = combinedMedia(),
+                    loading = false
+                )
+            }
+        }
+    }
 
     fun onDestinationChanged(destination: Destination) {
         if (lastPaginationDestination != destination) {
@@ -96,6 +147,7 @@ class GalleryMediaLoader(
                     runCatching { catalogDatabase.loadRecent(INITIAL_FAST_LOAD_LIMIT) }.getOrDefault(emptyList())
                 }
                 if (fastSlice.isNotEmpty() && _state.value.media.isEmpty()) {
+                    mediaStoreItems = fastSlice
                     ThumbnailUtils.prefetchStartupThumbnails(
                         context = appContext,
                         uris = fastSlice.map { it.uri },
@@ -103,7 +155,7 @@ class GalleryMediaLoader(
                     )
                     _state.update {
                         it.copy(
-                            media = fastSlice,
+                            media = combinedMedia(),
                             loading = false,
                             mediaLoadError = false
                         )
@@ -128,10 +180,11 @@ class GalleryMediaLoader(
                 legacy
             }
 
-            if (cachedCatalog.isNotEmpty() && cachedCatalog.size > _state.value.media.size) {
+            if (cachedCatalog.isNotEmpty() && cachedCatalog.size > mediaStoreItems.size) {
+                mediaStoreItems = cachedCatalog
                 _state.update {
                     it.copy(
-                        media = cachedCatalog,
+                        media = combinedMedia(),
                         loading = false,
                         mediaLoadError = false
                     )
@@ -194,16 +247,17 @@ class GalleryMediaLoader(
 
     private suspend fun synchronizeAndPublishCatalog(): Boolean = catalogSyncMutex.withLock {
         if (!hasPermissionProvider()) return@withLock false
-        val previous = _state.value.media
+        val previous = mediaStoreItems
         val result = try {
             withContext(Dispatchers.IO) {
                 catalogRepository.synchronize(
                     previousItems = previous,
                     onFastSnapshotReady = { fastItems ->
-                        if (_state.value.media.isEmpty() && fastItems.isNotEmpty()) {
+                        if (mediaStoreItems.isEmpty() && fastItems.isNotEmpty()) {
+                            mediaStoreItems = fastItems
                             _state.update { current ->
                                 if (current.media.isNotEmpty()) current else current.copy(
-                                    media = fastItems,
+                                    media = combinedMedia(),
                                     loading = false,
                                     mediaLoadError = false
                                 )
@@ -220,9 +274,15 @@ class GalleryMediaLoader(
 
         if (!result.successful) return@withLock false
 
+        mediaStoreItems = result.items
+        if (showHiddenFilesEnabled) {
+            hiddenItems = runCatching {
+                HiddenMediaScanner.scanHiddenMedia(appContext, mediaStoreItems)
+            }.getOrDefault(hiddenItems)
+        }
         _state.update { current ->
             current.copy(
-                media = result.items,
+                media = combinedMedia(),
                 loading = false,
                 mediaLoadError = false,
                 hasMoreMedia = false,

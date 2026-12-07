@@ -88,10 +88,34 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         mediaLoader.startInitialLoad()
+        observeShowHiddenFiles()
         observeDestinationAutoLoad()
         observeHomeVisibleMedia()
         observeVisibleMedia()
         observePeopleMedia()
+    }
+
+    private fun observeShowHiddenFiles() {
+        viewModelScope.launch {
+            prefsSlices.general
+                .map { it.showHiddenFiles }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    mediaLoader.setShowHiddenFiles(enabled)
+                }
+        }
+    }
+
+    fun setShowHiddenFiles(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setShowHiddenFiles(enabled)
+        }
+    }
+
+    fun rescanHiddenFilesIfEnabled() {
+        if (prefsSlices.general.value.showHiddenFiles) {
+            mediaLoader.triggerHiddenFilesScan()
+        }
     }
 
     private fun observeDestinationAutoLoad() {

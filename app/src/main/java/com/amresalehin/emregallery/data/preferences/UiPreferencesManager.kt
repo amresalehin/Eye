@@ -74,6 +74,7 @@ class UiPreferencesManager(private val context: Context) {
     private val homeScrollIndexKey = intPreferencesKey("home_scroll_index")
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
+    private val showHiddenFilesKey = booleanPreferencesKey("show_hidden_files")
     private val sharedPrefs = context.getSharedPreferences("emre_gallery_prefs", Context.MODE_PRIVATE)
 
     fun isWelcomeCompletedSync(): Boolean =
@@ -117,6 +118,14 @@ class UiPreferencesManager(private val context: Context) {
     suspend fun setTheme(value: String) {
         LaunchState.persistTheme(context, value)
         context.galleryDataStore.edit { it[themeKey] = value }
+    }
+
+    val showHiddenFiles: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[showHiddenFilesKey] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setShowHiddenFiles(enabled: Boolean) {
+        context.galleryDataStore.edit { it[showHiddenFilesKey] = enabled }
     }
 
     val sortOrder: Flow<String> = context.galleryDataStore.data.map {

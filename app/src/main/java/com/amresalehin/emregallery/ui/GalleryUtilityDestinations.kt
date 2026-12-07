@@ -56,7 +56,10 @@ fun GalleryUtilityDestinationHost(
                     context.startActivity(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
                     )
-                }
+                },
+                showHiddenFiles = generalPrefs.showHiddenFiles,
+                onShowHiddenFilesChange = { viewModel.setShowHiddenFiles(it) },
+                onRescanHiddenFiles = { viewModel.rescanHiddenFilesIfEnabled() }
             )
         }
 

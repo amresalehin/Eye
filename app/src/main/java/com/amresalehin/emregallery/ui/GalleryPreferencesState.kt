@@ -28,7 +28,8 @@ data class PresentationOptions(
 data class GeneralPreferencesState(
     val theme: String = "system",
     val lockedFolderPinHash: String? = null,
-    val hasCompletedWelcomeFlow: Boolean = LaunchState.welcomeCompleted
+    val hasCompletedWelcomeFlow: Boolean = LaunchState.welcomeCompleted,
+    val showHiddenFiles: Boolean = false
 )
 
 @Immutable
@@ -79,12 +80,14 @@ class GalleryPreferencesStateHolder(
     val general: StateFlow<GeneralPreferencesState> = combine(
         prefs.theme,
         prefs.lockedFolderPinHash,
-        prefs.hasCompletedWelcome
-    ) { theme, pinHash, welcomeCompleted ->
+        prefs.hasCompletedWelcome,
+        prefs.showHiddenFiles
+    ) { theme, pinHash, welcomeCompleted, showHiddenFiles ->
         GeneralPreferencesState(
             theme = theme,
             lockedFolderPinHash = pinHash,
-            hasCompletedWelcomeFlow = welcomeCompleted
+            hasCompletedWelcomeFlow = welcomeCompleted,
+            showHiddenFiles = showHiddenFiles
         )
     }.distinctUntilChanged().stateIn(
         scope = scope,

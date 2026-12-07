@@ -409,6 +409,7 @@ private fun PersistentAlbumsHost(
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
 ) {
     val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+    val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -441,6 +442,7 @@ private fun PersistentAlbumsHost(
             onOpenPerson = { personId -> viewModel.navigation.openPerson(personId) },
             onOpenBrowser = { viewModel.navigation.openBrowser() },
             isVisible = albumsVisible,
+            hiddenFolders = generalPrefs.hiddenFolders,
             onCreateAlbumClick = { parentPreset -> modalState.openCreateAlbum(parentPreset) },
             onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
             onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) }

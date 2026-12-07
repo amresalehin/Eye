@@ -49,6 +49,9 @@ class PreferencesRepository(context: Context) {
 
     val showHiddenFiles: Flow<Boolean> get() = uiPrefs.showHiddenFiles
     suspend fun setShowHiddenFiles(enabled: Boolean) = uiPrefs.setShowHiddenFiles(enabled)
+    val hiddenGalleryFolders: Flow<Set<String>> get() = uiPrefs.hiddenGalleryFolders
+    suspend fun setGalleryFolderVisible(path: String, visible: Boolean) =
+        uiPrefs.setGalleryFolderVisible(path, visible)
 
     val sortOrder: Flow<String> get() = uiPrefs.sortOrder
     suspend fun setSortOrder(value: String) = uiPrefs.setSortOrder(value)

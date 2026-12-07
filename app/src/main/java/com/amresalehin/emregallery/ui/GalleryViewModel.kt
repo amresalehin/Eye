@@ -34,6 +34,7 @@ private data class VisibleFilterInputs(
     val hidden: Set<String>,
     val inBin: Set<String>,
     val archive: Set<String>,
+    val hiddenFolders: Set<String>,
     val favourites: Set<String>,
     val albumFilter: String?,
     val albumFilterReturnDestination: Destination,
@@ -118,6 +119,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setGalleryFolderVisible(path: String, visible: Boolean) {
+        viewModelScope.launch { prefs.setGalleryFolderVisible(path, visible) }
+    }
+
     private fun observeDestinationAutoLoad() {
         viewModelScope.launch {
             navigationState
@@ -154,23 +159,23 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             combine(
                 mediaState.map { it.media },
-                prefsSlices.collections.map { Triple(it.hidden, it.inBin, it.archive) }.distinctUntilChanged()
-            ) { media, visibility ->
-                media to visibility
-            }.distinctUntilChanged().collect { (media, visibility) ->
-                val (hidden, inBin, archive) = visibility
-                val filtered = if (media.size <= 150) {
-                    GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive)
-                } else {
-                    withContext(Dispatchers.Default) {
-                        GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive)
+                prefsSlices.collections.map { Triple(it.hidden, it.inBin, it.archive) }.distinctUntilChanged(),
+                prefsSlices.general.map { it.hiddenFolders }.distinctUntilChanged()
+            ) { media, visibility, hiddenFolders -> Triple(media, visibility, hiddenFolders) }
+                .distinctUntilChanged().collect { (media, visibility, hiddenFolders) ->
+                    val (hidden, inBin, archive) = visibility
+                    val filtered = if (media.size <= 150) {
+                        GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
+                        }
+                    }
+                    _visibleMediaState.update { it.copy(homeVisibleMedia = filtered) }
+                    if (filtered.size > 90 && com.amresalehin.emregallery.data.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
+                        PhotoMapBackgroundIndexer.ensureIndexing(appContext, filtered, forceRescan = false)
                     }
                 }
-                _visibleMediaState.update { it.copy(homeVisibleMedia = filtered) }
-                if (filtered.size > 90 && com.amresalehin.emregallery.data.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
-                    PhotoMapBackgroundIndexer.ensureIndexing(appContext, filtered, forceRescan = false)
-                }
-            }
         }
     }
 
@@ -178,13 +183,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val inputsFlow = combine(
             mediaState.map { it.media },
             prefsSlices.collections,
+            prefsSlices.general.map { it.hiddenFolders }.distinctUntilChanged(),
             navigationState.map { Triple(it.albumFilter, it.albumFilterReturnDestination, it.isDeviceFolderCollection) }
-        ) { media, collections, navFilter ->
+        ) { media, collections, hiddenFolders, navFilter ->
             VisibleFilterInputs(
                 media = media,
                 hidden = collections.hidden,
                 inBin = collections.inBin,
                 archive = collections.archive,
+                hiddenFolders = hiddenFolders,
                 favourites = collections.favourites,
                 albumFilter = navFilter.first,
                 albumFilterReturnDestination = navFilter.second,
@@ -211,15 +218,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         albumFilter = inputs.albumFilter,
                         albumFilterReturnDestination = inputs.albumFilterReturnDestination,
                         customAlbums = inputs.customAlbums,
-                        isDeviceFolderCollection = inputs.isDeviceFolderCollection
+                        isDeviceFolderCollection = inputs.isDeviceFolderCollection,
+                        hiddenFolders = inputs.hiddenFolders
                     )
                     standardVisibleMedia = filtered
                     completedFilterInputs = inputs
-                    completedFilterIdentity = Triple(
-                        inputs.albumFilter,
-                        inputs.albumFilterReturnDestination,
-                        inputs.isDeviceFolderCollection
-                    )
+                    completedFilterIdentity = Triple(inputs.albumFilter, inputs.albumFilterReturnDestination, inputs.isDeviceFolderCollection)
                     publishVisibleMediaState(inputs, folderLoader.preparedCollection.value)
                 }
             }
@@ -234,6 +238,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     hidden = collections.hidden,
                     inBin = collections.inBin,
                     archive = collections.archive,
+                    hiddenFolders = prefsSlices.general.value.hiddenFolders,
                     favourites = collections.favourites,
                     albumFilter = nav.albumFilter,
                     albumFilterReturnDestination = nav.albumFilterReturnDestination,
@@ -293,38 +298,43 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun observePeopleMedia() {
         viewModelScope.launch {
             combine(
-                navigationState.map { it.hasOpenedPeopleScreen }.distinctUntilChanged(),
-                mediaState.map { it.media },
-                prefsSlices.collections
-            ) { hasOpenedPeople, media, collections ->
-                Triple(hasOpenedPeople, media, collections)
-            }.collect { (hasOpenedPeople, media, collections) ->
-                peopleFilterJob?.cancel()
-                if (!hasOpenedPeople) {
-                    _visibleMediaState.update { it.copy(peopleMedia = emptyList()) }
-                    return@collect
-                }
-                peopleFilterJob = launch {
-                    val filtered = if (media.size <= 150) {
-                        GalleryMediaFilter.filterStandardVisible(
-                            media = media,
-                            hidden = collections.hidden,
-                            inBin = collections.inBin,
-                            archive = collections.archive
-                        )
-                    } else {
-                        withContext(Dispatchers.Default) {
+                combine(
+                    navigationState.map { it.hasOpenedPeopleScreen }.distinctUntilChanged(),
+                    mediaState.map { it.media },
+                    prefsSlices.collections
+                ) { hasOpenedPeople, media, collections -> Triple(hasOpenedPeople, media, collections) },
+                prefsSlices.general.map { it.hiddenFolders }.distinctUntilChanged()
+            ) { base, hiddenFolders -> base to hiddenFolders }
+                .collect { (base, hiddenFolders) ->
+                    val (hasOpenedPeople, media, collections) = base
+                    peopleFilterJob?.cancel()
+                    if (!hasOpenedPeople) {
+                        _visibleMediaState.update { it.copy(peopleMedia = emptyList()) }
+                        return@collect
+                    }
+                    peopleFilterJob = launch {
+                        val filtered = if (media.size <= 150) {
                             GalleryMediaFilter.filterStandardVisible(
                                 media = media,
                                 hidden = collections.hidden,
                                 inBin = collections.inBin,
-                                archive = collections.archive
+                                archive = collections.archive,
+                                hiddenFolders = hiddenFolders
                             )
+                        } else {
+                            withContext(Dispatchers.Default) {
+                                GalleryMediaFilter.filterStandardVisible(
+                                    media = media,
+                                    hidden = collections.hidden,
+                                    inBin = collections.inBin,
+                                    archive = collections.archive,
+                                    hiddenFolders = hiddenFolders
+                                )
+                            }
                         }
+                        _visibleMediaState.update { it.copy(peopleMedia = filtered) }
                     }
-                    _visibleMediaState.update { it.copy(peopleMedia = filtered) }
                 }
-            }
         }
     }
 
@@ -343,27 +353,32 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         folderLoader.cancelAndClear()
         val media = mediaState.value.media
         val c = prefsSlices.collections.value
+        val hiddenFolders = prefsSlices.general.value.hiddenFolders
         val immediate = GalleryMediaFilter.filterVisibleMedia(
             media = media,
             hidden = c.hidden,
             inBin = c.inBin,
             archive = c.archive,
+            hiddenFolders = hiddenFolders,
             favourites = c.favourites,
             albumFilter = filter,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = false
+            isDeviceFolderCollection = false,
+            hiddenFolders = hiddenFolders
         )
         val inputs = VisibleFilterInputs(
             media = media,
             hidden = c.hidden,
             inBin = c.inBin,
             archive = c.archive,
+            hiddenFolders = hiddenFolders,
             favourites = c.favourites,
             albumFilter = filter,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = false
+            isDeviceFolderCollection = false,
+            hiddenFolders = hiddenFolders
         )
         standardVisibleMedia = immediate
         completedFilterInputs = inputs
@@ -383,27 +398,32 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         folderLoader.cancelAndClear()
         val media = mediaState.value.media
         val c = prefsSlices.collections.value
+        val hiddenFolders = prefsSlices.general.value.hiddenFolders
         val immediate = GalleryMediaFilter.filterVisibleMedia(
             media = media,
             hidden = c.hidden,
             inBin = c.inBin,
             archive = c.archive,
+            hiddenFolders = hiddenFolders,
             favourites = c.favourites,
             albumFilter = requestedPath,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = true
+            isDeviceFolderCollection = true,
+            hiddenFolders = hiddenFolders
         )
         val inputs = VisibleFilterInputs(
             media = media,
             hidden = c.hidden,
             inBin = c.inBin,
             archive = c.archive,
+            hiddenFolders = hiddenFolders,
             favourites = c.favourites,
             albumFilter = requestedPath,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = true
+            isDeviceFolderCollection = true,
+            hiddenFolders = hiddenFolders
         )
         standardVisibleMedia = immediate
         completedFilterInputs = inputs

@@ -80,7 +80,8 @@ fun AlbumsScreen(
     onRenameAlbum: (String, String) -> Unit,
     onOpenPerson: ((String) -> Unit)? = null,
     onOpenBrowser: (() -> Unit)? = null,
-    isVisible: Boolean = true
+    isVisible: Boolean = true,
+    hiddenFolders: Set<String> = emptySet()
 ) {
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
@@ -124,10 +125,17 @@ fun AlbumsScreen(
 
     // Filter, group and build album collage previews in one background pass. Folder cards retain
     // only their count and four preview rows instead of copying the entire folder contents.
-    LaunchedEffect(media, hidden, inBin, archive, customAlbums, isVisible) {
+    LaunchedEffect(media, hidden, inBin, archive, customAlbums, hiddenFolders, isVisible) {
         if (!isVisible) return@LaunchedEffect
         albumMediaData = withContext(Dispatchers.Default) {
-            buildAlbumsScreenMediaData(media, hidden, inBin, archive, customAlbums)
+            buildAlbumsScreenMediaData(
+                media = media,
+                hidden = hidden,
+                inBin = inBin,
+                archive = archive,
+                customAlbums = customAlbums,
+                hiddenFolders = hiddenFolders
+            )
         }
     }
 

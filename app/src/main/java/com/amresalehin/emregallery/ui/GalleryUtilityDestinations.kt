@@ -36,6 +36,13 @@ fun GalleryUtilityDestinationHost(
     when (baseDestination) {
         Destination.SETTINGS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+            val folderPaths = remember(media) {
+                media.asSequence()
+                    .map { normalizeDeviceFolderPath(it.relativePath) }
+                    .distinct()
+                    .sortedBy { it.lowercase(java.util.Locale.ROOT) }
+                    .toList()
+            }
             SettingsScreen(
                 total = media.size,
                 onMenuClick = { viewModel.navigation.setSidePanelVisible(true) },
@@ -59,7 +66,12 @@ fun GalleryUtilityDestinationHost(
                 },
                 showHiddenFiles = generalPrefs.showHiddenFiles,
                 onShowHiddenFilesChange = { viewModel.setShowHiddenFiles(it) },
-                onRescanHiddenFiles = { viewModel.rescanHiddenFilesIfEnabled() }
+                onRescanHiddenFiles = { viewModel.rescanHiddenFilesIfEnabled() },
+                folderPaths = folderPaths,
+                hiddenFolders = generalPrefs.hiddenFolders,
+                onFolderVisibilityChange = { path, visible ->
+                    viewModel.setGalleryFolderVisible(path, visible)
+                }
             )
         }
 

@@ -50,7 +50,7 @@ internal fun canReuseMediaCatalogEntry(previous: MediaItem, scanned: MediaItem):
 class MediaStoreCatalogRepository(private val context: Context) {
     private val resolver: ContentResolver = context.contentResolver
 
-    suspend fun synchronize(previousItems: List<MediaItem>): MediaCatalogResult =
+    internal suspend fun synchronize(previousItems: List<MediaItem>): MediaCatalogResult =
         withContext(Dispatchers.IO) {
             val scannedItems = queryCompleteCatalog()
                 ?: return@withContext MediaCatalogResult(previousItems, successful = false)

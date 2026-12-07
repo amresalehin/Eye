@@ -82,6 +82,16 @@ class PreferencesRepository(context: Context) {
     suspend fun setDeviceFoldersCatalogueGridStyle(value: String) = uiPrefs.setDeviceFoldersCatalogueGridStyle(value)
     val deviceFoldersCatalogueListView: Flow<Boolean> get() = uiPrefs.deviceFoldersCatalogueListView
     suspend fun setDeviceFoldersCatalogueListView(value: Boolean) = uiPrefs.setDeviceFoldersCatalogueListView(value)
+    val viewOptionsSortOrder: Flow<String> get() = uiPrefs.viewOptionsSortOrder
+    suspend fun setViewOptionsSortOrder(value: String) = uiPrefs.setViewOptionsSortOrder(value)
+    val viewOptionsGroupBy: Flow<String> get() = uiPrefs.viewOptionsGroupBy
+    suspend fun setViewOptionsGroupBy(value: String) = uiPrefs.setViewOptionsGroupBy(value)
+    val viewOptionsGridColumns: Flow<Int> get() = uiPrefs.viewOptionsGridColumns
+    suspend fun setViewOptionsGridColumns(value: Int) = uiPrefs.setViewOptionsGridColumns(value)
+    val viewOptionsGridStyle: Flow<String> get() = uiPrefs.viewOptionsGridStyle
+    suspend fun setViewOptionsGridStyle(value: String) = uiPrefs.setViewOptionsGridStyle(value)
+    val viewOptionsListView: Flow<Boolean> get() = uiPrefs.viewOptionsListView
+    suspend fun setViewOptionsListView(value: Boolean) = uiPrefs.setViewOptionsListView(value)
 
     // Search presentation settings are deliberately separate from Home settings.
     val searchSortOrder: Flow<String> get() = uiPrefs.searchSortOrder

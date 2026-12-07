@@ -178,6 +178,7 @@ fun GalleryModalsHost(
     ) {
         val homeAndCollections by prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
+        val isViewOptionsScreen = destination == Destination.VIEW_OPTIONS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
         val isBinScreen = destination == Destination.BIN
         val isFavouritesScreen = destination == Destination.FAVOURITES
@@ -186,6 +187,7 @@ fun GalleryModalsHost(
 
         val activeOptions = when {
             isDeviceFoldersCatalogue -> prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle().value
+            isViewOptionsScreen -> prefsSlices.viewOptions.collectAsStateWithLifecycle().value
             isBinScreen -> prefsSlices.bin.collectAsStateWithLifecycle().value
             isFavouritesScreen -> prefsSlices.favourites.collectAsStateWithLifecycle().value
             isLockedFolderScreen -> prefsSlices.lockedFolder.collectAsStateWithLifecycle().value
@@ -204,7 +206,7 @@ fun GalleryModalsHost(
             activeOptions.groupBy
         }
         val activeFolderSortOrder = when {
-            isDeviceFoldersCatalogue -> activeOptions.sortOrder
+            isDeviceFoldersCatalogue || isViewOptionsScreen -> activeOptions.sortOrder
             albumCatalogue != null -> albumCatalogue.sortOrder
             else -> homeAndCollections.folderSortOrder
         }
@@ -232,9 +234,9 @@ fun GalleryModalsHost(
             showListOption = destination in LIST_OPTION_DESTINATIONS,
             listViewSelected = activeListView,
             onListViewSelected = { onListViewSelected(destination, it) },
-            folderCatalogueMode = isDeviceFoldersCatalogue || isAlbumCatalogue,
+            folderCatalogueMode = isDeviceFoldersCatalogue || isAlbumCatalogue || isViewOptionsScreen,
             catalogueSortLabel = if (isAlbumCatalogue) "Album" else "Folder",
-            hideDayAndYearGroupOptions = isDeviceFoldersCatalogue,
+            hideDayAndYearGroupOptions = isDeviceFoldersCatalogue || isViewOptionsScreen,
             hideDayMonthYearAndFolderGroupOptions = isAlbumCatalogue,
             sortSectionTitle = when {
                 isBinScreen -> "Sort Bin"
@@ -244,13 +246,14 @@ fun GalleryModalsHost(
                 else -> "Sort Media"
             },
             hideFolderSortSection = isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen,
-            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen) 2 else 3
+            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen || isViewOptionsScreen) 2 else 3
         )
     }
 }
 
 private val LIST_OPTION_DESTINATIONS = setOf(
     Destination.DEVICE_FOLDERS,
+    Destination.VIEW_OPTIONS,
     Destination.ALBUM_CATALOG,
     Destination.BIN,
     Destination.FAVOURITES,

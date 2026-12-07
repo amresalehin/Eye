@@ -129,6 +129,7 @@ class GalleryPreferencesCoordinator(
         scope.launch {
             when (dest) {
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGroupBy(value)
+                Destination.VIEW_OPTIONS -> prefs.setViewOptionsGroupBy(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGroupBy(value)
                 Destination.BIN -> prefs.setBinGroupBy(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGroupBy(value)
@@ -143,6 +144,7 @@ class GalleryPreferencesCoordinator(
         scope.launch {
             when (dest) {
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueSortOrder(value)
+                Destination.VIEW_OPTIONS -> prefs.setViewOptionsSortOrder(value)
                 Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueSortOrder(value)
                 else -> prefs.setFolderSortOrder(value)
             }
@@ -153,6 +155,7 @@ class GalleryPreferencesCoordinator(
         scope.launch {
             when (dest) {
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridColumns(value)
+                Destination.VIEW_OPTIONS -> prefs.setViewOptionsGridColumns(value)
                 Destination.BIN -> prefs.setBinGridColumns(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGridColumns(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGridColumns(value)
@@ -166,6 +169,7 @@ class GalleryPreferencesCoordinator(
         scope.launch {
             when (dest) {
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridStyle(value)
+                Destination.VIEW_OPTIONS -> prefs.setViewOptionsGridStyle(value)
                 Destination.BIN -> prefs.setBinGridStyle(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGridStyle(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGridStyle(value)
@@ -178,6 +182,7 @@ class GalleryPreferencesCoordinator(
     fun updateViewOptionsListView(dest: Destination, value: Boolean) {
         when (dest) {
             Destination.DEVICE_FOLDERS -> scope.launch { prefs.setDeviceFoldersCatalogueListView(value) }
+            Destination.VIEW_OPTIONS -> scope.launch { prefs.setViewOptionsListView(value) }
             Destination.ALBUM_CATALOG -> onSetAlbumCatalogListView(value)
             Destination.BIN -> scope.launch { prefs.setBinListView(value) }
             Destination.FAVOURITES -> scope.launch { prefs.setFavouritesListView(value) }

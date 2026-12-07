@@ -63,6 +63,7 @@ fun GalleryUtilityDestinationHost(
 
         Destination.VIEW_OPTIONS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+            val viewOptionsPresentation by viewModel.prefsSlices.viewOptions.collectAsStateWithLifecycle()
             val folderPaths = remember(media) {
                 media.asSequence()
                     .map { normalizeDeviceFolderPath(it.relativePath) }
@@ -80,7 +81,13 @@ fun GalleryUtilityDestinationHost(
                     viewModel.setGalleryFolderVisible(path, visible)
                 },
                 onBack = onBack,
-                media = media
+                media = media,
+                folderSortOrder = viewOptionsPresentation.sortOrder,
+                groupBy = viewOptionsPresentation.groupBy,
+                gridColumns = viewOptionsPresentation.gridColumns,
+                gridStyle = viewOptionsPresentation.gridStyle,
+                listViewSelected = viewOptionsPresentation.listView,
+                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
             )
         }
 

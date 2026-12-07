@@ -36,6 +36,11 @@ class UiPreferencesManager(private val context: Context) {
     private val deviceFoldersCatalogueGridColumnsKey = intPreferencesKey("device_folders_catalogue_grid_columns")
     private val deviceFoldersCatalogueGridStyleKey = stringPreferencesKey("device_folders_catalogue_grid_style")
     private val deviceFoldersCatalogueListViewKey = booleanPreferencesKey("device_folders_catalogue_list_view")
+    private val viewOptionsSortOrderKey = stringPreferencesKey("view_options_sort_order")
+    private val viewOptionsGroupByKey = stringPreferencesKey("view_options_group_by")
+    private val viewOptionsGridColumnsKey = intPreferencesKey("view_options_grid_columns")
+    private val viewOptionsGridStyleKey = stringPreferencesKey("view_options_grid_style")
+    private val viewOptionsListViewKey = booleanPreferencesKey("view_options_list_view")
     private val searchSortOrderKey = stringPreferencesKey("search_sort_order")
     private val searchGroupByKey = stringPreferencesKey("search_group_by")
     private val searchGridColumnsKey = intPreferencesKey("search_grid_columns")
@@ -260,6 +265,58 @@ class UiPreferencesManager(private val context: Context) {
     suspend fun setDeviceFoldersCatalogueListView(value: Boolean) {
         context.galleryDataStore.edit {
             it[deviceFoldersCatalogueListViewKey] = value
+        }
+    }
+
+    val viewOptionsSortOrder: Flow<String> = context.galleryDataStore.data.map {
+        it[viewOptionsSortOrderKey] ?: "name_asc"
+    }.distinctUntilChanged()
+
+    suspend fun setViewOptionsSortOrder(value: String) {
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        context.galleryDataStore.edit {
+            it[viewOptionsSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
+        }
+    }
+
+    val viewOptionsGroupBy: Flow<String> = context.galleryDataStore.data.map {
+        normalizeGroupByPreference(it[viewOptionsGroupByKey] ?: "none")
+    }.distinctUntilChanged()
+
+    suspend fun setViewOptionsGroupBy(value: String) {
+        context.galleryDataStore.edit {
+            it[viewOptionsGroupByKey] = normalizeGroupByPreference(value)
+        }
+    }
+
+    val viewOptionsGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        it[viewOptionsGridColumnsKey] ?: 2
+    }.distinctUntilChanged()
+
+    suspend fun setViewOptionsGridColumns(value: Int) {
+        context.galleryDataStore.edit {
+            it[viewOptionsGridColumnsKey] = value.coerceIn(1, 6)
+        }
+    }
+
+    val viewOptionsGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[viewOptionsGridStyleKey] ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setViewOptionsGridStyle(value: String) {
+        val allowed = setOf("square", "masonry")
+        context.galleryDataStore.edit {
+            it[viewOptionsGridStyleKey] = value.takeIf(allowed::contains) ?: "square"
+        }
+    }
+
+    val viewOptionsListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[viewOptionsListViewKey] ?: true
+    }.distinctUntilChanged()
+
+    suspend fun setViewOptionsListView(value: Boolean) {
+        context.galleryDataStore.edit {
+            it[viewOptionsListViewKey] = value
         }
     }
 

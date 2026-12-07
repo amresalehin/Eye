@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -50,11 +50,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -77,10 +78,16 @@ import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private object ViewOptionsHiddenFolderCache {
+    @Volatile
+    var discoveredMedia: List<MediaItem> = emptyList()
+}
 
 private data class ViewOptionFolderEntry(
     val path: String,
@@ -107,33 +114,48 @@ fun ViewOptionsScreen(
     hiddenFolders: Set<String>,
     onFolderVisibilityChange: (String, Boolean) -> Unit,
     onBack: () -> Unit,
-    media: List<MediaItem> = emptyList()
+    media: List<MediaItem> = emptyList(),
+    folderSortOrder: String = "name_asc",
+    groupBy: String = "none",
+    gridColumns: Int = 2,
+    gridStyle: String = "square",
+    listViewSelected: Boolean = true,
+    onOpenViewOptions: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val listState = rememberLazyListState()
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val coroutineScope = rememberCoroutineScope()
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
 
-    var showViewOptionsSheet by remember { mutableStateOf(false) }
-    var folderSortOrder by remember { mutableStateOf("name_asc") }
-    var groupBy by remember { mutableStateOf("none") }
-    var gridColumns by remember { mutableIntStateOf(2) }
-    var gridStyle by remember { mutableStateOf("square") }
-    var listViewSelected by remember { mutableStateOf(true) }
+    // Signal scroll activity to UiResponsivenessCoordinator so background indexing yields smoothly.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { UiResponsivenessCoordinator.setUiBusy("view_options_scroll", it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { UiResponsivenessCoordinator.setUiBusy("view_options_scroll", false) }
+    }
 
-    // When All Files Access is already granted but Show Hidden Files is OFF, discover hidden
-    // folders in the background so they still appear in this list (toggled off) with previews.
-    var discoveredHiddenMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    // When All Files Access is already granted but Show Hidden Files is OFF, show cached hidden
+    // folders immediately on frame 1 and refresh in the background via HiddenMediaScanner.
+    var discoveredHiddenMedia by remember {
+        mutableStateOf(
+            if (!showHiddenFiles && allFilesGranted) ViewOptionsHiddenFolderCache.discoveredMedia else emptyList()
+        )
+    }
     LaunchedEffect(allFilesGranted, showHiddenFiles) {
         if (!showHiddenFiles && allFilesGranted) {
-            discoveredHiddenMedia = runCatching {
+            val scanned = runCatching {
                 HiddenMediaScanner.scanHiddenMedia(context.applicationContext, media)
             }.getOrDefault(emptyList())
+            ViewOptionsHiddenFolderCache.discoveredMedia = scanned
+            discoveredHiddenMedia = scanned
         } else if (showHiddenFiles) {
             discoveredHiddenMedia = emptyList()
         }
@@ -375,7 +397,7 @@ fun ViewOptionsScreen(
                 bottom = bottomListPadding
             )
         ) {
-            item(key = "show_hidden_files") {
+            item(key = "show_hidden_files", contentType = "toggle") {
                 val toggleHiddenFiles: (Boolean) -> Unit = { enabled ->
                     onShowHiddenFilesChange(enabled)
                     if (enabled && !allFilesGranted) {
@@ -423,7 +445,7 @@ fun ViewOptionsScreen(
                 )
             }
 
-            item(key = "individual_folders_header") {
+            item(key = "individual_folders_header", contentType = "header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -455,7 +477,7 @@ fun ViewOptionsScreen(
             }
 
             if (filteredEntries.isEmpty()) {
-                item(key = "empty_folders") {
+                item(key = "empty_folders", contentType = "empty") {
                     Text(
                         text = if (allFolderEntries.isEmpty()) {
                             "Folders appear here after media is indexed"
@@ -472,7 +494,10 @@ fun ViewOptionsScreen(
             } else {
                 sections.forEach { section ->
                     if (section.title != null) {
-                        item(key = "section_header_${section.key}") {
+                        item(
+                            key = "section_header_${section.key}",
+                            contentType = "section_header"
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -503,7 +528,8 @@ fun ViewOptionsScreen(
                     if (listViewSelected) {
                         itemsIndexed(
                             items = section.folders,
-                            key = { _, entry -> "${section.key}_${entry.path}" }
+                            key = { _, entry -> "${section.key}_${entry.path}" },
+                            contentType = { _, _ -> "folder_row" }
                         ) { index, entry ->
                             val isVisible = isEntryVisible(entry)
                             Row(
@@ -565,7 +591,8 @@ fun ViewOptionsScreen(
                         val rows = section.folders.chunked(columns)
                         itemsIndexed(
                             items = rows,
-                            key = { rowIndex, row -> "${section.key}_row_${rowIndex}_${row.first().path}" }
+                            key = { rowIndex, row -> "${section.key}_row_${rowIndex}_${row.first().path}" },
+                            contentType = { _, _ -> "folder_grid_row" }
                         ) { rowIndex, rowEntries ->
                             Row(
                                 modifier = Modifier
@@ -716,7 +743,7 @@ fun ViewOptionsScreen(
                         }
                     }
                     IconButton(
-                        onClick = { showViewOptionsSheet = true },
+                        onClick = onOpenViewOptions,
                         modifier = Modifier
                             .size(40.dp)
                             .testTag("view_options_menu_button")
@@ -730,29 +757,6 @@ fun ViewOptionsScreen(
                 }
             }
         }
-    }
-
-    if (showViewOptionsSheet) {
-        HomeViewOptionsBottomSheet(
-            sortOrder = "name_asc",
-            groupBy = groupBy,
-            folderSortOrder = folderSortOrder,
-            gridColumns = gridColumns,
-            gridStyle = gridStyle,
-            onSortOrderChange = {},
-            onGroupByChange = { groupBy = it },
-            onFolderSortOrderChange = { folderSortOrder = it },
-            onGridColumnsChange = { gridColumns = it },
-            onGridStyleChange = { gridStyle = it },
-            onDismiss = { showViewOptionsSheet = false },
-            showListOption = true,
-            listViewSelected = listViewSelected,
-            onListViewSelected = { listViewSelected = it },
-            folderCatalogueMode = true,
-            catalogueSortLabel = "Folder",
-            hideDayAndYearGroupOptions = true,
-            resetGridColumns = 2
-        )
     }
 }
 

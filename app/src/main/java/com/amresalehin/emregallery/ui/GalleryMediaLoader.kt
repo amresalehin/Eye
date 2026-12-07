@@ -255,10 +255,6 @@ class GalleryMediaLoader(
         _state.update { it.copy(isHydratingMediaOutline = false, isLoadingMoreMedia = true) }
 
         scope.launch {
-            val existingMedia = _state.value.media
-            val loadedItems = ArrayList<MediaItem>(existingMedia.size + MEDIA_INDEX_PAGE_SIZE)
-            val seenUris = HashSet<String>(existingMedia.size + MEDIA_INDEX_PAGE_SIZE)
-            appendUniqueMediaItems(loadedItems, seenUris, existingMedia)
             var cursor = mediaPageCursor
             var hasMore = _state.value.hasMoreMedia && cursor != null
             var blockedDest: Destination? = null
@@ -279,7 +275,6 @@ class GalleryMediaLoader(
                     val nextCursor = page.nextCursor
                     val cursorAdvanced = nextCursor != null &&
                         isMediaPageCursorAfter(nextCursor, currentCursor)
-                    appendUniqueMediaItems(loadedItems, seenUris, page.items)
                     if (page.hasMore && !cursorAdvanced) {
                         hasMore = false
                     } else {

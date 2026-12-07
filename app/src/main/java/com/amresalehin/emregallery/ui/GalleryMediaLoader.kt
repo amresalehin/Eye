@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val INITIAL_MEDIA_PAGE_SIZE = 90
 private const val MEDIA_INDEX_PAGE_SIZE = 400
@@ -63,6 +65,7 @@ class GalleryMediaLoader(
 
     private var mediaPageCursor: MediaPageCursor? = null
     private var mediaPaginationGeneration: Int = 0
+    private val captureDateEnrichmentMutex = Mutex()
     private var lastPaginationDestination: Destination = Destination.HOME
 
     fun onDestinationChanged(destination: Destination) {
@@ -104,7 +107,7 @@ class GalleryMediaLoader(
             }
 
             val initialTarget = maxOf(INITIAL_MEDIA_PAGE_SIZE, cachedSnapshot?.size ?: 0)
-            val loaded = loadMediaWindow(initialTarget, hydrateRemainder = true)
+            val loaded = loadMediaWindow(initialTarget)
             _state.update { s ->
                 s.copy(
                     loading = false,
@@ -187,7 +190,8 @@ class GalleryMediaLoader(
             try {
                 val page = mediaRepository.loadMediaPage(
                     pageSize = MEDIA_INDEX_PAGE_SIZE,
-                    after = requestCursor
+                    after = requestCursor,
+                    resolveCaptureDates = false
                 )
                 if (requestGeneration != mediaPaginationGeneration) return@launch
                 if (!page.successful) {
@@ -214,6 +218,7 @@ class GalleryMediaLoader(
                         autoLoadBlockedDestination = null
                     )
                 }
+                enrichCaptureDatesInBackground(page.items)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -231,6 +236,11 @@ class GalleryMediaLoader(
         }
     }
 
+    /**
+     * Completes the catalogue only for destinations that require every media row.
+     * Successful pages are published progressively so consumers never wait for the
+     * entire device library before seeing additional results.
+     */
     fun loadAllMedia(currentDestination: Destination) {
         val currentState = _state.value
         if (!currentState.hasMoreMedia ||
@@ -256,42 +266,64 @@ class GalleryMediaLoader(
                     val currentCursor = cursor ?: break
                     val page = mediaRepository.loadMediaPage(
                         pageSize = MEDIA_INDEX_PAGE_SIZE,
-                        after = currentCursor
+                        after = currentCursor,
+                        resolveCaptureDates = false
                     )
                     if (requestGeneration != mediaPaginationGeneration) return@launch
                     if (!page.successful) {
-                        hasMore = true
                         blockedDest = currentDestination
                         break
                     }
+
                     val nextCursor = page.nextCursor
-                    val cursorAdvanced = nextCursor != null && isMediaPageCursorAfter(nextCursor, currentCursor)
+                    val cursorAdvanced = nextCursor != null &&
+                        isMediaPageCursorAfter(nextCursor, currentCursor)
                     appendUniqueMediaItems(loadedItems, seenUris, page.items)
                     if (page.hasMore && !cursorAdvanced) {
                         hasMore = false
-                        break
+                    } else {
+                        cursor = nextCursor ?: currentCursor
+                        hasMore = page.hasMore
                     }
-                    cursor = nextCursor ?: currentCursor
-                    hasMore = page.hasMore
+
+                    mediaPageCursor = cursor
+                    // Keep the all-library scan visible as it advances. Publishing each
+                    // page also lets search/people consumers begin processing new rows.
+                    _state.update { state ->
+                        state.copy(
+                            media = loadedItems.toList(),
+                            hasMoreMedia = hasMore,
+                            autoLoadBlockedDestination = null
+                        )
+                    }
+                    enrichCaptureDatesInBackground(page.items)
+                    if (hasMore) delay(16L)
                 }
+
                 if (requestGeneration == mediaPaginationGeneration) {
                     mediaPageCursor = cursor
-                    _state.update { s ->
-                        s.copy(
-                            media = loadedItems,
+                    _state.update { state ->
+                        state.copy(
+                            media = loadedItems.toList(),
                             hasMoreMedia = hasMore,
-                            autoLoadBlockedDestination = if (!hasMore) null else blockedDest ?: s.autoLoadBlockedDestination
+                            autoLoadBlockedDestination = if (!hasMore) null else blockedDest ?: state.autoLoadBlockedDestination
                         )
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        MediaSnapshotCache.writeRecent(appContext, loadedItems)
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                _state.update {
-                    it.copy(
-                        hasMoreMedia = hasMore,
-                        autoLoadBlockedDestination = currentDestination
-                    )
+                if (requestGeneration == mediaPaginationGeneration) {
+                    _state.update { state ->
+                        state.copy(
+                            media = loadedItems.toList(),
+                            hasMoreMedia = hasMore,
+                            autoLoadBlockedDestination = currentDestination
+                        )
+                    }
                 }
             } finally {
                 if (requestGeneration == mediaPaginationGeneration) {
@@ -301,13 +333,19 @@ class GalleryMediaLoader(
         }
     }
 
-    private suspend fun loadMediaWindow(
-        targetItemCount: Int,
-        hydrateRemainder: Boolean = true
-    ): Boolean {
+    /**
+     * Loads a bounded first window and publishes each page as it arrives.
+     * The remaining library is fetched only when the active screen actually needs it
+     * or the user scrolls to the loaded boundary.
+     */
+    private suspend fun loadMediaWindow(targetItemCount: Int): Boolean {
         val requestGeneration = mediaPaginationGeneration
         val firstPageSize = targetItemCount.coerceIn(INITIAL_MEDIA_PAGE_SIZE, MEDIA_INDEX_PAGE_SIZE)
-        val firstPage = mediaRepository.loadMediaPage(pageSize = firstPageSize, after = null)
+        val firstPage = mediaRepository.loadMediaPage(
+            pageSize = firstPageSize,
+            after = null,
+            resolveCaptureDates = false
+        )
         if (!firstPage.successful) return false
         if (requestGeneration != mediaPaginationGeneration) return false
 
@@ -317,113 +355,130 @@ class GalleryMediaLoader(
         var cursor = firstPage.nextCursor
         var hasMore = firstPage.hasMore && cursor != null
 
+        mediaPageCursor = cursor
+        _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
+        enrichCaptureDatesInBackground(firstPage.items)
+
+        if (loadedItems.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                MediaSnapshotCache.writeRecent(appContext, loadedItems)
+            }
+        }
+
         while (hasMore && loadedItems.size < targetItemCount) {
-            val page = mediaRepository.loadMediaPage(pageSize = MEDIA_INDEX_PAGE_SIZE, after = cursor)
+            val currentCursor = cursor ?: break
+            val page = mediaRepository.loadMediaPage(
+                pageSize = MEDIA_INDEX_PAGE_SIZE,
+                after = currentCursor,
+                resolveCaptureDates = false
+            )
             if (requestGeneration != mediaPaginationGeneration) return false
             if (!page.successful) {
                 hasMore = true
                 break
             }
+
             val nextCursor = page.nextCursor
-            val cursorAdvanced = nextCursor != null && cursor != null && isMediaPageCursorAfter(nextCursor, cursor)
+            val cursorAdvanced = nextCursor != null &&
+                isMediaPageCursorAfter(nextCursor, currentCursor)
             appendUniqueMediaItems(loadedItems, seenUris, page.items)
             if (page.hasMore && !cursorAdvanced) {
                 hasMore = false
-                break
+            } else {
+                cursor = nextCursor ?: currentCursor
+                hasMore = page.hasMore
             }
-            cursor = nextCursor ?: cursor
-            hasMore = page.hasMore
+
+            mediaPageCursor = cursor
+            _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
+            enrichCaptureDatesInBackground(page.items)
         }
 
-        val initialSnapshot = loadedItems.toList()
-        mediaPageCursor = cursor
-        _state.update { it.copy(media = initialSnapshot, hasMoreMedia = hasMore) }
-        if (initialSnapshot.isNotEmpty()) {
+        if (requestGeneration == mediaPaginationGeneration) {
+            mediaPageCursor = cursor
+            _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
             scope.launch(Dispatchers.IO) {
-                MediaSnapshotCache.writeRecent(appContext, initialSnapshot)
+                MediaSnapshotCache.writeRecent(appContext, loadedItems)
             }
-        }
-        if (hydrateRemainder && hasMore) {
-            hydrateRemainingMediaOutline(
-                requestGeneration = requestGeneration,
-                initialItems = initialSnapshot,
-                initialCursor = cursor,
-                initialHasMore = true
-            )
         }
         return true
     }
 
-    private fun hydrateRemainingMediaOutline(
-        requestGeneration: Int,
-        initialItems: List<MediaItem>,
-        initialCursor: MediaPageCursor?,
-        initialHasMore: Boolean
-    ) {
-        if (!initialHasMore || initialCursor == null) return
-        _state.update { it.copy(isHydratingMediaOutline = true) }
-        scope.launch {
-            val loadedItems = ArrayList<MediaItem>(initialItems.size + MEDIA_INDEX_PAGE_SIZE)
-            val seenUris = HashSet<String>(initialItems.size + MEDIA_INDEX_PAGE_SIZE)
-            appendUniqueMediaItems(loadedItems, seenUris, initialItems)
-            var cursor: MediaPageCursor? = initialCursor
-            var hasMore = initialHasMore
-            var nextPublishThreshold = 450
-            try {
-                while (hasMore && requestGeneration == mediaPaginationGeneration) {
-                    val page = mediaRepository.loadMediaPage(
-                        pageSize = MEDIA_INDEX_PAGE_SIZE,
-                        after = cursor
-                    )
-                    if (requestGeneration != mediaPaginationGeneration) return@launch
-                    if (!page.successful) {
-                        hasMore = true
-                        break
-                    }
-                    val nextCursor = page.nextCursor
-                    val cursorAdvanced = nextCursor != null && cursor != null && isMediaPageCursorAfter(nextCursor, cursor)
-                    appendUniqueMediaItems(loadedItems, seenUris, page.items)
-                    if (page.hasMore && !cursorAdvanced) {
-                        hasMore = false
-                        break
-                    }
-                    cursor = nextCursor ?: cursor
-                    hasMore = page.hasMore
+    /**
+     * EXIF/XMP, video metadata, and Takeout sidecars can require additional file I/O.
+     * Resolve them after publishing the fast MediaStore page, on one bounded worker.
+     */
+    private fun enrichCaptureDatesInBackground(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val requestedItems = items.toList()
+        scope.launch(Dispatchers.IO) {
+            captureDateEnrichmentMutex.withLock {
+                val resolved = runCatching {
+                    MediaCaptureDateResolver.resolveCaptureDates(appContext, requestedItems)
+                }.getOrNull() ?: return@withLock
+                if (resolved.isEmpty()) return@withLock
 
-                    if (!hasMore || loadedItems.size >= nextPublishThreshold) {
-                        mediaPageCursor = cursor
-                        _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
-                        nextPublishThreshold = when {
-                            nextPublishThreshold < 1_500 -> 1_500
-                            nextPublishThreshold < 5_000 -> 5_000
-                            else -> nextPublishThreshold + 5_000
+                val resolvedByUri = resolved.associateBy { it.uri }
+                _state.update { state ->
+                    if (state.media.isEmpty()) return@update state
+                    var changed = false
+                    val updatedMedia = state.media.map { current ->
+                        val enriched = resolvedByUri[current.uri] ?: return@map current
+                        val sameMediaVersion = current.id == enriched.id &&
+                            current.name == enriched.name &&
+                            current.sizeBytes == enriched.sizeBytes &&
+                            current.dateAddedSeconds == enriched.dateAddedSeconds &&
+                            current.dateModifiedSeconds == enriched.dateModifiedSeconds
+                        if (sameMediaVersion && enriched.dateTakenMillis > 0L &&
+                            enriched.dateTakenMillis != current.dateTakenMillis
+                        ) {
+                            changed = true
+                            enriched
+                        } else {
+                            current
                         }
                     }
-                    if (hasMore) delay(16L)
-                }
-                if (requestGeneration == mediaPaginationGeneration) {
-                    mediaPageCursor = cursor
-                    _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
-                    scope.launch(Dispatchers.IO) {
-                        // Select the newest entries using the resolved capture timestamps, not
-                        // the first rows in MediaStore's pre-resolution keyset order.
-                        MediaSnapshotCache.writeRecent(appContext, loadedItems)
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (requestGeneration == mediaPaginationGeneration) {
-                    mediaPageCursor = cursor
-                    _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
-                }
-            } finally {
-                if (requestGeneration == mediaPaginationGeneration) {
-                    _state.update { it.copy(isHydratingMediaOutline = false) }
+                    if (changed) state.copy(media = updatedMedia) else state
                 }
             }
         }
     }
+
+}
+
+/**
+ * Watches MediaStore image and video content changes with a 450ms debounce to keep the
+ * paged index fresh without scanning redundantly during batch file operations.
+ */
+@Composable
+fun MediaStoreObserverEffect(
+    context: Context,
+    onMediaStoreChanged: () -> Unit
+) {
+    DisposableEffect(context) {
+        val handler = Handler(Looper.getMainLooper())
+        var pendingRefresh: Runnable? = null
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                pendingRefresh?.let(handler::removeCallbacks)
+                val task = Runnable {
+                    pendingRefresh = null
+                    onMediaStoreChanged()
+                }
+                pendingRefresh = task
+                handler.postDelayed(task, 450L)
+            }
+        }
+        val resolver = context.contentResolver
+        resolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        onDispose {
+            pendingRefresh?.let(handler::removeCallbacks)
+            resolver.unregisterContentObserver(observer)
+        }
+    }
+}
+
 }
 
 /**

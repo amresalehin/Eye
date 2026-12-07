@@ -1,8 +1,10 @@
 package com.amresalehin.emregallery.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -105,6 +107,69 @@ class MediaCaptureDateResolverTest {
         val candidates = MediaCaptureDateResolver.takeoutSidecarNames("IMG_123.jpg")
         assertEquals(true, "IMG_123.jpg.json" in candidates)
         assertEquals(true, "IMG_123.jpg.supplemental-metadata.json" in candidates)
+    }
+
+    @Test
+    fun resolvedSnapshotTimestampStillMatchesOriginalMediaFingerprint() {
+        val resolvedCaptureMillis = 1_640_000_000_000L
+        val item = MediaItem(
+            id = 7L,
+            uri = "content://media/external/images/media/7",
+            name = "IMG_20220314.jpg",
+            mimeType = "image/jpeg",
+            dateAddedSeconds = 1_700_000_000L,
+            // MediaSnapshotCache stores the resolved capture date here on disk.
+            dateTakenMillis = resolvedCaptureMillis,
+            sizeBytes = 2_048L,
+            width = 1_920,
+            height = 1_080,
+            relativePath = "Pictures/Camera/",
+            isVideo = false,
+            dateModifiedSeconds = 1_700_000_100L
+        )
+
+        assertTrue(
+            captureDateCacheFingerprintMatches(
+                cachedName = item.name,
+                cachedDateTakenMillis = 0L,
+                cachedCaptureTimestampMillis = resolvedCaptureMillis,
+                cachedDateAddedSeconds = item.dateAddedSeconds,
+                cachedDateModifiedSeconds = item.dateModifiedSeconds,
+                cachedSizeBytes = item.sizeBytes,
+                item = item
+            )
+        )
+    }
+
+    @Test
+    fun changedMediaFingerprintInvalidatesResolvedDateCache() {
+        val resolvedCaptureMillis = 1_640_000_000_000L
+        val original = MediaItem(
+            id = 7L,
+            uri = "content://media/external/images/media/7",
+            name = "IMG_20220314.jpg",
+            mimeType = "image/jpeg",
+            dateAddedSeconds = 1_700_000_000L,
+            dateTakenMillis = resolvedCaptureMillis,
+            sizeBytes = 2_048L,
+            width = 1_920,
+            height = 1_080,
+            relativePath = "Pictures/Camera/",
+            isVideo = false,
+            dateModifiedSeconds = 1_700_000_100L
+        )
+
+        assertFalse(
+            captureDateCacheFingerprintMatches(
+                cachedName = original.name,
+                cachedDateTakenMillis = 0L,
+                cachedCaptureTimestampMillis = resolvedCaptureMillis,
+                cachedDateAddedSeconds = original.dateAddedSeconds,
+                cachedDateModifiedSeconds = original.dateModifiedSeconds,
+                cachedSizeBytes = original.sizeBytes,
+                item = original.copy(sizeBytes = original.sizeBytes + 1L)
+            )
+        )
     }
 
     @Test

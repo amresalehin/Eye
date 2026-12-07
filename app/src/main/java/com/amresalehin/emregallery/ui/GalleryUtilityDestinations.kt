@@ -36,13 +36,6 @@ fun GalleryUtilityDestinationHost(
     when (baseDestination) {
         Destination.SETTINGS -> {
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val folderPaths = remember(media) {
-                media.asSequence()
-                    .map { normalizeDeviceFolderPath(it.relativePath) }
-                    .distinct()
-                    .sortedBy { it.lowercase(java.util.Locale.ROOT) }
-                    .toList()
-            }
             SettingsScreen(
                 total = media.size,
                 onMenuClick = { viewModel.navigation.setSidePanelVisible(true) },
@@ -56,6 +49,7 @@ fun GalleryUtilityDestinationHost(
                         "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
+                        "View Options" -> viewModel.navigation.navigateTo(Destination.VIEW_OPTIONS)
                         "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
                     }
                 },
@@ -64,6 +58,19 @@ fun GalleryUtilityDestinationHost(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
                     )
                 },
+            )
+        }
+
+        Destination.VIEW_OPTIONS -> {
+            val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+            val folderPaths = remember(media) {
+                media.asSequence()
+                    .map { normalizeDeviceFolderPath(it.relativePath) }
+                    .distinct()
+                    .sortedBy { it.lowercase(java.util.Locale.ROOT) }
+                    .toList()
+            }
+            ViewOptionsScreen(
                 showHiddenFiles = generalPrefs.showHiddenFiles,
                 onShowHiddenFilesChange = { viewModel.setShowHiddenFiles(it) },
                 onRescanHiddenFiles = { viewModel.rescanHiddenFilesIfEnabled() },
@@ -71,7 +78,8 @@ fun GalleryUtilityDestinationHost(
                 hiddenFolders = generalPrefs.hiddenFolders,
                 onFolderVisibilityChange = { path, visible ->
                     viewModel.setGalleryFolderVisible(path, visible)
-                }
+                },
+                onBack = onBack
             )
         }
 

@@ -372,6 +372,7 @@ fun GalleryDestinationHost(
         }
 
         Destination.SETTINGS,
+        Destination.VIEW_OPTIONS,
         Destination.LIBRARY_OVERVIEW,
         Destination.INDEXING_STATUS,
         Destination.OCR_SETTINGS,

@@ -9,6 +9,7 @@ object AiIndexingSettings {
     private const val PREFS_NAME = "ai_indexing_settings"
     private const val KEY_INDEX_ALL_FOLDERS = "index_all_folders"
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
+    private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
 
     private fun preferences(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -27,6 +28,20 @@ object AiIndexingSettings {
 
     fun setSelectedFolders(context: Context, folders: Set<String>) {
         preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, HashSet(folders)).apply()
+    }
+
+    fun getExcludedFolders(context: Context): Set<String> {
+        val excluded = preferences(context).getStringSet(KEY_EXCLUDED_FOLDERS, null)
+        return excluded?.let { HashSet(it) } ?: emptySet()
+    }
+
+    fun setExcludedFolders(context: Context, folders: Set<String>) {
+        preferences(context).edit().putStringSet(KEY_EXCLUDED_FOLDERS, HashSet(folders)).apply()
+    }
+
+    fun isFolderExcluded(context: Context, relativePath: String): Boolean {
+        val normalized = normalizeFolderPath(relativePath)
+        return normalized in getExcludedFolders(context)
     }
 
     fun normalizeFolderPath(relativePath: String): String =

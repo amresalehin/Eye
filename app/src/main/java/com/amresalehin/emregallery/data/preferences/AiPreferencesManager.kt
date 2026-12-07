@@ -22,6 +22,17 @@ internal fun isOllamaEndpoint(rawBaseUrl: String): Boolean =
         uri.port == 11434 || host == "ollama" || host.endsWith(".ollama")
     }.getOrDefault(false)
 
+internal fun isLocalEndpoint(rawBaseUrl: String): Boolean =
+    isOllamaEndpoint(rawBaseUrl) || runCatching {
+        val host = URI(rawBaseUrl.trim()).host.orEmpty().lowercase()
+        host == "localhost" ||
+            host == "127.0.0.1" ||
+            host == "::1" ||
+            host.startsWith("10.") ||
+            host.startsWith("192.168.") ||
+            host.endsWith(".local")
+    }.getOrDefault(false)
+
 data class AiProviderProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -47,7 +58,8 @@ data class AiConfig(
     val analysisOutputRequirements: String = MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
     val batchDelayMs: Long = 500L,
     val providerId: String = "legacy",
-    val providerName: String = "Default provider"
+    val providerName: String = "Default provider",
+    val strictLocalOnly: Boolean = false
 ) {
     companion object {
         const val MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = """Mandatory output requirements:
@@ -158,6 +170,9 @@ Existing collections:
     val isConfigured: Boolean
         get() = enabled && hasCredentials
 
+    val isLocalEndpoint: Boolean
+        get() = isLocalEndpoint(baseUrl)
+
     val hasApiKey: Boolean
         get() = apiKey.isNotBlank()
 
@@ -185,6 +200,7 @@ class AiPreferencesManager(private val context: Context) {
     private val aiAnalysisPromptTemplateKey = stringPreferencesKey("ai_analysis_prompt_template")
     private val aiAnalysisOutputRequirementsKey = stringPreferencesKey("ai_analysis_output_requirements")
     private val aiBatchDelayMsKey = longPreferencesKey("ai_batch_delay_ms")
+    private val aiStrictLocalOnlyKey = booleanPreferencesKey("ai_strict_local_only")
 
     /**
      * Profiles for a preferences snapshot. The legacy single-provider keys are only a migration
@@ -312,7 +328,8 @@ class AiPreferencesManager(private val context: Context) {
                 ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
             batchDelayMs = (prefs[aiBatchDelayMsKey] ?: 500L).coerceAtLeast(0L),
             providerId = selected?.id ?: "legacy",
-            providerName = selected?.name ?: "No provider selected"
+            providerName = selected?.name ?: "No provider selected",
+            strictLocalOnly = prefs[aiStrictLocalOnlyKey] ?: false
         )
     }.distinctUntilChanged()
 
@@ -447,6 +464,10 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun setBatchDelayMs(delayMs: Long) {
         context.galleryDataStore.edit { it[aiBatchDelayMsKey] = delayMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setStrictLocalOnly(strict: Boolean) {
+        context.galleryDataStore.edit { it[aiStrictLocalOnlyKey] = strict }
     }
 
 }

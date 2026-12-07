@@ -28,7 +28,27 @@ data class OcrLanguageResult(
 
     val hasBoxes: Boolean
         get() = boxes.isNotEmpty()
+
+    val extractedTextMarkdown: String
+        get() = text
+
+    val averageConfidence: Float
+        get() = computeAverageConfidence()
+
+    fun computeAverageConfidence(): Float =
+        computeAverageConfidence(boxes, fallbackWhenEmpty = if (hasText) 1f else 0f)
 }
+
+internal fun computeAverageConfidence(
+    boxes: List<OcrTextBox>,
+    fallbackWhenEmpty: Float = 0f
+): Float {
+    if (boxes.isEmpty()) return fallbackWhenEmpty
+    return boxes.map { it.confidence }.average().toFloat()
+}
+
+internal fun computeAverageConfidence(result: OcrLanguageResult): Float =
+    result.computeAverageConfidence()
 
 /**
  * Returns only OCR records belonging to the currently selected engine, model, and

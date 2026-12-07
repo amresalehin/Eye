@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.data
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import com.amresalehin.emregallery.UiResponsivenessCoordinator
+import com.amresalehin.emregallery.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext

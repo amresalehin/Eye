@@ -292,7 +292,8 @@ class CustomAiClient(
     suspend fun analyzeImage(
         context: Context,
         mediaUri: String,
-        config: AiConfig
+        config: AiConfig,
+        relativePathHint: String? = null
     ): Result<AiMediaAnalysis> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }

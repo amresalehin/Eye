@@ -75,6 +75,7 @@ class UiPreferencesManager(private val context: Context) {
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
     private val showHiddenFilesKey = booleanPreferencesKey("show_hidden_files")
+    private val hiddenGalleryFoldersKey = stringSetPreferencesKey("hidden_gallery_folders")
     private val sharedPrefs = context.getSharedPreferences("emre_gallery_prefs", Context.MODE_PRIVATE)
 
     fun isWelcomeCompletedSync(): Boolean =
@@ -126,6 +127,25 @@ class UiPreferencesManager(private val context: Context) {
 
     suspend fun setShowHiddenFiles(enabled: Boolean) {
         context.galleryDataStore.edit { it[showHiddenFilesKey] = enabled }
+    }
+
+    val hiddenGalleryFolders: Flow<Set<String>> = context.galleryDataStore.data.map {
+        it[hiddenGalleryFoldersKey] ?: emptySet()
+    }.distinctUntilChanged()
+
+    suspend fun setGalleryFolderVisible(path: String, visible: Boolean) {
+        val normalizedPath = path.trim().trim('/')
+        if (normalizedPath.isBlank()) return
+        context.galleryDataStore.edit { prefs ->
+            val updated = (prefs[hiddenGalleryFoldersKey] ?: emptySet()).toMutableSet()
+            if (visible) {
+                updated.removeAll { it.equals(normalizedPath, ignoreCase = true) }
+            } else if (updated.none { it.equals(normalizedPath, ignoreCase = true) }) {
+                updated.add(normalizedPath)
+            }
+            if (updated.isEmpty()) prefs.remove(hiddenGalleryFoldersKey)
+            else prefs[hiddenGalleryFoldersKey] = updated
+        }
     }
 
     val sortOrder: Flow<String> = context.galleryDataStore.data.map {

@@ -143,7 +143,8 @@ internal fun buildAlbumsScreenMediaData(
     inBin: Set<String>,
     archive: Set<String>,
     customAlbums: List<CustomAlbum>,
-    includeFolders: Boolean = true
+    includeFolders: Boolean = true,
+    hiddenFolders: Set<String> = emptySet()
 ): AlbumsScreenMediaData {
     // Reverse album membership once. The media list is already in gallery display order,
     // so the first four hits for each album match its current card preview ordering.
@@ -177,12 +178,14 @@ internal fun buildAlbumsScreenMediaData(
         val folderKey = item.relativePath
             .substringBeforeLast('/', "Internal storage")
             .ifBlank { "Internal storage" }
-        folderBuilders?.let { builders ->
-            val folder = builders.getOrPut(folderKey) {
-                FolderPreviewAccumulator(folderKey)
+        if (!isGalleryFolderHidden(item.relativePath, hiddenFolders)) {
+            folderBuilders?.let { builders ->
+                val folder = builders.getOrPut(folderKey) {
+                    FolderPreviewAccumulator(folderKey)
+                }
+                folder.count++
+                if (folder.previewItems.size < 4) folder.previewItems.add(item)
             }
-            folder.count++
-            if (folder.previewItems.size < 4) folder.previewItems.add(item)
         }
 
         albumIdsByUri[item.uri]?.forEach { albumId ->

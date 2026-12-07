@@ -29,6 +29,12 @@ data class PreparedFolderCollection(
 /**
  * Pure filtering and collection-title helpers for the gallery screens.
  */
+internal fun isGalleryFolderHidden(folderPath: String, hiddenFolders: Set<String>): Boolean {
+    if (hiddenFolders.isEmpty()) return false
+    val normalized = normalizeDeviceFolderPath(folderPath)
+    return hiddenFolders.any { normalizeDeviceFolderPath(it).equals(normalized, ignoreCase = true) }
+}
+
 object GalleryMediaFilter {
     private const val RECENTLY_ADDED_WINDOW_MILLIS = 30L * 24 * 60 * 60 * 1000
 
@@ -36,9 +42,14 @@ object GalleryMediaFilter {
         media: List<MediaItem>,
         hidden: Set<String>,
         inBin: Set<String>,
-        archive: Set<String>
+        archive: Set<String>,
+        hiddenFolders: Set<String> = emptySet()
     ): List<MediaItem> = media.filter { item ->
-        item.uri !in hidden && !item.isTrashed && item.uri !in inBin && item.uri !in archive
+        item.uri !in hidden &&
+            !item.isTrashed &&
+            item.uri !in inBin &&
+            item.uri !in archive &&
+            !isGalleryFolderHidden(item.relativePath, hiddenFolders)
     }
 
     fun filterVisibleMedia(
@@ -51,7 +62,8 @@ object GalleryMediaFilter {
         albumFilterReturnDestination: Destination,
         customAlbums: List<CustomAlbum>,
         isDeviceFolderCollection: Boolean,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        hiddenFolders: Set<String> = emptySet()
     ): List<MediaItem> {
         val nowCutoff = nowMillis - RECENTLY_ADDED_WINDOW_MILLIS
         return media.filter { item ->
@@ -60,7 +72,12 @@ object GalleryMediaFilter {
                 "Hidden" -> item.uri in hidden && !isItemBinned
                 "Bin" -> isItemBinned
                 "Archive" -> item.uri in archive && !isItemBinned
-                else -> item.uri !in hidden && !isItemBinned && item.uri !in archive
+                else -> item.uri !in hidden &&
+                    !isItemBinned &&
+                    item.uri !in archive &&
+                    (isDeviceFolderCollection ||
+                        albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
+                        !isGalleryFolderHidden(item.relativePath, hiddenFolders))
             }
             val matchesCategory = when (albumFilter) {
                 null, "Hidden", "Bin", "Archive", "People", "Places", "Map", "Albums", "Folders" -> true
@@ -309,7 +326,8 @@ class DeviceFolderCollectionLoader(
         albumFilter: String?,
         albumFilterReturnDestination: Destination,
         customAlbums: List<CustomAlbum>,
-        isDeviceFolderCollection: Boolean
+        isDeviceFolderCollection: Boolean,
+        hiddenFolders: Set<String> = emptySet()
     ): List<MediaItem> = if (media.size <= 150) {
         GalleryMediaFilter.filterVisibleMedia(
             media = media,
@@ -320,7 +338,8 @@ class DeviceFolderCollectionLoader(
             albumFilter = albumFilter,
             albumFilterReturnDestination = albumFilterReturnDestination,
             customAlbums = customAlbums,
-            isDeviceFolderCollection = isDeviceFolderCollection
+            isDeviceFolderCollection = isDeviceFolderCollection,
+            hiddenFolders = hiddenFolders
         )
     } else {
         withContext(Dispatchers.Default) {
@@ -333,7 +352,8 @@ class DeviceFolderCollectionLoader(
                 albumFilter = albumFilter,
                 albumFilterReturnDestination = albumFilterReturnDestination,
                 customAlbums = customAlbums,
-                isDeviceFolderCollection = isDeviceFolderCollection
+                isDeviceFolderCollection = isDeviceFolderCollection,
+                hiddenFolders = hiddenFolders
             )
         }
     }

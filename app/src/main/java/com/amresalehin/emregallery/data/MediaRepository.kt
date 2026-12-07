@@ -312,6 +312,7 @@ class MediaRepository(
                             dateAddedSeconds = dateAddedSeconds,
                             dateTakenMillis = dateTakenMillis,
                             dateModifiedSeconds = if (modifiedCol >= 0 && !c.isNull(modifiedCol)) c.getLong(modifiedCol) else 0L,
+                            mediaStoreDateTakenMillis = dateTakenMillis,
                             sizeBytes = if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else 0L,
                             width = if (widthCol >= 0 && !c.isNull(widthCol)) c.getInt(widthCol) else 0,
                             height = if (heightCol >= 0 && !c.isNull(heightCol)) c.getInt(heightCol) else 0,

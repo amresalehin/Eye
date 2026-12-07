@@ -36,6 +36,12 @@ import java.time.format.ResolverStyle
 import java.util.LinkedHashMap
 import java.util.Locale
 
+internal fun isUsableMediaStoreCaptureDate(timestampMillis: Long): Boolean =
+    timestampMillis in 1L..4_102_444_800_000L
+
+internal fun hasUsableMediaStoreCaptureDate(item: MediaItem): Boolean =
+    isUsableMediaStoreCaptureDate(item.mediaStoreDateTakenMillis ?: item.dateTakenMillis)
+
 internal fun captureDateCacheFingerprintMatches(
     cachedName: String,
     cachedDateTakenMillis: Long,
@@ -148,9 +154,12 @@ object MediaCaptureDateResolver {
                 }
             }
 
-            // A Takeout directory lookup is only needed for cache misses. This avoids repeating
-            // folder-wide JSON searches on every screen load and pull-to-refresh.
-            val takeoutDates = loadTakeoutSidecarDates(context, unresolved.map { it.second })
+            // MediaStore DATE_TAKEN is already Android's indexed capture timestamp for the
+            // normal camera-library case. Only files with no usable indexed date need the
+            // slower EXIF/XMP/video-metadata and Google Takeout fallback path.
+            val metadataFallbackItems = unresolved.map { it.second }
+                .filterNot(::hasUsableMediaStoreCaptureDate)
+            val takeoutDates = loadTakeoutSidecarDates(context, metadataFallbackItems)
             unresolved.chunked(RESOLVE_CHUNK_SIZE)
                 .chunked(RESOLVE_PARALLEL_CHUNKS)
                 .forEach { chunkBatch ->
@@ -191,22 +200,36 @@ object MediaCaptureDateResolver {
 
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
         val rawDateTakenMillis = item.mediaStoreDateTakenMillis ?: item.dateTakenMillis
-        val embeddedMillis = readEmbeddedCaptureTimestamp(context, item)
-        val fileNameMillis = parseFileNameCaptureTimestamp(item.name)
+        val mediaStoreCaptureMillis = rawDateTakenMillis.takeIf(::isUsableMediaStoreCaptureDate)
+        // Do not open media files just to rediscover a timestamp already indexed by Android.
+        // EXIF/XMP and Takeout remain the recovery path when MediaStore has no usable DATE_TAKEN.
+        val embeddedMillis = if (mediaStoreCaptureMillis == null) {
+            readEmbeddedCaptureTimestamp(context, item)
+        } else {
+            null
+        }
+        val effectiveTakeoutMillis = takeoutMillis.takeIf { mediaStoreCaptureMillis == null }
+        val fileNameMillis = if (
+            mediaStoreCaptureMillis == null && embeddedMillis == null && effectiveTakeoutMillis == null
+        ) {
+            parseFileNameCaptureTimestamp(item.name)
+        } else {
+            null
+        }
         val captureTimestamp = chooseCaptureTimestampMillis(
             embeddedMillis = embeddedMillis,
-            takeoutMillis = takeoutMillis,
+            takeoutMillis = effectiveTakeoutMillis,
             fileNameMillis = fileNameMillis,
-            mediaStoreDateTakenMillis = rawDateTakenMillis,
+            mediaStoreDateTakenMillis = mediaStoreCaptureMillis ?: 0L,
             dateModifiedSeconds = item.dateModifiedSeconds,
             dateAddedSeconds = item.dateAddedSeconds
         )
 
         val sourceRank = when {
-            embeddedMillis != null && embeddedMillis > 0L -> 0
-            takeoutMillis != null && takeoutMillis > 0L -> 1
-            fileNameMillis != null && fileNameMillis > 0L -> 2
-            rawDateTakenMillis > 0L -> 3
+            mediaStoreCaptureMillis != null -> 0
+            embeddedMillis != null && embeddedMillis > 0L -> 1
+            effectiveTakeoutMillis != null && effectiveTakeoutMillis > 0L -> 2
+            fileNameMillis != null && fileNameMillis > 0L -> 3
             item.dateModifiedSeconds > 0L -> 4
             item.dateAddedSeconds > 0L -> 5
             else -> 6
@@ -565,10 +588,10 @@ object MediaCaptureDateResolver {
         dateAddedSeconds: Long
     ): Long =
         sequenceOf(
+            mediaStoreDateTakenMillis.takeIf(::isUsableMediaStoreCaptureDate),
             embeddedMillis,
             takeoutMillis,
             fileNameMillis,
-            mediaStoreDateTakenMillis.takeIf { it > 0L },
             dateModifiedSeconds.takeIf { it > 0L }?.times(1_000L),
             dateAddedSeconds.takeIf { it > 0L }?.times(1_000L)
         ).filterNotNull().firstOrNull { it > 0L } ?: 0L

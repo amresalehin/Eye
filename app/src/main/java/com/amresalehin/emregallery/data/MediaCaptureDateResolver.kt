@@ -150,19 +150,24 @@ object MediaCaptureDateResolver {
             // the final capture timestamp in dateTakenMillis, so cache matching accepts either
             // the original MediaStore value or that already-resolved value.
             val resolved = arrayOfNulls<MediaItem>(items.size)
+            val matchingCacheEntries = arrayOfNulls<CachedCaptureDate>(items.size)
             val unresolved = ArrayList<Pair<Int, MediaItem>>()
             items.forEachIndexed { index, media ->
                 val cached = synchronized(cacheLock) { cache[media.uri] }
-                if (cached != null && cached.matches(media)) {
-                    resolved[index] = media.copy(dateTakenMillis = cached.captureTimestampMillis)
+                val matches = cached != null && cached.matches(media)
+                val isGooglePhotosExport = media.relativePath.contains("Google Photos", ignoreCase = true)
+                if (matches && !isGooglePhotosExport) {
+                    resolved[index] = media.copy(dateTakenMillis = cached!!.captureTimestampMillis)
                 } else {
+                    if (matches) matchingCacheEntries[index] = cached
                     unresolved += index to media
                 }
             }
 
             // MediaStore DATE_TAKEN is already Android's indexed capture timestamp for the
             // normal camera-library case. Only files with no usable indexed date need the
-            // slower EXIF/XMP/video-metadata and Google Takeout fallback path.
+            // slower EXIF/XMP/video-metadata fallback. Google Photos folders are also checked
+            // for photoTakenTime, which is the one Takeout field allowed to override that date.
             val metadataFallbackItems = unresolved.map { it.second }.filter { media ->
                 !hasUsableMediaStoreCaptureDate(media) ||
                     media.relativePath.contains("Google Photos", ignoreCase = true)
@@ -175,8 +180,16 @@ object MediaCaptureDateResolver {
                         chunkBatch.map { chunk ->
                             async(Dispatchers.IO) {
                                 chunk.map { (index, media) ->
+                                    val takeoutDate = takeoutDates[media.uri]
+                                    val cached = matchingCacheEntries[index]
                                     index to runCatching {
-                                        resolveOne(context, media, takeoutDates[media.uri])
+                                        if (cached != null && takeoutDate?.isPhotoTakenTime != true) {
+                                            // A new/updated photoTakenTime sidecar can replace a
+                                            // cache hit; creationTime alone cannot invalidate it.
+                                            media.copy(dateTakenMillis = cached.captureTimestampMillis)
+                                        } else {
+                                            resolveOne(context, media, takeoutDate)
+                                        }
                                     }.getOrDefault(media)
                                 }
                             }

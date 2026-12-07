@@ -96,7 +96,7 @@ class MediaCatalogDatabase(context: Context) :
         }
     }
 
-    fun loadVolumeState(volumeName: String): MediaCatalogVolumeState? =
+    internal fun loadVolumeState(volumeName: String): MediaCatalogVolumeState? =
         readableDatabase.rawQuery(
             "SELECT media_store_version, generation FROM media_sync_state WHERE volume_name = ?",
             arrayOf(volumeName)

@@ -38,7 +38,7 @@ class MediaStoreCatalogRepository(
 ) {
     private val resolver: ContentResolver = context.contentResolver
 
-    suspend fun synchronize(previousItems: List<MediaItem>): MediaCatalogResult =
+    internal suspend fun synchronize(previousItems: List<MediaItem>): MediaCatalogResult =
         withContext(Dispatchers.IO) {
             val previousByUri = previousItems.associateBy { it.uri }
             val volumes = externalVolumes()

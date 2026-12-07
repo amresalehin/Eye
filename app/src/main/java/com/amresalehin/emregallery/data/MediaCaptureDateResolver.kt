@@ -119,7 +119,7 @@ object MediaCaptureDateResolver {
         val dateModifiedSeconds: Long,
         val sizeBytes: Long,
         val captureTimestampMillis: Long,
-        /** 0 = embedded metadata, 1 = Takeout, 2 = filename, 3 = MediaStore, 4 = modified, 5 = added, 6 = none. */
+        /** 0 = Takeout override, 1 = MediaStore, 2 = embedded metadata, 3 = filename, 4 = modified, 5 = added, 6 = none. */
         val sourceRank: Int
     ) {
         fun matches(item: MediaItem): Boolean =

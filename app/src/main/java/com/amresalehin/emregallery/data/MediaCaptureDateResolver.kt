@@ -176,6 +176,19 @@ object MediaCaptureDateResolver {
         }
     }
 
+    /** Persist any recent cache misses after a completed gallery refresh or page scan. */
+    suspend fun flushCache(context: Context) {
+        resolutionMutex.lock()
+        try {
+            withContext(Dispatchers.IO) {
+                ensureCacheLoaded(context)
+                persistCache(context, force = true)
+            }
+        } finally {
+            resolutionMutex.unlock()
+        }
+    }
+
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
         val rawDateTakenMillis = item.mediaStoreDateTakenMillis ?: item.dateTakenMillis
         val embeddedMillis = readEmbeddedCaptureTimestamp(context, item)
@@ -466,13 +479,13 @@ object MediaCaptureDateResolver {
         }
     }
 
-    private fun persistCache(context: Context) = synchronized(persistenceLock) {
+    private fun persistCache(context: Context, force: Boolean = false) = synchronized(persistenceLock) {
         val file = cacheFile(context)
         var shouldWrite = false
         val entries = synchronized(cacheLock) {
             val cacheFileMissing = !file.isFile || file.length() <= 0L
             if (!cacheDirty ||
-                (!cacheFileMissing && cacheDirtyEntryCount < CACHE_PERSIST_ENTRY_INTERVAL)
+                (!force && !cacheFileMissing && cacheDirtyEntryCount < CACHE_PERSIST_ENTRY_INTERVAL)
             ) {
                 emptyList()
             } else {

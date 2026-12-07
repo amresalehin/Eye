@@ -38,7 +38,7 @@ fun SettingsScreen(
     var query by remember { mutableStateOf("") }
 
     val viewOptionsQueryMatch = query.isBlank() ||
-        FuzzySearchMatcher.matches("Show Hidden Files & Folders", query) ||
+        FuzzySearchMatcher.matches("Hidden Folders", query) ||
         FuzzySearchMatcher.matches("Individual Folders", query)
 
     val entries = listOf(

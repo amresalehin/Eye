@@ -68,7 +68,7 @@ class GalleryMediaLoader(
 
     private var lastPaginationDestination: Destination = Destination.HOME
     @Volatile
-    private var showHiddenFilesEnabled: Boolean = false
+    private var visibleHiddenFoldersLower: Set<String> = emptySet()
     @Volatile
     private var mediaStoreItems: List<MediaItem> = emptyList()
     @Volatile
@@ -77,36 +77,44 @@ class GalleryMediaLoader(
 
     private fun combinedMedia(): List<MediaItem> {
         val base = mediaStoreItems
+        val allowed = visibleHiddenFoldersLower
         val hidden = hiddenItems
-        return if (showHiddenFilesEnabled && hidden.isNotEmpty()) {
-            base + hidden
-        } else {
-            base
+        if (allowed.isEmpty() || hidden.isEmpty()) return base
+        val visibleHidden = hidden.filter { item ->
+            normalizeDeviceFolderPath(item.relativePath).lowercase(java.util.Locale.ROOT) in allowed
         }
+        return if (visibleHidden.isNotEmpty()) base + visibleHidden else base
     }
 
-    fun setShowHiddenFiles(enabled: Boolean) {
-        if (showHiddenFilesEnabled == enabled && (!enabled || hiddenItems.isNotEmpty())) return
-        showHiddenFilesEnabled = enabled
+    fun setVisibleHiddenFolders(folders: Set<String>) {
+        val normalized = folders
+            .map { normalizeDeviceFolderPath(it).lowercase(java.util.Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (visibleHiddenFoldersLower == normalized && (normalized.isEmpty() || hiddenItems.isNotEmpty())) return
+        visibleHiddenFoldersLower = normalized
         hiddenScanJob?.cancel()
-        if (!enabled) {
+        if (normalized.isEmpty()) {
             hiddenItems = emptyList()
             if (mediaStoreItems.isNotEmpty()) {
                 _state.update { it.copy(media = mediaStoreItems) }
             }
             return
         }
+        if (hiddenItems.isNotEmpty()) {
+            _state.update { it.copy(media = combinedMedia()) }
+        }
         triggerHiddenFilesScan()
     }
 
     fun triggerHiddenFilesScan() {
-        if (!showHiddenFilesEnabled) return
+        if (visibleHiddenFoldersLower.isEmpty()) return
         hiddenScanJob?.cancel()
         hiddenScanJob = scope.launch {
             val scanned = runCatching {
                 HiddenMediaScanner.scanHiddenMedia(appContext, mediaStoreItems)
             }.getOrDefault(emptyList())
-            if (!showHiddenFilesEnabled) return@launch
+            if (visibleHiddenFoldersLower.isEmpty()) return@launch
             hiddenItems = scanned
             _state.update { current ->
                 current.copy(
@@ -275,7 +283,7 @@ class GalleryMediaLoader(
         if (!result.successful) return@withLock false
 
         mediaStoreItems = result.items
-        if (showHiddenFilesEnabled) {
+        if (visibleHiddenFoldersLower.isNotEmpty()) {
             hiddenItems = runCatching {
                 HiddenMediaScanner.scanHiddenMedia(appContext, mediaStoreItems)
             }.getOrDefault(hiddenItems)

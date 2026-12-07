@@ -47,8 +47,9 @@ class PreferencesRepository(context: Context) {
     val theme: Flow<String> get() = uiPrefs.theme
     suspend fun setTheme(value: String) = uiPrefs.setTheme(value)
 
-    val showHiddenFiles: Flow<Boolean> get() = uiPrefs.showHiddenFiles
-    suspend fun setShowHiddenFiles(enabled: Boolean) = uiPrefs.setShowHiddenFiles(enabled)
+    val visibleHiddenGalleryFolders: Flow<Set<String>> get() = uiPrefs.visibleHiddenGalleryFolders
+    suspend fun setHiddenGalleryFolderVisible(path: String, visible: Boolean) =
+        uiPrefs.setHiddenGalleryFolderVisible(path, visible)
     val hiddenGalleryFolders: Flow<Set<String>> get() = uiPrefs.hiddenGalleryFolders
     suspend fun setGalleryFolderVisible(path: String, visible: Boolean) =
         uiPrefs.setGalleryFolderVisible(path, visible)

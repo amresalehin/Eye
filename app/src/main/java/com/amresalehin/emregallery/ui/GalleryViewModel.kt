@@ -89,34 +89,26 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         mediaLoader.startInitialLoad()
-        observeShowHiddenFiles()
+        observeVisibleHiddenFolders()
         observeDestinationAutoLoad()
         observeHomeVisibleMedia()
         observeVisibleMedia()
         observePeopleMedia()
     }
 
-    private fun observeShowHiddenFiles() {
+    private fun observeVisibleHiddenFolders() {
         viewModelScope.launch {
             prefsSlices.general
-                .map { it.showHiddenFiles }
+                .map { it.visibleHiddenFolders }
                 .distinctUntilChanged()
-                .collect { enabled ->
-                    mediaLoader.setShowHiddenFiles(enabled)
+                .collect { visibleHiddenFolders ->
+                    mediaLoader.setVisibleHiddenFolders(visibleHiddenFolders)
                 }
         }
     }
 
-    fun setShowHiddenFiles(enabled: Boolean) {
-        viewModelScope.launch {
-            prefs.setShowHiddenFiles(enabled)
-        }
-    }
-
-    fun rescanHiddenFilesIfEnabled() {
-        if (prefsSlices.general.value.showHiddenFiles) {
-            mediaLoader.triggerHiddenFilesScan()
-        }
+    fun setHiddenGalleryFolderVisible(path: String, visible: Boolean) {
+        viewModelScope.launch { prefs.setHiddenGalleryFolderVisible(path, visible) }
     }
 
     fun setGalleryFolderVisible(path: String, visible: Boolean) {

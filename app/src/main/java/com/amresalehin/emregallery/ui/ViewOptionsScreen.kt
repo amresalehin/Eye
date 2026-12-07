@@ -18,12 +18,11 @@ private object ViewOptionsHiddenFolderCache {
 
 @Composable
 fun ViewOptionsScreen(
-    showHiddenFiles: Boolean,
-    onShowHiddenFilesChange: (Boolean) -> Unit,
-    onRescanHiddenFiles: () -> Unit,
     folderPaths: List<String>,
     hiddenFolders: Set<String>,
+    visibleHiddenFolders: Set<String>,
     onFolderVisibilityChange: (String, Boolean) -> Unit,
+    onHiddenFolderVisibilityChange: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     media: List<MediaItem> = emptyList(),
     folderSortOrder: String = "name_asc",
@@ -36,48 +35,49 @@ fun ViewOptionsScreen(
     val context = LocalContext.current
     val allFilesGranted = remember { hasAllFilesAccess() }
 
-    // Discover hidden folders in the background when Show Hidden Files is off so they still
-    // appear in the unified DeviceFoldersScreen list (toggled off by default) with previews.
+    // Show cached hidden folders immediately on frame 1 and refresh in the background so every
+    // hidden folder appears in the unified list (toggled off by default unless opted in).
     var discoveredHiddenMedia by remember {
         mutableStateOf(
-            if (!showHiddenFiles && allFilesGranted) ViewOptionsHiddenFolderCache.discoveredMedia else emptyList()
+            if (allFilesGranted) ViewOptionsHiddenFolderCache.discoveredMedia else emptyList()
         )
     }
-    LaunchedEffect(allFilesGranted, showHiddenFiles) {
-        if (!showHiddenFiles && allFilesGranted) {
+    LaunchedEffect(allFilesGranted) {
+        if (allFilesGranted) {
             val scanned = runCatching {
                 HiddenMediaScanner.scanHiddenMedia(context.applicationContext, media)
             }.getOrDefault(emptyList())
             ViewOptionsHiddenFolderCache.discoveredMedia = scanned
             discoveredHiddenMedia = scanned
-        } else if (showHiddenFiles) {
-            discoveredHiddenMedia = emptyList()
-            onRescanHiddenFiles()
         }
     }
 
-    val regularFolderKeys = remember(folderPaths) {
-        folderPaths.map { normalizeDeviceFolderPath(it).lowercase(Locale.ROOT) }.toSet()
+    val visibleHiddenKeys = remember(visibleHiddenFolders) {
+        visibleHiddenFolders.map { normalizeDeviceFolderPath(it).lowercase(Locale.ROOT) }.toSet()
     }
-    val hiddenOnlyFolderPaths = remember(discoveredHiddenMedia, regularFolderKeys, showHiddenFiles) {
-        if (showHiddenFiles) {
-            emptyList()
-        } else {
-            discoveredHiddenMedia.asSequence()
-                .map { normalizeDeviceFolderPath(it.relativePath) }
-                .distinctBy { it.lowercase(Locale.ROOT) }
-                .filter { it.lowercase(Locale.ROOT) !in regularFolderKeys }
-                .toList()
-        }
+    val regularFolderKeys = remember(folderPaths, visibleHiddenKeys) {
+        folderPaths
+            .map { normalizeDeviceFolderPath(it).lowercase(Locale.ROOT) }
+            .filter { it !in visibleHiddenKeys }
+            .toSet()
     }
-    val hiddenOnlyFolderKeys = remember(hiddenOnlyFolderPaths) {
-        hiddenOnlyFolderPaths.map { it.lowercase(Locale.ROOT) }.toSet()
+    val hiddenOnlyFolderKeys = remember(discoveredHiddenMedia, regularFolderKeys, visibleHiddenKeys) {
+        val discoveredKeys = discoveredHiddenMedia.asSequence()
+            .map { normalizeDeviceFolderPath(it.relativePath).lowercase(Locale.ROOT) }
+            .filter { it !in regularFolderKeys }
+            .toSet()
+        discoveredKeys + visibleHiddenKeys
     }
     val combinedMedia = remember(media, discoveredHiddenMedia) {
-        if (discoveredHiddenMedia.isEmpty()) media else media + discoveredHiddenMedia
+        if (discoveredHiddenMedia.isEmpty()) {
+            media
+        } else {
+            val existingUris = media.mapTo(HashSet(media.size)) { it.uri }
+            media + discoveredHiddenMedia.filter { it.uri !in existingUris }
+        }
     }
-    val extraFolderPaths = remember(folderPaths, hiddenFolders) {
-        (folderPaths + hiddenFolders)
+    val extraFolderPaths = remember(folderPaths, hiddenFolders, visibleHiddenFolders) {
+        (folderPaths + hiddenFolders + visibleHiddenFolders)
             .map(::normalizeDeviceFolderPath)
             .distinctBy { it.lowercase(Locale.ROOT) }
     }
@@ -96,23 +96,18 @@ fun ViewOptionsScreen(
         visibilityMode = true,
         isFolderVisible = { path ->
             val normalized = normalizeDeviceFolderPath(path)
-            if (normalized.lowercase(Locale.ROOT) in hiddenOnlyFolderKeys) {
-                false
+            val key = normalized.lowercase(Locale.ROOT)
+            if (key in hiddenOnlyFolderKeys) {
+                key in visibleHiddenKeys
             } else {
                 !isGalleryFolderHidden(normalized, hiddenFolders)
             }
         },
         onToggleFolderVisibility = { path, visible ->
             val normalized = normalizeDeviceFolderPath(path)
-            val isHiddenOnly = normalized.lowercase(Locale.ROOT) in hiddenOnlyFolderKeys
-            if (isHiddenOnly && visible && !showHiddenFiles) {
-                hiddenOnlyFolderPaths.forEach { otherPath ->
-                    if (!otherPath.equals(normalized, ignoreCase = true)) {
-                        onFolderVisibilityChange(otherPath, false)
-                    }
-                }
-                onFolderVisibilityChange(normalized, true)
-                onShowHiddenFilesChange(true)
+            val key = normalized.lowercase(Locale.ROOT)
+            if (key in hiddenOnlyFolderKeys) {
+                onHiddenFolderVisibilityChange(normalized, visible)
             } else {
                 onFolderVisibilityChange(normalized, visible)
             }

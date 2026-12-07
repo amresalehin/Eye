@@ -72,13 +72,14 @@ fun GalleryUtilityDestinationHost(
                     .toList()
             }
             ViewOptionsScreen(
-                showHiddenFiles = generalPrefs.showHiddenFiles,
-                onShowHiddenFilesChange = { viewModel.setShowHiddenFiles(it) },
-                onRescanHiddenFiles = { viewModel.rescanHiddenFilesIfEnabled() },
                 folderPaths = folderPaths,
                 hiddenFolders = generalPrefs.hiddenFolders,
+                visibleHiddenFolders = generalPrefs.visibleHiddenFolders,
                 onFolderVisibilityChange = { path, visible ->
                     viewModel.setGalleryFolderVisible(path, visible)
+                },
+                onHiddenFolderVisibilityChange = { path, visible ->
+                    viewModel.setHiddenGalleryFolderVisible(path, visible)
                 },
                 onBack = onBack,
                 media = media,

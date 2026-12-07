@@ -79,7 +79,7 @@ class UiPreferencesManager(private val context: Context) {
     private val homeScrollIndexKey = intPreferencesKey("home_scroll_index")
     private val homeScrollOffsetKey = intPreferencesKey("home_scroll_offset")
     private val welcomeCompletedKey = booleanPreferencesKey("welcome_completed")
-    private val showHiddenFilesKey = booleanPreferencesKey("show_hidden_files")
+    private val visibleHiddenGalleryFoldersKey = stringSetPreferencesKey("visible_hidden_gallery_folders")
     private val hiddenGalleryFoldersKey = stringSetPreferencesKey("hidden_gallery_folders")
     private val sharedPrefs = context.getSharedPreferences("emre_gallery_prefs", Context.MODE_PRIVATE)
 
@@ -126,12 +126,25 @@ class UiPreferencesManager(private val context: Context) {
         context.galleryDataStore.edit { it[themeKey] = value }
     }
 
-    val showHiddenFiles: Flow<Boolean> = context.galleryDataStore.data.map {
-        it[showHiddenFilesKey] ?: false
+    val visibleHiddenGalleryFolders: Flow<Set<String>> = context.galleryDataStore.data.map {
+        it[visibleHiddenGalleryFoldersKey] ?: emptySet()
     }.distinctUntilChanged()
 
-    suspend fun setShowHiddenFiles(enabled: Boolean) {
-        context.galleryDataStore.edit { it[showHiddenFilesKey] = enabled }
+    suspend fun setHiddenGalleryFolderVisible(path: String, visible: Boolean) {
+        val normalizedPath = path.trim().trim('/')
+        if (normalizedPath.isBlank()) return
+        context.galleryDataStore.edit { prefs ->
+            val updated = (prefs[visibleHiddenGalleryFoldersKey] ?: emptySet()).toMutableSet()
+            if (visible) {
+                if (updated.none { it.equals(normalizedPath, ignoreCase = true) }) {
+                    updated.add(normalizedPath)
+                }
+            } else {
+                updated.removeAll { it.equals(normalizedPath, ignoreCase = true) }
+            }
+            if (updated.isEmpty()) prefs.remove(visibleHiddenGalleryFoldersKey)
+            else prefs[visibleHiddenGalleryFoldersKey] = updated
+        }
     }
 
     val hiddenGalleryFolders: Flow<Set<String>> = context.galleryDataStore.data.map {

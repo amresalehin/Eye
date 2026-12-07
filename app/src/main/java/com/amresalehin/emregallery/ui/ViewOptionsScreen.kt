@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,10 +47,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,6 +110,8 @@ fun ViewOptionsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
     var query by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -217,6 +223,58 @@ fun ViewOptionsScreen(
         }
     }
 
+    val columns = gridColumns.coerceIn(1, 6)
+
+    // Offset by 2 for the Show Hidden Files row and Individual Folders header.
+    val leadingHeaderItems = 2
+    val scrollbarSections = remember(sections, listViewSelected, columns) {
+        buildGroupedFastScrollSections(
+            sections.map { section ->
+                section.title to if (listViewSelected) {
+                    section.folders.size
+                } else {
+                    (section.folders.size + columns - 1) / columns
+                }
+            }
+        ).map { section ->
+            section.copy(itemIndex = section.itemIndex + leadingHeaderItems)
+        }
+    }
+
+    val scrollbarPreviewSections = remember(sections, listViewSelected, columns, folderSortOrder) {
+        val result = ArrayList<FastScrollSection>()
+        var itemIndex = leadingHeaderItems
+        sections.forEach { section ->
+            if (section.title != null) itemIndex += 1
+            val rows = if (listViewSelected) {
+                section.folders.map { listOf(it) }
+            } else {
+                section.folders.chunked(columns)
+            }
+            rows.forEach { row ->
+                val folder = row.firstOrNull()
+                if (folder != null) {
+                    val label = when (folderSortOrder) {
+                        "newest", "oldest" -> formatViewOptionDateLabel(folder.latestTimestampMillis)
+                        "most_items", "fewest_items" ->
+                            "${folder.itemCount} ${if (folder.itemCount == 1) "item" else "items"}"
+                        else -> folder.name
+                    }
+                    result += FastScrollSection(itemIndex = itemIndex, label = label)
+                }
+                itemIndex += 1
+            }
+        }
+        result
+    }
+
+    val showBackToTop by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 4 ||
+                listState.firstVisibleItemScrollOffset > 1200
+        }
+    }
+
     fun handleBack() {
         if (query.isNotEmpty()) {
             query = ""
@@ -236,7 +294,8 @@ fun ViewOptionsScreen(
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val columns = gridColumns.coerceIn(1, 6)
+    val topListPadding = statusBarTop + 76.dp
+    val bottomListPadding = navBarBottom + 28.dp
 
     Box(
         modifier = Modifier
@@ -244,12 +303,13 @@ fun ViewOptionsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("settings_card_view_options"),
             contentPadding = PaddingValues(
-                top = statusBarTop + 76.dp,
-                bottom = navBarBottom + 28.dp
+                top = topListPadding,
+                bottom = bottomListPadding
             )
         ) {
             item(key = "show_hidden_files") {
@@ -397,6 +457,15 @@ fun ViewOptionsScreen(
                                     .testTag("settings_folder_visibility_row"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                ViewOptionFolderCover(
+                                    entry = entry,
+                                    isVisible = isVisible,
+                                    iconSize = 22.dp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Spacer(Modifier.width(12.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -475,6 +544,22 @@ fun ViewOptionsScreen(
                     }
                 }
             }
+        }
+
+        if (filteredEntries.isNotEmpty()) {
+            HomeFastScrollbar(
+                listState = listState,
+                topContentPadding = topListPadding,
+                bottomContentPadding = bottomListPadding,
+                thumbColor = MaterialTheme.colorScheme.primary,
+                sections = scrollbarSections,
+                previewSections = scrollbarPreviewSections
+            )
+            CollectionBackToTopButton(
+                visible = showBackToTop,
+                onClick = { coroutineScope.launch { listState.scrollToItem(0) } },
+                bottomPadding = navBarBottom + 16.dp
+            )
         }
 
         // Wide floating top search bar matching SettingsScreen, ArchiveScreen, and FavouritesScreen.
@@ -615,6 +700,40 @@ fun ViewOptionsScreen(
 }
 
 @Composable
+private fun ViewOptionFolderCover(
+    entry: ViewOptionFolderEntry,
+    isVisible: Boolean,
+    iconSize: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .alpha(if (isVisible) 1f else 0.45f),
+        contentAlignment = Alignment.Center
+    ) {
+        if (entry.coverUri != null) {
+            AsyncImage(
+                model = remember(entry.coverUri, context) {
+                    ThumbnailUtils.buildThumbnailRequest(context, entry.coverUri, 240, 240)
+                },
+                contentDescription = entry.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
 private fun ViewOptionFolderGridTile(
     entry: ViewOptionFolderEntry,
     isVisible: Boolean,
@@ -623,7 +742,6 @@ private fun ViewOptionFolderGridTile(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -636,28 +754,13 @@ private fun ViewOptionFolderGridTile(
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
                 .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .alpha(if (isVisible) 1f else 0.45f)
         ) {
-            if (entry.coverUri != null) {
-                AsyncImage(
-                    model = remember(entry.coverUri, context) {
-                        ThumbnailUtils.buildThumbnailRequest(context, entry.coverUri)
-                    },
-                    contentDescription = entry.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Folder,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .align(Alignment.Center)
-                )
-            }
+            ViewOptionFolderCover(
+                entry = entry,
+                isVisible = isVisible,
+                iconSize = 28.dp,
+                modifier = Modifier.fillMaxSize()
+            )
             Surface(
                 shape = CircleShape,
                 color = if (isVisible) {
@@ -716,4 +819,9 @@ private fun formatViewOptionMonthKey(timestampMillis: Long): String {
 private fun formatViewOptionMonthLabel(timestampMillis: Long): String {
     if (timestampMillis <= 0L) return "Other"
     return SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(timestampMillis))
+}
+
+private fun formatViewOptionDateLabel(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return "No items"
+    return SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(timestampMillis))
 }

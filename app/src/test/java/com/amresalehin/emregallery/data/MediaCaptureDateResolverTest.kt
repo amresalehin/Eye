@@ -142,6 +142,51 @@ class MediaCaptureDateResolverTest {
     }
 
     @Test
+    fun freshMediaStoreRowMatchesCacheUsingRawDateTakenValue() {
+        val resolvedCaptureMillis = 1_640_000_000_000L
+        val item = MediaItem(
+            id = 8L,
+            uri = "content://media/external/images/media/8",
+            name = "IMG_20220314.jpg",
+            mimeType = "image/jpeg",
+            dateAddedSeconds = 1_700_000_000L,
+            // dateTakenMillis contains the resolved value displayed by the gallery.
+            dateTakenMillis = resolvedCaptureMillis,
+            sizeBytes = 2_048L,
+            width = 1_920,
+            height = 1_080,
+            relativePath = "Pictures/Camera/",
+            isVideo = false,
+            dateModifiedSeconds = 1_700_000_100L,
+            // The raw MediaStore DATE_TAKEN value remains unchanged across resolution.
+            mediaStoreDateTakenMillis = 0L
+        )
+
+        assertTrue(
+            captureDateCacheFingerprintMatches(
+                cachedName = item.name,
+                cachedDateTakenMillis = 0L,
+                cachedCaptureTimestampMillis = resolvedCaptureMillis,
+                cachedDateAddedSeconds = item.dateAddedSeconds,
+                cachedDateModifiedSeconds = item.dateModifiedSeconds,
+                cachedSizeBytes = item.sizeBytes,
+                item = item
+            )
+        )
+        assertFalse(
+            captureDateCacheFingerprintMatches(
+                cachedName = item.name,
+                cachedDateTakenMillis = 1_600_000_000_000L,
+                cachedCaptureTimestampMillis = resolvedCaptureMillis,
+                cachedDateAddedSeconds = item.dateAddedSeconds,
+                cachedDateModifiedSeconds = item.dateModifiedSeconds,
+                cachedSizeBytes = item.sizeBytes,
+                item = item
+            )
+        )
+    }
+
+    @Test
     fun changedMediaFingerprintInvalidatesResolvedDateCache() {
         val resolvedCaptureMillis = 1_640_000_000_000L
         val original = MediaItem(

@@ -551,6 +551,7 @@ fun HomeScreen(
         isVisible,
         listState,
         sortedMedia.size,
+        media.size,
         hasMoreMedia,
         isLoadingMoreMedia,
         isHydratingMediaOutline,
@@ -561,10 +562,13 @@ fun HomeScreen(
     ) {
         if (!isVisible || !hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return@LaunchedEffect
 
-        // MediaStore pages use a stable keyset cursor. The visible grid applies the
-        // selected sort/group to every row already loaded, so collections and alternate
-        // sorts can safely continue one bounded page at a time instead of forcing a
-        // complete device-library scan as soon as their first window is small.
+        // Non-default sorts and folder grouping need the complete input set to preserve
+        // their global ordering. Keep that scan progressive; ordinary date-sorted views and
+        // small filtered collections advance one bounded MediaStore page at a time.
+        if (sortOrder != "date_desc" || groupBy == "folder") {
+            onLoadAllMedia?.invoke()
+            return@LaunchedEffect
+        }
         if (onLoadMoreMedia == null) return@LaunchedEffect
         // A folder/type filter can legitimately have no matches in the first MediaStore
         // window. Continue one page at a time until a match is found or the catalogue ends.

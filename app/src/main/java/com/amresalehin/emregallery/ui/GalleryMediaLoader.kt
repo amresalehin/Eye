@@ -91,8 +91,10 @@ class GalleryMediaLoader(
             if (!hasPermissionProvider()) return@launch
 
             val cachedSnapshot = withContext(Dispatchers.IO) {
-                val cached = MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
-                cached?.let { MediaCaptureDateResolver.resolveCaptureDates(appContext, it) }
+                // The snapshot persists resolved capture dates plus the original MediaStore
+                // timestamp. It is already display-ready; re-running the resolver here only
+                // repeats a full 180-item cache lookup on every cold start.
+                MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
             }
             if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
                 // Resolve the saved snapshot before publishing it. A gallery row must never

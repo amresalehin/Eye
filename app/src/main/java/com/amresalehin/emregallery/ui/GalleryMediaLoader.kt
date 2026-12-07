@@ -227,11 +227,6 @@ class GalleryMediaLoader(
                         autoLoadBlockedDestination = null
                     )
                 }
-                // The page is now visible; checkpoint any newly parsed media dates without
-                // blocking the scroll coroutine or rewriting the cache on every page.
-                launch(Dispatchers.IO) {
-                    MediaCaptureDateResolver.flushCache(appContext)
-                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

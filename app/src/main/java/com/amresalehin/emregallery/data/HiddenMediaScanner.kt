@@ -12,7 +12,7 @@ import java.util.Locale
 
 /**
  * Scans external storage for media files and folders normally hidden by Android's MediaStore:
- * - Dot-prefixed folders (e.g. `.hidden`, `.Statuses`, `.thumbnails`, `DCIM/.secret`)
+ * - Dot-prefixed folders (e.g. `.hidden`, `.Statuses`, `DCIM/.secret`), excluding OS thumbnail/cache/trash dirs
  * - Dot-prefixed media files (e.g. `.photo.jpg`)
  * - Folders (and subtrees) containing a `.nomedia` marker
  * - `Android/media/` subdirectories (e.g. WhatsApp/Telegram app media folders)
@@ -51,6 +51,24 @@ object HiddenMediaScanner {
     )
 
     private const val MAX_SCAN_DEPTH = 14
+
+    // Standard Android/OEM system cache, thumbnail, and trash directories to skip even when
+    // "Show Hidden Files & Folders" is enabled.
+    private val IGNORED_DIR_NAMES = setOf(
+        ".thumbnails",
+        ".thumbs",
+        ".thumbdata",
+        ".trash",
+        ".trashed",
+        ".trashbin",
+        ".recycle",
+        ".recycle_bin",
+        ".cache",
+        ".temp",
+        ".tmp",
+        ".android_secure",
+        "lost.dir"
+    )
 
     suspend fun scanHiddenMedia(
         context: Context,
@@ -114,8 +132,12 @@ object HiddenMediaScanner {
                         if (node.depth >= MAX_SCAN_DEPTH) continue
                         val childRel = if (node.relativePath.isEmpty()) childName else "${node.relativePath}/$childName"
                         val childRelLower = childRel.lowercase(Locale.ROOT)
-                        // Skip OS-protected app sandbox directories that Android 11+ blocks even with All Files Access.
-                        if (childRelLower == "android/data" || childRelLower == "android/obb") continue
+                        val childNameLower = childName.lowercase(Locale.ROOT)
+                        // Skip OS-protected app sandbox directories and standard system cache/thumbnail/trash folders.
+                        if (childRelLower == "android/data" ||
+                            childRelLower == "android/obb" ||
+                            childNameLower in IGNORED_DIR_NAMES
+                        ) continue
 
                         val childHidden = dirIsHidden ||
                             childName.startsWith(".") ||
@@ -126,8 +148,10 @@ object HiddenMediaScanner {
                     } else if (child.isFile) {
                         val isHiddenFile = dirIsHidden || childName.startsWith(".")
                         if (!isHiddenFile) continue
-                        // Skip Android MediaStore trash placeholders (already shown in Bin) and .nomedia markers.
+                        // Skip Android MediaStore trash/pending placeholders, thumbnail cache files, and .nomedia markers.
                         if (childName.startsWith(".trashed-", ignoreCase = true)) continue
+                        if (childName.startsWith(".pending-", ignoreCase = true)) continue
+                        if (childName.startsWith(".thumbdata", ignoreCase = true)) continue
                         if (childName.equals(".nomedia", ignoreCase = true)) continue
 
                         val sizeBytes = child.length()

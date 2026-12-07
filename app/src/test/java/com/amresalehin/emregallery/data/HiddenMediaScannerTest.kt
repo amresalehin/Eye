@@ -29,8 +29,15 @@ class HiddenMediaScannerTest {
         // Dot-prefixed file inside normal folder (SHOULD be found)
         File(dcim, ".secret_photo.jpg").writeBytes(byteArrayOf(1, 2, 3))
 
-        // MediaStore trash file (should be skipped)
+        // MediaStore trash & pending placeholders (should be skipped)
         File(dcim, ".trashed-1700000000-old.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        File(dcim, ".pending-1700000000-temp.jpg").writeBytes(byteArrayOf(1, 2, 3))
+
+        // Standard OS thumbnail/cache/trash folders (should be skipped)
+        val thumbnailsDir = File(root, "DCIM/.thumbnails").apply { mkdirs() }
+        File(thumbnailsDir, "cached_thumb.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        val trashDir = File(root, "Pictures/.trash").apply { mkdirs() }
+        File(trashDir, "binned.jpg").writeBytes(byteArrayOf(1, 2, 3))
 
         // Dot-prefixed folder (SHOULD be found)
         val dotFolder = File(root, "WhatsApp/Media/.Statuses").apply { mkdirs() }

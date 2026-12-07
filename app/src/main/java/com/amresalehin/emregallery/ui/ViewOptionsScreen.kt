@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,13 +25,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,13 +47,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -59,8 +69,27 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.data.MediaItem
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+private data class ViewOptionFolderEntry(
+    val path: String,
+    val name: String,
+    val parentPath: String,
+    val itemCount: Int,
+    val latestTimestampMillis: Long,
+    val coverUri: String?
+)
+
+private data class ViewOptionFolderSection(
+    val key: String,
+    val title: String?,
+    val folders: List<ViewOptionFolderEntry>
+)
 
 @Composable
 fun ViewOptionsScreen(
@@ -70,7 +99,8 @@ fun ViewOptionsScreen(
     folderPaths: List<String>,
     hiddenFolders: Set<String>,
     onFolderVisibilityChange: (String, Boolean) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    media: List<MediaItem> = emptyList()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -79,6 +109,13 @@ fun ViewOptionsScreen(
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
     var query by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
+
+    var showViewOptionsSheet by remember { mutableStateOf(false) }
+    var folderSortOrder by remember { mutableStateOf("name_asc") }
+    var groupBy by remember { mutableStateOf("none") }
+    var gridColumns by remember { mutableIntStateOf(2) }
+    var gridStyle by remember { mutableStateOf("square") }
+    var listViewSelected by remember { mutableStateOf(true) }
 
     DisposableEffect(lifecycleOwner, showHiddenFiles) {
         val observer = LifecycleEventObserver { _, event ->
@@ -95,15 +132,88 @@ fun ViewOptionsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val allFolderPaths = remember(folderPaths, hiddenFolders) {
+    val mediaByFolder = remember(media) {
+        media.groupBy { normalizeDeviceFolderPath(it.relativePath).lowercase(Locale.ROOT) }
+    }
+
+    val allFolderEntries = remember(folderPaths, hiddenFolders, mediaByFolder) {
         (folderPaths + hiddenFolders)
             .map(::normalizeDeviceFolderPath)
             .distinctBy { it.lowercase(Locale.ROOT) }
-            .sortedBy { it.lowercase(Locale.ROOT) }
+            .map { path ->
+                val items = mediaByFolder[path.lowercase(Locale.ROOT)].orEmpty()
+                val latestItem = items.maxByOrNull { item ->
+                    if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1_000L
+                }
+                val latestTimestamp = latestItem?.let { item ->
+                    if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1_000L
+                } ?: 0L
+                ViewOptionFolderEntry(
+                    path = path,
+                    name = path.substringAfterLast('/').ifBlank { "Internal storage" },
+                    parentPath = path.substringBeforeLast('/', ""),
+                    itemCount = items.size,
+                    latestTimestampMillis = latestTimestamp,
+                    coverUri = latestItem?.uri
+                )
+            }
     }
-    val folderPathsToShow = remember(allFolderPaths, query) {
-        if (query.isBlank()) allFolderPaths else allFolderPaths.filter { path ->
-            FuzzySearchMatcher.matchesAny(query, path, path.substringAfterLast('/'))
+
+    val sortedEntries = remember(allFolderEntries, folderSortOrder) {
+        when (folderSortOrder) {
+            "name_desc" -> allFolderEntries.sortedByDescending { it.name.lowercase(Locale.ROOT) }
+            "newest" -> allFolderEntries.sortedWith(
+                compareByDescending<ViewOptionFolderEntry> { it.latestTimestampMillis }
+                    .thenBy { it.name.lowercase(Locale.ROOT) }
+            )
+            "oldest" -> allFolderEntries.sortedWith(
+                compareBy<ViewOptionFolderEntry> {
+                    if (it.latestTimestampMillis > 0L) it.latestTimestampMillis else Long.MAX_VALUE
+                }.thenBy { it.name.lowercase(Locale.ROOT) }
+            )
+            "most_items" -> allFolderEntries.sortedWith(
+                compareByDescending<ViewOptionFolderEntry> { it.itemCount }
+                    .thenBy { it.name.lowercase(Locale.ROOT) }
+            )
+            "fewest_items" -> allFolderEntries.sortedWith(
+                compareBy<ViewOptionFolderEntry> { it.itemCount }
+                    .thenBy { it.name.lowercase(Locale.ROOT) }
+            )
+            else -> allFolderEntries.sortedBy { it.name.lowercase(Locale.ROOT) }
+        }
+    }
+
+    val filteredEntries = remember(sortedEntries, query) {
+        if (query.isBlank()) sortedEntries else sortedEntries.filter { entry ->
+            FuzzySearchMatcher.matchesAny(query, entry.path, entry.name)
+        }
+    }
+
+    val sections = remember(filteredEntries, groupBy) {
+        if (groupBy == "none" || filteredEntries.isEmpty()) {
+            listOf(ViewOptionFolderSection(key = "all", title = null, folders = filteredEntries))
+        } else {
+            val grouped = filteredEntries.groupBy { entry ->
+                when (groupBy) {
+                    "folder" -> entry.parentPath.ifBlank { "Device root" }
+                    "initial" -> entry.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                    "month" -> formatViewOptionMonthKey(entry.latestTimestampMillis)
+                    else -> ""
+                }
+            }
+            val positionByPath = filteredEntries.withIndex().associate { (index, entry) -> entry.path to index }
+            grouped.entries
+                .sortedBy { (_, entries) ->
+                    entries.minOfOrNull { positionByPath[it.path] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+                }
+                .map { (key, entries) ->
+                    val label = when (groupBy) {
+                        "month" -> formatViewOptionMonthLabel(entries.firstOrNull()?.latestTimestampMillis ?: 0L)
+                        "folder" -> key.substringAfterLast('/').ifBlank { "Device root" }
+                        else -> key
+                    }
+                    ViewOptionFolderSection(key = key, title = label, folders = entries)
+                }
         }
     }
 
@@ -126,6 +236,7 @@ fun ViewOptionsScreen(
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val columns = gridColumns.coerceIn(1, 6)
 
     Box(
         modifier = Modifier
@@ -214,9 +325,9 @@ fun ViewOptionsScreen(
                     Spacer(Modifier.width(12.dp))
                     Text(
                         text = if (query.isBlank()) {
-                            allFolderPaths.size.toString()
+                            allFolderEntries.size.toString()
                         } else {
-                            "${folderPathsToShow.size}/${allFolderPaths.size}"
+                            "${filteredEntries.size}/${allFolderEntries.size}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -226,10 +337,10 @@ fun ViewOptionsScreen(
                 }
             }
 
-            if (folderPathsToShow.isEmpty()) {
+            if (filteredEntries.isEmpty()) {
                 item(key = "empty_folders") {
                     Text(
-                        text = if (allFolderPaths.isEmpty()) {
+                        text = if (allFolderEntries.isEmpty()) {
                             "Folders appear here after media is indexed"
                         } else {
                             "No folders match your search"
@@ -242,58 +353,125 @@ fun ViewOptionsScreen(
                     )
                 }
             } else {
-                itemsIndexed(
-                    items = folderPathsToShow,
-                    key = { _, folderPath -> folderPath }
-                ) { index, folderPath ->
-                    val isVisible = !isGalleryFolderHidden(folderPath, hiddenFolders)
-                    val folderName = folderPath.substringAfterLast('/').ifBlank {
-                        "Internal storage"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onFolderVisibilityChange(folderPath, !isVisible) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("settings_folder_visibility_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = folderName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (folderPath.contains('/')) {
-                                MiddleEllipsizedText(
-                                    text = folderPath,
-                                    style = MaterialTheme.typography.bodySmall,
+                sections.forEach { section ->
+                    if (section.title != null) {
+                        item(key = "section_header_${section.key}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = section.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = section.folders.size.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.fillMaxWidth()
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = isVisible,
-                            onCheckedChange = { visible ->
-                                onFolderVisibilityChange(folderPath, visible)
-                            },
-                            modifier = Modifier.testTag(
-                                "settings_switch_folder_${folderPath.hashCode()}"
-                            )
-                        )
                     }
-                    if (index < folderPathsToShow.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
+
+                    if (listViewSelected) {
+                        itemsIndexed(
+                            items = section.folders,
+                            key = { _, entry -> "${section.key}_${entry.path}" }
+                        ) { index, entry ->
+                            val isVisible = !isGalleryFolderHidden(entry.path, hiddenFolders)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onFolderVisibilityChange(entry.path, !isVisible) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("settings_folder_visibility_row"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = entry.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (entry.path.contains('/')) {
+                                        MiddleEllipsizedText(
+                                            text = entry.path,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Switch(
+                                    checked = isVisible,
+                                    onCheckedChange = { visible ->
+                                        onFolderVisibilityChange(entry.path, visible)
+                                    },
+                                    modifier = Modifier.testTag(
+                                        "settings_switch_folder_${entry.path.hashCode()}"
+                                    )
+                                )
+                            }
+                            if (index < section.folders.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                )
+                            }
+                        }
+                    } else {
+                        val rows = section.folders.chunked(columns)
+                        itemsIndexed(
+                            items = rows,
+                            key = { rowIndex, row -> "${section.key}_row_${rowIndex}_${row.first().path}" }
+                        ) { rowIndex, rowEntries ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowEntries.forEachIndexed { colIndex, entry ->
+                                    val isVisible = !isGalleryFolderHidden(entry.path, hiddenFolders)
+                                    val tileAspectRatio = if (normalizeHomeGridStyle(gridStyle) == "masonry") {
+                                        when ((rowIndex + colIndex) % 3) {
+                                            0 -> 1f
+                                            1 -> 0.85f
+                                            else -> 1.15f
+                                        }
+                                    } else {
+                                        1f
+                                    }
+                                    ViewOptionFolderGridTile(
+                                        entry = entry,
+                                        isVisible = isVisible,
+                                        aspectRatio = tileAspectRatio,
+                                        showPathSubtitle = columns <= 2,
+                                        onToggle = { onFolderVisibilityChange(entry.path, !isVisible) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(columns - rowEntries.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -324,7 +502,7 @@ fun ViewOptionsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 4.dp, end = 8.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -395,8 +573,147 @@ fun ViewOptionsScreen(
                             )
                         }
                     }
+                    IconButton(
+                        onClick = { showViewOptionsSheet = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("view_options_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Sort, view and group options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
     }
+
+    if (showViewOptionsSheet) {
+        HomeViewOptionsBottomSheet(
+            sortOrder = "name_asc",
+            groupBy = groupBy,
+            folderSortOrder = folderSortOrder,
+            gridColumns = gridColumns,
+            gridStyle = gridStyle,
+            onSortOrderChange = {},
+            onGroupByChange = { groupBy = it },
+            onFolderSortOrderChange = { folderSortOrder = it },
+            onGridColumnsChange = { gridColumns = it },
+            onGridStyleChange = { gridStyle = it },
+            onDismiss = { showViewOptionsSheet = false },
+            showListOption = true,
+            listViewSelected = listViewSelected,
+            onListViewSelected = { listViewSelected = it },
+            folderCatalogueMode = true,
+            catalogueSortLabel = "Folder",
+            hideDayAndYearGroupOptions = true,
+            resetGridColumns = 2
+        )
+    }
+}
+
+@Composable
+private fun ViewOptionFolderGridTile(
+    entry: ViewOptionFolderEntry,
+    isVisible: Boolean,
+    aspectRatio: Float,
+    showPathSubtitle: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onToggle)
+            .testTag("settings_folder_visibility_row"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .alpha(if (isVisible) 1f else 0.45f)
+        ) {
+            if (entry.coverUri != null) {
+                AsyncImage(
+                    model = remember(entry.coverUri, context) {
+                        ThumbnailUtils.buildThumbnailRequest(context, entry.coverUri)
+                    },
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .align(Alignment.Center)
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (isVisible) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .testTag("settings_switch_folder_${entry.path.hashCode()}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        contentDescription = if (isVisible) "Folder visible" else "Folder hidden",
+                        tint = if (isVisible) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (showPathSubtitle && entry.path.contains('/')) {
+                MiddleEllipsizedText(
+                    text = entry.path,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+private fun formatViewOptionMonthKey(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return "0000-00"
+    return SimpleDateFormat("yyyy-MM", Locale.ROOT).format(Date(timestampMillis))
+}
+
+private fun formatViewOptionMonthLabel(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return "Other"
+    return SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(timestampMillis))
 }

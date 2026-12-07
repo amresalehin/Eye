@@ -30,7 +30,12 @@ android {
         minSdk = 26
         targetSdk = 35
         // Epoch seconds keep local and CI builds on a monotonically increasing update path.
-        versionCode = (System.currentTimeMillis() / 1_000L).toInt()
+        // Read -PappVersionCode when provided (e.g. from CI) so Gradle's configuration cache
+        // never reuses a stale versionCode and triggers INSTALL_FAILED_VERSION_DOWNGRADE.
+        versionCode = providers.gradleProperty("appVersionCode")
+            .map { it.trim().toInt() }
+            .orNull
+            ?: (System.currentTimeMillis() / 1_000L).toInt()
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

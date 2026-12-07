@@ -194,7 +194,9 @@ jobs:
           else
             echo "Push build: skipping the additional R8 optimized APK; debug APK and unit tests remain required."
           fi
-          bash ./gradlew -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true "${APK_TASKS[@]}"
+          APP_VERSION_CODE=$(date +%s)
+          echo "Using monotonic versionCode=$APP_VERSION_CODE"
+          bash ./gradlew --no-configuration-cache -PappVersionCode="$APP_VERSION_CODE" -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true "${APK_TASKS[@]}"
 
           DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
           if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
@@ -303,18 +305,20 @@ jobs:
           }
 
           verify_apk "$DEBUG_APK" "Debug APK"
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "Android apksigner was not found"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs "$DEBUG_APK"
+          echo "Debug APK signature is valid."
           if [ -n "$OPTIMIZED_APK" ]; then
             verify_apk "$OPTIMIZED_APK" "Optimized APK"
-            BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-            APKSIGNER="$BUILD_TOOLS/apksigner"
-            if [ ! -x "$APKSIGNER" ]; then
-              echo "Android apksigner was not found"
-              exit 1
-            fi
             "$APKSIGNER" verify --verbose "$OPTIMIZED_APK"
             echo "Optimized APK signature is valid."
           else
-            echo "Push validation complete: debug APK and native libraries verified."
+            echo "Push validation complete: debug APK, signature, and native libraries verified."
           fi
 
       # The debug APK is required for every event; optimized output is optional on pushes.

@@ -79,7 +79,8 @@ fun GalleryUtilityDestinationHost(
                 onFolderVisibilityChange = { path, visible ->
                     viewModel.setGalleryFolderVisible(path, visible)
                 },
-                onBack = onBack
+                onBack = onBack,
+                media = media
             )
         }
 

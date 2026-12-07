@@ -28,8 +28,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 private const val INITIAL_MEDIA_PAGE_SIZE = 90
 private const val MEDIA_INDEX_PAGE_SIZE = 400
@@ -65,7 +63,6 @@ class GalleryMediaLoader(
 
     private var mediaPageCursor: MediaPageCursor? = null
     private var mediaPaginationGeneration: Int = 0
-    private val captureDateEnrichmentMutex = Mutex()
     private var lastPaginationDestination: Destination = Destination.HOME
 
     fun onDestinationChanged(destination: Destination) {
@@ -94,13 +91,13 @@ class GalleryMediaLoader(
             if (!hasPermissionProvider()) return@launch
 
             val cachedSnapshot = withContext(Dispatchers.IO) {
-                MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
+                val cached = MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
+                cached?.let { MediaCaptureDateResolver.resolveCaptureDates(appContext, it) }
             }
             if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
-                // Paint the saved MediaStore snapshot immediately; EXIF/XMP/Takeout
-                // enrichment must not delay the first visible gallery rows.
+                // Resolve the saved snapshot before publishing it. A gallery row must never
+                // appear with a provisional MediaStore date and jump after EXIF enrichment.
                 _state.update { it.copy(media = cachedSnapshot, loading = false) }
-                enrichCaptureDatesInBackground(cachedSnapshot)
                 val cachedUris = cachedSnapshot.map { it.uri }
                 launch(Dispatchers.Default) {
                     ThumbnailUtils.prefetchStartupThumbnails(appContext, cachedUris)
@@ -191,8 +188,7 @@ class GalleryMediaLoader(
             try {
                 val page = mediaRepository.loadMediaPage(
                     pageSize = MEDIA_INDEX_PAGE_SIZE,
-                    after = requestCursor,
-                    resolveCaptureDates = false
+                    after = requestCursor
                 )
                 if (requestGeneration != mediaPaginationGeneration) return@launch
                 if (!page.successful) {
@@ -219,7 +215,6 @@ class GalleryMediaLoader(
                         autoLoadBlockedDestination = null
                     )
                 }
-                enrichCaptureDatesInBackground(page.items)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -263,8 +258,7 @@ class GalleryMediaLoader(
                     val currentCursor = cursor ?: break
                     val page = mediaRepository.loadMediaPage(
                         pageSize = MEDIA_INDEX_PAGE_SIZE,
-                        after = currentCursor,
-                        resolveCaptureDates = false
+                        after = currentCursor
                     )
                     if (requestGeneration != mediaPaginationGeneration) return@launch
                     if (!page.successful) {
@@ -287,9 +281,7 @@ class GalleryMediaLoader(
                     // page also lets search/people consumers begin processing new rows.
                     _state.update { state ->
                         state.copy(
-                            // Merge onto the live state instead of replacing it with the
-                            // raw accumulator: background date enrichment may already have
-                            // updated earlier pages while this scan continues.
+                            // Merge fully date-resolved pages onto the live state.
                             media = mergeMediaItemsByUri(state.media, page.items),
                             hasMoreMedia = hasMore,
                             autoLoadBlockedDestination = null
@@ -341,8 +333,7 @@ class GalleryMediaLoader(
         val firstPageSize = targetItemCount.coerceIn(INITIAL_MEDIA_PAGE_SIZE, MEDIA_INDEX_PAGE_SIZE)
         val firstPage = mediaRepository.loadMediaPage(
             pageSize = firstPageSize,
-            after = null,
-            resolveCaptureDates = false
+            after = null
         )
         if (!firstPage.successful) return false
         if (requestGeneration != mediaPaginationGeneration) return false
@@ -357,8 +348,7 @@ class GalleryMediaLoader(
             val currentCursor = cursor ?: break
             val page = mediaRepository.loadMediaPage(
                 pageSize = MEDIA_INDEX_PAGE_SIZE,
-                after = currentCursor,
-                resolveCaptureDates = false
+                after = currentCursor
             )
             if (requestGeneration != mediaPaginationGeneration) return false
             if (!page.successful) {
@@ -381,7 +371,6 @@ class GalleryMediaLoader(
         val refreshedSnapshot = loadedItems.toList()
         mediaPageCursor = cursor
         _state.update { it.copy(media = refreshedSnapshot, hasMoreMedia = hasMore) }
-        enrichCaptureDatesInBackground(refreshedSnapshot)
         if (refreshedSnapshot.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
                 MediaSnapshotCache.writeRecent(appContext, refreshedSnapshot)
@@ -390,52 +379,7 @@ class GalleryMediaLoader(
         return true
     }
 
-    /**
-     * EXIF/XMP, video metadata, and Takeout sidecars can require additional file I/O.
-     * Resolve them after publishing the fast MediaStore page, on one bounded worker.
-     */
-    private fun enrichCaptureDatesInBackground(items: List<MediaItem>) {
-        if (items.isEmpty()) return
-        scope.launch(Dispatchers.IO) {
-            captureDateEnrichmentMutex.withLock {
-                // Keep sidecar queries and EXIF working sets bounded even when a refresh
-                // replaces a previously large, already-loaded window.
-                var start = 0
-                while (start < items.size) {
-                    val end = minOf(start + MEDIA_INDEX_PAGE_SIZE, items.size)
-                    val batch = items.subList(start, end)
-                    val resolved = runCatching {
-                        MediaCaptureDateResolver.resolveCaptureDates(appContext, batch)
-                    }.getOrNull()
-                    if (!resolved.isNullOrEmpty()) {
-                        val resolvedByUri = resolved.associateBy { it.uri }
-                        _state.update { state ->
-                            if (state.media.isEmpty()) return@update state
-                            var changed = false
-                            val updatedMedia = state.media.map { current ->
-                                val enriched = resolvedByUri[current.uri] ?: return@map current
-                                val sameMediaVersion = current.id == enriched.id &&
-                                    current.name == enriched.name &&
-                                    current.sizeBytes == enriched.sizeBytes &&
-                                    current.dateAddedSeconds == enriched.dateAddedSeconds &&
-                                    current.dateModifiedSeconds == enriched.dateModifiedSeconds
-                                if (sameMediaVersion && enriched.dateTakenMillis > 0L &&
-                                    enriched.dateTakenMillis != current.dateTakenMillis
-                                ) {
-                                    changed = true
-                                    enriched
-                                } else {
-                                    current
-                                }
-                            }
-                            if (changed) state.copy(media = updatedMedia) else state
-                        }
-                    }
-                    start = end
-                }
-            }
-        }
-    }
+
 }
 
 /**

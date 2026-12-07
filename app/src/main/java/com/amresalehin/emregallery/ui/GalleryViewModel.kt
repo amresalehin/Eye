@@ -54,7 +54,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private val mediaLoader = GalleryMediaLoader(
         appContext = appContext,
-        mediaRepository = mediaRepository,
         lockedVaultManager = lockedVaultManager,
         scope = viewModelScope
     )

@@ -10,14 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.data.LockedVaultManager
-import com.amresalehin.emregallery.data.MediaItem
-import com.amresalehin.emregallery.data.MediaPageCursor
-import com.amresalehin.emregallery.data.MediaRepository
-import com.amresalehin.emregallery.data.MediaSnapshotCache
+import com.amresalehin.emregallery.data.MediaCatalogCache
 import com.amresalehin.emregallery.data.MediaCaptureDateResolver
-import com.amresalehin.emregallery.data.appendUniqueMediaItems
-import com.amresalehin.emregallery.data.isMediaPageCursorAfter
-import com.amresalehin.emregallery.data.mergeMediaItemsByUri
+import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.MediaStoreCatalogRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,11 +23,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
-
-private const val INITIAL_MEDIA_PAGE_SIZE = 90
-private const val MEDIA_INDEX_PAGE_SIZE = 400
 
 @Immutable
 data class MediaLibraryState(
@@ -47,23 +41,28 @@ data class MediaLibraryState(
 )
 
 /**
- * Coordinates MediaStore pagination, cold-start snapshot hydration, background outline loading,
- * vault item loading, and refresh generations.
+ * Owns the complete metadata catalogue and its cold-start cache.
+ *
+ * A single MediaStore metadata scan reconciles the catalogue; unchanged entries retain their
+ * previously resolved capture timestamps. The complete result is published atomically so
+ * Home can sort and group the same full data set from the first frame, rather than appending
+ * provider-date pages that later move when EXIF/Takeout dates or a different sort are applied.
+ * Thumbnail decoding remains lazy and is scheduled separately by Coil.
  */
 class GalleryMediaLoader(
     private val appContext: Context,
-    private val mediaRepository: MediaRepository,
     private val lockedVaultManager: LockedVaultManager,
     private val scope: CoroutineScope,
     private val hasPermissionProvider: () -> Boolean = { hasMediaPermission(appContext) }
 ) {
+    private val catalogRepository = MediaStoreCatalogRepository(appContext)
+    private val catalogSyncMutex = Mutex()
+
     private val _state = MutableStateFlow(
         MediaLibraryState(loading = hasPermissionProvider())
     )
     val state: StateFlow<MediaLibraryState> = _state.asStateFlow()
 
-    private var mediaPageCursor: MediaPageCursor? = null
-    private var mediaPaginationGeneration: Int = 0
     private var lastPaginationDestination: Destination = Destination.HOME
 
     fun onDestinationChanged(destination: Destination) {
@@ -91,354 +90,151 @@ class GalleryMediaLoader(
             launch { refreshVaultItems() }
             if (!hasPermissionProvider()) return@launch
 
-            val cachedSnapshot = withContext(Dispatchers.IO) {
-                val cached = MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
-                // Keep older snapshot formats accurate. The resolver now trusts valid indexed
-                // dates and only opens media files for rows that genuinely need date recovery.
-                cached?.let { MediaCaptureDateResolver.resolveCaptureDates(appContext, it) }
+            val cachedCatalog = withContext(Dispatchers.IO) {
+                MediaCatalogCache.read(appContext)
             }
-            if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
-                // Snapshot rows already contain their resolved capture timestamps. Publish
-                // them without an extra metadata/cache pass so the gallery paints immediately.
-                _state.update { it.copy(media = cachedSnapshot, loading = false) }
-                val cachedUris = cachedSnapshot.map { it.uri }
-                launch(Dispatchers.Default) {
-                    ThumbnailUtils.prefetchStartupThumbnails(appContext, cachedUris)
+            if (cachedCatalog != null) {
+                _state.update { current ->
+                    current.copy(
+                        media = cachedCatalog,
+                        loading = false,
+                        mediaLoadError = false,
+                        hasMoreMedia = false,
+                        isLoadingMoreMedia = false,
+                        isHydratingMediaOutline = false
+                    )
                 }
+                prewarmFirstVisibleThumbnails(cachedCatalog)
+            } else {
+                _state.update { it.copy(loading = true, mediaLoadError = false) }
             }
 
-            val initialTarget = maxOf(INITIAL_MEDIA_PAGE_SIZE, cachedSnapshot?.size ?: 0)
-            val loaded = loadMediaWindow(initialTarget)
-            _state.update { s ->
-                s.copy(
-                    loading = false,
-                    mediaLoadError = !loaded && s.media.isEmpty()
-                )
-            }
-            val currentMedia = _state.value.media
-            if (loaded && currentMedia.isNotEmpty()) {
-                val startupUris = currentMedia.map { it.uri }
-                launch(Dispatchers.Default) {
-                    ThumbnailUtils.prefetchStartupThumbnails(appContext, startupUris)
+            val successful = synchronizeAndPublishCatalog()
+            if (!successful) {
+                _state.update { current ->
+                    current.copy(
+                        loading = false,
+                        mediaLoadError = current.media.isEmpty(),
+                        hasMoreMedia = false,
+                        isLoadingMoreMedia = false,
+                        isHydratingMediaOutline = false
+                    )
                 }
             }
         }
     }
 
+    /**
+     * Reconcile on MediaStore notifications and pull-to-refresh. The current catalogue remains
+     * visible while the metadata-only scan runs, so a refresh never collapses the grid to a
+     * partial page. Failed/incomplete provider scans never delete cached rows.
+     */
     fun refreshMedia(userInitiated: Boolean = false) {
         scope.launch {
-            mediaPaginationGeneration++
-            val previousLoadedCount = _state.value.media.size
-            _state.update { s ->
-                s.copy(
-                    autoLoadBlockedDestination = null,
+            val startTime = System.currentTimeMillis()
+            _state.update { current ->
+                current.copy(
+                    isRefreshing = if (userInitiated) true else current.isRefreshing,
+                    loading = current.media.isEmpty() && hasPermissionProvider(),
+                    mediaLoadError = false,
+                    hasMoreMedia = false,
                     isLoadingMoreMedia = false,
                     isHydratingMediaOutline = false,
-                    isRefreshing = if (userInitiated) true else s.isRefreshing,
-                    loading = if (!userInitiated && s.media.isEmpty()) true else s.loading,
-                    mediaLoadError = false
+                    autoLoadBlockedDestination = null
                 )
             }
-            val startTime = System.currentTimeMillis()
-            launch { refreshVaultItems() }
 
-            if (hasPermissionProvider()) {
-                try {
-                    // Pull-to-refresh is available at the top of the gallery: refresh a
-                    // bounded recent window immediately instead of re-querying every page the
-                    // user happened to load in earlier browsing sessions. Background MediaStore
-                    // notifications still reconcile the full loaded window when needed.
-                    val refreshTarget = if (userInitiated) {
-                        MEDIA_INDEX_PAGE_SIZE
-                    } else {
-                        maxOf(previousLoadedCount, MEDIA_INDEX_PAGE_SIZE)
-                    }
-                    val loaded = loadMediaWindow(
-                        targetItemCount = refreshTarget,
-                        preserveExistingItems = userInitiated && previousLoadedCount > 0
-                    )
-                    _state.update { s ->
-                        if (loaded) {
-                            s.copy(loading = false, mediaLoadError = false)
-                        } else {
-                            s.copy(
-                                mediaLoadError = s.media.isEmpty(),
-                                loading = if (s.media.isNotEmpty()) false else s.loading
-                            )
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    _state.update { s ->
-                        s.copy(
-                            mediaLoadError = s.media.isEmpty(),
-                            loading = if (s.media.isNotEmpty()) false else s.loading
-                        )
-                    }
-                }
+            val successful = if (hasPermissionProvider()) {
+                synchronizeAndPublishCatalog()
+            } else {
+                false
             }
+
             if (userInitiated) {
                 val elapsed = System.currentTimeMillis() - startTime
-                if (elapsed < 400L) delay(400L - elapsed)
-                _state.update { it.copy(isRefreshing = false) }
-            } else {
-                _state.update { it.copy(loading = false) }
+                if (elapsed < MIN_REFRESH_INDICATOR_MS) {
+                    delay(MIN_REFRESH_INDICATOR_MS - elapsed)
+                }
             }
-        }
-    }
-
-    fun loadMoreMedia(currentDestination: Destination) {
-        val currentState = _state.value
-        if (!currentState.hasMoreMedia ||
-            currentState.isLoadingMoreMedia ||
-            currentState.isHydratingMediaOutline ||
-            currentState.autoLoadBlockedDestination == currentDestination
-        ) return
-        val requestCursor = mediaPageCursor ?: return
-        val requestGeneration = mediaPaginationGeneration
-        _state.update { it.copy(isLoadingMoreMedia = true) }
-
-        scope.launch {
-            try {
-                val page = mediaRepository.loadMediaPage(
-                    pageSize = MEDIA_INDEX_PAGE_SIZE,
-                    after = requestCursor
+            _state.update { current ->
+                current.copy(
+                    loading = false,
+                    isRefreshing = false,
+                    mediaLoadError = !successful && current.media.isEmpty(),
+                    hasMoreMedia = false,
+                    isLoadingMoreMedia = false,
+                    isHydratingMediaOutline = false
                 )
-                if (requestGeneration != mediaPaginationGeneration) return@launch
-                if (!page.successful) {
-                    _state.update {
-                        it.copy(
-                            hasMoreMedia = true,
-                            autoLoadBlockedDestination = currentDestination
-                        )
-                    }
-                    return@launch
-                }
-                val nextCursor = page.nextCursor
-                val cursorAdvanced = nextCursor != null && isMediaPageCursorAfter(nextCursor, requestCursor)
-                mediaPageCursor = nextCursor ?: requestCursor
-                _state.update { s ->
-                    val updatedMedia = if (page.items.isNotEmpty()) {
-                        mergeMediaItemsByUri(s.media, page.items)
-                    } else {
-                        s.media
-                    }
-                    s.copy(
-                        media = updatedMedia,
-                        hasMoreMedia = page.hasMore && cursorAdvanced,
-                        autoLoadBlockedDestination = null
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                _state.update {
-                    it.copy(
-                        hasMoreMedia = true,
-                        autoLoadBlockedDestination = currentDestination
-                    )
-                }
-            } finally {
-                if (requestGeneration == mediaPaginationGeneration) {
-                    _state.update { it.copy(isLoadingMoreMedia = false) }
-                }
             }
         }
     }
 
     /**
-     * Completes the catalogue only for destinations that require every media row.
-     * Successful pages are published progressively so consumers never wait for the
-     * entire device library before seeing additional results.
+     * Serializes scans and publishes only a complete, successful catalogue. MediaStore is read
+     * once per refresh; files are opened only for rows whose indexed metadata changed or whose
+     * capture date still needs recovery.
      */
-    fun loadAllMedia(currentDestination: Destination) {
-        val currentState = _state.value
-        if (!currentState.hasMoreMedia ||
-            currentState.isLoadingMoreMedia ||
-            currentState.isHydratingMediaOutline ||
-            currentState.autoLoadBlockedDestination == currentDestination
-        ) return
+    private suspend fun synchronizeAndPublishCatalog(): Boolean = catalogSyncMutex.withLock {
+        if (!hasPermissionProvider()) return@withLock false
 
-        mediaPaginationGeneration++
-        val requestGeneration = mediaPaginationGeneration
-        _state.update { it.copy(isHydratingMediaOutline = false, isLoadingMoreMedia = true) }
-
-        scope.launch {
-            var cursor = mediaPageCursor
-            var hasMore = _state.value.hasMoreMedia && cursor != null
-            var blockedDest: Destination? = null
-            var hasPublishedProgress = false
-            val pendingItems = ArrayList<MediaItem>(MEDIA_PROGRESS_PUBLISH_THRESHOLD)
-            val seenUris = _state.value.media.mapTo(HashSet()) { it.uri }
-
-            fun publishPending() {
-                if (pendingItems.isEmpty()) return
-                val batch = pendingItems.toList()
-                pendingItems.clear()
-                _state.update { state ->
-                    state.copy(
-                        // Pages have been fully date-resolved by MediaRepository. Publish the
-                        // first batch promptly, then batch background updates to avoid repeatedly
-                        // rebuilding search indexes, filters and large grid layouts per page.
-                        media = mergeMediaItemsByUri(state.media, batch),
-                        hasMoreMedia = hasMore,
-                        autoLoadBlockedDestination = null
-                    )
-                }
-                hasPublishedProgress = true
+        val previous = _state.value.media
+        val result = try {
+            withContext(Dispatchers.IO) {
+                catalogRepository.synchronize(previous)
             }
-
-            try {
-                while (hasMore) {
-                    val currentCursor = cursor ?: break
-                    val page = mediaRepository.loadMediaPage(
-                        pageSize = MEDIA_INDEX_PAGE_SIZE,
-                        after = currentCursor
-                    )
-                    if (requestGeneration != mediaPaginationGeneration) return@launch
-                    if (!page.successful) {
-                        blockedDest = currentDestination
-                        break
-                    }
-
-                    val nextCursor = page.nextCursor
-                    val cursorAdvanced = nextCursor != null &&
-                        isMediaPageCursorAfter(nextCursor, currentCursor)
-                    if (page.hasMore && !cursorAdvanced) {
-                        hasMore = false
-                    } else {
-                        cursor = nextCursor ?: currentCursor
-                        hasMore = page.hasMore
-                    }
-
-                    mediaPageCursor = cursor
-                    appendUniqueMediaItems(pendingItems, seenUris, page.items)
-                    if (shouldPublishMediaProgress(
-                            hasPublishedProgress = hasPublishedProgress,
-                            pendingItemCount = pendingItems.size,
-                            isAtLoadedEnd = false,
-                            isScrollingNearLoadedEnd = false
-                        ) || !hasMore
-                    ) {
-                        publishPending()
-                        if (hasMore) yield()
-                    }
-                }
-
-                if (requestGeneration == mediaPaginationGeneration) {
-                    // Preserve any rows fetched before a retryable MediaStore failure.
-                    publishPending()
-                    mediaPageCursor = cursor
-                    _state.update { state ->
-                        state.copy(
-                            hasMoreMedia = hasMore,
-                            autoLoadBlockedDestination = if (!hasMore) null else blockedDest ?: state.autoLoadBlockedDestination
-                        )
-                    }
-                    val snapshot = _state.value.media.toList()
-                    scope.launch(Dispatchers.IO) {
-                        MediaSnapshotCache.writeRecent(appContext, snapshot)
-                        MediaCaptureDateResolver.flushCache(appContext)
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (requestGeneration == mediaPaginationGeneration) {
-                    publishPending()
-                    _state.update { state ->
-                        state.copy(
-                            hasMoreMedia = hasMore,
-                            autoLoadBlockedDestination = currentDestination
-                        )
-                    }
-                }
-            } finally {
-                if (requestGeneration == mediaPaginationGeneration) {
-                    _state.update { it.copy(isLoadingMoreMedia = false) }
-                }
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock false
         }
-    }
+        if (!result.successful) return@withLock false
 
-    /**
-     * Loads a bounded first window atomically so refresh cannot race with scroll paging.
-     * The remaining library is fetched only when the active screen actually needs it
-     * or the user scrolls to the loaded boundary.
-     */
-    private suspend fun loadMediaWindow(
-        targetItemCount: Int,
-        preserveExistingItems: Boolean = false
-    ): Boolean {
-        val requestGeneration = mediaPaginationGeneration
-        val firstPageSize = targetItemCount.coerceIn(INITIAL_MEDIA_PAGE_SIZE, MEDIA_INDEX_PAGE_SIZE)
-        val firstPage = mediaRepository.loadMediaPage(
-            pageSize = firstPageSize,
-            after = null
-        )
-        if (!firstPage.successful) return false
-        if (requestGeneration != mediaPaginationGeneration) return false
-
-        val loadedItems = ArrayList<MediaItem>(maxOf(targetItemCount, firstPage.items.size))
-        val seenUris = HashSet<String>(maxOf(targetItemCount, firstPage.items.size))
-        appendUniqueMediaItems(loadedItems, seenUris, firstPage.items)
-        var cursor = firstPage.nextCursor
-        var hasMore = firstPage.hasMore && cursor != null
-
-        while (hasMore && loadedItems.size < targetItemCount) {
-            val currentCursor = cursor ?: break
-            val page = mediaRepository.loadMediaPage(
-                pageSize = MEDIA_INDEX_PAGE_SIZE,
-                after = currentCursor
+        _state.update { current ->
+            current.copy(
+                media = result.items,
+                loading = false,
+                mediaLoadError = false,
+                hasMoreMedia = false,
+                isLoadingMoreMedia = false,
+                isHydratingMediaOutline = false,
+                autoLoadBlockedDestination = null
             )
-            if (requestGeneration != mediaPaginationGeneration) return false
-            if (!page.successful) {
-                hasMore = true
-                break
-            }
-
-            val nextCursor = page.nextCursor
-            val cursorAdvanced = nextCursor != null &&
-                isMediaPageCursorAfter(nextCursor, currentCursor)
-            appendUniqueMediaItems(loadedItems, seenUris, page.items)
-            if (page.hasMore && !cursorAdvanced) {
-                hasMore = false
-                break
-            }
-            cursor = nextCursor ?: currentCursor
-            hasMore = page.hasMore
         }
 
-        val refreshedSnapshot = loadedItems.toList()
-        mediaPageCursor = cursor
-        _state.update { state ->
-            val publishedMedia = if (preserveExistingItems) {
-                // Pull-to-refresh queries only the newest window. Keep the previously loaded
-                // tail mounted so a fast refresh never collapses a large gallery back to 400.
-                mergeMediaItemsByUri(refreshedSnapshot, state.media)
-            } else {
-                refreshedSnapshot
-            }
-            state.copy(media = publishedMedia, hasMoreMedia = hasMore)
-        }
-        scope.launch(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            MediaCatalogCache.write(appContext, result.items)
             MediaCaptureDateResolver.flushCache(appContext)
         }
-        if (refreshedSnapshot.isNotEmpty()) {
-            scope.launch(Dispatchers.IO) {
-                MediaSnapshotCache.writeRecent(appContext, refreshedSnapshot)
-            }
-        }
-        return true
+        prewarmFirstVisibleThumbnails(result.items)
+        true
     }
 
+    private fun prewarmFirstVisibleThumbnails(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val firstVisibleUris = items.asSequence()
+            .map { it.uri }
+            .filter(String::isNotBlank)
+            .take(12)
+            .toList()
+        scope.launch(Dispatchers.Default) {
+            ThumbnailUtils.prefetchStartupThumbnails(appContext, firstVisibleUris)
+        }
+    }
 
+    // The catalogue is complete before it is exposed. These callbacks remain for existing
+    // screen contracts, but there is no scroll-pagination boundary to advance or hydrate.
+    fun loadMoreMedia(currentDestination: Destination) = Unit
+
+    fun loadAllMedia(currentDestination: Destination) = Unit
+
+    private companion object {
+        const val MIN_REFRESH_INDICATOR_MS = 400L
+    }
 }
 
 /**
- * Watches MediaStore image and video content changes with a 450ms debounce to keep the
- * paged index fresh without scanning redundantly during batch file operations.
+ * Watches MediaStore image and video content changes with a short debounce, then reconciles
+ * the catalogue. The observer never performs a query or image decode on the main thread.
  */
 @Composable
 fun MediaStoreObserverEffect(
@@ -468,4 +264,3 @@ fun MediaStoreObserverEffect(
         }
     }
 }
-

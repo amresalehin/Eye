@@ -11,12 +11,23 @@ import java.time.ZoneId
 
 class MediaCaptureDateResolverTest {
     @Test
-    fun embeddedCaptureMetadataWinsOverTakeoutAndLocalDates() {
+    fun mediaStoreCaptureDateWinsWithoutReopeningEmbeddedMetadata() {
+        assertEquals(
+            1_700_000_000_000L,
+            MediaCaptureDateResolver.chooseCaptureTimestampMillis(
+                1_640_000_000_000L, 1_650_000_000_000L, 1_660_000_000_000L,
+                1_700_000_000_000L, 1_710_000_000L, 1_720_000_000L
+            )
+        )
+    }
+
+    @Test
+    fun embeddedCaptureMetadataWinsWhenMediaStoreDateIsMissing() {
         assertEquals(
             1_640_000_000_000L,
             MediaCaptureDateResolver.chooseCaptureTimestampMillis(
                 1_640_000_000_000L, 1_650_000_000_000L, 1_660_000_000_000L,
-                1_700_000_000_000L, 1_710_000_000L, 1_720_000_000L
+                0L, 1_710_000_000L, 1_720_000_000L
             )
         )
     }
@@ -27,20 +38,27 @@ class MediaCaptureDateResolverTest {
             1_650_000_000_000L,
             MediaCaptureDateResolver.chooseCaptureTimestampMillis(
                 null, 1_650_000_000_000L, 1_660_000_000_000L,
-                1_700_000_000_000L, 1_710_000_000L, 1_720_000_000L
+                0L, 1_710_000_000L, 1_720_000_000L
             )
         )
     }
 
     @Test
-    fun filenameWinsOverMediaStoreDateAndFilesystemTimes() {
+    fun filenameIsUsedOnlyWhenMetadataAndMediaStoreDateAreMissing() {
         assertEquals(
             1_660_000_000_000L,
             MediaCaptureDateResolver.chooseCaptureTimestampMillis(
                 null, null, 1_660_000_000_000L,
-                1_700_000_000_000L, 1_710_000_000L, 1_720_000_000L
+                0L, 1_710_000_000L, 1_720_000_000L
             )
         )
+    }
+
+    @Test
+    fun usableMediaStoreCaptureDatesAreDetectedWithoutFileAccess() {
+        assertTrue(isUsableMediaStoreCaptureDate(1_700_000_000_000L))
+        assertFalse(isUsableMediaStoreCaptureDate(0L))
+        assertFalse(isUsableMediaStoreCaptureDate(4_102_444_800_001L))
     }
 
     @Test

@@ -68,8 +68,9 @@ internal fun captureDateCacheFingerprintMatches(
 }
 
 /**
- * Resolves one capture timestamp for gallery sorting, following Ente's source hierarchy:
- * embedded image/video metadata, Google Photos Takeout JSON, filename, then local-file fallbacks.
+ * Resolves capture dates using Android's indexed MediaStore timestamp as the fast path.
+ * EXIF/XMP and Google Photos Takeout metadata are read only when the indexed date is missing,
+ * except Takeout sidecars, which remain authoritative inside Google Photos export folders.
  *
  * MediaRepository resolves each page on Dispatchers.IO before publishing it to the gallery.
  * A bounded persistent cache avoids reopening unchanged media during later loads and refreshes.
@@ -157,8 +158,10 @@ object MediaCaptureDateResolver {
             // MediaStore DATE_TAKEN is already Android's indexed capture timestamp for the
             // normal camera-library case. Only files with no usable indexed date need the
             // slower EXIF/XMP/video-metadata and Google Takeout fallback path.
-            val metadataFallbackItems = unresolved.map { it.second }
-                .filterNot(::hasUsableMediaStoreCaptureDate)
+            val metadataFallbackItems = unresolved.map { it.second }.filter { media ->
+                !hasUsableMediaStoreCaptureDate(media) ||
+                    media.relativePath.contains("Google Photos", ignoreCase = true)
+            }
             val takeoutDates = loadTakeoutSidecarDates(context, metadataFallbackItems)
             unresolved.chunked(RESOLVE_CHUNK_SIZE)
                 .chunked(RESOLVE_PARALLEL_CHUNKS)
@@ -201,14 +204,23 @@ object MediaCaptureDateResolver {
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
         val rawDateTakenMillis = item.mediaStoreDateTakenMillis ?: item.dateTakenMillis
         val mediaStoreCaptureMillis = rawDateTakenMillis.takeIf(::isUsableMediaStoreCaptureDate)
+        val takeoutCaptureMillis = takeoutMillis?.takeIf(::isUsableMediaStoreCaptureDate)
+        val takeoutIsAuthoritative = takeoutCaptureMillis != null &&
+            item.relativePath.contains("Google Photos", ignoreCase = true)
+
         // Do not open media files just to rediscover a timestamp already indexed by Android.
-        // EXIF/XMP and Takeout remain the recovery path when MediaStore has no usable DATE_TAKEN.
-        val embeddedMillis = if (mediaStoreCaptureMillis == null) {
+        // For a Takeout export, its photoTakenTime sidecar overrides the provider date when found.
+        val embeddedMillis = if (mediaStoreCaptureMillis == null && !takeoutIsAuthoritative) {
             readEmbeddedCaptureTimestamp(context, item)
         } else {
             null
         }
-        val effectiveTakeoutMillis = takeoutMillis.takeIf { mediaStoreCaptureMillis == null }
+        val effectiveTakeoutMillis = takeoutCaptureMillis.takeIf {
+            takeoutIsAuthoritative || mediaStoreCaptureMillis == null
+        }
+        val effectiveMediaStoreMillis = mediaStoreCaptureMillis.takeIf {
+            effectiveTakeoutMillis == null
+        } ?: 0L
         val fileNameMillis = if (
             mediaStoreCaptureMillis == null && embeddedMillis == null && effectiveTakeoutMillis == null
         ) {
@@ -220,15 +232,15 @@ object MediaCaptureDateResolver {
             embeddedMillis = embeddedMillis,
             takeoutMillis = effectiveTakeoutMillis,
             fileNameMillis = fileNameMillis,
-            mediaStoreDateTakenMillis = mediaStoreCaptureMillis ?: 0L,
+            mediaStoreDateTakenMillis = effectiveMediaStoreMillis,
             dateModifiedSeconds = item.dateModifiedSeconds,
             dateAddedSeconds = item.dateAddedSeconds
         )
 
         val sourceRank = when {
-            mediaStoreCaptureMillis != null -> 0
-            embeddedMillis != null && embeddedMillis > 0L -> 1
-            effectiveTakeoutMillis != null && effectiveTakeoutMillis > 0L -> 2
+            effectiveTakeoutMillis != null && effectiveTakeoutMillis > 0L -> 0
+            effectiveMediaStoreMillis > 0L -> 1
+            embeddedMillis != null && embeddedMillis > 0L -> 2
             fileNameMillis != null && fileNameMillis > 0L -> 3
             item.dateModifiedSeconds > 0L -> 4
             item.dateAddedSeconds > 0L -> 5

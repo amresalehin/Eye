@@ -370,7 +370,7 @@ object MediaCaptureDateResolver {
         // its methods are framework stubs in local JVM tests and throw "not mocked".
         fun timestampFor(key: String): Long? {
             val pattern = Regex(
-                "\"\\$key\"\\s*:\\s*\\{[^}]*?\"timestamp\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+))"
+                "\"" + Regex.escape(key) + "\"\\s*:\\s*\\{[^}]*?\"timestamp\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+))"
             )
             val match = pattern.find(jsonText) ?: return null
             val raw = match.groupValues[1].ifEmpty { match.groupValues[2] }

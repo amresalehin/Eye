@@ -451,7 +451,10 @@ object ThumbnailPrewarmManager {
             appContext = context.applicationContext
             priorityQueue.clear()
             queuedPriorityUris.clear()
-            boundedThumbnailLookAhead(items, MAX_QUEUED_ITEMS)
+            // Still images use the platform's native MediaStore thumbnail loader on
+            // visible requests. Speculatively encoding them to a second WebP cache only
+            // competes with visible decoding, so background preparation is video-only.
+            boundedThumbnailLookAhead(items.filter { it.isVideo }, MAX_QUEUED_ITEMS)
                 .forEach { item ->
                     priorityQueue.addLast(item)
                     queuedPriorityUris.add(item.uri)

@@ -11,6 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaCatalogCache
+import com.amresalehin.emregallery.data.MediaCatalogDatabase
 import com.amresalehin.emregallery.data.MediaCaptureDateResolver
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MediaStoreCatalogRepository
@@ -41,13 +42,12 @@ data class MediaLibraryState(
 )
 
 /**
- * Owns the complete metadata catalogue and its cold-start cache.
+ * Loads known catalogue rows immediately, then reconciles only changed MediaStore records.
  *
- * A single MediaStore metadata scan reconciles the catalogue; unchanged entries retain their
- * previously resolved capture timestamps. The complete result is published atomically so
- * Home can sort and group the same full data set from the first frame, rather than appending
- * provider-date pages that later move when EXIF/Takeout dates or a different sort are applied.
- * Thumbnail decoding remains lazy and is scheduled separately by Coil.
+ * Unlike page-oriented loading, the complete known collection is available before the background
+ * sync begins, so the existing Home sort/group implementation always sees a complete source set.
+ * The SQLite catalogue survives process death; generation checkpoints make subsequent refreshes
+ * incremental instead of rereading and rewriting every item.
  */
 class GalleryMediaLoader(
     private val appContext: Context,
@@ -55,7 +55,8 @@ class GalleryMediaLoader(
     private val scope: CoroutineScope,
     private val hasPermissionProvider: () -> Boolean = { hasMediaPermission(appContext) }
 ) {
-    private val catalogRepository = MediaStoreCatalogRepository(appContext)
+    private val catalogDatabase = MediaCatalogDatabase(appContext)
+    private val catalogRepository = MediaStoreCatalogRepository(appContext, catalogDatabase)
     private val catalogSyncMutex = Mutex()
 
     private val _state = MutableStateFlow(
@@ -91,50 +92,51 @@ class GalleryMediaLoader(
             if (!hasPermissionProvider()) return@launch
 
             val cachedCatalog = withContext(Dispatchers.IO) {
-                MediaCatalogCache.read(appContext)
+                val saved = runCatching { catalogDatabase.loadAll() }.getOrDefault(emptyList())
+                if (saved.isNotEmpty()) return@withContext saved
+
+                // One-time migration from the previous binary catalogue implementation. The
+                // SQLite catalogue becomes authoritative after this seed; no binary rewrite occurs.
+                val legacy = MediaCatalogCache.read(appContext).orEmpty()
+                if (legacy.isNotEmpty()) {
+                    catalogDatabase.seedLegacyCatalogIfEmpty(legacy)
+                }
+                legacy
             }
-            if (cachedCatalog != null) {
-                _state.update { current ->
-                    current.copy(
+
+            if (cachedCatalog.isNotEmpty() && _state.value.media.isEmpty()) {
+                _state.update {
+                    it.copy(
                         media = cachedCatalog,
                         loading = false,
-                        mediaLoadError = false,
-                        hasMoreMedia = false,
-                        isLoadingMoreMedia = false,
-                        isHydratingMediaOutline = false
+                        mediaLoadError = false
                     )
                 }
-                prewarmFirstVisibleThumbnails(cachedCatalog)
-            } else {
-                _state.update { it.copy(loading = true, mediaLoadError = false) }
             }
 
             val successful = synchronizeAndPublishCatalog()
-            if (!successful) {
-                _state.update { current ->
-                    current.copy(
-                        loading = false,
-                        mediaLoadError = current.media.isEmpty(),
-                        hasMoreMedia = false,
-                        isLoadingMoreMedia = false,
-                        isHydratingMediaOutline = false
-                    )
-                }
+            _state.update { current ->
+                current.copy(
+                    loading = false,
+                    mediaLoadError = !successful && current.media.isEmpty(),
+                    hasMoreMedia = false,
+                    isLoadingMoreMedia = false,
+                    isHydratingMediaOutline = false
+                )
             }
         }
     }
 
     /**
-     * Reconcile on MediaStore notifications and pull-to-refresh. The current catalogue remains
-     * visible while the metadata-only scan runs, so a refresh never collapses the grid to a
-     * partial page. Failed/incomplete provider scans never delete cached rows.
+     * Keep the current catalogue mounted during refresh. The SQLite rows and their generation
+     * checkpoint are updated off the main thread; only the final changed collection is published.
      */
     fun refreshMedia(userInitiated: Boolean = false) {
         scope.launch {
             val startTime = System.currentTimeMillis()
             _state.update { current ->
                 current.copy(
-                    isRefreshing = if (userInitiated) true else current.isRefreshing,
+                    isRefreshing = userInitiated,
                     loading = current.media.isEmpty() && hasPermissionProvider(),
                     mediaLoadError = false,
                     hasMoreMedia = false,
@@ -144,11 +146,7 @@ class GalleryMediaLoader(
                 )
             }
 
-            val successful = if (hasPermissionProvider()) {
-                synchronizeAndPublishCatalog()
-            } else {
-                false
-            }
+            val successful = if (hasPermissionProvider()) synchronizeAndPublishCatalog() else false
 
             if (userInitiated) {
                 val elapsed = System.currentTimeMillis() - startTime
@@ -169,14 +167,8 @@ class GalleryMediaLoader(
         }
     }
 
-    /**
-     * Serializes scans and publishes only a complete, successful catalogue. MediaStore is read
-     * once per refresh; files are opened only for rows whose indexed metadata changed or whose
-     * capture date still needs recovery.
-     */
     private suspend fun synchronizeAndPublishCatalog(): Boolean = catalogSyncMutex.withLock {
         if (!hasPermissionProvider()) return@withLock false
-
         val previous = _state.value.media
         val result = try {
             withContext(Dispatchers.IO) {
@@ -187,6 +179,7 @@ class GalleryMediaLoader(
         } catch (_: Exception) {
             return@withLock false
         }
+
         if (!result.successful) return@withLock false
 
         _state.update { current ->
@@ -200,29 +193,11 @@ class GalleryMediaLoader(
                 autoLoadBlockedDestination = null
             )
         }
-
-        withContext(Dispatchers.IO) {
-            MediaCatalogCache.write(appContext, result.items)
-            MediaCaptureDateResolver.flushCache(appContext)
-        }
-        prewarmFirstVisibleThumbnails(result.items)
         true
     }
 
-    private fun prewarmFirstVisibleThumbnails(items: List<MediaItem>) {
-        if (items.isEmpty()) return
-        val firstVisibleUris = items.asSequence()
-            .map { it.uri }
-            .filter(String::isNotBlank)
-            .take(12)
-            .toList()
-        scope.launch(Dispatchers.Default) {
-            ThumbnailUtils.prefetchStartupThumbnails(appContext, firstVisibleUris)
-        }
-    }
-
-    // The catalogue is complete before it is exposed. These callbacks remain for existing
-    // screen contracts, but there is no scroll-pagination boundary to advance or hydrate.
+    // The full known catalogue is published as one source set. Keep these callbacks for existing
+    // screen contracts, but there is no partial-page boundary or background outline to advance.
     fun loadMoreMedia(currentDestination: Destination) = Unit
 
     fun loadAllMedia(currentDestination: Destination) = Unit
@@ -233,8 +208,8 @@ class GalleryMediaLoader(
 }
 
 /**
- * Watches MediaStore image and video content changes with a short debounce, then reconciles
- * the catalogue. The observer never performs a query or image decode on the main thread.
+ * Debounced MediaStore observer. Notifications are handled as incremental generation changes by
+ * MediaStoreCatalogRepository; the observer itself never queries the provider on the main thread.
  */
 @Composable
 fun MediaStoreObserverEffect(

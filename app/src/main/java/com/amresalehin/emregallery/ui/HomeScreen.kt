@@ -561,16 +561,10 @@ fun HomeScreen(
     ) {
         if (!isVisible || !hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return@LaunchedEffect
 
-        // Non-default sorts cannot be keyset-paged by the default date index order.
-        // Preserve their exact global ordering by completing the index load on demand.
-        if (sortOrder != "date_desc" ||
-            groupBy == "folder" ||
-            (isCollectionMediaView && sortedMedia.size < 20) ||
-            ((albumTitle == "Videos" || albumTitle == "Recently added") && sortedMedia.size < 20)
-        ) {
-            onLoadAllMedia?.invoke()
-            return@LaunchedEffect
-        }
+        // MediaStore pages use a stable keyset cursor. The visible grid applies the
+        // selected sort/group to every row already loaded, so collections and alternate
+        // sorts can safely continue one bounded page at a time instead of forcing a
+        // complete device-library scan as soon as their first window is small.
         if (sortedMedia.isEmpty() || onLoadMoreMedia == null) return@LaunchedEffect
 
         snapshotFlow {

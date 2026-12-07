@@ -36,6 +36,11 @@ import java.time.format.ResolverStyle
 import java.util.LinkedHashMap
 import java.util.Locale
 
+internal data class TakeoutCaptureTimestamp(
+    val timestampMillis: Long,
+    val isPhotoTakenTime: Boolean
+)
+
 internal fun isUsableMediaStoreCaptureDate(timestampMillis: Long): Boolean =
     timestampMillis in 1L..4_102_444_800_000L
 
@@ -201,11 +206,17 @@ object MediaCaptureDateResolver {
         }
     }
 
-    private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
+    private fun resolveOne(
+        context: Context,
+        item: MediaItem,
+        takeoutDate: TakeoutCaptureTimestamp?
+    ): MediaItem {
         val rawDateTakenMillis = item.mediaStoreDateTakenMillis ?: item.dateTakenMillis
         val mediaStoreCaptureMillis = rawDateTakenMillis.takeIf(::isUsableMediaStoreCaptureDate)
-        val takeoutCaptureMillis = takeoutMillis?.takeIf(::isUsableMediaStoreCaptureDate)
+        val takeoutCaptureMillis = takeoutDate?.timestampMillis
+            ?.takeIf(::isUsableMediaStoreCaptureDate)
         val takeoutIsAuthoritative = takeoutCaptureMillis != null &&
+            takeoutDate?.isPhotoTakenTime == true &&
             item.relativePath.contains("Google Photos", ignoreCase = true)
 
         // Do not open media files just to rediscover a timestamp already indexed by Android.
@@ -382,9 +393,12 @@ object MediaCaptureDateResolver {
      * Google Photos Takeout stores photoTakenTime in sibling JSON sidecars. Search each folder
      * once for all candidate sidecar names; scoped-storage restrictions are handled as best effort.
      */
-    private fun loadTakeoutSidecarDates(context: Context, items: List<MediaItem>): Map<String, Long> {
+    private fun loadTakeoutSidecarDates(
+        context: Context,
+        items: List<MediaItem>
+    ): Map<String, TakeoutCaptureTimestamp> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyMap()
-        val result = HashMap<String, Long>()
+        val result = HashMap<String, TakeoutCaptureTimestamp>()
         val groups = items.filter { it.relativePath.isNotBlank() }.groupBy { media ->
             val volume = Uri.parse(media.uri).pathSegments.firstOrNull().orEmpty().ifBlank { "external" }
             volume to media.relativePath
@@ -447,7 +461,7 @@ object MediaCaptureDateResolver {
         ).toList()
     }
 
-    private fun readTakeoutSidecarTimestamp(context: Context, uri: Uri): Long? =
+    private fun readTakeoutSidecarTimestamp(context: Context, uri: Uri): TakeoutCaptureTimestamp? =
         runCatching {
             val text = context.contentResolver.openInputStream(uri)?.use { input ->
                 val output = ByteArrayOutputStream()
@@ -461,10 +475,13 @@ object MediaCaptureDateResolver {
                 val bytes = output.toByteArray()
                 if (bytes.size > MAX_SIDECAR_BYTES) null else String(bytes, Charsets.UTF_8)
             } ?: return@runCatching null
-            parseTakeoutTimestampMillis(text)
+            parseTakeoutCaptureTimestamp(text)
         }.getOrNull()
 
-    internal fun parseTakeoutTimestampMillis(jsonText: String): Long? {
+    internal fun parseTakeoutTimestampMillis(jsonText: String): Long? =
+        parseTakeoutCaptureTimestamp(jsonText)?.timestampMillis
+
+    internal fun parseTakeoutCaptureTimestamp(jsonText: String): TakeoutCaptureTimestamp? {
         // Google Takeout stores these values as JSON strings. Avoid android.org.json here:
         // its methods are framework stubs in local JVM tests and throw "not mocked".
         fun timestampFor(key: String): Long? {
@@ -478,7 +495,9 @@ object MediaCaptureDateResolver {
                 ?.times(1_000L)
         }
 
-        return timestampFor("photoTakenTime") ?: timestampFor("creationTime")
+        timestampFor("photoTakenTime")?.let { return TakeoutCaptureTimestamp(it, true) }
+        timestampFor("creationTime")?.let { return TakeoutCaptureTimestamp(it, false) }
+        return null
     }
 
     private fun ensureCacheLoaded(context: Context) {

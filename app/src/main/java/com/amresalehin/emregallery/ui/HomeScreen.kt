@@ -565,7 +565,7 @@ fun HomeScreen(
         // Non-default sorts and folder grouping need the complete input set to preserve
         // their global ordering. Keep that scan progressive; ordinary date-sorted views and
         // small filtered collections advance one bounded MediaStore page at a time.
-        if (sortOrder != "date_desc" || groupBy == "folder") {
+        if (shouldLoadCompleteMediaForHome(sortOrder, groupBy)) {
             onLoadAllMedia?.invoke()
             return@LaunchedEffect
         }

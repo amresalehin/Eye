@@ -1,0 +1,533 @@
+package com.amresalehin.emregallery.data
+
+import android.content.ContentUris
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.AtomicFile
+import android.util.Xml
+import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.StringReader
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
+import java.util.LinkedHashMap
+import java.util.Locale
+
+/**
+ * Resolves one capture timestamp for gallery sorting, following Ente's source hierarchy:
+ * embedded image/video metadata, Google Photos Takeout JSON, filename, then local-file fallbacks.
+ *
+ * Reads happen only while MediaRepository loads a page on Dispatchers.IO. A bounded persistent
+ * cache keeps metadata parsing out of scrolling and thumbnail binding.
+ */
+object MediaCaptureDateResolver {
+    private const val CACHE_FILE_NAME = "media_capture_dates.bin"
+    private const val CACHE_MAGIC = 0x454D4443 // EMDC
+    private const val CACHE_VERSION = 3
+    private const val MAX_CACHE_ENTRIES = 50_000
+    private const val RESOLVE_CHUNK_SIZE = 24
+    private const val RESOLVE_PARALLEL_CHUNKS = 4
+    private const val MAX_SIDECAR_BYTES = 512 * 1024
+
+    private val cacheLock = Any()
+    private val persistenceLock = Any()
+    private val cache = LinkedHashMap<String, CachedCaptureDate>(256, 0.75f, true)
+    private var cacheLoaded = false
+
+    private val exifDateTimeFormatter: DateTimeFormatter =
+        DateTimeFormatterBuilder()
+            .appendPattern("uuuu:MM:dd HH:mm:ss")
+            .toFormatter(Locale.US)
+            .withResolverStyle(ResolverStyle.STRICT)
+
+    private val fileDatePattern = Regex(
+        "(?<!\\d)((?:18|19|20|21)\\d{2})[-_.]?([01]\\d)[-_.]?([0-3]\\d)(?:[T _-]?([0-2]\\d)[-_.:]?([0-5]\\d)(?:[-_.:]?([0-5]\\d))?)?(?!\\d)"
+    )
+
+    private val exifSupportedExtensions = setOf(
+        "jpg", "jpeg", "tif", "tiff", "png", "webp", "heic", "heif", "avif",
+        "dng", "cr2", "nef", "nrw", "arw", "orf", "rw2", "pef", "srw", "raf"
+    )
+
+    private data class CachedCaptureDate(
+        val name: String,
+        val dateTakenMillis: Long,
+        val dateAddedSeconds: Long,
+        val dateModifiedSeconds: Long,
+        val sizeBytes: Long,
+        val captureTimestampMillis: Long,
+        /** 0 = embedded metadata, 2 = filename, 3 = MediaStore, 4 = modified, 5 = added. */
+        val sourceRank: Int
+    ) {
+        fun matches(item: MediaItem): Boolean =
+            name == item.name &&
+                dateTakenMillis == item.dateTakenMillis &&
+                dateAddedSeconds == item.dateAddedSeconds &&
+                dateModifiedSeconds == item.dateModifiedSeconds &&
+                sizeBytes == item.sizeBytes
+    }
+
+    suspend fun resolveCaptureDates(context: Context, items: List<MediaItem>): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            if (items.isEmpty()) return@withContext items
+            ensureCacheLoaded(context)
+            val takeoutDates = loadTakeoutSidecarDates(context, items)
+
+            val resolved = ArrayList<MediaItem>(items.size)
+            items.chunked(RESOLVE_CHUNK_SIZE)
+                .chunked(RESOLVE_PARALLEL_CHUNKS)
+                .forEach { chunkBatch ->
+                    val batch = coroutineScope {
+                        chunkBatch.map { chunk ->
+                            async(Dispatchers.IO) {
+                                chunk.map { media ->
+                                    runCatching {
+                                        resolveOne(context, media, takeoutDates[media.uri])
+                                    }.getOrDefault(media)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    resolved.addAll(batch.flatten())
+                }
+
+            persistCache(context)
+            resolved
+        }
+
+    private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
+        val canCache = item.dateModifiedSeconds > 0L
+        if (canCache) {
+            val cached = synchronized(cacheLock) { cache[item.uri] }
+            if (cached != null && cached.matches(item)) {
+                // Embedded metadata outranks Takeout sidecars. A new sidecar replaces a cached
+                // filename/MediaStore fallback but does not override an embedded capture date.
+                if (takeoutMillis == null || cached.sourceRank == 0) {
+                    return item.copy(dateTakenMillis = cached.captureTimestampMillis)
+                }
+                return item.copy(dateTakenMillis = takeoutMillis)
+            }
+        }
+
+        val embeddedMillis = readEmbeddedCaptureTimestamp(context, item)
+        val fileNameMillis = parseFileNameCaptureTimestamp(item.name)
+        val captureTimestamp = chooseCaptureTimestampMillis(
+            embeddedMillis = embeddedMillis,
+            takeoutMillis = takeoutMillis,
+            fileNameMillis = fileNameMillis,
+            mediaStoreDateTakenMillis = item.dateTakenMillis,
+            dateModifiedSeconds = item.dateModifiedSeconds,
+            dateAddedSeconds = item.dateAddedSeconds
+        )
+
+        val sourceRank = when {
+            embeddedMillis != null && embeddedMillis > 0L -> 0
+            takeoutMillis != null && takeoutMillis > 0L -> 1
+            fileNameMillis != null && fileNameMillis > 0L -> 2
+            item.dateTakenMillis > 0L -> 3
+            item.dateModifiedSeconds > 0L -> 4
+            item.dateAddedSeconds > 0L -> 5
+            else -> 6
+        }
+
+        // Sidecar dates are not cached: they can be added, replaced, or removed independently
+        // of the media file's modification timestamp.
+        if (canCache && captureTimestamp > 0L && sourceRank != 1) {
+            synchronized(cacheLock) {
+                cache[item.uri] = CachedCaptureDate(
+                    name = item.name,
+                    dateTakenMillis = item.dateTakenMillis,
+                    dateAddedSeconds = item.dateAddedSeconds,
+                    dateModifiedSeconds = item.dateModifiedSeconds,
+                    sizeBytes = item.sizeBytes,
+                    captureTimestampMillis = captureTimestamp,
+                    sourceRank = sourceRank
+                )
+                trimCacheLocked()
+            }
+        }
+
+        return if (captureTimestamp > 0L && captureTimestamp != item.dateTakenMillis) {
+            item.copy(dateTakenMillis = captureTimestamp)
+        } else {
+            item
+        }
+    }
+
+    private fun readEmbeddedCaptureTimestamp(context: Context, item: MediaItem): Long? {
+        if (item.isVideo) return readVideoCaptureTimestamp(context, item)
+        if (!canReadExif(item)) return null
+
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { input ->
+                val exif = ExifInterface(input)
+                val xmpDates = parseXmpDates(exif.getAttributeBytes(ExifInterface.TAG_XMP))
+                val exifOriginal = parseExifDateTimeMillis(
+                    exif.getAttribute("DateTimeOriginal"),
+                    exif.getAttribute("OffsetTimeOriginal"),
+                    exif.getAttribute("SubSecTimeOriginal")
+                )
+                val exifDigitized = parseExifDateTimeMillis(
+                    exif.getAttribute("DateTimeDigitized"),
+                    exif.getAttribute("OffsetTimeDigitized"),
+                    exif.getAttribute("SubSecTimeDigitized")
+                )
+                val exifGeneric = parseExifDateTimeMillis(
+                    exif.getAttribute("DateTime"),
+                    exif.getAttribute("OffsetTime"),
+                    exif.getAttribute("SubSecTime")
+                )
+
+                // AndroidX exposes EXIF and raw XMP. Ente also checks IPTC IIM, which this
+                // lightweight Android API does not expose.
+                sequenceOf(
+                    xmpDates["datetimeoriginal"],
+                    exifOriginal,
+                    xmpDates["datecreated"],
+                    xmpDates["datetimedigitized"],
+                    exifDigitized,
+                    xmpDates["createdate"],
+                    xmpDates["metadatadate"],
+                    xmpDates["datetime"],
+                    exifGeneric,
+                    xmpDates["modifydate"]
+                ).filterNotNull().firstOrNull { it > 0L }
+            }
+        }.getOrNull()
+    }
+
+    private fun readVideoCaptureTimestamp(context: Context, item: MediaItem): Long? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, Uri.parse(item.uri))
+            parseMetadataDateTimeMillis(
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun canReadExif(item: MediaItem): Boolean {
+        if (item.isVideo) return false
+        val extension = item.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return item.mimeType?.startsWith("image/", ignoreCase = true) == true ||
+            extension in exifSupportedExtensions
+    }
+
+    /** Reads XMP date properties stored as RDF attributes or element text. */
+    internal fun parseXmpDates(xmpBytes: ByteArray?): Map<String, Long> {
+        if (xmpBytes == null || xmpBytes.isEmpty()) return emptyMap()
+        val values = LinkedHashMap<String, Long>()
+        runCatching {
+            val parser = Xml.newPullParser()
+            parser.setInput(StringReader(String(xmpBytes, Charsets.UTF_8)))
+            var activeProperty: String? = null
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        activeProperty = normalizeXmpProperty(parser.name)
+                        for (index in 0 until parser.attributeCount) {
+                            val property = normalizeXmpProperty(parser.getAttributeName(index))
+                            parseMetadataDateTimeMillis(parser.getAttributeValue(index))?.let {
+                                values.putIfAbsent(property, it)
+                            }
+                        }
+                    }
+                    XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
+                        val property = activeProperty
+                        if (property != null) {
+                            parseMetadataDateTimeMillis(parser.text)?.let {
+                                values.putIfAbsent(property, it)
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> activeProperty = null
+                }
+                event = parser.next()
+            }
+        }
+        return values
+    }
+
+    private fun normalizeXmpProperty(name: String): String =
+        name.substringAfter(':').trim().lowercase(Locale.ROOT)
+
+    /**
+     * Google Photos Takeout stores photoTakenTime in sibling JSON sidecars. Search each folder
+     * once for all candidate sidecar names; scoped-storage restrictions are handled as best effort.
+     */
+    private fun loadTakeoutSidecarDates(context: Context, items: List<MediaItem>): Map<String, Long> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyMap()
+        val result = HashMap<String, Long>()
+        val groups = items.filter { it.relativePath.isNotBlank() }.groupBy { media ->
+            val volume = Uri.parse(media.uri).pathSegments.firstOrNull().orEmpty().ifBlank { "external" }
+            volume to media.relativePath
+        }
+
+        for ((folder, folderItems) in groups) {
+            val (volumeName, relativePath) = folder
+            val candidateToItem = LinkedHashMap<String, MediaItem>()
+            folderItems.forEach { media ->
+                takeoutSidecarNames(media.name).forEach { name ->
+                    candidateToItem.putIfAbsent(name, media)
+                }
+            }
+            if (candidateToItem.isEmpty()) continue
+
+            val fileCollection = MediaStore.Files.getContentUri(volumeName)
+            val names = candidateToItem.keys.toList()
+            val placeholders = names.joinToString(",") { "?" }
+            val selection =
+                "\${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND " +
+                    "\${MediaStore.MediaColumns.DISPLAY_NAME} IN ($placeholders)"
+            val selectionArgs = arrayOf(relativePath, *names.toTypedArray())
+
+            runCatching {
+                context.contentResolver.query(
+                    fileCollection,
+                    arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                    selection,
+                    selectionArgs,
+                    null
+                )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    while (cursor.moveToNext()) {
+                        val sidecarName = cursor.getString(nameColumn) ?: continue
+                        val media = candidateToItem[sidecarName] ?: continue
+                        if (result.containsKey(media.uri)) continue
+                        val sidecarUri = ContentUris.withAppendedId(fileCollection, cursor.getLong(idColumn))
+                        val timestamp = readTakeoutSidecarTimestamp(context, sidecarUri)
+                        if (timestamp != null) result[media.uri] = timestamp
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    internal fun takeoutSidecarNames(fileName: String): List<String> {
+        val base = fileName.substringBeforeLast('.', fileName)
+        val clipped = fileName.take(46)
+        return linkedSetOf(
+            "$fileName.json",
+            "$fileName.supplemental-metadata.json",
+            "$base.json",
+            "$base.supplemental-metadata.json",
+            "$clipped.supplemental-metadata.json"
+        ).toList()
+    }
+
+    private fun readTakeoutSidecarTimestamp(context: Context, uri: Uri): Long? =
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                val text = reader.readText()
+                if (text.length > MAX_SIDECAR_BYTES) null else parseTakeoutTimestampMillis(text)
+            }
+        }.getOrNull()
+
+    internal fun parseTakeoutTimestampMillis(jsonText: String): Long? =
+        runCatching {
+            val json = JSONObject(jsonText)
+            val photoTaken = json.optJSONObject("photoTakenTime")?.optString("timestamp")?.toLongOrNull()
+            val creation = json.optJSONObject("creationTime")?.optString("timestamp")?.toLongOrNull()
+            sequenceOf(photoTaken, creation)
+                .filterNotNull()
+                .firstOrNull { it in 1L..4_102_444_800L }
+                ?.times(1_000L)
+        }.getOrNull()
+
+    private fun ensureCacheLoaded(context: Context) {
+        synchronized(cacheLock) {
+            if (cacheLoaded) return
+            val file = cacheFile(context)
+            if (file.isFile && file.length() > 0L) {
+                runCatching {
+                    DataInputStream(BufferedInputStream(AtomicFile(file).openRead())).use { input ->
+                        require(input.readInt() == CACHE_MAGIC)
+                        require(input.readInt() == CACHE_VERSION)
+                        val count = input.readInt()
+                        require(count in 0..MAX_CACHE_ENTRIES)
+                        repeat(count) {
+                            val uri = input.readUTF()
+                            cache[uri] = CachedCaptureDate(
+                                name = input.readUTF(),
+                                dateTakenMillis = input.readLong(),
+                                dateAddedSeconds = input.readLong(),
+                                dateModifiedSeconds = input.readLong(),
+                                sizeBytes = input.readLong(),
+                                captureTimestampMillis = input.readLong(),
+                                sourceRank = input.readInt()
+                            )
+                        }
+                    }
+                }.onFailure { cache.clear() }
+            }
+            cacheLoaded = true
+        }
+    }
+
+    private fun persistCache(context: Context) = synchronized(persistenceLock) {
+        val entries = synchronized(cacheLock) { cache.entries.map { it.key to it.value } }
+        val file = cacheFile(context)
+        val parent = file.parentFile ?: return@synchronized
+        if (!parent.exists() && !parent.mkdirs()) return@synchronized
+        val atomicFile = AtomicFile(file)
+        runCatching {
+            val stream = atomicFile.startWrite()
+            try {
+                val output = DataOutputStream(BufferedOutputStream(stream))
+                output.writeInt(CACHE_MAGIC)
+                output.writeInt(CACHE_VERSION)
+                output.writeInt(entries.size)
+                entries.forEach { (uri, value) ->
+                    output.writeUTF(uri)
+                    output.writeUTF(value.name)
+                    output.writeLong(value.dateTakenMillis)
+                    output.writeLong(value.dateAddedSeconds)
+                    output.writeLong(value.dateModifiedSeconds)
+                    output.writeLong(value.sizeBytes)
+                    output.writeLong(value.captureTimestampMillis)
+                    output.writeInt(value.sourceRank)
+                }
+                output.flush()
+                atomicFile.finishWrite(stream)
+            } catch (error: Throwable) {
+                atomicFile.failWrite(stream)
+                throw error
+            }
+        }
+    }
+
+    private fun trimCacheLocked() {
+        while (cache.size > MAX_CACHE_ENTRIES) {
+            val oldestUri = cache.entries.iterator().run {
+                if (hasNext()) next().key else return
+            }
+            cache.remove(oldestUri)
+        }
+    }
+
+    private fun cacheFile(context: Context): File =
+        File(context.noBackupFilesDir, CACHE_FILE_NAME)
+
+    internal fun chooseCaptureTimestampMillis(
+        embeddedMillis: Long?,
+        takeoutMillis: Long?,
+        fileNameMillis: Long?,
+        mediaStoreDateTakenMillis: Long,
+        dateModifiedSeconds: Long,
+        dateAddedSeconds: Long
+    ): Long =
+        sequenceOf(
+            embeddedMillis,
+            takeoutMillis,
+            fileNameMillis,
+            mediaStoreDateTakenMillis.takeIf { it > 0L },
+            dateModifiedSeconds.takeIf { it > 0L }?.times(1_000L),
+            dateAddedSeconds.takeIf { it > 0L }?.times(1_000L)
+        ).filterNotNull().firstOrNull { it > 0L } ?: 0L
+
+    internal fun parseExifDateTimeMillis(
+        dateTime: String?,
+        offsetTime: String? = null,
+        subSecond: String? = null
+    ): Long? {
+        val raw = dateTime?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val localDateTime = runCatching { LocalDateTime.parse(raw.take(19), exifDateTimeFormatter) }
+            .getOrNull() ?: return null
+        if (localDateTime.year !in 1800..2100 || localDateTime.year == 4501) return null
+
+        val fractionMillis = subSecond.orEmpty()
+            .filter(Char::isDigit).take(3).padEnd(3, '0').toIntOrNull() ?: 0
+        val withSubseconds = localDateTime.withNano(fractionMillis * 1_000_000)
+        val offset = offsetTime?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { ZoneOffset.of(it) }.getOrNull() }
+
+        return runCatching {
+            if (offset != null) withSubseconds.toInstant(offset).toEpochMilli()
+            else withSubseconds.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrNull()?.takeIf { it > 0L }
+    }
+
+    internal fun parseMetadataDateTimeMillis(value: String?): Long? {
+        val raw = value?.trim()?.trim('"', '\'')?.takeIf { it.isNotEmpty() } ?: return null
+        if (raw.startsWith("4501-01-01") || raw.startsWith("0000")) return null
+        if (raw.matches(Regex("\\d{4}:\\d{2}:\\d{2} \\d{2}:\\d{2}:\\d{2}.*"))) {
+            return parseExifDateTimeMillis(raw)
+        }
+
+        // QuickTime commonly uses yyyyMMdd'T'HHmmss[.SSS]Z.
+        val quickTime = Regex("(\\d{4})(\\d{2})(\\d{2})T(\\d{2})(\\d{2})(\\d{2})(?:\\.(\\d+))?(Z)?")
+            .matchEntire(raw)
+        if (quickTime != null) {
+            val values = (1..6).map { quickTime.groupValues[it].toInt() }
+            val nano = quickTime.groupValues[7].take(3).padEnd(3, '0').toIntOrNull()?.times(1_000_000) ?: 0
+            val local = runCatching {
+                LocalDateTime.of(values[0], values[1], values[2], values[3], values[4], values[5], nano)
+            }.getOrNull() ?: return null
+            if (values[0] !in 1800..2100) return null
+            return runCatching {
+                if (quickTime.groupValues[8] == "Z") local.toInstant(ZoneOffset.UTC).toEpochMilli()
+                else local.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()?.takeIf { it > 0L }
+        }
+
+        return runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+            .getOrNull()?.takeIf { isValidEpochMillis(it) }
+            ?: runCatching { Instant.parse(raw).toEpochMilli() }
+                .getOrNull()?.takeIf { isValidEpochMillis(it) }
+            ?: runCatching { LocalDateTime.parse(raw).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+                .getOrNull()?.takeIf { isValidEpochMillis(it) }
+            ?: runCatching { LocalDate.parse(raw).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+                .getOrNull()?.takeIf { isValidEpochMillis(it) }
+            ?: runCatching { YearMonth.parse(raw).atDay(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+                .getOrNull()?.takeIf { isValidEpochMillis(it) }
+    }
+
+    private fun isValidEpochMillis(timestamp: Long): Boolean =
+        timestamp > 0L && timestamp <= 4_102_444_800_000L
+
+    internal fun parseFileNameCaptureTimestamp(name: String): Long? {
+        val match = fileDatePattern.find(name) ?: return null
+        val year = match.groupValues[1].toIntOrNull() ?: return null
+        val month = match.groupValues[2].toIntOrNull() ?: return null
+        val day = match.groupValues[3].toIntOrNull() ?: return null
+        if (year !in 1800..2100) return null
+        val hour = match.groupValues[4].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+        val minute = match.groupValues[5].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+        val second = match.groupValues[6].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+        val localDateTime = runCatching {
+            LocalDateTime.of(year, month, day, hour, minute, second)
+        }.getOrNull() ?: return null
+        return runCatching {
+            localDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrNull()?.takeIf { it > 0L }
+    }
+}

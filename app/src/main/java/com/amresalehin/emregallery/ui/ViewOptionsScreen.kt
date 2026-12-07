@@ -47,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +75,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -86,7 +88,8 @@ private data class ViewOptionFolderEntry(
     val parentPath: String,
     val itemCount: Int,
     val latestTimestampMillis: Long,
-    val coverUri: String?
+    val coverUri: String?,
+    val isHiddenOnlyFolder: Boolean
 )
 
 private data class ViewOptionFolderSection(
@@ -123,6 +126,19 @@ fun ViewOptionsScreen(
     var gridStyle by remember { mutableStateOf("square") }
     var listViewSelected by remember { mutableStateOf(true) }
 
+    // When All Files Access is already granted but Show Hidden Files is OFF, discover hidden
+    // folders in the background so they still appear in this list (toggled off) with previews.
+    var discoveredHiddenMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    LaunchedEffect(allFilesGranted, showHiddenFiles) {
+        if (!showHiddenFiles && allFilesGranted) {
+            discoveredHiddenMedia = runCatching {
+                HiddenMediaScanner.scanHiddenMedia(context.applicationContext, media)
+            }.getOrDefault(emptyList())
+        } else if (showHiddenFiles) {
+            discoveredHiddenMedia = emptyList()
+        }
+    }
+
     DisposableEffect(lifecycleOwner, showHiddenFiles) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -138,31 +154,78 @@ fun ViewOptionsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val mediaByFolder = remember(media) {
-        media.groupBy { normalizeDeviceFolderPath(it.relativePath).lowercase(Locale.ROOT) }
+    val regularFolderKeys = remember(folderPaths) {
+        folderPaths.map { normalizeDeviceFolderPath(it).lowercase(Locale.ROOT) }.toSet()
     }
 
-    val allFolderEntries = remember(folderPaths, hiddenFolders, mediaByFolder) {
-        (folderPaths + hiddenFolders)
+    val discoveredHiddenPaths = remember(discoveredHiddenMedia) {
+        discoveredHiddenMedia.asSequence()
+            .map { normalizeDeviceFolderPath(it.relativePath) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .toList()
+    }
+
+    val combinedMediaByFolder = remember(media, discoveredHiddenMedia) {
+        (media + discoveredHiddenMedia)
+            .groupBy { normalizeDeviceFolderPath(it.relativePath).lowercase(Locale.ROOT) }
+    }
+
+    val allFolderEntries = remember(
+        folderPaths,
+        hiddenFolders,
+        discoveredHiddenPaths,
+        regularFolderKeys,
+        combinedMediaByFolder,
+        showHiddenFiles
+    ) {
+        (folderPaths + hiddenFolders + discoveredHiddenPaths)
             .map(::normalizeDeviceFolderPath)
             .distinctBy { it.lowercase(Locale.ROOT) }
             .map { path ->
-                val items = mediaByFolder[path.lowercase(Locale.ROOT)].orEmpty()
+                val lowerPath = path.lowercase(Locale.ROOT)
+                val items = combinedMediaByFolder[lowerPath].orEmpty()
                 val latestItem = items.maxByOrNull { item ->
                     if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1_000L
                 }
                 val latestTimestamp = latestItem?.let { item ->
                     if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1_000L
                 } ?: 0L
+                val isHiddenOnly = !showHiddenFiles && lowerPath !in regularFolderKeys &&
+                    discoveredHiddenPaths.any { it.equals(path, ignoreCase = true) }
                 ViewOptionFolderEntry(
                     path = path,
                     name = path.substringAfterLast('/').ifBlank { "Internal storage" },
                     parentPath = path.substringBeforeLast('/', ""),
                     itemCount = items.size,
                     latestTimestampMillis = latestTimestamp,
-                    coverUri = latestItem?.uri
+                    coverUri = latestItem?.uri,
+                    isHiddenOnlyFolder = isHiddenOnly
                 )
             }
+    }
+
+    val hiddenOnlyFolderPaths = remember(allFolderEntries) {
+        allFolderEntries.filter { it.isHiddenOnlyFolder }.map { it.path }
+    }
+
+    fun isEntryVisible(entry: ViewOptionFolderEntry): Boolean {
+        if (entry.isHiddenOnlyFolder) return false
+        return !isGalleryFolderHidden(entry.path, hiddenFolders)
+    }
+
+    fun toggleEntryVisibility(entry: ViewOptionFolderEntry, visible: Boolean) {
+        if (entry.isHiddenOnlyFolder && visible && !showHiddenFiles) {
+            // Enable hidden files scanning while keeping all other hidden-only folders off.
+            hiddenOnlyFolderPaths.forEach { otherPath ->
+                if (!otherPath.equals(entry.path, ignoreCase = true)) {
+                    onFolderVisibilityChange(otherPath, false)
+                }
+            }
+            onFolderVisibilityChange(entry.path, true)
+            onShowHiddenFilesChange(true)
+        } else {
+            onFolderVisibilityChange(entry.path, visible)
+        }
     }
 
     val sortedEntries = remember(allFolderEntries, folderSortOrder) {
@@ -332,26 +395,20 @@ fun ViewOptionsScreen(
                     ) {
                         Text(
                             text = "Show Hidden Files & Folders",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = if (showHiddenFiles && !allFilesGranted) {
-                                "Grant All Files Access to read hidden folders"
-                            } else {
-                                "Include .folders, .nomedia & Android/media"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (showHiddenFiles && !allFilesGranted) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (showHiddenFiles && !allFilesGranted) {
+                            Text(
+                                text = "Grant All Files Access to read hidden folders",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(
@@ -424,9 +481,9 @@ fun ViewOptionsScreen(
                             ) {
                                 Text(
                                     text = section.title,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -448,11 +505,11 @@ fun ViewOptionsScreen(
                             items = section.folders,
                             key = { _, entry -> "${section.key}_${entry.path}" }
                         ) { index, entry ->
-                            val isVisible = !isGalleryFolderHidden(entry.path, hiddenFolders)
+                            val isVisible = isEntryVisible(entry)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onFolderVisibilityChange(entry.path, !isVisible) }
+                                    .clickable { toggleEntryVisibility(entry, !isVisible) }
                                     .padding(horizontal = 16.dp, vertical = 10.dp)
                                     .testTag("settings_folder_visibility_row"),
                                 verticalAlignment = Alignment.CenterVertically
@@ -470,12 +527,12 @@ fun ViewOptionsScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Text(
+                                    MiddleEllipsizedText(
                                         text = entry.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                     if (entry.path.contains('/')) {
                                         MiddleEllipsizedText(
@@ -490,7 +547,7 @@ fun ViewOptionsScreen(
                                 Switch(
                                     checked = isVisible,
                                     onCheckedChange = { visible ->
-                                        onFolderVisibilityChange(entry.path, visible)
+                                        toggleEntryVisibility(entry, visible)
                                     },
                                     modifier = Modifier.testTag(
                                         "settings_switch_folder_${entry.path.hashCode()}"
@@ -517,7 +574,7 @@ fun ViewOptionsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 rowEntries.forEachIndexed { colIndex, entry ->
-                                    val isVisible = !isGalleryFolderHidden(entry.path, hiddenFolders)
+                                    val isVisible = isEntryVisible(entry)
                                     val tileAspectRatio = if (normalizeHomeGridStyle(gridStyle) == "masonry") {
                                         when ((rowIndex + colIndex) % 3) {
                                             0 -> 1f
@@ -532,7 +589,7 @@ fun ViewOptionsScreen(
                                         isVisible = isVisible,
                                         aspectRatio = tileAspectRatio,
                                         showPathSubtitle = columns <= 2,
-                                        onToggle = { onFolderVisibilityChange(entry.path, !isVisible) },
+                                        onToggle = { toggleEntryVisibility(entry, !isVisible) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -792,12 +849,12 @@ private fun ViewOptionFolderGridTile(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
-            Text(
+            MiddleEllipsizedText(
                 text = entry.name,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
             )
             if (showPathSubtitle && entry.path.contains('/')) {
                 MiddleEllipsizedText(

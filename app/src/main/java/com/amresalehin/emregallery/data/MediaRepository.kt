@@ -104,18 +104,23 @@ class MediaRepository(
     private val resolver: ContentResolver,
     private val appContext: Context? = null
 ) {
-    internal suspend fun loadMediaPage(pageSize: Int = DEFAULT_PAGE_SIZE, after: MediaPageCursor? = null): MediaPage =
-        withContext(Dispatchers.IO) {
-            queryMediaPageWithRetry(pageSize.coerceAtLeast(1), after)
-        }
+    internal suspend fun loadMediaPage(
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        after: MediaPageCursor? = null,
+        resolveCaptureDates: Boolean = false
+    ): MediaPage = withContext(Dispatchers.IO) {
+        queryMediaPageWithRetry(pageSize.coerceAtLeast(1), after, resolveCaptureDates)
+    }
 
     private suspend fun queryMediaPageWithRetry(
         pageSize: Int,
-        after: MediaPageCursor?
+        after: MediaPageCursor?,
+        resolveCaptureDates: Boolean = false
     ): MediaPage {
         repeat(MAX_PAGE_QUERY_ATTEMPTS) { attempt ->
             val page = queryMediaPage(pageSize, after)
             if (page.successful) {
+                if (!resolveCaptureDates) return page
                 val context = appContext ?: return page
                 return page.copy(
                     items = MediaCaptureDateResolver.resolveCaptureDates(context, page.items)
@@ -133,7 +138,7 @@ class MediaRepository(
         val all = ArrayList<MediaItem>()
         var cursor: MediaPageCursor? = null
         do {
-            val page = queryMediaPageWithRetry(DEFAULT_PAGE_SIZE, cursor)
+            val page = queryMediaPageWithRetry(DEFAULT_PAGE_SIZE, cursor, resolveCaptureDates = true)
             if (!page.successful) return@withContext MediaLoadResult(emptyList(), 0)
             all.addAll(page.items)
             cursor = page.nextCursor
@@ -147,7 +152,7 @@ class MediaRepository(
     suspend fun loadMediaInitialResult(limitPerCollection: Int = 60): MediaLoadResult =
         withContext(Dispatchers.IO) {
             val limit = limitPerCollection.coerceAtLeast(0)
-            val page = queryMediaPageWithRetry((limit * 2).coerceAtLeast(1), null)
+            val page = queryMediaPageWithRetry((limit * 2).coerceAtLeast(1), null, resolveCaptureDates = true)
             if (!page.successful) return@withContext MediaLoadResult(emptyList(), 0)
             val images = page.items.filterNot { it.isVideo }.take(limit)
             val videos = page.items.filter { it.isVideo }.take(limit)

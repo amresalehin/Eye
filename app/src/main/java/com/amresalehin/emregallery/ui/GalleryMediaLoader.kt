@@ -356,17 +356,6 @@ class GalleryMediaLoader(
         var cursor = firstPage.nextCursor
         var hasMore = firstPage.hasMore && cursor != null
 
-        mediaPageCursor = cursor
-        _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
-        enrichCaptureDatesInBackground(firstPage.items)
-
-        if (loadedItems.isNotEmpty()) {
-            val initialSnapshot = loadedItems.toList()
-            scope.launch(Dispatchers.IO) {
-                MediaSnapshotCache.writeRecent(appContext, initialSnapshot)
-            }
-        }
-
         while (hasMore && loadedItems.size < targetItemCount) {
             val currentCursor = cursor ?: break
             val page = mediaRepository.loadMediaPage(
@@ -386,21 +375,19 @@ class GalleryMediaLoader(
             appendUniqueMediaItems(loadedItems, seenUris, page.items)
             if (page.hasMore && !cursorAdvanced) {
                 hasMore = false
-            } else {
-                cursor = nextCursor ?: currentCursor
-                hasMore = page.hasMore
+                break
             }
-
-            mediaPageCursor = cursor
-            _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
-            enrichCaptureDatesInBackground(page.items)
+            cursor = nextCursor ?: currentCursor
+            hasMore = page.hasMore
         }
 
-        if (requestGeneration == mediaPaginationGeneration) {
-            mediaPageCursor = cursor
-            _state.update { it.copy(media = loadedItems.toList(), hasMoreMedia = hasMore) }
+        val refreshedSnapshot = loadedItems.toList()
+        mediaPageCursor = cursor
+        _state.update { it.copy(media = refreshedSnapshot, hasMoreMedia = hasMore) }
+        enrichCaptureDatesInBackground(refreshedSnapshot)
+        if (refreshedSnapshot.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
-                MediaSnapshotCache.writeRecent(appContext, loadedItems)
+                MediaSnapshotCache.writeRecent(appContext, refreshedSnapshot)
             }
         }
         return true

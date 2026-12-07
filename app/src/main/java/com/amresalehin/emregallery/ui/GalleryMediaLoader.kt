@@ -287,7 +287,6 @@ class GalleryMediaLoader(
                             autoLoadBlockedDestination = null
                         )
                     }
-                    enrichCaptureDatesInBackground(page.items)
                     if (hasMore) delay(16L)
                 }
 

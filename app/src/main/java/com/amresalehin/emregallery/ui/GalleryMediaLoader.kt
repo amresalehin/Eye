@@ -14,6 +14,7 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MediaPageCursor
 import com.amresalehin.emregallery.data.MediaRepository
 import com.amresalehin.emregallery.data.MediaSnapshotCache
+import com.amresalehin.emregallery.data.MediaCaptureDateResolver
 import com.amresalehin.emregallery.data.appendUniqueMediaItems
 import com.amresalehin.emregallery.data.isMediaPageCursorAfter
 import com.amresalehin.emregallery.data.mergeMediaItemsByUri
@@ -90,7 +91,9 @@ class GalleryMediaLoader(
             if (!hasPermissionProvider()) return@launch
 
             val cachedSnapshot = withContext(Dispatchers.IO) {
-                MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
+                val cached = MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
+                    ?: return@withContext null
+                MediaCaptureDateResolver.resolveCaptureDates(appContext, cached)
             }
             if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
                 _state.update { it.copy(media = cachedSnapshot, loading = false) }

@@ -111,7 +111,11 @@ fun GalleryUtilityDestinationHost(
             )
         }
 
-        Destination.AI_SETTINGS -> AiSettingsScreen(onBack = onBack)
+        Destination.AI_SETTINGS -> AiSettingsScreen(
+            onBack = onBack,
+            preloadedConfigFlow = viewModel.prefsSlices.aiConfig,
+            preloadedProvidersFlow = viewModel.prefsSlices.aiProviders
+        )
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(

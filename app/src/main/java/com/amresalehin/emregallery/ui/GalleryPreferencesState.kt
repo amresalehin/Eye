@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.LaunchState
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiProviderProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -194,7 +196,7 @@ class GalleryPreferencesStateHolder(
         )
     }.distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = HomeAndCollectionPresentationState()
     )
 
@@ -206,7 +208,7 @@ class GalleryPreferencesStateHolder(
         prefs.searchListView
     ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(gridStyle = "masonry")
     )
 
@@ -218,7 +220,7 @@ class GalleryPreferencesStateHolder(
         prefs.deviceFoldersCatalogueListView
     ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(
             sortOrder = "name_asc",
             groupBy = "initial",
@@ -238,7 +240,7 @@ class GalleryPreferencesStateHolder(
         )
     }.distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = AlbumCataloguePresentationState()
     )
 
@@ -250,7 +252,7 @@ class GalleryPreferencesStateHolder(
         prefs.binListView
     ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(
             sortOrder = "date_taken_desc",
             groupBy = "none",
@@ -266,7 +268,7 @@ class GalleryPreferencesStateHolder(
         prefs.lockedFolderListView
     ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(
             sortOrder = "date_taken_desc",
             groupBy = "none",
@@ -282,13 +284,29 @@ class GalleryPreferencesStateHolder(
         prefs.archiveListView
     ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(
             sortOrder = "date_taken_desc",
             groupBy = "none",
             gridColumns = 2
         )
     )
+
+    val aiConfig: StateFlow<AiConfig> = prefs.aiConfig
+        .distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = AiConfig()
+        )
+
+    val aiProviders: StateFlow<List<AiProviderProfile>?> = prefs.aiProviders
+        .distinctUntilChanged()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = null
+        )
 
     val favourites: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.favouritesSortOrder,
@@ -298,7 +316,7 @@ class GalleryPreferencesStateHolder(
         prefs.favouritesListView
     ).distinctUntilChanged().stateIn(
         scope = scope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(
             sortOrder = "date_taken_desc",
             groupBy = "none",

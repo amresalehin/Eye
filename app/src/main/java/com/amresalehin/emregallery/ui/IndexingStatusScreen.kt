@@ -61,6 +61,10 @@ fun IndexingStatusScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    remember(media, ocrEngine, ocrModel, mlKitLanguages, ppOcrScriptPacks) {
+        viewModel.syncImmediateSnapshot(media, ocrEngine, ocrModel, mlKitLanguages, ppOcrScriptPacks)
+        true
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val faceStore = remember { FaceClusterStore.getInstance(context.applicationContext) }
 

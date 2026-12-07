@@ -125,6 +125,57 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * Synchronously aligns UI state with current navigation/OCR prefs and live foreground service
+     * task snapshots so re-opening IndexingStatusScreen never flashes stale values on Frame 0.
+     */
+    fun syncImmediateSnapshot(
+        media: List<MediaItem>,
+        ocrEngine: String,
+        ocrModel: String,
+        mlKitLanguages: Set<String>,
+        ppOcrScriptPacks: Set<String>
+    ) {
+        val photosCount = media.count { !it.isVideo }
+        val snapshots = IndexingForegroundService.taskStates.value
+        _uiState.update { state ->
+            val ocrSnap = snapshots[IndexingForegroundService.TASK_OCR]
+            val aiSnap = snapshots[IndexingForegroundService.TASK_AI]
+            val faceSnap = snapshots[IndexingForegroundService.TASK_FACE]
+            state.copy(
+                totalPhotos = photosCount,
+                ocr = state.ocr.copy(
+                    engine = ocrEngine,
+                    model = ocrModel,
+                    mlKitLanguages = mlKitLanguages,
+                    ppOcrScriptPacks = ppOcrScriptPacks,
+                    isRunning = ocrSnap?.running ?: state.ocr.isRunning,
+                    isPaused = if (ocrSnap?.running == true) ocrSnap.paused else false,
+                    processed = if (ocrSnap != null && ocrSnap.total > 0) ocrSnap.processed else state.ocr.processed
+                ),
+                ai = state.ai.copy(
+                    isRunning = aiSnap?.running ?: state.ai.isRunning,
+                    isPaused = if (aiSnap?.running == true) aiSnap.paused else false,
+                    processed = if (aiSnap != null && aiSnap.total > 0) aiSnap.processed else state.ai.processed
+                ),
+                faceFinding = if (faceSnap != null && faceSnap.engineId != EnteFaceConstants.ENGINE_ID) {
+                    state.faceFinding.copy(
+                        isRunning = faceSnap.running,
+                        isPaused = if (faceSnap.running) faceSnap.paused else false,
+                        processed = if (faceSnap.total > 0) faceSnap.processed else state.faceFinding.processed
+                    )
+                } else state.faceFinding,
+                enteFaceFinding = if (faceSnap != null && faceSnap.engineId == EnteFaceConstants.ENGINE_ID) {
+                    state.enteFaceFinding.copy(
+                        isRunning = faceSnap.running,
+                        isPaused = if (faceSnap.running) faceSnap.paused else false,
+                        processed = if (faceSnap.total > 0) faceSnap.processed else state.enteFaceFinding.processed
+                    )
+                } else state.enteFaceFinding
+            )
+        }
+    }
+
     fun setMedia(
         media: List<MediaItem>,
         ocrLanguages: Set<String>,

@@ -604,10 +604,12 @@ private fun CollectionMediaHost(
                     "folder" -> scrollStates.folderListState
                     else -> scrollStates.albumCollectionListState
                 },
-                gridState = when (activeCollectionMediaType) {
-                    "folder" -> scrollStates.folderGridState
-                    else -> scrollStates.albumCollectionGridState
-                },
+                gridState = remember(
+                    activeCollectionMediaType,
+                    navState.albumFilter,
+                    navState.folderOpenGeneration,
+                    navState.collectionOpenGeneration
+                ) { HomeScreenGridState() },
                 media = visibleMediaState.visibleMediaForCurrentFilter,
                 loading = mediaState.loading || visibleMediaState.visibleMediaLoading,
                 collectionLoading = visibleMediaState.folderCollectionLoading,

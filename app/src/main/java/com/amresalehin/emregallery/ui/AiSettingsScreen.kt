@@ -42,7 +42,9 @@ import kotlin.math.roundToLong
 
 @Composable
 fun AiSettingsScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    preloadedConfigFlow: kotlinx.coroutines.flow.StateFlow<AiConfig>? = null,
+    preloadedProvidersFlow: kotlinx.coroutines.flow.StateFlow<List<com.amresalehin.emregallery.data.preferences.AiProviderProfile>?>? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -53,8 +55,12 @@ fun AiSettingsScreen(
     val modelFocusRequester = remember { FocusRequester() }
     val prefs = remember { PreferencesRepository.getInstance(context.applicationContext) }
     val aiClient = remember { CustomAiClient() }
-    val config by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
-    val providersState by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = null)
+    val config by (preloadedConfigFlow ?: prefs.aiConfig).collectAsStateWithLifecycle(
+        initialValue = preloadedConfigFlow?.value ?: AiConfig()
+    )
+    val providersState by (preloadedProvidersFlow ?: prefs.aiProviders).collectAsStateWithLifecycle(
+        initialValue = preloadedProvidersFlow?.value
+    )
     val providers = providersState.orEmpty()
     val providersLoaded = providersState != null
     // These fields belong to the setup/editor form, not to the active default

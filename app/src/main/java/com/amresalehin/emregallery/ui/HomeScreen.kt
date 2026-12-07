@@ -332,6 +332,56 @@ fun HomeScreen(
     // outside that composition prevents the hidden Home list from being reconstructed
     // as an empty LazyColumn (which would clamp its retained scroll index to zero).
     val persistentGridState = gridState ?: remember(listState) { HomeScreenGridState() }
+    val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
+    val isTrueMosaic = normalizedGridStyle == "mosaic"
+    remember(
+        persistentGridState,
+        isCollectionMediaView,
+        collectionDisplayMedia,
+        sortOrder,
+        groupBy,
+        folderSortOrder,
+        pinchGridColumns,
+        isTrueMosaic,
+        collectionListView
+    ) {
+        if (isCollectionMediaView &&
+            !persistentGridState.hasPreviouslyPublishedMedia.value &&
+            collectionDisplayMedia.isNotEmpty() &&
+            collectionDisplayMedia.size <= 300
+        ) {
+            val grouped = buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy, folderSortOrder)
+            val useListView = collectionListView
+            val viewerOrdered = grouped.groups.flatMap { it.items }
+            val cols = pinchGridColumns.coerceIn(1, 6)
+            val rows = grouped.groups.map { group ->
+                val groupRows = when {
+                    useListView -> emptyList()
+                    isTrueMosaic -> packTrueMosaicRows(group.items, cols)
+                    else -> group.items.chunked(cols)
+                }
+                group to groupRows
+            }
+            persistentGridState.gridData.value = buildHomeGridData(
+                grouped = grouped,
+                groupedRows = rows,
+                listView = useListView,
+                viewerOrderedMedia = viewerOrdered
+            )
+            persistentGridState.hasPreviouslyPublishedMedia.value = true
+            persistentGridState.completedGridInputs.value = HomeGridBuildInputs(
+                mediaItems = collectionDisplayMedia,
+                sortOrder = sortOrder,
+                groupBy = groupBy,
+                folderSortOrder = folderSortOrder,
+                gridColumns = pinchGridColumns,
+                isTrueMosaic = isTrueMosaic,
+                isCollectionMediaView = true,
+                collectionListView = collectionListView
+            )
+        }
+        true
+    }
     var gridData by persistentGridState.gridData
     var completedGridInputs by persistentGridState.completedGridInputs
     // Once real media has been published, never replace that grid with a partial
@@ -339,8 +389,7 @@ fun HomeScreen(
     // row, not just a row from a fully completed preparation pass.
     var hasPreviouslyPublishedMedia by persistentGridState.hasPreviouslyPublishedMedia
 
-    val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
-    val isTrueMosaic = normalizedGridStyle == "mosaic"
+
 
     // Home remains composed while other destinations are shown. Visibility changes
     // restart this effect, but an unchanged completed input set must reuse the current

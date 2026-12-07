@@ -97,8 +97,8 @@ class GalleryMediaLoader(
                 MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
             }
             if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
-                // Resolve the saved snapshot before publishing it. A gallery row must never
-                // appear with a provisional MediaStore date and jump after EXIF enrichment.
+                // Snapshot rows already contain their resolved capture timestamps. Publish
+                // them without an extra metadata/cache pass so the gallery paints immediately.
                 _state.update { it.copy(media = cachedSnapshot, loading = false) }
                 val cachedUris = cachedSnapshot.map { it.uri }
                 launch(Dispatchers.Default) {

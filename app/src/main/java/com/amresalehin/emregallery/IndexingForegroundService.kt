@@ -383,7 +383,7 @@ class IndexingForegroundService : Service() {
             val relevantUris = relevantPhotos.map { it.uri }
             val alreadyDone = if (retryFailedOnly) 0 else store.indexedMediaCount(relevantUris, engineId = engineId)
             val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
-            pauseSignal.value = initialPaused
+            pauseSignalFor(TASK_FACE).value = initialPaused
 
             updateState(
                 task = TASK_FACE,
@@ -735,7 +735,7 @@ class IndexingForegroundService : Service() {
             var failedCount = withContext(Dispatchers.IO) {
                 if (retryFailedOnly) 0 else aiStore.getFailedItems(photos.map { it.uri }).size
             }
-            pauseSignal.value = false
+            pauseSignalFor(TASK_AI).value = false
             updateState(
                 task = TASK_AI,
                 running = true,
@@ -751,7 +751,7 @@ class IndexingForegroundService : Service() {
             var completed = alreadyDone
             var lastError: String? = null
             for ((index, item) in pending.withIndex()) {
-                awaitResume()
+                awaitResume(TASK_AI)
                 currentCoroutineContext().ensureActive()
                 val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
                 updateState(

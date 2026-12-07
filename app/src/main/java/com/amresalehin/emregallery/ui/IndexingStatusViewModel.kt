@@ -30,7 +30,6 @@ import com.amresalehin.emregallery.ocr.OcrIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -371,7 +370,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             IndexingForegroundService.status(context)
             val prevRunningByTask = mutableMapOf<String, Boolean>()
-            IndexingForegroundService.taskStates.conflate().collect { snapshots ->
+            IndexingForegroundService.taskStates.collect { snapshots ->
                 val now = System.currentTimeMillis()
                 fun parseStage(stateStr: String, proc: Int, tot: Int): com.amresalehin.emregallery.face.StageProgress {
                     val s = runCatching { com.amresalehin.emregallery.face.StageState.valueOf(stateStr) }

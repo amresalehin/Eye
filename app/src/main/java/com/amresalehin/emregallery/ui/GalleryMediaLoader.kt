@@ -153,7 +153,10 @@ class GalleryMediaLoader(
                     } else {
                         maxOf(previousLoadedCount, MEDIA_INDEX_PAGE_SIZE)
                     }
-                    val loaded = loadMediaWindow(refreshTarget)
+                    val loaded = loadMediaWindow(
+                        targetItemCount = refreshTarget,
+                        preserveExistingItems = userInitiated && previousLoadedCount > 0
+                    )
                     _state.update { s ->
                         if (loaded) {
                             s.copy(loading = false, mediaLoadError = false)
@@ -364,7 +367,10 @@ class GalleryMediaLoader(
      * The remaining library is fetched only when the active screen actually needs it
      * or the user scrolls to the loaded boundary.
      */
-    private suspend fun loadMediaWindow(targetItemCount: Int): Boolean {
+    private suspend fun loadMediaWindow(
+        targetItemCount: Int,
+        preserveExistingItems: Boolean = false
+    ): Boolean {
         val requestGeneration = mediaPaginationGeneration
         val firstPageSize = targetItemCount.coerceIn(INITIAL_MEDIA_PAGE_SIZE, MEDIA_INDEX_PAGE_SIZE)
         val firstPage = mediaRepository.loadMediaPage(
@@ -406,7 +412,16 @@ class GalleryMediaLoader(
 
         val refreshedSnapshot = loadedItems.toList()
         mediaPageCursor = cursor
-        _state.update { it.copy(media = refreshedSnapshot, hasMoreMedia = hasMore) }
+        _state.update { state ->
+            val publishedMedia = if (preserveExistingItems) {
+                // Pull-to-refresh queries only the newest window. Keep the previously loaded
+                // tail mounted so a fast refresh never collapses a large gallery back to 400.
+                mergeMediaItemsByUri(refreshedSnapshot, state.media)
+            } else {
+                refreshedSnapshot
+            }
+            state.copy(media = publishedMedia, hasMoreMedia = hasMore)
+        }
         scope.launch(Dispatchers.IO) {
             MediaCaptureDateResolver.flushCache(appContext)
         }

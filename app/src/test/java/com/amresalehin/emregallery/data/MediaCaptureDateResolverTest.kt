@@ -102,22 +102,16 @@ class MediaCaptureDateResolverTest {
 
     @Test
     fun takeoutPhotoTakenTimeIsPreferredToCreationTime() {
-        assertEquals(
-            1_640_000_000_000L,
-            MediaCaptureDateResolver.parseTakeoutTimestampMillis(
-                """{"photoTakenTime":{"timestamp":"1640000000"},"creationTime":{"timestamp":"1650000000"}}"""
-            )
-        )
+        val json = """{"photoTakenTime":{"timestamp":"1640000000"},"creationTime":{"timestamp":"1650000000"}}"""
+        assertEquals(1_640_000_000_000L, MediaCaptureDateResolver.parseTakeoutTimestampMillis(json))
+        assertTrue(MediaCaptureDateResolver.parseTakeoutCaptureTimestamp(json)?.isPhotoTakenTime == true)
     }
 
     @Test
     fun takeoutCreationTimeIsFallbackWhenPhotoTakenTimeIsMissing() {
-        assertEquals(
-            1_650_000_000_000L,
-            MediaCaptureDateResolver.parseTakeoutTimestampMillis(
-                """{"creationTime":{"timestamp":"1650000000"}}"""
-            )
-        )
+        val json = """{"creationTime":{"timestamp":"1650000000"}}"""
+        assertEquals(1_650_000_000_000L, MediaCaptureDateResolver.parseTakeoutTimestampMillis(json))
+        assertFalse(MediaCaptureDateResolver.parseTakeoutCaptureTimestamp(json)?.isPhotoTakenTime == true)
     }
 
     @Test

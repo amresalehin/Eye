@@ -94,12 +94,13 @@ class GalleryMediaLoader(
             if (!hasPermissionProvider()) return@launch
 
             val cachedSnapshot = withContext(Dispatchers.IO) {
-                val cached = MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
-                    ?: return@withContext null
-                MediaCaptureDateResolver.resolveCaptureDates(appContext, cached)
+                MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
             }
             if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
+                // Paint the saved MediaStore snapshot immediately; EXIF/XMP/Takeout
+                // enrichment must not delay the first visible gallery rows.
                 _state.update { it.copy(media = cachedSnapshot, loading = false) }
+                enrichCaptureDatesInBackground(cachedSnapshot)
                 val cachedUris = cachedSnapshot.map { it.uri }
                 launch(Dispatchers.Default) {
                     ThumbnailUtils.prefetchStartupThumbnails(appContext, cachedUris)

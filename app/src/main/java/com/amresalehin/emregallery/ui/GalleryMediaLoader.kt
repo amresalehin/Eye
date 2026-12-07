@@ -143,7 +143,16 @@ class GalleryMediaLoader(
 
             if (hasPermissionProvider()) {
                 try {
-                    val loaded = loadMediaWindow(maxOf(previousLoadedCount, MEDIA_INDEX_PAGE_SIZE))
+                    // Pull-to-refresh is available at the top of the gallery: refresh a
+                    // bounded recent window immediately instead of re-querying every page the
+                    // user happened to load in earlier browsing sessions. Background MediaStore
+                    // notifications still reconcile the full loaded window when needed.
+                    val refreshTarget = if (userInitiated) {
+                        MEDIA_INDEX_PAGE_SIZE
+                    } else {
+                        maxOf(previousLoadedCount, MEDIA_INDEX_PAGE_SIZE)
+                    }
+                    val loaded = loadMediaWindow(refreshTarget)
                     _state.update { s ->
                         if (loaded) {
                             s.copy(loading = false, mediaLoadError = false)

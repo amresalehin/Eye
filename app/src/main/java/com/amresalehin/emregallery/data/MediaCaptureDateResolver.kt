@@ -43,13 +43,22 @@ internal fun captureDateCacheFingerprintMatches(
     cachedDateModifiedSeconds: Long,
     cachedSizeBytes: Long,
     item: MediaItem
-): Boolean =
-    cachedName == item.name &&
-        (cachedDateTakenMillis == item.dateTakenMillis ||
-            cachedCaptureTimestampMillis == item.dateTakenMillis) &&
+): Boolean {
+    val rawDateTakenMillis = item.mediaStoreDateTakenMillis
+    val dateTakenMatches = if (rawDateTakenMillis != null) {
+        cachedDateTakenMillis == rawDateTakenMillis
+    } else {
+        // Legacy snapshots did not preserve raw DATE_TAKEN. Accept their resolved timestamp
+        // until the next MediaStore page refreshes the snapshot with the raw source value.
+        cachedDateTakenMillis == item.dateTakenMillis ||
+            cachedCaptureTimestampMillis == item.dateTakenMillis
+    }
+    return cachedName == item.name &&
+        dateTakenMatches &&
         cachedDateAddedSeconds == item.dateAddedSeconds &&
         cachedDateModifiedSeconds == item.dateModifiedSeconds &&
         cachedSizeBytes == item.sizeBytes
+}
 
 /**
  * Resolves one capture timestamp for gallery sorting, following Ente's source hierarchy:
@@ -156,13 +165,14 @@ object MediaCaptureDateResolver {
         }
 
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
+        val rawDateTakenMillis = item.mediaStoreDateTakenMillis ?: item.dateTakenMillis
         val embeddedMillis = readEmbeddedCaptureTimestamp(context, item)
         val fileNameMillis = parseFileNameCaptureTimestamp(item.name)
         val captureTimestamp = chooseCaptureTimestampMillis(
             embeddedMillis = embeddedMillis,
             takeoutMillis = takeoutMillis,
             fileNameMillis = fileNameMillis,
-            mediaStoreDateTakenMillis = item.dateTakenMillis,
+            mediaStoreDateTakenMillis = rawDateTakenMillis,
             dateModifiedSeconds = item.dateModifiedSeconds,
             dateAddedSeconds = item.dateAddedSeconds
         )
@@ -171,7 +181,7 @@ object MediaCaptureDateResolver {
             embeddedMillis != null && embeddedMillis > 0L -> 0
             takeoutMillis != null && takeoutMillis > 0L -> 1
             fileNameMillis != null && fileNameMillis > 0L -> 2
-            item.dateTakenMillis > 0L -> 3
+            rawDateTakenMillis > 0L -> 3
             item.dateModifiedSeconds > 0L -> 4
             item.dateAddedSeconds > 0L -> 5
             else -> 6
@@ -183,7 +193,7 @@ object MediaCaptureDateResolver {
             synchronized(cacheLock) {
                 val entry = CachedCaptureDate(
                     name = item.name,
-                    dateTakenMillis = item.dateTakenMillis,
+                    dateTakenMillis = rawDateTakenMillis,
                     dateAddedSeconds = item.dateAddedSeconds,
                     dateModifiedSeconds = item.dateModifiedSeconds,
                     sizeBytes = item.sizeBytes,

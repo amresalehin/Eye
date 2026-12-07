@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -50,6 +51,7 @@ object MediaCaptureDateResolver {
     private const val RESOLVE_CHUNK_SIZE = 24
     private const val RESOLVE_PARALLEL_CHUNKS = 4
     private const val MAX_SIDECAR_BYTES = 512 * 1024
+    private const val SIDECAR_QUERY_NAME_CHUNK_SIZE = 400
 
     private val cacheLock = Any()
     private val persistenceLock = Any()
@@ -301,30 +303,33 @@ object MediaCaptureDateResolver {
             if (candidateToItem.isEmpty()) continue
 
             val fileCollection = MediaStore.Files.getContentUri(volumeName)
-            val names = candidateToItem.keys.toList()
-            val placeholders = names.joinToString(",") { "?" }
-            val selection =
-                "\${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND " +
-                    "\${MediaStore.MediaColumns.DISPLAY_NAME} IN ($placeholders)"
-            val selectionArgs = arrayOf(relativePath, *names.toTypedArray())
+            // Keep the IN clause comfortably below SQLite's bind-variable limit, even when
+            // each media item has several possible Google Takeout sidecar names.
+            candidateToItem.keys.toList().chunked(SIDECAR_QUERY_NAME_CHUNK_SIZE).forEach { names ->
+                val placeholders = names.joinToString(",") { "?" }
+                val selection =
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND " +
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} IN ($placeholders)"
+                val selectionArgs = arrayOf(relativePath, *names.toTypedArray())
 
-            runCatching {
-                context.contentResolver.query(
-                    fileCollection,
-                    arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                    selection,
-                    selectionArgs,
-                    null
-                )?.use { cursor ->
-                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                    val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                    while (cursor.moveToNext()) {
-                        val sidecarName = cursor.getString(nameColumn) ?: continue
-                        val media = candidateToItem[sidecarName] ?: continue
-                        if (result.containsKey(media.uri)) continue
-                        val sidecarUri = ContentUris.withAppendedId(fileCollection, cursor.getLong(idColumn))
-                        val timestamp = readTakeoutSidecarTimestamp(context, sidecarUri)
-                        if (timestamp != null) result[media.uri] = timestamp
+                runCatching {
+                    context.contentResolver.query(
+                        fileCollection,
+                        arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                        selection,
+                        selectionArgs,
+                        null
+                    )?.use { cursor ->
+                        val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                        val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                        while (cursor.moveToNext()) {
+                            val sidecarName = cursor.getString(nameColumn) ?: continue
+                            val media = candidateToItem[sidecarName] ?: continue
+                            if (result.containsKey(media.uri)) continue
+                            val sidecarUri = ContentUris.withAppendedId(fileCollection, cursor.getLong(idColumn))
+                            val timestamp = readTakeoutSidecarTimestamp(context, sidecarUri)
+                            if (timestamp != null) result[media.uri] = timestamp
+                        }
                     }
                 }
             }
@@ -346,10 +351,19 @@ object MediaCaptureDateResolver {
 
     private fun readTakeoutSidecarTimestamp(context: Context, uri: Uri): Long? =
         runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
-                val text = reader.readText()
-                if (text.length > MAX_SIDECAR_BYTES) null else parseTakeoutTimestampMillis(text)
-            }
+            val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                while (output.size() <= MAX_SIDECAR_BYTES) {
+                    val remaining = MAX_SIDECAR_BYTES + 1 - output.size()
+                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+                val bytes = output.toByteArray()
+                if (bytes.size > MAX_SIDECAR_BYTES) null else String(bytes, Charsets.UTF_8)
+            } ?: return@runCatching null
+            parseTakeoutTimestampMillis(text)
         }.getOrNull()
 
     internal fun parseTakeoutTimestampMillis(jsonText: String): Long? =

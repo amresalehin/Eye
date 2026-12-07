@@ -364,8 +364,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             albumFilter = filter,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = false,
-            hiddenFolders = hiddenFolders
+            isDeviceFolderCollection = false
         )
         val inputs = VisibleFilterInputs(
             media = media,
@@ -377,8 +376,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             albumFilter = filter,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = false,
-            hiddenFolders = hiddenFolders
+            isDeviceFolderCollection = false
         )
         standardVisibleMedia = immediate
         completedFilterInputs = inputs
@@ -409,8 +407,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             albumFilter = requestedPath,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = true,
-            hiddenFolders = hiddenFolders
+            isDeviceFolderCollection = true
         )
         val inputs = VisibleFilterInputs(
             media = media,
@@ -422,8 +419,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             albumFilter = requestedPath,
             albumFilterReturnDestination = returnDestination,
             customAlbums = c.customAlbums,
-            isDeviceFolderCollection = true,
-            hiddenFolders = hiddenFolders
+            isDeviceFolderCollection = true
         )
         standardVisibleMedia = immediate
         completedFilterInputs = inputs

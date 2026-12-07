@@ -68,8 +68,7 @@ fun GalleryModalsHost(
     onFolderSortOrderChange: (Destination, String) -> Unit,
     onGridColumnsChange: (Destination, Int) -> Unit,
     onGridStyleChange: (Destination, String) -> Unit,
-    onListViewSelected: (Destination, Boolean) -> Unit,
-    onShowHiddenFilesChange: (Boolean) -> Unit = {}
+    onListViewSelected: (Destination, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
@@ -178,7 +177,6 @@ fun GalleryModalsHost(
         (destination != Destination.LOCKED_FOLDER || navState.isLockedFolderUnlocked)
     ) {
         val homeAndCollections by prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
-        val generalPrefs by prefsSlices.general.collectAsStateWithLifecycle()
         val isDeviceFoldersCatalogue = destination == Destination.DEVICE_FOLDERS
         val isAlbumCatalogue = destination == Destination.ALBUM_CATALOG
         val isBinScreen = destination == Destination.BIN
@@ -246,10 +244,7 @@ fun GalleryModalsHost(
                 else -> "Sort Media"
             },
             hideFolderSortSection = isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen,
-            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen) 2 else 3,
-            showHiddenFilesToggle = !isBinScreen && !isLockedFolderScreen,
-            showHiddenFiles = generalPrefs.showHiddenFiles,
-            onShowHiddenFilesChange = onShowHiddenFilesChange
+            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen) 2 else 3
         )
     }
 }

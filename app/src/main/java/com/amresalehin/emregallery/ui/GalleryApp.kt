@@ -317,7 +317,6 @@ fun GalleryApp(
         onGridColumnsChange = { dest, value -> viewModel.updateViewOptionsGridColumns(dest, value) },
         onGridStyleChange = { dest, value -> viewModel.updateViewOptionsGridStyle(dest, value) },
         onListViewSelected = { dest, value -> viewModel.updateViewOptionsListView(dest, value) },
-        onShowHiddenFilesChange = { enabled -> viewModel.setShowHiddenFiles(enabled) }
     )
 }
 

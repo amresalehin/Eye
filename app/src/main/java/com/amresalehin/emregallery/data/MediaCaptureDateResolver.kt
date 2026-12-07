@@ -55,8 +55,8 @@ internal fun captureDateCacheFingerprintMatches(
  * Resolves one capture timestamp for gallery sorting, following Ente's source hierarchy:
  * embedded image/video metadata, Google Photos Takeout JSON, filename, then local-file fallbacks.
  *
- * The gallery schedules this resolver after publishing MediaStore pages, on Dispatchers.IO.
- * A bounded persistent cache keeps metadata parsing out of scrolling and thumbnail binding.
+ * MediaRepository resolves each page on Dispatchers.IO before publishing it to the gallery.
+ * A bounded persistent cache avoids reopening unchanged media during later loads and refreshes.
  */
 object MediaCaptureDateResolver {
     private const val CACHE_FILE_NAME = "media_capture_dates.bin"

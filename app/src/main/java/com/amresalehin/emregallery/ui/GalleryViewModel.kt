@@ -143,7 +143,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 _visibleMediaState.update { it.copy(homeVisibleMedia = filtered) }
-                if (filtered.isNotEmpty() && com.amresalehin.emregallery.data.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
+                if (filtered.size > 90 && com.amresalehin.emregallery.data.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
                     PhotoMapBackgroundIndexer.ensureIndexing(appContext, filtered, forceRescan = false)
                 }
             }
@@ -402,6 +402,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Preference & Metadata Mutations ---
     fun completeWelcome() {
+        com.amresalehin.emregallery.LaunchState.persistWelcome(appContext, true)
         viewModelScope.launch {
             prefs.setCompletedWelcome(true)
             refreshMedia()

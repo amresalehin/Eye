@@ -134,7 +134,7 @@ fun GalleryApp(
         isWelcomeCompletedInit == true ||
         LaunchState.welcomeCompleted
 
-    if (isWelcomeCompletedInit == null && !generalPrefs.hasCompletedWelcomeFlow) {
+    if (isWelcomeCompletedInit == null && !generalPrefs.hasCompletedWelcomeFlow && !LaunchState.welcomeCompleted) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background

@@ -88,9 +88,33 @@ class GalleryMediaLoader(
 
     fun startInitialLoad() {
         scope.launch {
+            if (hasPermissionProvider()) {
+                // Phase 1: load only the newest 90 items so the first viewport sorts, groups,
+                // and starts decoding visible thumbnails immediately without waiting for the
+                // entire SQLite catalogue or MediaStore sync.
+                val fastSlice = withContext(Dispatchers.IO) {
+                    runCatching { catalogDatabase.loadRecent(INITIAL_FAST_LOAD_LIMIT) }.getOrDefault(emptyList())
+                }
+                if (fastSlice.isNotEmpty() && _state.value.media.isEmpty()) {
+                    ThumbnailUtils.prefetchStartupThumbnails(
+                        context = appContext,
+                        uris = fastSlice.map { it.uri },
+                        maxItems = 18
+                    )
+                    _state.update {
+                        it.copy(
+                            media = fastSlice,
+                            loading = false,
+                            mediaLoadError = false
+                        )
+                    }
+                }
+            }
+
             launch { refreshVaultItems() }
             if (!hasPermissionProvider()) return@launch
 
+            // Phase 2: load the complete cached SQLite catalogue in the background.
             val cachedCatalog = withContext(Dispatchers.IO) {
                 val saved = runCatching { catalogDatabase.loadAll() }.getOrDefault(emptyList())
                 if (saved.isNotEmpty()) return@withContext saved
@@ -104,7 +128,7 @@ class GalleryMediaLoader(
                 legacy
             }
 
-            if (cachedCatalog.isNotEmpty() && _state.value.media.isEmpty()) {
+            if (cachedCatalog.isNotEmpty() && cachedCatalog.size > _state.value.media.size) {
                 _state.update {
                     it.copy(
                         media = cachedCatalog,
@@ -114,6 +138,7 @@ class GalleryMediaLoader(
                 }
             }
 
+            // Phase 3: incremental MediaStore delta sync.
             val successful = synchronizeAndPublishCatalog()
             _state.update { current ->
                 current.copy(
@@ -217,6 +242,7 @@ class GalleryMediaLoader(
 
     private companion object {
         const val MIN_REFRESH_INDICATOR_MS = 220L
+        const val INITIAL_FAST_LOAD_LIMIT = 90
     }
 }
 

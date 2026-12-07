@@ -105,19 +105,16 @@ class GalleryApplication : Application() {
         com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.EnteFaceEngineFactory)
         // Warm the shared native video engine off the main thread. This keeps app launch
         // responsive while allowing the first video to avoid native VLC module discovery.
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication)
-        }
-
-        // Restore face coordinator state and download history off the startup main thread.
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
-            com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
-        }
-
-        // Remove model weights left by the retired built-in VLM feature.
+        // Defer non-critical background warmups slightly so launch SQLite + thumbnail I/O
+        // gets full disk and CPU priority for the first visible viewport.
         val retiredVlmDirectory = java.io.File(filesDir, "models/local_vlm")
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(600L)
+            launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
+            launch {
+                com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
+                com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
+            }
             runCatching { retiredVlmDirectory.deleteRecursively() }
             runCatching {
                 val prefs = com.amresalehin.emregallery.data.PreferencesRepository.getInstance(this@GalleryApplication)

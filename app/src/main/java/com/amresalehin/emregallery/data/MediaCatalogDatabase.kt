@@ -90,6 +90,22 @@ class MediaCatalogDatabase(context: Context) :
         onCreate(db)
     }
 
+    fun loadRecent(limit: Int = 90): List<MediaItem> {
+        val sql = """
+            SELECT id, uri, name, mime_type, date_added_seconds, capture_date_millis,
+                   raw_date_taken_millis, size_bytes, width, height, relative_path, is_video,
+                   duration_millis, is_trashed, orientation_degrees, date_modified_seconds
+            FROM media_catalog
+            ORDER BY capture_date_millis DESC, id DESC, uri ASC
+            LIMIT ?
+        """.trimIndent()
+        return readableDatabase.rawQuery(sql, arrayOf(limit.coerceAtLeast(1).toString())).use { cursor ->
+            val rows = ArrayList<MediaItem>(cursor.count.coerceAtLeast(0))
+            while (cursor.moveToNext()) rows.add(cursor.toMediaItem())
+            rows
+        }
+    }
+
     fun loadAll(): List<MediaItem> {
         val sql = """
             SELECT id, uri, name, mime_type, date_added_seconds, capture_date_millis,

@@ -269,6 +269,27 @@ class GalleryMediaLoader(
             var cursor = mediaPageCursor
             var hasMore = _state.value.hasMoreMedia && cursor != null
             var blockedDest: Destination? = null
+            var hasPublishedProgress = false
+            val pendingItems = ArrayList<MediaItem>(MEDIA_PROGRESS_PUBLISH_THRESHOLD)
+            val seenUris = _state.value.media.mapTo(HashSet()) { it.uri }
+
+            fun publishPending() {
+                if (pendingItems.isEmpty()) return
+                val batch = pendingItems.toList()
+                pendingItems.clear()
+                _state.update { state ->
+                    state.copy(
+                        // Pages have been fully date-resolved by MediaRepository. Publish the
+                        // first batch promptly, then batch background updates to avoid repeatedly
+                        // rebuilding search indexes, filters and large grid layouts per page.
+                        media = mergeMediaItemsByUri(state.media, batch),
+                        hasMoreMedia = hasMore,
+                        autoLoadBlockedDestination = null
+                    )
+                }
+                hasPublishedProgress = true
+            }
+
             try {
                 while (hasMore) {
                     val currentCursor = cursor ?: break
@@ -293,20 +314,22 @@ class GalleryMediaLoader(
                     }
 
                     mediaPageCursor = cursor
-                    // Keep the all-library scan visible as it advances. Publishing each
-                    // page also lets search/people consumers begin processing new rows.
-                    _state.update { state ->
-                        state.copy(
-                            // Merge fully date-resolved pages onto the live state.
-                            media = mergeMediaItemsByUri(state.media, page.items),
-                            hasMoreMedia = hasMore,
-                            autoLoadBlockedDestination = null
-                        )
+                    appendUniqueMediaItems(pendingItems, seenUris, page.items)
+                    if (shouldPublishMediaProgress(
+                            hasPublishedProgress = hasPublishedProgress,
+                            pendingItemCount = pendingItems.size,
+                            isAtLoadedEnd = false,
+                            isScrollingNearLoadedEnd = false
+                        ) || !hasMore
+                    ) {
+                        publishPending()
+                        if (hasMore) yield()
                     }
-                    if (hasMore) delay(16L)
                 }
 
                 if (requestGeneration == mediaPaginationGeneration) {
+                    // Preserve any rows fetched before a retryable MediaStore failure.
+                    publishPending()
                     mediaPageCursor = cursor
                     _state.update { state ->
                         state.copy(
@@ -324,6 +347,7 @@ class GalleryMediaLoader(
                 throw cancelled
             } catch (_: Exception) {
                 if (requestGeneration == mediaPaginationGeneration) {
+                    publishPending()
                     _state.update { state ->
                         state.copy(
                             hasMoreMedia = hasMore,

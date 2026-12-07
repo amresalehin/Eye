@@ -565,7 +565,13 @@ fun HomeScreen(
         // selected sort/group to every row already loaded, so collections and alternate
         // sorts can safely continue one bounded page at a time instead of forcing a
         // complete device-library scan as soon as their first window is small.
-        if (sortedMedia.isEmpty() || onLoadMoreMedia == null) return@LaunchedEffect
+        if (onLoadMoreMedia == null) return@LaunchedEffect
+        // A folder/type filter can legitimately have no matches in the first MediaStore
+        // window. Continue one page at a time until a match is found or the catalogue ends.
+        if (sortedMedia.isEmpty()) {
+            onLoadMoreMedia()
+            return@LaunchedEffect
+        }
 
         snapshotFlow {
             val layoutInfo = listState.layoutInfo

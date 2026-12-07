@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,7 +57,10 @@ fun HomeViewOptionsBottomSheet(
     hideDayMonthYearAndFolderGroupOptions: Boolean = false,
     sortSectionTitle: String = "Sort Media",
     hideFolderSortSection: Boolean = false,
-    resetGridColumns: Int = 3
+    resetGridColumns: Int = 3,
+    showHiddenFilesToggle: Boolean = false,
+    showHiddenFiles: Boolean = false,
+    onShowHiddenFilesChange: (Boolean) -> Unit = {}
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -548,6 +552,83 @@ fun HomeViewOptionsBottomSheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (showHiddenFilesToggle) {
+                val sheetContext = LocalContext.current
+                val hasAllFiles = hasAllFilesAccess()
+                Surface(
+                    onClick = {
+                        if (showHiddenFiles && !hasAllFiles) {
+                            requestAllFilesAccess(sheetContext)
+                        } else {
+                            val next = !showHiddenFiles
+                            onShowHiddenFilesChange(next)
+                            if (next && !hasAllFiles) {
+                                requestAllFilesAccess(sheetContext)
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("view_options_show_hidden_files")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (showHiddenFiles) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Show Hidden Files & Folders",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (showHiddenFiles && !hasAllFiles) {
+                                        "Tap to grant All Files Access"
+                                    } else {
+                                        "Include .folders, .nomedia & Android/media"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (showHiddenFiles && !hasAllFiles) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = showHiddenFiles,
+                            onCheckedChange = { enabled ->
+                                onShowHiddenFilesChange(enabled)
+                                if (enabled && !hasAllFiles) {
+                                    requestAllFilesAccess(sheetContext)
+                                }
+                            },
+                            modifier = Modifier.testTag("view_options_switch_show_hidden_files")
+                        )
                     }
                 }
             }

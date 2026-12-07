@@ -164,7 +164,7 @@ object PreparedThumbnailCache {
             heightPx = CACHED_THUMBNAIL_HEIGHT,
             allowHardware = false,
             preferRgb565 = false,
-            writeAsync = false
+            writeAsync = true
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()

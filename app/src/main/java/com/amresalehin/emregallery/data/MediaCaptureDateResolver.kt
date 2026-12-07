@@ -14,7 +14,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -366,16 +365,22 @@ object MediaCaptureDateResolver {
             parseTakeoutTimestampMillis(text)
         }.getOrNull()
 
-    internal fun parseTakeoutTimestampMillis(jsonText: String): Long? =
-        runCatching {
-            val json = JSONObject(jsonText)
-            val photoTaken = json.optJSONObject("photoTakenTime")?.optString("timestamp")?.toLongOrNull()
-            val creation = json.optJSONObject("creationTime")?.optString("timestamp")?.toLongOrNull()
-            sequenceOf(photoTaken, creation)
-                .filterNotNull()
-                .firstOrNull { it in 1L..4_102_444_800L }
+    internal fun parseTakeoutTimestampMillis(jsonText: String): Long? {
+        // Google Takeout stores these values as JSON strings. Avoid android.org.json here:
+        // its methods are framework stubs in local JVM tests and throw "not mocked".
+        fun timestampFor(key: String): Long? {
+            val pattern = Regex(
+                "\"\\$key\"\\s*:\\s*\\{[^}]*?\"timestamp\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+))"
+            )
+            val match = pattern.find(jsonText) ?: return null
+            val raw = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            return raw.toLongOrNull()
+                ?.takeIf { it in 1L..4_102_444_800L }
                 ?.times(1_000L)
-        }.getOrNull()
+        }
+
+        return timestampFor("photoTakenTime") ?: timestampFor("creationTime")
+    }
 
     private fun ensureCacheLoaded(context: Context) {
         synchronized(cacheLock) {

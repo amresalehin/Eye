@@ -570,18 +570,15 @@ fun HomeScreen(
             return@LaunchedEffect
         }
         if (onLoadMoreMedia == null) return@LaunchedEffect
-        // A folder/type filter can legitimately have no matches in the first MediaStore
-        // window. Continue one page at a time until a match is found or the catalogue ends.
-        if (sortedMedia.isEmpty()) {
-            onLoadMoreMedia()
-            return@LaunchedEffect
-        }
 
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
             val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             val totalItems = layoutInfo.totalItemsCount
-            totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+            val nearLoadedEnd = totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+            // Do not treat a short, fully visible filtered grid as a reason to scan the
+            // rest of the device. Advance only while the user is scrolling at its end.
+            nearLoadedEnd && listState.isScrollInProgress
         }.distinctUntilChanged().collect { nearEnd ->
             if (nearEnd) {
                 onLoadMoreMedia()

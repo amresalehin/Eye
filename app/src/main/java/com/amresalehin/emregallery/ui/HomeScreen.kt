@@ -777,10 +777,9 @@ fun HomeScreen(
                             // During scrollbar scrubbing or a fast fling, speculative
                             // look-ahead must stay close to the landing viewport. The previous
                             // policy still warmed up to 120 RAM thumbnails on every large jump.
-                            // Keep viewport look-ahead bounded. Using the complete row
-                            // count here made every idle scroll event walk the entire library
-                            // just to warm at most 120 thumbnails.
-                            ramAheadRows = if (fastScrollJump) 1 else DEFAULT_RAM_LOOK_AHEAD_ROWS,
+                            // Search forward until the RAM cap is full. The planner now
+                            // stops at 120 items instead of iterating the remaining library.
+                            ramAheadRows = if (fastScrollJump) 1 else rowsSnapshot.size,
                             ramBehindRows = 0,
                             ramMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_RAM_PREFETCH_ITEMS,
                             microBatchSize = DEFAULT_RAM_MICRO_BATCH_SIZE,

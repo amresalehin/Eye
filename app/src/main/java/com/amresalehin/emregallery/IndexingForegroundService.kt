@@ -45,17 +45,51 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Owns long-running indexing jobs. No indexing coroutine is tied to a Compose lifecycle.
  * Completed media are checkpointed to the OCR cache / face-index database, so a later run
  * naturally continues with remaining media.
  */
+data class IndexingTaskSnapshot(
+    val task: String,
+    val running: Boolean = false,
+    val paused: Boolean = false,
+    val processed: Int = 0,
+    val total: Int = 0,
+    val faces: Int = -1,
+    val failed: Int = -1,
+    val photosWithFaces: Int = -1,
+    val stage: String = "downloading",
+    val bytes: Long = 0L,
+    val bytesTotal: Long = 0L,
+    val speed: Long = 0L,
+    val eta: Long = 0L,
+    val engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    val currentItemName: String = "",
+    val currentItemStatus: String = "",
+    val groupingStatus: String = "",
+    val detectionState: String = "PENDING",
+    val detectionProcessed: Int = 0,
+    val detectionTotal: Int = 0,
+    val embeddingState: String = "PENDING",
+    val embeddingProcessed: Int = 0,
+    val embeddingTotal: Int = 0,
+    val clusteringState: String = "PENDING",
+    val clusteringProcessed: Int = 0,
+    val clusteringTotal: Int = 0,
+    val error: String? = null
+)
+
 class IndexingForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var taskJob: Job? = null
-    private val pauseSignal = MutableStateFlow(false)
+    private val taskJobs = ConcurrentHashMap<String, Job>()
+    private val pauseSignals = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val prefs by lazy { getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE) }
+
+    private fun pauseSignalFor(task: String): MutableStateFlow<Boolean> =
+        pauseSignals.getOrPut(task) { MutableStateFlow(false) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,61 +97,84 @@ class IndexingForegroundService : Service() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "Media indexing", NotificationManager.IMPORTANCE_LOW)
-                .apply { description = "Progress for OCR, face indexing, and model downloads"; setShowBadge(false) }
+                .apply { description = "Progress for OCR, face indexing, AI vision, and model downloads"; setShowBadge(false) }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun stopServiceIfIdle() {
+        if (taskJobs.values.none { it.isActive }) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } else {
+            refreshAggregateNotification()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_STATUS
+        val requestedTask = intent?.getStringExtra(EXTRA_TASK)
+
         if (action == ACTION_CANCEL) {
-            taskJob?.cancel()
-            taskJob = null
-            pauseSignal.value = false
-            updateState(running = false, paused = false, error = "Cancelled")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
+            for (t in targets) {
+                taskJobs.remove(t)?.cancel()
+                pauseSignalFor(t).value = false
+                updateState(task = t, running = false, paused = false, error = "Cancelled")
+            }
+            stopServiceIfIdle()
             return START_NOT_STICKY
         }
         if (action == ACTION_PAUSE) {
-            pauseSignal.value = true
-            prefs.edit().putBoolean(KEY_PAUSED, true).apply()
-            updateState(paused = true)
-            refreshNotification("Paused")
+            val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
+            for (t in targets) {
+                pauseSignalFor(t).value = true
+                updateState(task = t, paused = true)
+            }
+            refreshAggregateNotification()
             return START_NOT_STICKY
         }
         if (action == ACTION_RESUME) {
-            pauseSignal.value = false
-            prefs.edit().putBoolean(KEY_PAUSED, false).apply()
-            updateState(paused = false)
-            refreshNotification("Resuming")
+            val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
+            for (t in targets) {
+                pauseSignalFor(t).value = false
+                updateState(task = t, paused = false)
+            }
+            refreshAggregateNotification()
             return START_NOT_STICKY
         }
         if (action == ACTION_STATUS) {
-            // Reconcile stale persisted state after process death without restarting work.
-            if (taskJob?.isActive != true) {
-                updateState(running = false, paused = false)
+            val activeKeys = taskJobs.filterValues { it.isActive }.keys
+            if (activeKeys.isEmpty()) {
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI).forEach { t ->
+                    updateState(task = t, running = false, paused = false)
+                }
                 stopSelf()
+            } else {
+                _stateVersion.update { it + 1L }
             }
             return START_NOT_STICKY
         }
 
-        val title = when (action) {
-            ACTION_START_OCR -> "OCR indexing"
-            ACTION_START_FACE -> "Face indexing"
-            ACTION_START_LOCATION -> "Map location indexing"
-            ACTION_DOWNLOAD_MODEL -> "Downloading face model"
-            ACTION_START_AI -> "AI vision indexing"
-            else -> "Media indexing"
+        val taskKey = when (action) {
+            ACTION_START_OCR -> TASK_OCR
+            ACTION_START_FACE -> TASK_FACE
+            ACTION_START_LOCATION -> TASK_LOCATION
+            ACTION_DOWNLOAD_MODEL -> TASK_MODEL
+            ACTION_START_AI -> TASK_AI
+            else -> return START_NOT_STICKY
         }
+        val title = taskDisplayName(taskKey)
         startForegroundCompat(buildNotification(title, "Starting…", 0, 0))
-        if (taskJob?.isActive == true) return START_NOT_STICKY
+        // Allow OCR, AI Vision, Face Scan, and Location to run concurrently;
+        // only guard against duplicate launches of the exact same task slot.
+        if (taskJobs[taskKey]?.isActive == true) {
+            refreshAggregateNotification()
+            return START_NOT_STICKY
+        }
 
-        // Always clear any stale paused state from a previous run on explicit Start.
-        pauseSignal.value = false
-        prefs.edit().putBoolean(KEY_PAUSED, false).apply()
-
-        taskJob = serviceScope.launch {
+        pauseSignalFor(taskKey).value = false
+        val job = serviceScope.launch {
             try {
                 when (action) {
                     ACTION_START_OCR -> runOcr(
@@ -146,21 +203,29 @@ class IndexingForegroundService : Service() {
                         retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
                     )
                 }
-                prefs.edit().putBoolean(KEY_PAUSED, false).apply()
-                updateState(running = false, paused = false, error = null)
+                updateState(task = taskKey, running = false, paused = false, error = null)
             } catch (cancelled: CancellationException) {
-                updateState(running = false, paused = false, error = "Cancelled")
+                updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
                 throw cancelled
             } catch (e: Exception) {
-                updateState(running = false, paused = false, error = e.localizedMessage ?: "Indexing failed")
+                updateState(task = taskKey, running = false, paused = false, error = e.localizedMessage ?: "Indexing failed")
             } finally {
-                taskJob = null
-                pauseSignal.value = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                taskJobs.remove(taskKey)
+                pauseSignalFor(taskKey).value = false
+                stopServiceIfIdle()
             }
         }
+        taskJobs[taskKey] = job
         return START_NOT_STICKY
+    }
+
+    private fun taskDisplayName(task: String): String = when (task) {
+        TASK_OCR -> "OCR"
+        TASK_FACE -> "Faces"
+        TASK_LOCATION -> "Map"
+        TASK_MODEL -> "Model"
+        TASK_AI -> "AI Vision"
+        else -> "Indexing"
     }
 
     private suspend fun runOcr(
@@ -217,8 +282,7 @@ class IndexingForegroundService : Service() {
                 this, Uri.parse(item.uri), selectedEngineId, selectedCodes, selectedModelId
             )
         }
-        val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
-        pauseSignal.value = initialPaused
+        val initialPaused = pauseSignalFor(TASK_OCR).value
         updateState(task = TASK_OCR, running = true, paused = initialPaused, processed = photos.size - pending.size, total = photos.size, error = null)
         val engineLabel = when {
             isDeepRead -> "Deep Read (${deepReadModel.shortName})"
@@ -232,7 +296,7 @@ class IndexingForegroundService : Service() {
         // Uses the configured throttle cooldown (0ms for unconstrained/turbo).
         val cooldown = FaceRecognitionSettings.cpuThrottleCooldownMillis(this)
         for (item in pending) {
-            awaitResume()
+            awaitResume(TASK_OCR)
             currentCoroutineContext().ensureActive()
             try {
                 val mediaUri = Uri.parse(item.uri)
@@ -249,7 +313,7 @@ class IndexingForegroundService : Service() {
                 // Failed images are attempted once per run; successful results remain checkpointed.
             }
             completed++
-            updateState(processed = completed, total = photos.size)
+            updateState(task = TASK_OCR, processed = completed, total = photos.size)
             if (completed % 4 == 0 || completed == photos.size) {
                 val titleLabel = when {
                     isDeepRead -> "Deep Read (${deepReadModel.shortName})"
@@ -354,12 +418,13 @@ class IndexingForegroundService : Service() {
             recognitionDistance = FaceRecognitionSettings.recognitionDistance(applicationContext, engineId),
             forceRescanUris = if (retryFailedOnly) targetUris ?: emptySet() else emptySet(),
             targetUrisOnly = targetUris,
-            awaitIfResumed = { awaitResume(); currentCoroutineContext().ensureActive() },
+            awaitIfResumed = { awaitResume(TASK_FACE); currentCoroutineContext().ensureActive() },
             onProgress = { p ->
                 val done = (alreadyDone + p.processed).coerceAtMost(relevantPhotos.size)
                 if (done % 3 == 0 || done == relevantPhotos.size) {
                     val faceCount = store.indexedFaceCount(engineId)
                     updateState(
+                        task = TASK_FACE,
                         processed = done,
                         total = relevantPhotos.size,
                         faces = faceCount,
@@ -422,6 +487,7 @@ class IndexingForegroundService : Service() {
                 force = force,
                 onProgress = { received, total ->
                     updateState(
+                        task = TASK_MODEL,
                         bytes = received,
                         bytesTotal = total,
                         processed = if (total > 0) (received * 100 / total).toInt().coerceIn(0, 100) else 0,
@@ -431,7 +497,7 @@ class IndexingForegroundService : Service() {
                     postProgress("Downloading face model", "${received / (1024 * 1024)} MB of ${(total / (1024 * 1024)).coerceAtLeast(1)} MB", if (total > 0) (received * 100 / total).toInt().coerceIn(0, 100) else 0, 100)
                 },
                 onStage = { stage ->
-                    updateState(stage = stage, engineId = engineId)
+                    updateState(task = TASK_MODEL, stage = stage, engineId = engineId)
                     postProgress("Preparing face model", when (stage) {
                         "connecting" -> "Connecting to model repository…"
                         "verifying" -> "Verifying cryptographic checksums…"
@@ -441,9 +507,10 @@ class IndexingForegroundService : Service() {
                         else -> "Preparing model…"
                     }, -1, 0)
                 },
-                awaitIfResumed = { awaitResume(); currentCoroutineContext().ensureActive() },
+                awaitIfResumed = { awaitResume(TASK_MODEL); currentCoroutineContext().ensureActive() },
                 onDetailedProgress = { detail ->
                     updateState(
+                        task = TASK_MODEL,
                         bytes = detail.bytesReceived,
                         bytesTotal = detail.totalBytes,
                         speed = detail.speedBytesPerSec,
@@ -460,8 +527,8 @@ class IndexingForegroundService : Service() {
         }
     }
 
-    private suspend fun awaitResume() {
-        pauseSignal.first { paused -> !paused }
+    private suspend fun awaitResume(task: String) {
+        pauseSignalFor(task).first { paused -> !paused }
         currentCoroutineContext().ensureActive()
     }
 
@@ -533,12 +600,71 @@ class IndexingForegroundService : Service() {
             putString(KEY_ERROR, error)
             apply()
         }
+        val effectiveTask = task ?: prefs.getString(KEY_TASK, "") ?: ""
+        if (effectiveTask.isNotBlank()) {
+            _taskStates.update { current ->
+                val prev = current[effectiveTask] ?: IndexingTaskSnapshot(task = effectiveTask)
+                current + (effectiveTask to prev.copy(
+                    running = running ?: prev.running,
+                    paused = paused ?: prev.paused,
+                    processed = processed ?: prev.processed,
+                    total = total ?: prev.total,
+                    faces = faces ?: prev.faces,
+                    failed = failed ?: prev.failed,
+                    photosWithFaces = photosWithFaces ?: prev.photosWithFaces,
+                    stage = stage ?: prev.stage,
+                    bytes = bytes ?: prev.bytes,
+                    bytesTotal = bytesTotal ?: prev.bytesTotal,
+                    speed = speed ?: prev.speed,
+                    eta = eta ?: prev.eta,
+                    engineId = engineId ?: prev.engineId,
+                    currentItemName = currentItemName ?: prev.currentItemName,
+                    currentItemStatus = currentItemStatus ?: prev.currentItemStatus,
+                    groupingStatus = groupingStatus ?: prev.groupingStatus,
+                    detectionState = detectionState ?: prev.detectionState,
+                    detectionProcessed = detectionProcessed ?: prev.detectionProcessed,
+                    detectionTotal = detectionTotal ?: prev.detectionTotal,
+                    embeddingState = embeddingState ?: prev.embeddingState,
+                    embeddingProcessed = embeddingProcessed ?: prev.embeddingProcessed,
+                    embeddingTotal = embeddingTotal ?: prev.embeddingTotal,
+                    clusteringState = clusteringState ?: prev.clusteringState,
+                    clusteringProcessed = clusteringProcessed ?: prev.clusteringProcessed,
+                    clusteringTotal = clusteringTotal ?: prev.clusteringTotal,
+                    error = error
+                ))
+            }
+        }
         _stateVersion.update { it + 1L }
         FaceProcessingCoordinator.refreshState()
     }
 
+    private fun refreshAggregateNotification() {
+        val active = _taskStates.value.values.filter { it.running }
+        if (active.isEmpty()) return
+        val title = if (active.size == 1) {
+            "${taskDisplayName(active.first().task)} indexing"
+        } else {
+            "Indexing (${active.size} active)"
+        }
+        val summary = active.joinToString(" · ") { snap ->
+            val label = taskDisplayName(snap.task)
+            val status = if (snap.paused) "Paused" else if (snap.total > 0) "${snap.processed}/${snap.total}" else "Running"
+            "$label: $status"
+        }
+        val totalProcessed = active.sumOf { it.processed.coerceAtLeast(0) }
+        val totalMax = active.sumOf { it.total.coerceAtLeast(0) }
+        getSystemService(NotificationManager::class.java).notify(
+            NOTIFICATION_ID,
+            buildNotification(title, summary, totalProcessed, totalMax)
+        )
+    }
+
     private fun postProgress(title: String, message: String, progress: Int, max: Int) {
-        updateState()
+        val activeCount = _taskStates.value.values.count { it.running }
+        if (activeCount > 1) {
+            refreshAggregateNotification()
+            return
+        }
         val notification = buildNotification(title, message, progress, max)
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, notification)
@@ -553,13 +679,12 @@ class IndexingForegroundService : Service() {
         val pending = if (rescanAll) photos else photos.filterNot { cached.containsKey(it.uri) }
         var locatedCount = cached.values.count { it.point != null }
         val doneCount = photos.size - pending.size
-        val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
-        pauseSignal.value = initialPaused
+        val initialPaused = pauseSignalFor(TASK_LOCATION).value
         updateState(task = TASK_LOCATION, running = true, paused = initialPaused, processed = doneCount, total = photos.size, faces = locatedCount, error = null)
         postProgress("Map location indexing", "Scanning ${pending.size} photos for GPS geotags", doneCount, photos.size)
         var completed = doneCount
         for (item in pending) {
-            awaitResume()
+            awaitResume(TASK_LOCATION)
             currentCoroutineContext().ensureActive()
             val point = withContext(Dispatchers.IO) {
                 com.amresalehin.emregallery.data.PhotoMapLocationCache.extractLocation(applicationContext, item.uri, isVideo = item.isVideo)
@@ -569,7 +694,7 @@ class IndexingForegroundService : Service() {
             }
             if (point != null) locatedCount++
             completed++
-            updateState(processed = completed, total = photos.size, faces = locatedCount)
+            updateState(task = TASK_LOCATION, processed = completed, total = photos.size, faces = locatedCount)
             if (completed % 8 == 0 || completed == photos.size) {
                 postProgress("Map location indexing", "Scanned $completed of ${photos.size} photos · $locatedCount geotagged", completed, photos.size)
             }
@@ -744,6 +869,8 @@ class IndexingForegroundService : Service() {
     companion object {
         private val _stateVersion = MutableStateFlow(0L)
         val stateVersion: StateFlow<Long> = _stateVersion.asStateFlow()
+        private val _taskStates = MutableStateFlow<Map<String, IndexingTaskSnapshot>>(emptyMap())
+        val taskStates: StateFlow<Map<String, IndexingTaskSnapshot>> = _taskStates.asStateFlow()
 
         const val STATE_PREFS = "indexing_service_state"
         const val KEY_TASK = "task"
@@ -776,9 +903,9 @@ class IndexingForegroundService : Service() {
 
         const val TASK_LOCATION = "location"
         const val TASK_AI = "ai"
-        private const val TASK_OCR = "ocr"
-        private const val TASK_FACE = "face"
-        private const val TASK_MODEL = "model"
+        const val TASK_OCR = "ocr"
+        const val TASK_FACE = "face"
+        const val TASK_MODEL = "model"
         private const val CHANNEL_ID = "media_indexing"
         private const val NOTIFICATION_ID = 4107
         private const val ACTION_START_OCR = "com.amresalehin.emregallery.indexing.START_OCR"
@@ -799,6 +926,7 @@ class IndexingForegroundService : Service() {
         const val EXTRA_ENGINE_ID = "engine_id"
         const val EXTRA_RETRY_FAILED_ONLY = "retry_failed_only"
         const val EXTRA_FOLDERS = "face_indexing_folders"
+        const val EXTRA_TASK = "task"
 
         private fun command(context: Context, action: String, configure: Intent.() -> Unit = {}) {
             val intent = Intent(context, IndexingForegroundService::class.java).setAction(action).apply(configure)
@@ -875,9 +1003,15 @@ class IndexingForegroundService : Service() {
                 putExtra(EXTRA_RETRY_FAILED_ONLY, retryFailedOnly)
             }
 
-        fun pause(context: Context) = command(context, ACTION_PAUSE)
-        fun resume(context: Context) = command(context, ACTION_RESUME)
-        fun cancel(context: Context) = command(context, ACTION_CANCEL)
+        fun pause(context: Context, task: String? = null) = command(context, ACTION_PAUSE) {
+            if (task != null) putExtra(EXTRA_TASK, task)
+        }
+        fun resume(context: Context, task: String? = null) = command(context, ACTION_RESUME) {
+            if (task != null) putExtra(EXTRA_TASK, task)
+        }
+        fun cancel(context: Context, task: String? = null) = command(context, ACTION_CANCEL) {
+            if (task != null) putExtra(EXTRA_TASK, task)
+        }
         fun status(context: Context) = command(context, ACTION_STATUS)
     }
 }

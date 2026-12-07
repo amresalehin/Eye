@@ -93,7 +93,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var locationStartProcessed: Int = 0
     private var aiStartTimeMillis: Long = 0L
     private var aiStartProcessed: Int = 0
-    @Volatile private var optimisticActionGuardUntilMs: Long = 0L
+    private val optimisticGuardUntilByTask = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
         updateEngineState()
@@ -370,44 +370,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private fun startServiceMonitoring() {
         viewModelScope.launch {
             IndexingForegroundService.status(context)
-            var wasRunning = false
-            val prefs = context.getSharedPreferences(
-                IndexingForegroundService.STATE_PREFS,
-                Context.MODE_PRIVATE
-            )
-            IndexingForegroundService.stateVersion.conflate().collect {
-                // Event-driven: wakes up only when IndexingForegroundService writes state (zero idle polling)
-                val task = prefs.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
-                val running = prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false)
-                val paused = prefs.getBoolean(IndexingForegroundService.KEY_PAUSED, false)
-                val processed = prefs.getInt(IndexingForegroundService.KEY_PROCESSED, 0)
-                val total = prefs.getInt(IndexingForegroundService.KEY_TOTAL, 0)
-                val faces = prefs.getInt(IndexingForegroundService.KEY_FACES, -1)
-                val failed = prefs.getInt(IndexingForegroundService.KEY_FAILED, -1)
-                val photosWithFaces = prefs.getInt(IndexingForegroundService.KEY_PHOTOS_WITH_FACES, -1)
-                val stage = prefs.getString(IndexingForegroundService.KEY_STAGE, "downloading") ?: "downloading"
-                val bytes = prefs.getLong(IndexingForegroundService.KEY_BYTES, 0L)
-                val bytesTotal = prefs.getLong(IndexingForegroundService.KEY_BYTES_TOTAL, 0L)
-                val speed = prefs.getLong(IndexingForegroundService.KEY_SPEED, 0L)
-                val eta = prefs.getLong(IndexingForegroundService.KEY_ETA, 0L)
-                val error = prefs.getString(IndexingForegroundService.KEY_ERROR, null)
-                val engineId = prefs.getString(IndexingForegroundService.KEY_ENGINE_ID, BuffaloLFaceEngine.ENGINE_ID) ?: BuffaloLFaceEngine.ENGINE_ID
-                val currentItem = prefs.getString(IndexingForegroundService.KEY_CURRENT_ITEM_NAME, "") ?: ""
-                val currentStatus = prefs.getString(IndexingForegroundService.KEY_CURRENT_ITEM_STATUS, "") ?: ""
-                val groupingStatus = prefs.getString(IndexingForegroundService.KEY_GROUPING_STATUS, "") ?: ""
-
-                val detStateStr = prefs.getString(IndexingForegroundService.KEY_DETECTION_STATE, "PENDING") ?: "PENDING"
-                val detProcessed = prefs.getInt(IndexingForegroundService.KEY_DETECTION_PROCESSED, 0)
-                val detTotal = prefs.getInt(IndexingForegroundService.KEY_DETECTION_TOTAL, 0)
-
-                val embStateStr = prefs.getString(IndexingForegroundService.KEY_EMBEDDING_STATE, "PENDING") ?: "PENDING"
-                val embProcessed = prefs.getInt(IndexingForegroundService.KEY_EMBEDDING_PROCESSED, 0)
-                val embTotal = prefs.getInt(IndexingForegroundService.KEY_EMBEDDING_TOTAL, 0)
-
-                val cluStateStr = prefs.getString(IndexingForegroundService.KEY_CLUSTERING_STATE, "PENDING") ?: "PENDING"
-                val cluProcessed = prefs.getInt(IndexingForegroundService.KEY_CLUSTERING_PROCESSED, 0)
-                val cluTotal = prefs.getInt(IndexingForegroundService.KEY_CLUSTERING_TOTAL, 0)
-
+            val prevRunningByTask = mutableMapOf<String, Boolean>()
+            IndexingForegroundService.taskStates.conflate().collect { snapshots ->
+                val now = System.currentTimeMillis()
                 fun parseStage(stateStr: String, proc: Int, tot: Int): com.amresalehin.emregallery.face.StageProgress {
                     val s = runCatching { com.amresalehin.emregallery.face.StageState.valueOf(stateStr) }
                         .getOrDefault(com.amresalehin.emregallery.face.StageState.PENDING)
@@ -415,10 +380,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     return com.amresalehin.emregallery.face.StageProgress(s, proc, tot, pct)
                 }
 
-                val detStage = parseStage(detStateStr, detProcessed, detTotal)
-                val embStage = parseStage(embStateStr, embProcessed, embTotal)
-                val cluStage = parseStage(cluStateStr, cluProcessed, cluTotal)
-
+                var anyFinished = false
                 _uiState.update { state ->
                     var newOcr = state.ocr
                     var newAi = state.ai
@@ -428,132 +390,133 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     var newDownload = state.modelDownload
                     var newEnteDownload = state.enteModelDownload
 
-                    when (task) {
-                        "ocr" -> {
-                            val ipm = if (running && !paused) {
-                                calculateRate(processed - ocrStartProcessed, ocrStartTimeMillis)
-                            } else 0
+                    snapshots[IndexingForegroundService.TASK_OCR]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_OCR] ?: 0L)
+                        if (snap.running || !guarded) {
+                            val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - ocrStartProcessed, ocrStartTimeMillis) else 0
                             newOcr = newOcr.copy(
-                                isRunning = running,
-                                isPaused = paused,
-                                processed = if (total > 0) processed else newOcr.processed,
+                                isRunning = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                processed = if (snap.total > 0) snap.processed else newOcr.processed,
                                 itemsPerMinute = ipm
                             )
                         }
-                        "face" -> {
-                            if (engineId == EnteFaceConstants.ENGINE_ID) {
-                                val ipm = if (running && !paused) {
-                                    calculateRate(processed - enteFaceStartProcessed, enteFaceStartTimeMillis)
-                                } else 0
-                                val effectiveProc = if (total > 0) processed else newEnteFace.processed
-                                val effectiveFailed = if (failed >= 0) failed else newEnteFace.failedCount
-                                val effectiveSucc = if (photosWithFaces >= 0) photosWithFaces else newEnteFace.successfulCount
-                                newEnteFace = newEnteFace.copy(
-                                    isRunning = running,
-                                    isPaused = paused,
-                                    processed = effectiveProc,
-                                    successfulCount = effectiveSucc,
-                                    totalDetected = if (faces >= 0) faces else newEnteFace.totalDetected,
-                                    failedCount = effectiveFailed,
-                                    error = error,
-                                    itemsPerMinute = ipm,
-                                    currentItemName = currentItem,
-                                    currentItemStatus = currentStatus,
-                                    groupingStatus = groupingStatus,
-                                    activeEngineId = engineId,
-                                    detectionStage = detStage,
-                                    embeddingStage = embStage,
-                                    clusteringStage = cluStage
-                                )
-                            } else {
-                                val ipm = if (running && !paused) {
-                                    calculateRate(processed - faceStartProcessed, faceStartTimeMillis)
-                                } else 0
-                                val effectiveProc = if (total > 0) processed else newFace.processed
-                                val effectiveFailed = if (failed >= 0) failed else newFace.failedCount
-                                val effectiveSucc = if (photosWithFaces >= 0) photosWithFaces else newFace.successfulCount
-                                newFace = newFace.copy(
-                                    isRunning = running,
-                                    isPaused = paused,
-                                    processed = effectiveProc,
-                                    successfulCount = effectiveSucc,
-                                    totalDetected = if (faces >= 0) faces else newFace.totalDetected,
-                                    failedCount = effectiveFailed,
-                                    error = error,
-                                    itemsPerMinute = ipm,
-                                    currentItemName = currentItem,
-                                    currentItemStatus = currentStatus,
-                                    groupingStatus = groupingStatus,
-                                    activeEngineId = engineId,
-                                    detectionStage = detStage,
-                                    embeddingStage = embStage,
-                                    clusteringStage = cluStage
-                                )
-                            }
-                        }
-                        "model" -> {
-                            if (engineId == EnteFaceConstants.ENGINE_ID) {
-                                newEnteDownload = newEnteDownload.copy(
-                                    isDownloading = running,
-                                    isPaused = paused,
-                                    stage = stage,
-                                    bytesReceived = bytes,
-                                    totalBytes = bytesTotal,
-                                    speedBytesPerSec = speed,
-                                    etaSeconds = eta,
-                                    engineId = engineId,
-                                    error = error
-                                )
-                            } else {
-                                newDownload = newDownload.copy(
-                                    isDownloading = running,
-                                    isPaused = paused,
-                                    stage = stage,
-                                    bytesReceived = bytes,
-                                    totalBytes = bytesTotal,
-                                    speedBytesPerSec = speed,
-                                    etaSeconds = eta,
-                                    engineId = engineId,
-                                    error = error
-                                )
-                            }
-                        }
-                        "location" -> {
-                            val ipm = if (running && !paused) {
-                                calculateRate(processed - locationStartProcessed, locationStartTimeMillis)
-                            } else 0
-                            newLocation = newLocation.copy(
-                                isRunning = running,
-                                isPaused = paused,
-                                processed = if (total > 0) processed else newLocation.processed,
-                                locatedCount = if (faces >= 0) faces else newLocation.locatedCount,
-                                itemsPerMinute = ipm
-                            )
-                        }
-                        "ai" -> {
-                            val ipm = if (running && !paused) {
-                                calculateRate(processed - aiStartProcessed, aiStartTimeMillis)
-                            } else 0
-                            newAi = newAi.copy(
-                                isRunning = running,
-                                isPaused = paused,
-                                processed = if (total > 0) processed else newAi.processed,
-                                failedCount = if (failed >= 0) failed else newAi.failedCount,
-                                currentItemName = currentItem,
-                                error = error,
-                                itemsPerMinute = ipm
-                            )
-                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_OCR] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_OCR] = snap.running
                     }
 
-                    if (!running && System.currentTimeMillis() >= optimisticActionGuardUntilMs) {
-                        newOcr = newOcr.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)
-                        newAi = newAi.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")
-                        newFace = newFace.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")
-                        newEnteFace = newEnteFace.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")
-                        newLocation = newLocation.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)
-                        newDownload = newDownload.copy(isDownloading = false, isPaused = false)
-                        newEnteDownload = newEnteDownload.copy(isDownloading = false, isPaused = false)
+                    snapshots[IndexingForegroundService.TASK_AI]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_AI] ?: 0L)
+                        if (snap.running || !guarded) {
+                            val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - aiStartProcessed, aiStartTimeMillis) else 0
+                            newAi = newAi.copy(
+                                isRunning = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                processed = if (snap.total > 0) snap.processed else newAi.processed,
+                                failedCount = if (snap.failed >= 0) snap.failed else newAi.failedCount,
+                                currentItemName = if (snap.running) snap.currentItemName else "",
+                                error = snap.error,
+                                itemsPerMinute = ipm
+                            )
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_AI] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_AI] = snap.running
+                    }
+
+                    snapshots[IndexingForegroundService.TASK_FACE]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_FACE] ?: 0L)
+                        if (snap.running || !guarded) {
+                            val detStage = parseStage(snap.detectionState, snap.detectionProcessed, snap.detectionTotal)
+                            val embStage = parseStage(snap.embeddingState, snap.embeddingProcessed, snap.embeddingTotal)
+                            val cluStage = parseStage(snap.clusteringState, snap.clusteringProcessed, snap.clusteringTotal)
+                            if (snap.engineId == EnteFaceConstants.ENGINE_ID) {
+                                val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - enteFaceStartProcessed, enteFaceStartTimeMillis) else 0
+                                newEnteFace = newEnteFace.copy(
+                                    isRunning = snap.running,
+                                    isPaused = if (snap.running) snap.paused else false,
+                                    processed = if (snap.total > 0) snap.processed else newEnteFace.processed,
+                                    successfulCount = if (snap.photosWithFaces >= 0) snap.photosWithFaces else newEnteFace.successfulCount,
+                                    totalDetected = if (snap.faces >= 0) snap.faces else newEnteFace.totalDetected,
+                                    failedCount = if (snap.failed >= 0) snap.failed else newEnteFace.failedCount,
+                                    error = snap.error,
+                                    itemsPerMinute = ipm,
+                                    currentItemName = if (snap.running) snap.currentItemName else "",
+                                    currentItemStatus = snap.currentItemStatus,
+                                    groupingStatus = snap.groupingStatus,
+                                    activeEngineId = snap.engineId,
+                                    detectionStage = detStage,
+                                    embeddingStage = embStage,
+                                    clusteringStage = cluStage
+                                )
+                            } else {
+                                val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - faceStartProcessed, faceStartTimeMillis) else 0
+                                newFace = newFace.copy(
+                                    isRunning = snap.running,
+                                    isPaused = if (snap.running) snap.paused else false,
+                                    processed = if (snap.total > 0) snap.processed else newFace.processed,
+                                    successfulCount = if (snap.photosWithFaces >= 0) snap.photosWithFaces else newFace.successfulCount,
+                                    totalDetected = if (snap.faces >= 0) snap.faces else newFace.totalDetected,
+                                    failedCount = if (snap.failed >= 0) snap.failed else newFace.failedCount,
+                                    error = snap.error,
+                                    itemsPerMinute = ipm,
+                                    currentItemName = if (snap.running) snap.currentItemName else "",
+                                    currentItemStatus = snap.currentItemStatus,
+                                    groupingStatus = snap.groupingStatus,
+                                    activeEngineId = snap.engineId,
+                                    detectionStage = detStage,
+                                    embeddingStage = embStage,
+                                    clusteringStage = cluStage
+                                )
+                            }
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_FACE] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_FACE] = snap.running
+                    }
+
+                    snapshots[IndexingForegroundService.TASK_MODEL]?.let { snap ->
+                        if (snap.engineId == EnteFaceConstants.ENGINE_ID) {
+                            newEnteDownload = newEnteDownload.copy(
+                                isDownloading = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                stage = snap.stage,
+                                bytesReceived = snap.bytes,
+                                totalBytes = snap.bytesTotal,
+                                speedBytesPerSec = snap.speed,
+                                etaSeconds = snap.eta,
+                                engineId = snap.engineId,
+                                error = snap.error
+                            )
+                        } else {
+                            newDownload = newDownload.copy(
+                                isDownloading = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                stage = snap.stage,
+                                bytesReceived = snap.bytes,
+                                totalBytes = snap.bytesTotal,
+                                speedBytesPerSec = snap.speed,
+                                etaSeconds = snap.eta,
+                                engineId = snap.engineId,
+                                error = snap.error
+                            )
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_MODEL] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_MODEL] = snap.running
+                    }
+
+                    snapshots[IndexingForegroundService.TASK_LOCATION]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_LOCATION] ?: 0L)
+                        if (snap.running || !guarded) {
+                            val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - locationStartProcessed, locationStartTimeMillis) else 0
+                            newLocation = newLocation.copy(
+                                isRunning = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                processed = if (snap.total > 0) snap.processed else newLocation.processed,
+                                locatedCount = if (snap.faces >= 0) snap.faces else newLocation.locatedCount,
+                                itemsPerMinute = ipm
+                            )
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_LOCATION] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_LOCATION] = snap.running
                     }
 
                     state.copy(
@@ -567,11 +530,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     )
                 }
 
-                if (wasRunning && !running) {
+                if (anyFinished) {
                     refreshCounts()
                 }
-                wasRunning = running
-                // Conflated event-driven updates without artificial 250ms UI lag
             }
         }
     }
@@ -602,13 +563,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             } else {
                 _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isPaused = paused)) }
             }
-            if (paused) IndexingForegroundService.pause(context) else IndexingForegroundService.resume(context)
+            if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_FACE) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_FACE)
             return
         }
 
-        // Single heavy task constraint: do not run face finding if another heavy job is active
-        if (state.ocr.isRunning || state.ai.isRunning || state.modelDownload.isDownloading ||
-            state.enteModelDownload.isDownloading || state.faceFinding.isRunning || state.enteFaceFinding.isRunning
+        // Only prevent concurrent face/model tasks on the shared face store; OCR and AI Vision can run concurrently.
+        if (state.modelDownload.isDownloading || state.enteModelDownload.isDownloading ||
+            state.faceFinding.isRunning || state.enteFaceFinding.isRunning
         ) return
 
         val scopedFacePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, currentPhotos) { it.relativePath }
@@ -641,7 +602,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             faceStartProcessed = state.faceFinding.processed
             _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isRunning = true, isPaused = false)) }
         }
-        optimisticActionGuardUntilMs = System.currentTimeMillis() + 1_500L
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_FACE] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startFace(context, rescanAll = false, engineId = engineId)
     }
 
@@ -659,7 +620,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopFaceFinding(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
-        IndexingForegroundService.cancel(context)
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_FACE)
         if (engineId == EnteFaceConstants.ENGINE_ID) {
             _uiState.update { it.copy(enteFaceFinding = it.enteFaceFinding.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)) }
         } else {
@@ -673,9 +634,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ) {
         val state = _uiState.value
-        if (state.ocr.isRunning || state.ai.isRunning || state.faceFinding.isRunning ||
-            state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
-        ) return
+        // Location indexing can run concurrently with OCR, AI Vision, and Face Scan.
 
         val isInstalled = if (engineId == EnteFaceConstants.ENGINE_ID) state.engine.isEnteInstalled else state.engine.isBuffaloLInstalled
         if (!isInstalled) {
@@ -736,7 +695,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun cancelModelDownload(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
-        IndexingForegroundService.cancel(context)
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_MODEL)
         if (engineId == EnteFaceConstants.ENGINE_ID) {
             _uiState.update {
                 it.copy(enteModelDownload = it.enteModelDownload.copy(isDownloading = false, isPaused = false))
@@ -1067,7 +1026,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopLocationIndexing() {
-        IndexingForegroundService.cancel(context)
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_LOCATION)
         _uiState.update { it.copy(location = it.location.copy(isRunning = false, isPaused = false)) }
     }
 
@@ -1086,12 +1045,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         if (state.ocr.isRunning) {
             val paused = !state.ocr.isPaused
             _uiState.update { it.copy(ocr = it.ocr.copy(isPaused = paused)) }
-            if (paused) IndexingForegroundService.pause(context) else IndexingForegroundService.resume(context)
+            if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_OCR) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_OCR)
             return
         }
-        if (state.location.isRunning || state.ai.isRunning || state.faceFinding.isRunning ||
-            state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
-        ) return
+        // OCR can run concurrently with AI Vision, Face Scan, and Location.
         val scopedOcrTotal = OcrIndexingSettings.filterMediaForOcrIndexing(
             context,
             currentPhotos
@@ -1101,7 +1058,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         ocrStartTimeMillis = System.currentTimeMillis()
         ocrStartProcessed = state.ocr.processed
         _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false)) }
-        optimisticActionGuardUntilMs = System.currentTimeMillis() + 1_500L
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_OCR] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startOcr(
             context = context,
             languages = currentOcrLanguages.toList(),
@@ -1114,7 +1071,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopOcr() {
-        IndexingForegroundService.cancel(context)
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = false, isPaused = false)) }
     }
 
@@ -1149,32 +1106,28 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         if (state.ai.isRunning) {
             val paused = !state.ai.isPaused
             _uiState.update { it.copy(ai = it.ai.copy(isPaused = paused)) }
-            if (paused) IndexingForegroundService.pause(context) else IndexingForegroundService.resume(context)
+            if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_AI) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_AI)
             return
         }
-        if (state.ocr.isRunning || state.location.isRunning || state.faceFinding.isRunning ||
-            state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
-        ) return
+        // AI Vision can run concurrently with OCR, Face Scan, and Location.
         if (state.ai.processed >= state.ai.scopedTotalPhotos) return
 
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = state.ai.processed
         _uiState.update { it.copy(ai = it.ai.copy(isRunning = true, isPaused = false, error = null)) }
-        optimisticActionGuardUntilMs = System.currentTimeMillis() + 1_500L
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_AI] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startAi(context, rescanAll = false, retryFailedOnly = false)
     }
 
     fun stopAiIndexing() {
-        IndexingForegroundService.cancel(context)
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_AI)
         _uiState.update { it.copy(ai = it.ai.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")) }
     }
 
     fun clearAndReindexAi() {
         val state = _uiState.value
         if (!state.ai.hasApiKey || state.ai.scopedTotalPhotos <= 0) return
-        if (state.ocr.isRunning || state.location.isRunning || state.faceFinding.isRunning ||
-            state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
-        ) return
+        // AI Vision can run concurrently with OCR, Face Scan, and Location.
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = 0
         _uiState.update { it.copy(ai = it.ai.copy(isRunning = true, isPaused = false, processed = 0, failedCount = 0, error = null)) }
@@ -1184,9 +1137,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun retryFailedAi() {
         val state = _uiState.value
         if (!state.ai.hasApiKey || state.ai.isRunning) return
-        if (state.ocr.isRunning || state.location.isRunning || state.faceFinding.isRunning ||
-            state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
-        ) return
+        // AI Vision can run concurrently with OCR, Face Scan, and Location.
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = state.ai.processed
         _uiState.update { it.copy(ai = it.ai.copy(isRunning = true, isPaused = false, error = null)) }

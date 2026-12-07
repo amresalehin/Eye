@@ -155,6 +155,7 @@ class FaceIndexingRepository(
                 dimension = actualDimension
             )
 
+            var photosWithFacesSincePublish = 0
             for ((index, item) in pending.withIndex()) {
                 awaitIfResumed()
                 currentCoroutineContext().ensureActive()
@@ -285,7 +286,34 @@ class FaceIndexingRepository(
                         store.pruneStaleFacesForMedia(item.uri, engineId, detections.map { it.faceIndex })
                         facesFound += detections.size
                         photosWithFaces++
+                        photosWithFacesSincePublish++
                         lastItemStatus = "Indexed ${detections.size} face${if (detections.size > 1) "s" else ""}"
+
+                        // Publish live PeopleScreen updates while the scan is running instead of
+                        // waiting until 100% of photos finish indexing.
+                        val liveStrategy = engineFactory.clusteringStrategy
+                        if (liveStrategy == null) {
+                            if (photosWithFaces == 1 || photosWithFacesSincePublish >= 4) {
+                                photosWithFacesSincePublish = 0
+                                runCatching { store.ensurePersonCovers(engineId) }
+                                FaceStoreEvents.notifyAllUpdated()
+                            }
+                        } else if (photosWithFaces == 3 || photosWithFacesSincePublish >= 12) {
+                            photosWithFacesSincePublish = 0
+                            runCatching {
+                                liveStrategy.clusterFaces(
+                                    store = store,
+                                    mediaUris = pending.take(index + 1).map { it.uri },
+                                    engineId = engineId,
+                                    modelVersion = engineFactory.modelVersion,
+                                    embeddingDimension = actualDimension,
+                                    maxDistance = recognitionDistance,
+                                    onProgress = { _, _ -> }
+                                )
+                                store.ensurePersonCovers(engineId)
+                            }
+                            FaceStoreEvents.notifyAllUpdated()
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

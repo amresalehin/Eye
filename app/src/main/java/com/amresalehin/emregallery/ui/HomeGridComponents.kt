@@ -397,11 +397,31 @@ internal fun HomeFastScrollbar(
             }
     }
 
-    // The sort-value pill is a fast-scroll affordance, not a normal-scroll
-    // indicator. Keep it hidden during touch scrolling and show it only while the
-    // user is actively dragging the scrollbar thumb.
-    LaunchedEffect(dragging) {
-        normalScrollPillVisible = dragging
+    // Show the current grouping pill during fast-scroll drag and once normal scrolling
+    // moves past the reveal threshold, hiding cleanly after scroll settles.
+    LaunchedEffect(dragging, listState) {
+        if (dragging) {
+            normalScrollPillVisible = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    val startIndex = listState.firstVisibleItemIndex
+                    snapshotFlow { listState.firstVisibleItemIndex }
+                        .collect { currentIndex ->
+                            if (hasReachedNormalScrollDatePillThreshold(startIndex, currentIndex)) {
+                                normalScrollPillVisible = true
+                            }
+                        }
+                } else {
+                    delay(650)
+                    if (!dragging && !listState.isScrollInProgress) {
+                        normalScrollPillVisible = false
+                    }
+                }
+            }
     }
 
     val scrollbarAlpha by animateFloatAsState(
@@ -475,6 +495,9 @@ internal fun HomeFastScrollbar(
             // tracks finger movement 1:1 without waiting for LazyListState round-trips.
             val dragThumbTopState = remember(listState) {
                 mutableFloatStateOf(Float.NaN)
+            }
+            val dragTargetItemIndexState = remember(listState) {
+                mutableIntStateOf(-1)
             }
             LaunchedEffect(listState) {
                 // Geometry and scroll position share one frame-coalesced stream. Updating
@@ -668,6 +691,7 @@ internal fun HomeFastScrollbar(
                                                 itemSizePx = geometry.firstVisibleItemSizePx,
                                                 maxValidIndex = (totalItems - 1).coerceAtLeast(0)
                                             )
+                                            dragTargetItemIndexState.intValue = target.itemIndex
                                             scrollTargets.trySend(target)
                                         }
                                     }
@@ -697,6 +721,7 @@ internal fun HomeFastScrollbar(
                                             )
                                             dragging = false
                                             dragThumbTopState.floatValue = Float.NaN
+                                            dragTargetItemIndexState.intValue = -1
                                         }
                                     } finally {
                                         if (!deferScrollCleanup) {
@@ -704,6 +729,7 @@ internal fun HomeFastScrollbar(
                                             scrollJob.cancel()
                                             dragging = false
                                             dragThumbTopState.floatValue = Float.NaN
+                                            dragTargetItemIndexState.intValue = -1
                                         }
                                     }
                                 }
@@ -712,14 +738,31 @@ internal fun HomeFastScrollbar(
                 ) {
                 }
             }
+            val liveDragSectionProvider: () -> FastScrollSection? = {
+                val dragIdx = dragTargetItemIndexState.intValue
+                if (dragging && dragIdx >= 0) {
+                    findActiveFastScrollSection(sections, dragIdx)
+                        ?: findActiveFastScrollSection(previewSections, dragIdx)
+                } else {
+                    activeGroupSectionState.value ?: activeSortPreviewSectionState.value
+                }
+            }
+            if (dragging && scrollbarGeometry.canScroll && sections.isNotEmpty()) {
+                FastScrollbarMilestoneLabels(
+                    sections = sections,
+                    geometry = scrollbarGeometry,
+                    activeSectionProvider = liveDragSectionProvider,
+                    viewportHeightPx = viewportHeightPx
+                )
+            }
             FastScrollbarPreviewPill(
                 visible = dragging || normalScrollPillVisible,
                 canScroll = scrollbarGeometry.canScroll,
-                activeSectionProvider = { activeSortPreviewSectionState.value },
+                activeSectionProvider = liveDragSectionProvider,
                 scrollbarMetricsState = scrollbarMetricsState,
                 dragThumbTopState = dragThumbTopState,
                 viewportHeightPx = viewportHeightPx,
-                pillAlphaProvider = { scrollbarAlpha }
+                pillAlphaProvider = { if (dragging) 1f else scrollbarAlpha }
             )
         }
     }
@@ -1056,9 +1099,9 @@ internal fun HomeFastGridScrollbar(
         }
 
         FastScrollbarPreviewPill(
-            visible = dragging,
+            visible = dragging || scrollbarVisible,
             canScroll = scrollbarGeometry.canScroll,
-            activeSectionProvider = { activePreviewSection },
+            activeSectionProvider = { activeGroupSection ?: activePreviewSection },
             scrollbarMetricsState = scrollbarMetricsState,
             dragThumbTopState = dragThumbTopState,
             viewportHeightPx = viewportHeightPx,
@@ -1378,15 +1421,81 @@ internal fun HomeFastStaggeredGridScrollbar(
             }
         }
 
+        if (dragging && scrollbarGeometry.canScroll && sections.isNotEmpty()) {
+            FastScrollbarMilestoneLabels(
+                sections = sections,
+                geometry = scrollbarGeometry,
+                activeSectionProvider = { activeGroupSection ?: activePreviewSection },
+                viewportHeightPx = viewportHeightPx
+            )
+        }
         FastScrollbarPreviewPill(
-            visible = dragging,
+            visible = dragging || scrollbarVisible,
             canScroll = scrollbarGeometry.canScroll,
-            activeSectionProvider = { activePreviewSection },
+            activeSectionProvider = { activeGroupSection ?: activePreviewSection },
             scrollbarMetricsState = scrollbarMetricsState,
             dragThumbTopState = dragThumbTopState,
             viewportHeightPx = viewportHeightPx,
-            pillAlphaProvider = { scrollbarAlpha }
+            pillAlphaProvider = { if (dragging) 1f else scrollbarAlpha }
         )
+    }
+}
+
+/**
+ * Displays non-overlapping grouping labels beside the major fast-scroll track dots while
+ * the user drags the thumb, so they can jump straight to a target group without guessing.
+ */
+@Composable
+private fun BoxScope.FastScrollbarMilestoneLabels(
+    sections: List<FastScrollSection>,
+    geometry: FastScrollbarGeometry,
+    activeSectionProvider: () -> FastScrollSection?,
+    viewportHeightPx: Float
+) {
+    if (sections.isEmpty() || !geometry.canScroll || geometry.totalItemsCount <= 0 || viewportHeightPx <= 0f) return
+    val density = LocalDensity.current
+    val minSpacingPx = with(density) { 44.dp.toPx() }
+    val labelHeightPx = with(density) { 24.dp.toPx() }
+
+    val milestones = remember(sections, geometry.totalItemsCount, geometry.maxIndex, geometry.thumbHeightPx, geometry.maxThumbTravelPx, viewportHeightPx, minSpacingPx) {
+        val placed = ArrayList<Pair<FastScrollSection, Float>>()
+        var lastY = -minSpacingPx
+        for (section in sections) {
+            if (section.label.isBlank() || section.itemIndex !in 0 until geometry.totalItemsCount) continue
+            val markerTop = (section.itemIndex.toFloat() / geometry.maxIndex).coerceIn(0f, 1f) * geometry.maxThumbTravelPx
+            val markerY = (markerTop + geometry.thumbHeightPx / 2f).coerceIn(labelHeightPx / 2f, (viewportHeightPx - labelHeightPx / 2f).coerceAtLeast(labelHeightPx / 2f))
+            if (markerY - lastY >= minSpacingPx) {
+                placed.add(section to markerY)
+                lastY = markerY
+            }
+        }
+        placed
+    }
+    val activeLabel = activeSectionProvider()?.label
+
+    milestones.forEach { (section, markerY) ->
+        val isActive = section.label == activeLabel
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .widthIn(max = 128.dp)
+                .graphicsLayer {
+                    translationX = -38.dp.toPx()
+                    translationY = (markerY - labelHeightPx / 2f).coerceIn(0f, (viewportHeightPx - labelHeightPx).coerceAtLeast(0f))
+                    alpha = if (isActive) 0f else 0.88f
+                },
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ) {
+            Text(
+                text = section.label,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

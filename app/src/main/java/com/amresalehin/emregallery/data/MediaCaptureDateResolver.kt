@@ -437,7 +437,10 @@ object MediaCaptureDateResolver {
                 runCatching {
                     DataInputStream(BufferedInputStream(AtomicFile(file).openRead())).use { input ->
                         require(input.readInt() == CACHE_MAGIC)
-                        require(input.readInt() == CACHE_VERSION)
+                        val storedVersion = input.readInt()
+                        // Version 3 has the same serialized entry layout. Keep those existing
+                        // EXIF results instead of forcing a full-library reparse on upgrade.
+                        require(storedVersion in 3..CACHE_VERSION)
                         val count = input.readInt()
                         require(count in 0..MAX_CACHE_ENTRIES)
                         repeat(count) {

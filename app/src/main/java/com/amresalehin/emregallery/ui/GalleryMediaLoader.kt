@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 private const val INITIAL_MEDIA_PAGE_SIZE = 90
 private const val MEDIA_INDEX_PAGE_SIZE = 400

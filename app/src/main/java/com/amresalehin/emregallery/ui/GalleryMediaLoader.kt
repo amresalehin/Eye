@@ -292,7 +292,10 @@ class GalleryMediaLoader(
                     // page also lets search/people consumers begin processing new rows.
                     _state.update { state ->
                         state.copy(
-                            media = loadedItems.toList(),
+                            // Merge onto the live state instead of replacing it with the
+                            // raw accumulator: background date enrichment may already have
+                            // updated earlier pages while this scan continues.
+                            media = mergeMediaItemsByUri(state.media, page.items),
                             hasMoreMedia = hasMore,
                             autoLoadBlockedDestination = null
                         )
@@ -305,13 +308,13 @@ class GalleryMediaLoader(
                     mediaPageCursor = cursor
                     _state.update { state ->
                         state.copy(
-                            media = loadedItems.toList(),
                             hasMoreMedia = hasMore,
                             autoLoadBlockedDestination = if (!hasMore) null else blockedDest ?: state.autoLoadBlockedDestination
                         )
                     }
+                    val snapshot = _state.value.media.toList()
                     scope.launch(Dispatchers.IO) {
-                        MediaSnapshotCache.writeRecent(appContext, loadedItems)
+                        MediaSnapshotCache.writeRecent(appContext, snapshot)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -320,7 +323,6 @@ class GalleryMediaLoader(
                 if (requestGeneration == mediaPaginationGeneration) {
                     _state.update { state ->
                         state.copy(
-                            media = loadedItems.toList(),
                             hasMoreMedia = hasMore,
                             autoLoadBlockedDestination = currentDestination
                         )
@@ -335,7 +337,7 @@ class GalleryMediaLoader(
     }
 
     /**
-     * Loads a bounded first window and publishes each page as it arrives.
+     * Loads a bounded first window atomically so refresh cannot race with scroll paging.
      * The remaining library is fetched only when the active screen actually needs it
      * or the user scrolls to the loaded boundary.
      */

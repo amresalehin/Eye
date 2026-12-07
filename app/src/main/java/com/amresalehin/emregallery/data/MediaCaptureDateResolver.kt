@@ -35,6 +35,22 @@ import java.time.format.ResolverStyle
 import java.util.LinkedHashMap
 import java.util.Locale
 
+internal fun captureDateCacheFingerprintMatches(
+    cachedName: String,
+    cachedDateTakenMillis: Long,
+    cachedCaptureTimestampMillis: Long,
+    cachedDateAddedSeconds: Long,
+    cachedDateModifiedSeconds: Long,
+    cachedSizeBytes: Long,
+    item: MediaItem
+): Boolean =
+    cachedName == item.name &&
+        (cachedDateTakenMillis == item.dateTakenMillis ||
+            cachedCaptureTimestampMillis == item.dateTakenMillis) &&
+        cachedDateAddedSeconds == item.dateAddedSeconds &&
+        cachedDateModifiedSeconds == item.dateModifiedSeconds &&
+        cachedSizeBytes == item.sizeBytes
+
 /**
  * Resolves one capture timestamp for gallery sorting, following Ente's source hierarchy:
  * embedded image/video metadata, Google Photos Takeout JSON, filename, then local-file fallbacks.
@@ -45,7 +61,7 @@ import java.util.Locale
 object MediaCaptureDateResolver {
     private const val CACHE_FILE_NAME = "media_capture_dates.bin"
     private const val CACHE_MAGIC = 0x454D4443 // EMDC
-    private const val CACHE_VERSION = 3
+    private const val CACHE_VERSION = 4
     private const val MAX_CACHE_ENTRIES = 50_000
     private const val RESOLVE_CHUNK_SIZE = 24
     private const val RESOLVE_PARALLEL_CHUNKS = 4
@@ -56,6 +72,8 @@ object MediaCaptureDateResolver {
     private val persistenceLock = Any()
     private val cache = LinkedHashMap<String, CachedCaptureDate>(256, 0.75f, true)
     private var cacheLoaded = false
+    // Protected by cacheLock. Persist only after cache entries actually change.
+    private var cacheDirty = false
 
     private val exifDateTimeFormatter: DateTimeFormatter =
         DateTimeFormatterBuilder()
@@ -79,59 +97,65 @@ object MediaCaptureDateResolver {
         val dateModifiedSeconds: Long,
         val sizeBytes: Long,
         val captureTimestampMillis: Long,
-        /** 0 = embedded metadata, 2 = filename, 3 = MediaStore, 4 = modified, 5 = added. */
+        /** 0 = embedded metadata, 1 = Takeout, 2 = filename, 3 = MediaStore, 4 = modified, 5 = added, 6 = none. */
         val sourceRank: Int
     ) {
         fun matches(item: MediaItem): Boolean =
-            name == item.name &&
-                dateTakenMillis == item.dateTakenMillis &&
-                dateAddedSeconds == item.dateAddedSeconds &&
-                dateModifiedSeconds == item.dateModifiedSeconds &&
-                sizeBytes == item.sizeBytes
+            captureDateCacheFingerprintMatches(
+                cachedName = name,
+                cachedDateTakenMillis = dateTakenMillis,
+                cachedCaptureTimestampMillis = captureTimestampMillis,
+                cachedDateAddedSeconds = dateAddedSeconds,
+                cachedDateModifiedSeconds = dateModifiedSeconds,
+                cachedSizeBytes = sizeBytes,
+                item = item
+            )
     }
 
     suspend fun resolveCaptureDates(context: Context, items: List<MediaItem>): List<MediaItem> =
         withContext(Dispatchers.IO) {
             if (items.isEmpty()) return@withContext items
             ensureCacheLoaded(context)
-            val takeoutDates = loadTakeoutSidecarDates(context, items)
 
-            val resolved = ArrayList<MediaItem>(items.size)
-            items.chunked(RESOLVE_CHUNK_SIZE)
+            // Resolve cache hits before any sidecar query or media-file open. The snapshot stores
+            // the final capture timestamp in dateTakenMillis, so cache matching accepts either
+            // the original MediaStore value or that already-resolved value.
+            val resolved = arrayOfNulls<MediaItem>(items.size)
+            val unresolved = ArrayList<Pair<Int, MediaItem>>()
+            items.forEachIndexed { index, media ->
+                val cached = synchronized(cacheLock) { cache[media.uri] }
+                if (cached != null && cached.matches(media)) {
+                    resolved[index] = media.copy(dateTakenMillis = cached.captureTimestampMillis)
+                } else {
+                    unresolved += index to media
+                }
+            }
+
+            // A Takeout directory lookup is only needed for cache misses. This avoids repeating
+            // folder-wide JSON searches on every screen load and pull-to-refresh.
+            val takeoutDates = loadTakeoutSidecarDates(context, unresolved.map { it.second })
+            unresolved.chunked(RESOLVE_CHUNK_SIZE)
                 .chunked(RESOLVE_PARALLEL_CHUNKS)
                 .forEach { chunkBatch ->
                     val batch = coroutineScope {
                         chunkBatch.map { chunk ->
                             async(Dispatchers.IO) {
-                                chunk.map { media ->
-                                    runCatching {
+                                chunk.map { (index, media) ->
+                                    index to runCatching {
                                         resolveOne(context, media, takeoutDates[media.uri])
                                     }.getOrDefault(media)
                                 }
                             }
                         }.awaitAll()
                     }
-                    resolved.addAll(batch.flatten())
+                    batch.flatten().forEach { (index, media) -> resolved[index] = media }
                 }
 
             persistCache(context)
-            resolved
+            resolved.mapIndexed { index, media -> media ?: items[index] }
         }
 
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
-        val canCache = item.dateModifiedSeconds > 0L
-        if (canCache) {
-            val cached = synchronized(cacheLock) { cache[item.uri] }
-            if (cached != null && cached.matches(item)) {
-                // Embedded metadata outranks Takeout sidecars. A new sidecar replaces a cached
-                // filename/MediaStore fallback but does not override an embedded capture date.
-                if (takeoutMillis == null || cached.sourceRank == 0) {
-                    return item.copy(dateTakenMillis = cached.captureTimestampMillis)
-                }
-                return item.copy(dateTakenMillis = takeoutMillis)
-            }
-        }
-
         val embeddedMillis = readEmbeddedCaptureTimestamp(context, item)
         val fileNameMillis = parseFileNameCaptureTimestamp(item.name)
         val captureTimestamp = chooseCaptureTimestampMillis(
@@ -153,11 +177,11 @@ object MediaCaptureDateResolver {
             else -> 6
         }
 
-        // Sidecar dates are not cached: they can be added, replaced, or removed independently
-        // of the media file's modification timestamp.
-        if (canCache && captureTimestamp > 0L && sourceRank != 1) {
+        // Store successful, fallback, and no-date resolutions alike. This makes each item
+        // incur one metadata read per file fingerprint rather than one read per gallery load.
+        if (item.uri.isNotBlank()) {
             synchronized(cacheLock) {
-                cache[item.uri] = CachedCaptureDate(
+                val entry = CachedCaptureDate(
                     name = item.name,
                     dateTakenMillis = item.dateTakenMillis,
                     dateAddedSeconds = item.dateAddedSeconds,
@@ -166,7 +190,11 @@ object MediaCaptureDateResolver {
                     captureTimestampMillis = captureTimestamp,
                     sourceRank = sourceRank
                 )
-                trimCacheLocked()
+                if (cache[item.uri] != entry) {
+                    cache[item.uri] = entry
+                    cacheDirty = true
+                    trimCacheLocked()
+                }
             }
         }
 
@@ -413,12 +441,29 @@ object MediaCaptureDateResolver {
     }
 
     private fun persistCache(context: Context) = synchronized(persistenceLock) {
-        val entries = synchronized(cacheLock) { cache.entries.map { it.key to it.value } }
+        var shouldWrite = false
+        val entries = synchronized(cacheLock) {
+            if (!cacheDirty) {
+                emptyList()
+            } else {
+                cacheDirty = false
+                shouldWrite = true
+                cache.entries.map { it.key to it.value }
+            }
+        }
+        if (!shouldWrite) return@synchronized
+
         val file = cacheFile(context)
-        val parent = file.parentFile ?: return@synchronized
-        if (!parent.exists() && !parent.mkdirs()) return@synchronized
+        val parent = file.parentFile ?: run {
+            synchronized(cacheLock) { cacheDirty = true }
+            return@synchronized
+        }
+        if (!parent.exists() && !parent.mkdirs()) {
+            synchronized(cacheLock) { cacheDirty = true }
+            return@synchronized
+        }
         val atomicFile = AtomicFile(file)
-        runCatching {
+        val writeResult = runCatching {
             val stream = atomicFile.startWrite()
             try {
                 val output = DataOutputStream(BufferedOutputStream(stream))
@@ -441,6 +486,9 @@ object MediaCaptureDateResolver {
                 atomicFile.failWrite(stream)
                 throw error
             }
+        }
+        if (writeResult.isFailure) {
+            synchronized(cacheLock) { cacheDirty = true }
         }
     }
 

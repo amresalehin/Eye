@@ -91,10 +91,10 @@ class GalleryMediaLoader(
             if (!hasPermissionProvider()) return@launch
 
             val cachedSnapshot = withContext(Dispatchers.IO) {
-                // The snapshot persists resolved capture dates plus the original MediaStore
-                // timestamp. It is already display-ready; re-running the resolver here only
-                // repeats a full 180-item cache lookup on every cold start.
-                MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
+                val cached = MediaSnapshotCache.read(appContext)?.distinctBy { it.uri }
+                // Keep older snapshot formats accurate. The resolver now trusts valid indexed
+                // dates and only opens media files for rows that genuinely need date recovery.
+                cached?.let { MediaCaptureDateResolver.resolveCaptureDates(appContext, it) }
             }
             if (!cachedSnapshot.isNullOrEmpty() && _state.value.media.isEmpty()) {
                 // Snapshot rows already contain their resolved capture timestamps. Publish

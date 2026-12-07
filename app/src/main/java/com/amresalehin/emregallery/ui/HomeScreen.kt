@@ -636,6 +636,20 @@ fun HomeScreen(
     LaunchedEffect(isVisible, context) {
         ThumbnailPrewarmManager.setActive(context.applicationContext, isVisible)
     }
+    LaunchedEffect(isVisible, listState) {
+        if (!isVisible) {
+            UiResponsivenessCoordinator.setUiBusy("home_scroll", false)
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                UiResponsivenessCoordinator.setUiBusy("home_scroll", scrolling)
+            }
+    }
+    DisposableEffect(Unit) {
+        onDispose { UiResponsivenessCoordinator.setUiBusy("home_scroll", false) }
+    }
 
     val predictivePrefetchConnection = remember(listState, predictivePrefetchRows, predictivePrefetchIndex) {
         object : NestedScrollConnection {

@@ -420,6 +420,13 @@ fun ViewerScreen(
         initialPage = initialIndex,
         pageCount = { if (isStoryMode) currentStoryItems.size else items.size }
     )
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .collect { UiResponsivenessCoordinator.setUiBusy("viewer_pager", it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { UiResponsivenessCoordinator.setUiBusy("viewer_pager", false) }
+    }
 
     // Keep the current page and +/-2 neighbors warm at full viewer resolution in RAM
     // so swiping left/right never flashes a blurry grid thumbnail.

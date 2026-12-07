@@ -131,6 +131,18 @@ fun AlbumsScreen(
         }
     }
 
+    LaunchedEffect(isVisible, listState) {
+        if (!isVisible) {
+            UiResponsivenessCoordinator.setUiBusy("albums_scroll", false)
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { UiResponsivenessCoordinator.setUiBusy("albums_scroll", it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { UiResponsivenessCoordinator.setUiBusy("albums_scroll", false) }
+    }
+
     // Albums is retained by the app host to preserve navigation state. Do not keep the
     // expensive lazy content composed while the user is on another destination.
     if (!isVisible) return

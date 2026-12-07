@@ -215,6 +215,17 @@ fun PeopleScreen(
     var showPeopleViewOptions by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
     val peopleGridState = rememberLazyGridState()
+    LaunchedEffect(isVisible, peopleGridState) {
+        if (!isVisible) {
+            UiResponsivenessCoordinator.setUiBusy("people_scroll", false)
+            return@LaunchedEffect
+        }
+        snapshotFlow { peopleGridState.isScrollInProgress }
+            .collect { UiResponsivenessCoordinator.setUiBusy("people_scroll", it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { UiResponsivenessCoordinator.setUiBusy("people_scroll", false) }
+    }
 
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)

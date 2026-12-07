@@ -411,7 +411,8 @@ object ThumbnailPrewarmManager {
     private val queuedPriorityUris = HashSet<String>()
 
     private fun canRunLocked(): Boolean =
-        shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests, isGalleryActive)
+        shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests, isGalleryActive) &&
+            !com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.isUiBusy.value
 
     fun setActive(context: Context, active: Boolean) {
         synchronized(lock) {

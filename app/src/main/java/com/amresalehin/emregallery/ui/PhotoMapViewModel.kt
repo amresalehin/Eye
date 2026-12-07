@@ -38,7 +38,7 @@ data class MapBackgroundIndexSnapshot(
  */
 object PhotoMapBackgroundIndexer {
     private val scope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+        kotlinx.coroutines.SupervisorJob() + UiResponsivenessCoordinator.backgroundIndexingDispatcher
     )
     private val lock = Any()
     private var indexingJob: Job? = null
@@ -92,6 +92,7 @@ object PhotoMapBackgroundIndexer {
                 var scanned = 0
                 for (item in uncachedItems) {
                     if (!isActive) break
+                    UiResponsivenessCoordinator.awaitUiIdle()
                     val point = PhotoMapLocationCache.extractLocation(appContext, item.uri, isVideo = item.isVideo)
                     locationCache.save(item.uri, point)
                     if (point != null) {

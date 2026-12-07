@@ -21,6 +21,7 @@ fun GalleryUtilityDestinationHost(
     baseDestination: Destination,
     navState: GalleryNavigationState,
     mediaState: MediaLibraryState,
+    visibleMediaState: VisibleMediaUiState,
     bottomContentPadding: Dp,
     settingsTopPadding: Dp,
     viewModel: GalleryViewModel,
@@ -60,10 +61,7 @@ fun GalleryUtilityDestinationHost(
         }
 
         Destination.LIBRARY_OVERVIEW -> {
-            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
-            val visibleMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
-            }
+            val visibleMedia = visibleMediaState.homeVisibleMedia
             LibraryOverviewScreen(
                 media = visibleMedia,
                 loading = mediaState.loading,
@@ -74,11 +72,8 @@ fun GalleryUtilityDestinationHost(
         }
 
         Destination.INDEXING_STATUS -> {
-            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val ocr by viewModel.prefsSlices.ocr.collectAsStateWithLifecycle()
-            val visibleMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
-            }
+            val visibleMedia = visibleMediaState.homeVisibleMedia
             IndexingStatusScreen(
                 media = visibleMedia,
                 ocrLanguages = ocr.languages,
@@ -143,9 +138,7 @@ fun GalleryUtilityDestinationHost(
             val searchPresentation by viewModel.prefsSlices.search.collectAsStateWithLifecycle()
             val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val searchScopeMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
-            }
+            val searchScopeMedia = visibleMediaState.homeVisibleMedia
             SearchScreen(
                 query = navState.searchQuery,
                 sortOrder = searchPresentation.sortOrder,

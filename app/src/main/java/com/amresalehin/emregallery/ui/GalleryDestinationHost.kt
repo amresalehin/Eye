@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
@@ -121,14 +124,14 @@ fun GalleryDestinationHost(
         Destination.FAVOURITES -> {
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val favouritesPresentation by viewModel.prefsSlices.favourites.collectAsStateWithLifecycle()
-            val favouriteItems = remember(media, collections.favourites, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterFavourites(
-                    media = media,
-                    favourites = collections.favourites,
-                    hidden = collections.hidden,
-                    inBin = collections.inBin,
-                    archive = collections.archive
-                )
+            val favouriteItems by produceState(initialValue = emptyList(), media, collections.favourites, collections.hidden, collections.inBin, collections.archive) {
+                value = if (media.size <= 150) {
+                    GalleryMediaFilter.filterFavourites(media, collections.favourites, collections.hidden, collections.inBin, collections.archive)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        GalleryMediaFilter.filterFavourites(media, collections.favourites, collections.hidden, collections.inBin, collections.archive)
+                    }
+                }
             }
             FavouritesScreen(
                 items = favouriteItems,
@@ -149,8 +152,14 @@ fun GalleryDestinationHost(
         Destination.BIN -> {
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val binPresentation by viewModel.prefsSlices.bin.collectAsStateWithLifecycle()
-            val binItems = remember(media, collections.inBin) {
-                GalleryMediaFilter.filterBin(media, collections.inBin)
+            val binItems by produceState(initialValue = emptyList(), media, collections.inBin) {
+                value = if (media.size <= 150) {
+                    GalleryMediaFilter.filterBin(media, collections.inBin)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        GalleryMediaFilter.filterBin(media, collections.inBin)
+                    }
+                }
             }
             BinScreen(
                 items = binItems,
@@ -173,11 +182,15 @@ fun GalleryDestinationHost(
         }
 
         Destination.VIDEOS -> {
-            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val videoItems = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterVideos(media, collections.hidden, collections.inBin, collections.archive)
+            val baseVisible = visibleMediaState.homeVisibleMedia
+            val videoItems by produceState(initialValue = emptyList(), baseVisible) {
+                value = if (baseVisible.size <= 150) {
+                    baseVisible.filter { it.isVideo }
+                } else {
+                    withContext(Dispatchers.Default) { baseVisible.filter { it.isVideo } }
+                }
             }
             FilteredCollectionHomeScreen(
                 title = "Videos",
@@ -200,8 +213,14 @@ fun GalleryDestinationHost(
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val recentItems = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
+            val recentItems by produceState(initialValue = emptyList(), media, collections.hidden, collections.inBin, collections.archive) {
+                value = if (media.size <= 150) {
+                    GalleryMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        GalleryMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
+                    }
+                }
             }
             FilteredCollectionHomeScreen(
                 title = "Recently added",
@@ -224,15 +243,19 @@ fun GalleryDestinationHost(
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val lockedPresentation by viewModel.prefsSlices.lockedFolder.collectAsStateWithLifecycle()
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
-            val legacyLocked = remember(media, collections.hidden, collections.inBin) {
-                GalleryMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
+            val legacyLocked by produceState(initialValue = emptyList(), media, collections.hidden, collections.inBin) {
+                value = if (media.size <= 150) {
+                    GalleryMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        GalleryMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
+                    }
+                }
             }
             val allLockedItems = remember(mediaState.lockedVaultItems, legacyLocked) {
                 (mediaState.lockedVaultItems + legacyLocked).distinctBy { it.id }
             }
-            val availableGalleryMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
-            }
+            val availableGalleryMedia = visibleMediaState.homeVisibleMedia
             LockedFolderScreen(
                 items = allLockedItems,
                 availableGalleryMedia = availableGalleryMedia,
@@ -271,8 +294,14 @@ fun GalleryDestinationHost(
         Destination.ARCHIVE -> {
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val archivePresentation by viewModel.prefsSlices.archive.collectAsStateWithLifecycle()
-            val archiveItems = remember(media, collections.archive, collections.inBin, collections.hidden) {
-                GalleryMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
+            val archiveItems by produceState(initialValue = emptyList(), media, collections.archive, collections.inBin, collections.hidden) {
+                value = if (media.size <= 150) {
+                    GalleryMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        GalleryMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
+                    }
+                }
             }
             ArchiveScreen(
                 items = archiveItems,
@@ -291,10 +320,7 @@ fun GalleryDestinationHost(
         }
 
         Destination.MAP -> {
-            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
-            val mapMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
-            }
+            val mapMedia = visibleMediaState.homeVisibleMedia
             PhotoMapScreen(
                 media = mapMedia,
                 focusItem = navState.mapFocusItem,
@@ -304,11 +330,8 @@ fun GalleryDestinationHost(
         }
 
         Destination.DEVICE_FOLDERS -> {
-            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val foldersPresentation by viewModel.prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle()
-            val visibleMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(media, collections.hidden, collections.inBin, collections.archive)
-            }
+            val visibleMedia = visibleMediaState.homeVisibleMedia
             DeviceFoldersScreen(
                 media = visibleMedia,
                 isRefreshing = mediaState.isRefreshing,
@@ -359,6 +382,7 @@ fun GalleryDestinationHost(
             baseDestination = baseDestination,
             navState = navState,
             mediaState = mediaState,
+            visibleMediaState = visibleMediaState,
             bottomContentPadding = bottomContentPadding,
             settingsTopPadding = settingsTopPadding,
             viewModel = viewModel,

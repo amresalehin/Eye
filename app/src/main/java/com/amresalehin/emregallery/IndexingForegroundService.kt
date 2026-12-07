@@ -83,7 +83,7 @@ data class IndexingTaskSnapshot(
 )
 
 class IndexingForegroundService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(SupervisorJob() + com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.backgroundIndexingDispatcher)
     private val taskJobs = ConcurrentHashMap<String, Job>()
     private val pauseSignals = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val prefs by lazy { getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE) }
@@ -529,6 +529,7 @@ class IndexingForegroundService : Service() {
 
     private suspend fun awaitResume(task: String) {
         pauseSignalFor(task).first { paused -> !paused }
+        com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
         currentCoroutineContext().ensureActive()
     }
 

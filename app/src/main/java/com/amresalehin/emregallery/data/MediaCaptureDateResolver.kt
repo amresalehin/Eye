@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
@@ -79,6 +81,8 @@ object MediaCaptureDateResolver {
 
     private val cacheLock = Any()
     private val persistenceLock = Any()
+    // Prevent overlapping startup/refresh passes from parsing the same uncached files twice.
+    private val resolutionMutex = Mutex()
     private val cache = LinkedHashMap<String, CachedCaptureDate>(256, 0.75f, true)
     private var cacheLoaded = false
     // Protected by cacheLock. Persist only after cache entries actually change.
@@ -122,7 +126,8 @@ object MediaCaptureDateResolver {
     }
 
     suspend fun resolveCaptureDates(context: Context, items: List<MediaItem>): List<MediaItem> =
-        withContext(Dispatchers.IO) {
+        resolutionMutex.withLock {
+            withContext(Dispatchers.IO) {
             if (items.isEmpty()) return@withContext items
             ensureCacheLoaded(context)
 
@@ -160,8 +165,9 @@ object MediaCaptureDateResolver {
                     batch.flatten().forEach { (index, media) -> resolved[index] = media }
                 }
 
-            persistCache(context)
-            resolved.mapIndexed { index, media -> media ?: items[index] }
+                persistCache(context)
+                resolved.mapIndexed { index, media -> media ?: items[index] }
+            }
         }
 
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {

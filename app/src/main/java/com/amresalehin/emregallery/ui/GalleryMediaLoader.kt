@@ -215,6 +215,11 @@ class GalleryMediaLoader(
                         autoLoadBlockedDestination = null
                     )
                 }
+                // The page is now visible; checkpoint any newly parsed media dates without
+                // blocking the scroll coroutine or rewriting the cache on every page.
+                launch(Dispatchers.IO) {
+                    MediaCaptureDateResolver.flushCache(appContext)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -301,6 +306,7 @@ class GalleryMediaLoader(
                     val snapshot = _state.value.media.toList()
                     scope.launch(Dispatchers.IO) {
                         MediaSnapshotCache.writeRecent(appContext, snapshot)
+                        MediaCaptureDateResolver.flushCache(appContext)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -370,6 +376,9 @@ class GalleryMediaLoader(
         val refreshedSnapshot = loadedItems.toList()
         mediaPageCursor = cursor
         _state.update { it.copy(media = refreshedSnapshot, hasMoreMedia = hasMore) }
+        scope.launch(Dispatchers.IO) {
+            MediaCaptureDateResolver.flushCache(appContext)
+        }
         if (refreshedSnapshot.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
                 MediaSnapshotCache.writeRecent(appContext, refreshedSnapshot)

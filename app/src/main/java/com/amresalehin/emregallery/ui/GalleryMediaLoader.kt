@@ -361,8 +361,9 @@ class GalleryMediaLoader(
         enrichCaptureDatesInBackground(firstPage.items)
 
         if (loadedItems.isNotEmpty()) {
+            val initialSnapshot = loadedItems.toList()
             scope.launch(Dispatchers.IO) {
-                MediaSnapshotCache.writeRecent(appContext, loadedItems)
+                MediaSnapshotCache.writeRecent(appContext, initialSnapshot)
             }
         }
 

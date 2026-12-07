@@ -14,7 +14,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
@@ -125,9 +124,10 @@ object MediaCaptureDateResolver {
             )
     }
 
-    suspend fun resolveCaptureDates(context: Context, items: List<MediaItem>): List<MediaItem> =
-        resolutionMutex.withLock {
-            withContext(Dispatchers.IO) {
+    suspend fun resolveCaptureDates(context: Context, items: List<MediaItem>): List<MediaItem> {
+        resolutionMutex.lock()
+        try {
+            return withContext(Dispatchers.IO) {
             if (items.isEmpty()) return@withContext items
             ensureCacheLoaded(context)
 
@@ -168,7 +168,10 @@ object MediaCaptureDateResolver {
                 persistCache(context)
                 resolved.mapIndexed { index, media -> media ?: items[index] }
             }
+        } finally {
+            resolutionMutex.unlock()
         }
+    }
 
     private fun resolveOne(context: Context, item: MediaItem, takeoutMillis: Long?): MediaItem {
         val rawDateTakenMillis = item.mediaStoreDateTakenMillis ?: item.dateTakenMillis

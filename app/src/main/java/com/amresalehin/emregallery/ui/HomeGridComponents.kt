@@ -2344,6 +2344,18 @@ fun MosaicMediaItem(
     onOpen: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
+    val previewThumbnailSizePx = with(LocalDensity.current) { 64.dp.roundToPx().coerceAtLeast(96) }
+    val useProgressiveStillThumbnail = !item.isVideo && thumbnailSizePx > previewThumbnailSizePx
+    var previewThumbnailLoaded by remember(item.uri, previewThumbnailSizePx) { mutableStateOf(false) }
+    val previewImageRequest = remember(item.uri, context, previewThumbnailSizePx) {
+        ThumbnailUtils.buildThumbnailRequest(
+            context = context,
+            uri = item.uri,
+            widthPx = previewThumbnailSizePx,
+            heightPx = previewThumbnailSizePx,
+            cacheKey = ThumbnailUtils.previewThumbnailKey(item.uri)
+        )
+    }
     var videoRetryAttempt by remember(item.uri) { mutableIntStateOf(0) }
     var videoRetryScheduled by remember(item.uri) { mutableStateOf(false) }
     var videoPreviewUnavailable by remember(item.uri) { mutableStateOf(false) }
@@ -2425,28 +2437,57 @@ fun MosaicMediaItem(
                 }
             )
     ) {
-        AsyncImage(
-            model = imageRequest,
-            contentDescription = item.name,
-            modifier = Modifier.fillMaxSize().drawWithContent {
-                if (ThumbnailBoundsTracker.activeViewerUri != item.uri) {
-                    drawContent()
-                }
-            },
-            contentScale = ContentScale.Crop,
-            onSuccess = {
-                if (videoPreviewUnavailable) videoPreviewUnavailable = false
-            },
-            onError = {
-                if (item.isVideo) {
-                    if (videoRetryAttempt < 2 && !videoRetryScheduled) {
-                        videoRetryScheduled = true
-                    } else if (videoRetryAttempt >= 2) {
-                        videoPreviewUnavailable = true
+        if (useProgressiveStillThumbnail) {
+            // Match Aves' progressive image path: paint the small native platform thumbnail
+            // first, then request the tile-sized version without removing the preview underneath.
+            AsyncImage(
+                model = previewImageRequest,
+                contentDescription = item.name,
+                modifier = Modifier.fillMaxSize().drawWithContent {
+                    if (ThumbnailBoundsTracker.activeViewerUri != item.uri) {
+                        drawContent()
+                    }
+                },
+                contentScale = ContentScale.Crop,
+                onSuccess = { previewThumbnailLoaded = true },
+                onError = { previewThumbnailLoaded = true }
+            )
+            if (previewThumbnailLoaded) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = item.name,
+                    modifier = Modifier.fillMaxSize().drawWithContent {
+                        if (ThumbnailBoundsTracker.activeViewerUri != item.uri) {
+                            drawContent()
+                        }
+                    },
+                    contentScale = ContentScale.Crop
+                )
+            }
+        } else {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = item.name,
+                modifier = Modifier.fillMaxSize().drawWithContent {
+                    if (ThumbnailBoundsTracker.activeViewerUri != item.uri) {
+                        drawContent()
+                    }
+                },
+                contentScale = ContentScale.Crop,
+                onSuccess = {
+                    if (videoPreviewUnavailable) videoPreviewUnavailable = false
+                },
+                onError = {
+                    if (item.isVideo) {
+                        if (videoRetryAttempt < 2 && !videoRetryScheduled) {
+                            videoRetryScheduled = true
+                        } else if (videoRetryAttempt >= 2) {
+                            videoPreviewUnavailable = true
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
         if (item.isVideo && videoPreviewUnavailable) {
             // Do not leave an unexplained empty tile if every decoder rejects the file.
             Box(

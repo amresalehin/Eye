@@ -24,6 +24,7 @@ object ThumbnailUtils {
     const val THUMBNAIL_DIMENSION = 420
 
     fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
+    fun previewThumbnailKey(uri: String): String = "${uri}_thumb_preview"
 
     fun isThumbnailInMemoryCache(context: Context, uri: String): Boolean {
         if (uri.isBlank()) return false
@@ -60,17 +61,19 @@ object ThumbnailUtils {
         uri: String,
         widthPx: Int = THUMBNAIL_DIMENSION,
         heightPx: Int = THUMBNAIL_DIMENSION,
-        useRgb565: Boolean = true
+        useRgb565: Boolean = true,
+        cacheKey: String? = null
     ): ImageRequest {
+        val requestCacheKey = cacheKey ?: mediaThumbnailKey(uri)
         val builder = ImageRequest.Builder(context)
             .data(Uri.parse(uri))
             .size(widthPx, heightPx)
             .precision(Precision.INEXACT)
             // Disable crossfade so decoded thumbnails snap in with zero GPU animation frames.
             .crossfade(false)
-            .diskCacheKey(mediaThumbnailKey(uri))
+            .diskCacheKey(requestCacheKey)
             .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCacheKey(mediaThumbnailKey(uri))
+            .memoryCacheKey(requestCacheKey)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
             .allowRgb565(true)

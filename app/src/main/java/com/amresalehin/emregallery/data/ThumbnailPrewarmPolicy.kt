@@ -95,23 +95,42 @@ internal fun buildGranularLookAheadPlan(
     val backwardAnchor = if (forward) validVisible.first() else validVisible.last()
     val step = if (forward) 1 else -1
 
-    val ramRowIndices = ArrayList<Int>(ramAheadRows.coerceAtLeast(0) + ramBehindRows.coerceAtLeast(0))
-    for (offset in 1..ramAheadRows.coerceAtLeast(0)) {
-        val idx = forwardAnchor + step * offset
-        if (idx in 0..lastIndex) ramRowIndices.add(idx)
-    }
-    for (offset in 1..ramBehindRows.coerceAtLeast(0)) {
-        val idx = backwardAnchor - step * offset
-        if (idx in 0..lastIndex) ramRowIndices.add(idx)
+    // Collect only as many rows as needed to reach the item cap. Home can pass the
+    // library row count as the maximum search range, but this loop stops as soon as its
+    // 120-item RAM window is full instead of building an index across the whole library.
+    val safeRamMaxItems = ramMaxItems.coerceAtLeast(0)
+    val ramRowIndices = ArrayList<Int>(
+        minOf(
+            ramAheadRows.coerceAtLeast(0) + ramBehindRows.coerceAtLeast(0),
+            safeRamMaxItems
+        )
+    )
+    val ramItems = ArrayList<MediaItem>(safeRamMaxItems)
+    val ramUris = HashSet<String>(safeRamMaxItems)
+    fun collectRamRow(index: Int): Boolean {
+        if (index !in 0..lastIndex) return true
+        ramRowIndices.add(index)
+        for (item in rows[index].second) {
+            if (item.uri.isBlank() || item.uri in visibleUris || !ramUris.add(item.uri)) continue
+            ramItems.add(item)
+            if (ramItems.size >= safeRamMaxItems) return false
+        }
+        return true
     }
 
-    val ramCandidates = ramRowIndices
-        .asSequence()
-        .flatMap { rows[it].second.asSequence() }
-        .filter { it.uri.isNotBlank() && it.uri !in visibleUris }
-        .asIterable()
-    val ramItems = boundedThumbnailLookAhead(ramCandidates, ramMaxItems)
-    val ramUris = ramItems.mapTo(HashSet(ramItems.size)) { it.uri }
+    if (safeRamMaxItems > 0) {
+        for (offset in 1..ramAheadRows.coerceAtLeast(0)) {
+            val index = forwardAnchor + step * offset
+            if (!collectRamRow(index)) break
+        }
+        if (ramItems.size < safeRamMaxItems) {
+            for (offset in 1..ramBehindRows.coerceAtLeast(0)) {
+                val index = backwardAnchor - step * offset
+                if (!collectRamRow(index)) break
+            }
+        }
+    }
+
     val ramMicroBatches = if (ramItems.isEmpty()) {
         emptyList()
     } else {

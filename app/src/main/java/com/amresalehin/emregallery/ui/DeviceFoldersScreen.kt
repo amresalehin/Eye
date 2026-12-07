@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -133,9 +134,7 @@ fun DeviceFoldersScreen(
         val query = searchQuery.trim()
         if (query.isBlank()) sortedFolders
         else sortedFolders.filter { folder ->
-            folder.path.contains(query, ignoreCase = true) ||
-                folder.name.contains(query, ignoreCase = true) ||
-                folder.parentName.contains(query, ignoreCase = true)
+            FuzzySearchMatcher.matchesAny(query, folder.name, folder.path, folder.parentName)
         }
     }
     val columns = gridColumns.coerceIn(1, 6)

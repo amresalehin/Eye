@@ -1,16 +1,15 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 
 /**
  * Holds composition-scoped scroll and grid state for Home, Albums, and Device Folders.
- * Kept in composition (not SavedStateHandle) so navigating within the session preserves
- * scroll positions while fresh launches start at the top.
+ * Kept in composition (not SavedStateHandle / rememberSaveable) so navigating within a
+ * folder/album and returning from the Viewer preserves scroll position, while every newly
+ * opened folder or album always starts cleanly at scroll offset (0, 0).
  */
 @Stable
 class GalleryScrollStateHolder(
@@ -26,25 +25,31 @@ class GalleryScrollStateHolder(
 fun rememberGalleryScrollStateHolder(navState: GalleryNavigationState): GalleryScrollStateHolder {
     val homeListState = remember { LazyListState() }
     val homeGridState = remember { HomeScreenGridState() }
-    val albumCollectionListState = key(
+    val albumCollectionListState = remember(
         navState.albumFilter,
         navState.albumFilterReturnDestination,
         navState.collectionOpenGeneration
     ) {
-        rememberLazyListState()
+        LazyListState(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
     }
-    val albumCollectionGridState = key(
+    val albumCollectionGridState = remember(
         navState.albumFilter,
         navState.albumFilterReturnDestination,
         navState.collectionOpenGeneration
     ) {
-        remember { HomeScreenGridState() }
+        HomeScreenGridState()
     }
-    val folderListState = key(navState.albumFilter, navState.folderOpenGeneration) {
-        rememberLazyListState(initialFirstVisibleItemIndex = 0, initialFirstVisibleItemScrollOffset = 0)
+    val folderListState = remember(
+        navState.albumFilter,
+        navState.folderOpenGeneration
+    ) {
+        LazyListState(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
     }
-    val folderGridState = key(navState.albumFilter, navState.folderOpenGeneration) {
-        remember { HomeScreenGridState() }
+    val folderGridState = remember(
+        navState.albumFilter,
+        navState.folderOpenGeneration
+    ) {
+        HomeScreenGridState()
     }
     return remember(
         homeListState,

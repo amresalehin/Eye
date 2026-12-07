@@ -41,6 +41,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -102,9 +103,7 @@ fun AlbumCatalogScreen(
     val visibleAlbums = remember(albums, searchQuery) {
         val query = searchQuery.trim()
         if (query.isBlank()) albums else albums.filter { album ->
-            album.name.contains(query, ignoreCase = true) ||
-                album.parentPath.contains(query, ignoreCase = true) ||
-                album.fullPath.contains(query, ignoreCase = true)
+            FuzzySearchMatcher.matchesAny(query, album.name, album.parentPath, album.fullPath)
         }
     }
     val sortedAlbums = remember(visibleAlbums, folderSortOrder, latestMediaByAlbum, albumMediaData.albumCounts) {

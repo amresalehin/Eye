@@ -60,6 +60,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.MediaItem
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,13 +75,14 @@ fun filterBinItems(items: List<MediaItem>, query: String): List<MediaItem> {
     if (normalizedQuery.isEmpty()) return items
 
     return items.filter { item ->
-        listOf(
+        FuzzySearchMatcher.matchesAny(
+            normalizedQuery,
             item.name,
             item.relativePath,
             item.uri,
             item.mimeType.orEmpty(),
             if (item.isVideo) "video" else "image"
-        ).any { value -> value.contains(normalizedQuery, ignoreCase = true) }
+        )
     }
 }
 

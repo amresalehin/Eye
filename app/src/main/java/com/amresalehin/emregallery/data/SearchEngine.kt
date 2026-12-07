@@ -222,11 +222,19 @@ object PlaceLocationResolver {
     fun searchCachedPlaces(query: String): Map<String, List<String>> {
         val q = query.trim()
         if (q.isEmpty()) return emptyMap()
-        val matches = LinkedHashMap<String, List<String>>()
+        val scored = ArrayList<Triple<String, List<String>, Int>>()
         placeToUrisCache.forEach { (place, uris) ->
-            if (place.contains(q, ignoreCase = true) && uris.isNotEmpty()) {
-                matches[place] = uris.toList()
+            if (uris.isNotEmpty()) {
+                val matchScore = FuzzySearchMatcher.score(place, q)
+                if (matchScore > 0) {
+                    scored.add(Triple(place, uris.toList(), matchScore))
+                }
             }
+        }
+        scored.sortByDescending { it.third }
+        val matches = LinkedHashMap<String, List<String>>(scored.size)
+        for ((place, uris, _) in scored) {
+            matches[place] = uris
         }
         return matches
     }
@@ -660,8 +668,16 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 1. Recent matching searches
-        val matchingRecents = recentSearches.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }.take(2)
+        // 1. Recent matching searches (exact + fuzzy)
+        val matchingRecents = recentSearches
+            .mapNotNull { recent ->
+                if (recent.equals(q, ignoreCase = true)) return@mapNotNull null
+                val s = FuzzySearchMatcher.score(recent, q)
+                if (s > 0) recent to s else null
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(2)
         for (recent in matchingRecents) {
             suggestions.add(
                 SearchSuggestion(
@@ -688,9 +704,9 @@ class SearchEngine(private val context: Context) {
         }.getOrDefault(emptyMap())
         val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
         val matchingPeople = personSummaries.mapNotNull { person ->
-            if (person.displayName.isBlank() || !person.displayName.contains(q, ignoreCase = true)) {
-                return@mapNotNull null
-            }
+            if (person.displayName.isBlank()) return@mapNotNull null
+            val nameScore = FuzzySearchMatcher.score(person.displayName, q)
+            if (nameScore <= 0) return@mapNotNull null
             val index = personMediaIndex[person.id] ?: return@mapNotNull null
             if (index.faceCount <= 0 || (!person.isNamed && index.faceCount < minimumGroupFaces)) {
                 return@mapNotNull null
@@ -699,11 +715,12 @@ class SearchEngine(private val context: Context) {
                 ?.takeIf { it in availablePhotoUris }
                 ?: index.mediaUris.firstOrNull()
                 ?: return@mapNotNull null
-            Triple(person, index, sampleUri)
+            Pair(Triple(person, index, sampleUri), nameScore)
         }.sortedWith(
-            compareByDescending<Triple<PersonSummary, PersonMediaIndex, String>> { it.second.faceCount }
-                .thenBy { it.first.displayName.lowercase(Locale.ROOT) }
-        ).take(2)
+            compareByDescending<Pair<Triple<PersonSummary, PersonMediaIndex, String>, Int>> { it.second }
+                .thenByDescending { it.first.second.faceCount }
+                .thenBy { it.first.first.displayName.lowercase(Locale.ROOT) }
+        ).map { it.first }.take(2)
 
         for ((person, index, sampleUri) in matchingPeople) {
             val photoCount = index.mediaUris.size
@@ -729,8 +746,13 @@ class SearchEngine(private val context: Context) {
             val peopleNames = customPeopleMap.values.asSequence().flatten()
             val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
             peopleNames.distinct()
-                .filter { it.contains(q, ignoreCase = true) }
-                .filter { name -> suggestions.none { it.title.equals(name, ignoreCase = true) } }
+                .mapNotNull { name ->
+                    val s = FuzzySearchMatcher.score(name, q)
+                    if (s > 0) name to s else null
+                }
+                .filter { (name, _) -> suggestions.none { it.title.equals(name, ignoreCase = true) } }
+                .sortedByDescending { it.second }
+                .map { it.first }
                 .take(remainingSlots)
                 .forEach { name ->
                     val matchingUris = peopleUris.filter { uri ->
@@ -775,8 +797,16 @@ class SearchEngine(private val context: Context) {
             placeSuggestionCount++
         }
 
-        // 4. Matching Albums
-        val matchingAlbums = customAlbums.filter { it.name.contains(q, ignoreCase = true) && it.mediaUris.isNotEmpty() }.take(2)
+        // 4. Matching Albums (exact + fuzzy)
+        val matchingAlbums = customAlbums
+            .mapNotNull { album ->
+                if (album.mediaUris.isEmpty()) return@mapNotNull null
+                val s = FuzzySearchMatcher.score(album.name, q)
+                if (s > 0) album to s else null
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(2)
         for (album in matchingAlbums) {
             suggestions.add(
                 SearchSuggestion(
@@ -791,10 +821,16 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 5. Matching files are resolved from the current MediaStore-backed snapshot.
-        val matchingFiles = media.filter {
-            it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
-        }.take(2)
+        // 5. Matching files are resolved from the current MediaStore-backed snapshot (exact + fuzzy).
+        val matchingFiles = media.asSequence()
+            .mapNotNull { item ->
+                val s = FuzzySearchMatcher.bestScore(q, item.name, item.relativePath)
+                if (s > 0) item to s else null
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(2)
+            .toList()
         for (file in matchingFiles) {
             val dateStr = formatItemDate(file)
             suggestions.add(
@@ -813,7 +849,12 @@ class SearchEngine(private val context: Context) {
         val tagUris = customTagsMap.keys
         val tagNames = customTagsMap.values.asSequence().flatten()
         val matchingTags = tagNames.distinct()
-            .filter { it.contains(q, ignoreCase = true) }
+            .mapNotNull { tag ->
+                val s = FuzzySearchMatcher.score(tag, q)
+                if (s > 0) tag to s else null
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
             .take(2)
             .toList()
         for (tag in matchingTags) {
@@ -841,8 +882,8 @@ class SearchEngine(private val context: Context) {
         for (uri in ocrMatches) {
             val item = mediaLookup[uri] ?: continue
             val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri)).orEmpty()
-            val snippet = ocrText.lineSequence()
-                .firstOrNull { it.contains(q, ignoreCase = true) }
+            val snippet = (ocrText.lineSequence().firstOrNull { it.contains(q, ignoreCase = true) }
+                ?: ocrText.lineSequence().firstOrNull { FuzzySearchMatcher.matches(it, q) })
                 ?.trim()
                 ?.take(40)
             suggestions.add(
@@ -935,7 +976,7 @@ class SearchEngine(private val context: Context) {
         }
         val customMetadataMatchUris = if (q.isBlank()) emptySet() else {
             (customTagsMap.entries.asSequence() + customPeopleMap.entries.asSequence())
-                .filter { (_, values) -> values.any { it.contains(q, ignoreCase = true) } }
+                .filter { (_, values) -> values.any { FuzzySearchMatcher.matches(it, q) } }
                 .map { it.key }
                 .toSet()
         }
@@ -948,7 +989,7 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(ocrMatchUris)
             matchingUris.addAll(customMetadataMatchUris)
             customAlbums.asSequence()
-                .filter { it.name.contains(q, ignoreCase = true) }
+                .filter { FuzzySearchMatcher.matches(it.name, q) }
                 .forEach { matchingUris.addAll(it.mediaUris) }
             PlaceLocationResolver.searchCachedPlaces(q).values.forEach { matchingUris.addAll(it) }
             matchingUris.mapNotNull(mediaLookup::get)
@@ -1195,9 +1236,20 @@ class SearchEngine(private val context: Context) {
         val name = item.name.lowercase(Locale.ROOT)
         val path = item.relativePath.lowercase(Locale.ROOT)
         var score = 0
-        if (name.startsWith(q)) score += 100
-        else if (name.contains(q)) score += 60
-        if (path.contains(q)) score += 30
+        if (name.startsWith(q)) {
+            score += 100
+        } else if (name.contains(q)) {
+            score += 60
+        } else {
+            val fuzzyName = FuzzySearchMatcher.score(name, q)
+            if (fuzzyName > 0) score += (fuzzyName * 45) / 100
+        }
+        if (path.contains(q)) {
+            score += 30
+        } else {
+            val fuzzyPath = FuzzySearchMatcher.score(path, q)
+            if (fuzzyPath > 0) score += (fuzzyPath * 24) / 100
+        }
         return score
     }
 
@@ -1217,19 +1269,25 @@ class SearchEngine(private val context: Context) {
         val tags = customTagsMap[item.uri] ?: emptySet()
         if (tags.any { it.equals(q, ignoreCase = true) }) score += 80
         else if (tags.any { it.contains(q, ignoreCase = true) }) score += 40
+        else if (tags.any { FuzzySearchMatcher.matches(it, q) }) score += 28
 
         // Custom people
         val people = customPeopleMap[item.uri] ?: emptySet()
         if (people.any { it.equals(q, ignoreCase = true) }) score += 90
         else if (people.any { it.contains(q, ignoreCase = true) }) score += 45
+        else if (people.any { FuzzySearchMatcher.matches(it, q) }) score += 32
 
         // Custom album
         val matchingAlbum = customAlbums.any { it.mediaUris.contains(item.uri) && it.name.contains(q, ignoreCase = true) }
         if (matchingAlbum) score += 50
+        else if (customAlbums.any { it.mediaUris.contains(item.uri) && FuzzySearchMatcher.matches(it.name, q) }) score += 34
 
         // Cached Place
         val place = PlaceLocationResolver.getCachedPlace(item.uri)
-        if (place != null && place.contains(q, ignoreCase = true)) score += 70
+        if (place != null) {
+            if (place.contains(q, ignoreCase = true)) score += 70
+            else if (FuzzySearchMatcher.matches(place, q)) score += 45
+        }
 
         // OCR text is matched by the persistent OCR FTS index. Never open cache
         // files for every media row while computing a result set.
@@ -1237,11 +1295,16 @@ class SearchEngine(private val context: Context) {
 
         // AI-generated metadata (title, description, tags, and suggested collections)
         if (aiAnalysis != null && aiAnalysis.isCompleted) {
-            if (aiAnalysis.title.contains(q, ignoreCase = true)) score += 85
-            if (aiAnalysis.suggestedCollections.any { it.contains(q, ignoreCase = true) }) score += 70
-            if (aiAnalysis.tags.any { it.equals(q, ignoreCase = true) }) score += 80
-            else if (aiAnalysis.tags.any { it.contains(q, ignoreCase = true) }) score += 60
-            if (aiAnalysis.description.contains(q, ignoreCase = true)) score += 50
+            var aiScore = 0
+            if (aiAnalysis.title.contains(q, ignoreCase = true)) aiScore += 85
+            else if (FuzzySearchMatcher.matches(aiAnalysis.title, q)) aiScore += 52
+            if (aiAnalysis.suggestedCollections.any { it.contains(q, ignoreCase = true) }) aiScore += 70
+            else if (aiAnalysis.suggestedCollections.any { FuzzySearchMatcher.matches(it, q) }) aiScore += 44
+            if (aiAnalysis.tags.any { it.equals(q, ignoreCase = true) }) aiScore += 80
+            else if (aiAnalysis.tags.any { it.contains(q, ignoreCase = true) }) aiScore += 60
+            else if (aiAnalysis.tags.any { FuzzySearchMatcher.matches(it, q) }) aiScore += 40
+            if (aiAnalysis.description.contains(q, ignoreCase = true)) aiScore += 50
+            else if (FuzzySearchMatcher.matches(aiAnalysis.description, q)) aiScore += 32
 
             // Multi-word natural query token match across AI fields
             val tokens = q.split(Regex("\\s+")).filter { it.length >= 3 }
@@ -1252,11 +1315,12 @@ class SearchEngine(private val context: Context) {
                     append(aiAnalysis.tags.joinToString(" ")).append(' ')
                     append(aiAnalysis.suggestedCollections.joinToString(" "))
                 }.lowercase(Locale.ROOT)
-                val matchedTokens = tokens.count { combinedAiText.contains(it) }
+                val matchedTokens = tokens.count { combinedAiText.contains(it) || FuzzySearchMatcher.matches(combinedAiText, it) }
                 if (matchedTokens > 0) {
-                    score += matchedTokens * 25
+                    aiScore += matchedTokens * 25
                 }
             }
+            score += aiScore
         }
 
         return score

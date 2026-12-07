@@ -59,6 +59,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -75,11 +76,14 @@ fun filterLockedFolderItems(items: List<MediaItem>, query: String): List<MediaIt
     if (normalizedQuery.isEmpty()) return items
 
     return items.filter { item ->
-        item.name.contains(normalizedQuery, ignoreCase = true) ||
-            item.relativePath.contains(normalizedQuery, ignoreCase = true) ||
-            item.uri.contains(normalizedQuery, ignoreCase = true) ||
-            (item.mimeType?.contains(normalizedQuery, ignoreCase = true) == true) ||
-            (if (item.isVideo) "video" else "image").contains(normalizedQuery, ignoreCase = true)
+        FuzzySearchMatcher.matchesAny(
+            normalizedQuery,
+            item.name,
+            item.relativePath,
+            item.uri,
+            item.mimeType.orEmpty(),
+            if (item.isVideo) "video" else "image"
+        )
     }
 }
 

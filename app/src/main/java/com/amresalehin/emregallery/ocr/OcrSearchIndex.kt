@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ocr
 
 import android.content.ContentValues
 import android.content.Context
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.Locale
@@ -188,7 +189,36 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
 
         // Compatibility fallback for SQLite builds without FTS and punctuation-only input.
-        return searchUrisLike(db, query, limit)
+        val likeResults = searchUrisLike(db, query, limit)
+        if (likeResults.isNotEmpty() || query.trim().length < 4) return likeResults
+
+        // Typo-tolerant fuzzy fallback when exact FTS/LIKE finds no OCR text matches.
+        return searchUrisFuzzy(db, query.trim(), limit)
+    }
+
+    private fun searchUrisFuzzy(db: SQLiteDatabase, query: String, limit: Int?): Set<String> {
+        val scored = ArrayList<Pair<String, Int>>()
+        db.rawQuery(
+            "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0)
+                val text = cursor.getString(1)
+                val matchScore = FuzzySearchMatcher.score(text, query)
+                if (matchScore > 0) {
+                    scored.add(uri to matchScore)
+                }
+            }
+        }
+        if (scored.isEmpty()) return emptySet()
+        scored.sortByDescending { it.second }
+        val maxResults = if (limit != null && limit > 0) limit else scored.size
+        val results = LinkedHashSet<String>(minOf(maxResults, scored.size))
+        for (i in 0 until minOf(maxResults, scored.size)) {
+            results.add(scored[i].first)
+        }
+        return results
     }
 
     private fun searchUrisLike(db: SQLiteDatabase, query: String, limit: Int?): Set<String> {

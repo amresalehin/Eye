@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ai
 
 import android.content.ContentValues
 import android.content.Context
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
@@ -436,6 +437,40 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 val analysis = readCursorRow(cursor)
                 results[analysis.mediaUri] = analysis
             }
+        }
+        if (results.isNotEmpty() || trimmed.length < 4) return results
+
+        // Typo-tolerant fuzzy fallback when exact FTS/LIKE finds no AI metadata matches.
+        val fuzzyMatches = ArrayList<Pair<AiMediaAnalysis, Int>>()
+        db.rawQuery(
+            """
+            SELECT media_uri, title, description, tags_json, suggested_collection,
+                   suggested_collections_json, model_used, analyzed_at_millis, status, error_message
+            FROM $TABLE_ANALYSIS
+            WHERE status = ?
+            ORDER BY analyzed_at_millis DESC
+            """.trimIndent(),
+            arrayOf(AiMediaAnalysis.STATUS_COMPLETED)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val analysis = readCursorRow(cursor)
+                val matchScore = FuzzySearchMatcher.bestScore(
+                    trimmed,
+                    analysis.title,
+                    analysis.description,
+                    analysis.tags.joinToString(" "),
+                    analysis.suggestedCollections.joinToString(" ")
+                )
+                if (matchScore > 0) {
+                    fuzzyMatches.add(analysis to matchScore)
+                }
+            }
+        }
+        fuzzyMatches.sortByDescending { it.second }
+        val maxResults = if (limit != null && limit > 0) limit else fuzzyMatches.size
+        for (i in 0 until minOf(maxResults, fuzzyMatches.size)) {
+            val analysis = fuzzyMatches[i].first
+            results[analysis.mediaUri] = analysis
         }
         return results
     }

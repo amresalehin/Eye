@@ -175,10 +175,10 @@ fun AiIndexingCard(
                             when {
                                 !aiState.hasApiKey -> onOpenAiSettings?.invoke()
                                 isCompleted -> showActionMenu = true
-                                countsReady && aiTotalPhotos > 0 -> onToggleAi()
+                                aiTotalPhotos > 0 -> onToggleAi()
                             }
                         },
-                        enabled = !aiState.hasApiKey || (countsReady && aiTotalPhotos > 0),
+                        enabled = !aiState.hasApiKey || aiTotalPhotos > 0,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -194,8 +194,8 @@ fun AiIndexingCard(
                             }
                         ),
                         modifier = Modifier
-                            .height(36.dp)
-                            .defaultMinSize(minWidth = 84.dp)
+                            .height(40.dp)
+                            .defaultMinSize(minWidth = 92.dp)
                             .testTag("ai_corner_box_action")
                     ) {
                         Row(

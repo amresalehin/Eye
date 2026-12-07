@@ -30,8 +30,7 @@ object DeepReadOcrEngine {
         context: Context,
         uri: Uri,
         model: DeepReadModel = DeepReadModelManager.getSelectedModel(context),
-        backend: DeepReadBackend = LlamaCppBridge,
-        releaseAfterInference: Boolean = true
+        backend: DeepReadBackend = LlamaCppBridge
     ): OcrLanguageResult {
         if (!DeepReadModelManager.isModelInstalled(context, model)) {
             return OcrLanguageResult(
@@ -120,9 +119,6 @@ object DeepReadOcrEngine {
             )
         } finally {
             tempImage?.let { file -> runCatching { file.delete() } }
-            if (releaseAfterInference) {
-                runCatching { backend.release() }
-            }
         }
     }
 }

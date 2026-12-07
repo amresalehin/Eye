@@ -73,6 +73,8 @@ internal fun MiddleEllipsizedText(
     )
 }
 
+private val middleEllipsisCache = android.util.LruCache<String, String>(256)
+
 private fun middleEllipsizeToWidth(
     text: String,
     maxWidthPx: Int,
@@ -80,6 +82,8 @@ private fun middleEllipsizeToWidth(
     textMeasurer: TextMeasurer
 ): String {
     if (text.isEmpty() || maxWidthPx <= 0 || maxWidthPx == Constraints.Infinity) return text
+    val cacheKey = "$text|$maxWidthPx|${style.fontSize.value}|${style.fontWeight?.weight ?: 0}"
+    middleEllipsisCache.get(cacheKey)?.let { return it }
 
     fun fits(candidate: String): Boolean =
         textMeasurer.measure(
@@ -113,13 +117,15 @@ private fun middleEllipsizeToWidth(
 
     val prefixCount = (low + 1) / 2
     val suffixCount = low / 2
-    return buildString {
+    val result = buildString {
         append(clusters.take(prefixCount).joinToString(separator = ""))
         append(ellipsis)
         if (suffixCount > 0) {
             append(clusters.takeLast(suffixCount).joinToString(separator = ""))
         }
     }
+    middleEllipsisCache.put(cacheKey, result)
+    return result
 }
 
 private fun splitIntoGraphemeClusters(text: String): List<String> {

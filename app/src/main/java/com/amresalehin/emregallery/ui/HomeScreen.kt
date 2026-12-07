@@ -246,8 +246,8 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val homeScope = rememberCoroutineScope()
-    val pinchZoomState = rememberSmoothPinchZoomState(externalColumns = gridColumns)
-    val pinchGridColumns = pinchZoomState.columns
+    var pinchGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
+    var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
     val slideSelectionController = remember(enableSlideSelection) {
@@ -524,20 +524,6 @@ fun HomeScreen(
     LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
         if (isCollectionMediaView) onCollectionGridColumnsChange(pinchGridColumns)
     }
-    LaunchedEffect(gridData.groupedRows, pinchGridColumns) {
-        val anchorUri = pinchZoomState.pendingAnchorUri ?: return@LaunchedEffect
-        val targetIndex = findLazyColumnRowIndexForUri(
-            groupedRows = gridData.groupedRows,
-            targetUri = anchorUri,
-            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
-            collapsedGroupLabels = collapsedGroupLabels,
-            listMode = isCollectionMediaView && collectionListView
-        )
-        if (targetIndex != null) {
-            listState.scrollToItem(targetIndex)
-        }
-        pinchZoomState.pendingAnchorUri = null
-    }
     val sortedMedia = gridData.sortedMedia
     val viewerOrderedMedia = gridData.viewerOrderedMedia
     val groupedRows = gridData.groupedRows
@@ -565,6 +551,7 @@ fun HomeScreen(
         isVisible,
         listState,
         sortedMedia.size,
+        media.size,
         hasMoreMedia,
         isLoadingMoreMedia,
         isHydratingMediaOutline,
@@ -575,23 +562,23 @@ fun HomeScreen(
     ) {
         if (!isVisible || !hasMoreMedia || isLoadingMoreMedia || isHydratingMediaOutline) return@LaunchedEffect
 
-        // Non-default sorts cannot be keyset-paged by the default date index order.
-        // Preserve their exact global ordering by completing the index load on demand.
-        if (sortOrder != "date_desc" ||
-            groupBy == "folder" ||
-            (isCollectionMediaView && sortedMedia.size < 20) ||
-            ((albumTitle == "Videos" || albumTitle == "Recently added") && sortedMedia.size < 20)
-        ) {
+        // Non-default sorts and folder grouping need the complete input set to preserve
+        // their global ordering. Keep that scan progressive; ordinary date-sorted views and
+        // small filtered collections advance one bounded MediaStore page at a time.
+        if (shouldLoadCompleteMediaForHome(sortOrder, groupBy)) {
             onLoadAllMedia?.invoke()
             return@LaunchedEffect
         }
-        if (sortedMedia.isEmpty() || onLoadMoreMedia == null) return@LaunchedEffect
+        if (onLoadMoreMedia == null) return@LaunchedEffect
 
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
             val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             val totalItems = layoutInfo.totalItemsCount
-            totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+            val nearLoadedEnd = totalItems >= 5 && lastVisibleIndex >= totalItems - 5
+            // Do not treat a short, fully visible filtered grid as a reason to scan the
+            // rest of the device. Advance only while the user is scrolling at its end.
+            nearLoadedEnd && listState.isScrollInProgress
         }.distinctUntilChanged().collect { nearEnd ->
             if (nearEnd) {
                 onLoadMoreMedia()
@@ -790,6 +777,8 @@ fun HomeScreen(
                             // During scrollbar scrubbing or a fast fling, speculative
                             // look-ahead must stay close to the landing viewport. The previous
                             // policy still warmed up to 120 RAM thumbnails on every large jump.
+                            // Search forward until the RAM cap is full. The planner now
+                            // stops at 120 items instead of iterating the remaining library.
                             ramAheadRows = if (fastScrollJump) 1 else rowsSnapshot.size,
                             ramBehindRows = 0,
                             ramMaxItems = if (fastScrollJump) DEFAULT_RAM_MICRO_BATCH_SIZE else DEFAULT_RAM_PREFETCH_ITEMS,
@@ -869,6 +858,10 @@ fun HomeScreen(
                                 requireUnconsumed = false,
                                 pass = PointerEventPass.Initial
                             )
+                            // Tapping during an active scroll/fling stops the fling and must never open media.
+                            if (listState.isScrollInProgress) {
+                                return@awaitEachGesture
+                            }
                             val startCoordinates = lazyListCoordinatesRef.get()
                                 ?: return@awaitEachGesture
                             val startPositionInRoot = startCoordinates.localToRoot(down.position)
@@ -878,7 +871,17 @@ fun HomeScreen(
                             val longPress = awaitLongPressOrCancellation(down.id)
                             if (longPress == null) {
                                 val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
-                                if (upChange != null && !upChange.pressed && !upChange.isConsumed) {
+                                val singlePointer = currentEvent.changes.size == 1
+                                val withinTapDuration = upChange != null &&
+                                    (upChange.uptimeMillis - down.uptimeMillis) < viewConfiguration.longPressTimeoutMillis
+                                if (upChange != null &&
+                                    !upChange.pressed &&
+                                    !upChange.isConsumed &&
+                                    !down.isConsumed &&
+                                    singlePointer &&
+                                    withinTapDuration &&
+                                    !listState.isScrollInProgress
+                                ) {
                                     val delta = upChange.position - down.position
                                     val touchSlop = viewConfiguration.touchSlop
                                     val distanceSquared = delta.x * delta.x + delta.y * delta.y
@@ -940,19 +943,31 @@ fun HomeScreen(
                         }
                     }
                 }
-                .smoothPinchZoom(
-                    pinchState = pinchZoomState,
-                    enabled = !(isCollectionMediaView && collectionListView),
-                    resolveAnchorUri = {
-                        findVisibleViewportAnchorUri(
-                            listState = listState,
-                            groupedRows = groupedRows,
-                            leadingItemCount = if (!isCollectionMediaView && albumTitle != null) 1 else 0,
-                            collapsedGroupLabels = collapsedGroupLabels,
-                            listMode = false
-                        )
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            // Pinch-to-zoom requires 2 or more touches. Single-finger vertical scrolls
+                            // are NEVER consumed or intercepted, preserving native Android system scroll physics,
+                            // fling decay, touch slop, and overscroll on LazyColumn.
+                            if (event.changes.size >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                if (zoomChange != 1f) {
+                                    pinchZoomRemainder *= zoomChange
+                                    if (pinchZoomRemainder < 0.82f) {
+                                        pinchGridColumns = (pinchGridColumns + 1).coerceAtMost(6)
+                                        pinchZoomRemainder = 1f
+                                    } else if (pinchZoomRemainder > 1.22f) {
+                                        pinchGridColumns = (pinchGridColumns - 1).coerceAtLeast(1)
+                                        pinchZoomRemainder = 1f
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
-                ),
+                },
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -1122,7 +1137,7 @@ fun HomeScreen(
                         items(
                             count = rowChunks.size,
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
-                            contentType = { rIdx -> if (isTrueMosaic) "mosaic_quilt_${rowChunks[rIdx].size}" else "photo_row" }
+                            contentType = { if (isTrueMosaic) "mosaic_quilt" else "photo_row" }
                         ) { rowIndex ->
                             if (isTrueMosaic) {
                                 TrueMosaicRow(

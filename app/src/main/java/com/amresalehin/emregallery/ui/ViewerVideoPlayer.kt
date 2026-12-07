@@ -1529,13 +1529,23 @@ fun rememberViewerVideoState(
     val media3Player = remember(uri, isVideo, isAudio, mimeType, prefersLibVlc) {
         if ((isVideo || isAudio) && !prefersLibVlc) {
             runCatching {
+                val isLocal = PlaybackSourceResolver.isLocalMediaUri(uri)
                 val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1_000, 3_000, 100, 250)
+                    .setBufferDurationsMs(
+                        if (isLocal) 500 else 1_000,
+                        if (isLocal) 2_500 else 3_000,
+                        if (isLocal) 50 else 100,
+                        if (isLocal) 150 else 250
+                    )
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
-                val httpFactory = OkHttpDataSource.Factory(OkHttpDownloader.client)
-                    .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
-                val upstreamFactory = DefaultDataSource.Factory(context, httpFactory)
+                val upstreamFactory = if (isLocal) {
+                    DefaultDataSource.Factory(context)
+                } else {
+                    val httpFactory = OkHttpDataSource.Factory(OkHttpDownloader.client)
+                        .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
+                    DefaultDataSource.Factory(context, httpFactory)
+                }
                 val mediaSourceFactory = DefaultMediaSourceFactory(context)
                     .setDataSourceFactory(upstreamFactory)
                 val sourceType = PlaybackSourceResolver.resolve(uri, mimeType)
@@ -1561,6 +1571,10 @@ fun rememberViewerVideoState(
                             Player.REPEAT_MODE_OFF
                         }
                         videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                        // Start preparing immediately during composition instead of waiting for
+                        // a post-composition LaunchedEffect frame so the first video frame renders faster.
+                        playWhenReady = sessionPlayIntent
+                        prepare()
                     }
             }.getOrNull()
         } else null
@@ -1873,11 +1887,8 @@ fun VideoPlayerSurface(
 
     // Keep the cached poster underneath and fade the first rendered video frame in over it.
     // SurfaceView alpha is supported on API 26+, which is this app's minimum Android version.
-    val surfaceAlpha by animateFloatAsState(
-        targetValue = if (videoState.isFirstFrameRendered) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
-        label = "video_frame_handoff"
-    )
+    // Reveal the decoded video frame immediately without adding a 180ms fade over the poster.
+    val surfaceAlpha = if (videoState.isFirstFrameRendered) 1f else 0f
     val isFullscreen = videoState.isFullscreen
     val vlcPlayer = videoState.libVlcPlayer
     val media3Player = videoState.player

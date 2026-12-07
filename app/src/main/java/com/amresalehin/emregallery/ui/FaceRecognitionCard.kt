@@ -252,8 +252,8 @@ fun FaceRecognitionCard(
                             }
                         ),
                         modifier = Modifier
-                            .height(36.dp)
-                            .defaultMinSize(minWidth = 84.dp)
+                            .height(40.dp)
+                            .defaultMinSize(minWidth = 92.dp)
                             .testTag("face_corner_box_action")
                     ) {
                         Row(

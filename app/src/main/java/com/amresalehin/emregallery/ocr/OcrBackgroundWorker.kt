@@ -5,14 +5,8 @@ import android.net.Uri
 import android.os.Process
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.amresalehin.emregallery.ai.AiMetadataStore
-import com.amresalehin.emregallery.ai.HybridVisionRouter
-import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingEngine
-import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingModelManager
-import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingStore
 import com.amresalehin.emregallery.data.MediaRepository
 import com.amresalehin.emregallery.data.PreferencesRepository
-import com.amresalehin.emregallery.data.preferences.AiConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,31 +45,18 @@ class OcrBackgroundWorker(
             return@withContext Result.retry()
         }
 
-        val engineRaw = runCatching { prefs.ocrEngine.first() }.getOrDefault(PpOcrV5Engine.ENGINE_ID)
+        val engineRaw = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
         val modelRaw = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
         val tessLanguages = runCatching { prefs.ocrLanguages.first() }.getOrDefault(setOf("eng"))
         val mlKitLanguages = runCatching { prefs.mlKitLanguages.first() }.getOrDefault(setOf("latin"))
         val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }.getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
-        val selectedDeepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(applicationContext)
-        val autoEscalateLowConfidence = runCatching { prefs.ocrAutoEscalateLowConfidence.first() }.getOrDefault(false)
-        val aiConfig = if (autoEscalateLowConfidence) {
-            runCatching { prefs.aiConfig.first() }.getOrDefault(AiConfig())
-        } else {
-            AiConfig(enabled = false)
-        }
-        val visionRouter = if (autoEscalateLowConfidence) HybridVisionRouter() else null
-        val aiStore = if (autoEscalateLowConfidence) AiMetadataStore.getInstance(applicationContext) else null
-        val embeddingModel = VisionEmbeddingModelManager.getSelectedModel(applicationContext)
-        val embeddingReady = VisionEmbeddingEngine.isReady(applicationContext, embeddingModel)
-        val embeddingStore = if (embeddingReady) VisionEmbeddingStore.getInstance(applicationContext) else null
 
         val partition = resolvePartition(
             engineId = engineRaw,
             tesseractModelId = modelRaw,
             tesseractLanguages = tessLanguages,
             mlKitLanguages = mlKitLanguages,
-            ppOcrPacks = ppOcrPacks,
-            deepReadModelId = selectedDeepReadModel.id
+            ppOcrPacks = ppOcrPacks
         )
 
         val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
@@ -109,69 +90,34 @@ class OcrBackgroundWorker(
         if (pending.isEmpty()) return@withContext Result.success()
 
         val tesseractModel = TesseractModel.fromId(modelRaw)
-        val isDeepRead = partition.engineId == com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
-        try {
-            for (item in pending) {
-                if (isStopped) break
-                currentCoroutineContext().ensureActive()
-                try {
-                    val mediaUri = Uri.parse(item.uri)
-                    val results = when (partition.engineId) {
-                        com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
-                            listOf(
-                                com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
-                                    context = applicationContext,
-                                    uri = mediaUri,
-                                    model = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(applicationContext),
-                                    releaseAfterInference = false
-                                )
+        for (item in pending) {
+            if (isStopped) break
+            currentCoroutineContext().ensureActive()
+            try {
+                val mediaUri = Uri.parse(item.uri)
+                val results = when (partition.engineId) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
+                        listOf(
+                            com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                                applicationContext,
+                                mediaUri,
+                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(applicationContext)
                             )
-                        PpOcrV5Engine.ENGINE_ID ->
-                            PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
-                        "google_mlkit" ->
-                            MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
-                        else ->
-                            TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
-                    }
-                    TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
-                    if (embeddingReady && embeddingStore != null &&
-                        !embeddingStore.hasMediaEmbedding(item.uri, embeddingModel.id)
-                    ) {
-                        runCatching {
-                            VisionEmbeddingEngine.indexImage(
-                                context = applicationContext,
-                                uri = mediaUri,
-                                model = embeddingModel,
-                                store = embeddingStore
-                            )
-                        }
-                    }
-                    if (autoEscalateLowConfidence && visionRouter != null && aiStore != null &&
-                        partition.engineId == PpOcrV5Engine.ENGINE_ID
-                    ) {
-                        runCatching {
-                            OcrConfidenceEscalator.maybeEscalate(
-                                context = applicationContext,
-                                mediaUri = item.uri,
-                                results = results,
-                                aiConfig = aiConfig,
-                                relativePathHint = item.relativePath,
-                                router = visionRouter,
-                                aiStore = aiStore
-                            )
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Skip individual unreadable images; already-saved items remain checkpointed.
+                        )
+                    PpOcrV5Engine.ENGINE_ID ->
+                        PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
+                    "google_mlkit" ->
+                        MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
+                    else ->
+                        TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
                 }
-                yield()
+                TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Skip individual unreadable images; already-saved items remain checkpointed.
             }
-        } finally {
-            if (isDeepRead) {
-                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
-            }
+            yield()
         }
 
         Result.success()
@@ -191,12 +137,11 @@ class OcrBackgroundWorker(
             tesseractModelId: String,
             tesseractLanguages: Set<String>,
             mlKitLanguages: Set<String>,
-            ppOcrPacks: Set<String>,
-            deepReadModelId: String = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.DEFAULT.id
+            ppOcrPacks: Set<String>
         ): OcrPartition = when (OcrEngine.fromId(engineId)) {
             OcrEngine.DEEP_READ_VLM -> OcrPartition(
                 engineId = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
-                modelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.fromId(deepReadModelId).id,
+                modelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.DEFAULT.id,
                 codes = listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
             )
             OcrEngine.PP_OCRV5 -> OcrPartition(

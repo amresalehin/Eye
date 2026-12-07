@@ -9,7 +9,6 @@ import android.util.Log
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.AiMetadataStore
-import com.amresalehin.emregallery.ai.embedding.VisionEmbeddingEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.PersonMediaIndex
@@ -237,17 +236,123 @@ object PlaceLocationResolver {
  * Fast in-memory and database-backed search indexing and matching engine.
  */
 private const val SEARCH_ENGINE_TAG = "SearchEngine"
+@Volatile private var lastDiscoveryData: DiscoveryData? = null
 
 class SearchEngine(private val context: Context) {
 
     private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
     private val locationCache = PhotoMapLocationCache.getInstance(context.applicationContext)
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
-    private val unifiedIndex = UnifiedMediaSearchIndex.getInstance(context.applicationContext)
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!
      */
+    /**
+     * Pure in-memory discovery pass (<3ms) for instant rendering the moment the search bar is tapped,
+     * before SQLite-backed People, Places, Documents, and AI counts finish loading.
+     */
+    fun getInstantDiscoveryContent(
+        media: List<MediaItem>,
+        customAlbums: List<CustomAlbum>,
+        customTagsMap: Map<String, Set<String>>,
+        favourites: Set<String>
+    ): DiscoveryData {
+        val nonTrashMedia = media.filterNot { it.isTrashed }
+        val albumItems = customAlbums.filter { it.mediaUris.isNotEmpty() }.map { album ->
+            DiscoveryEntityItem(
+                id = album.id,
+                title = album.name,
+                subtitle = "${album.mediaUris.size} items",
+                thumbnailUri = album.mediaUris.firstOrNull(),
+                queryAction = album.name,
+                filterAction = SearchFilterState(selectedAlbumId = album.id)
+            )
+        }
+        val folderItems = nonTrashMedia.groupBy { it.relativePath.trim().trim('/') }
+            .entries
+            .filter { it.value.isNotEmpty() }
+            .sortedWith(
+                compareByDescending<Map.Entry<String, List<MediaItem>>> { it.value.size }
+                    .thenBy { it.key.lowercase(Locale.ROOT) }
+            )
+            .take(8)
+            .map { (folderPath, folderMedia) ->
+                val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
+                DiscoveryEntityItem(
+                    id = "folder_$folderPath",
+                    title = folderName,
+                    subtitle = "${folderMedia.size} items · ${folderPath.ifBlank { "Internal storage" }}",
+                    thumbnailUri = folderMedia.firstOrNull()?.uri,
+                    filterAction = SearchFilterState(selectedAlbumId = "folder:$folderPath")
+                )
+            }
+        val tagCounts = mutableMapOf<String, MutableList<MediaItem>>()
+        for (item in nonTrashMedia) {
+            val tags = customTagsMap[item.uri] ?: continue
+            for (t in tags) {
+                if (t.isNotBlank()) tagCounts.getOrPut(t) { mutableListOf() }.add(item)
+            }
+        }
+        val tagItems = tagCounts.entries.sortedByDescending { it.value.size }.take(8).map { (tag, items) ->
+            DiscoveryEntityItem(
+                id = "tag_$tag",
+                title = tag,
+                subtitle = "${items.size} items",
+                thumbnailUri = items.firstOrNull()?.uri,
+                queryAction = tag,
+                filterAction = SearchFilterState(selectedTag = tag)
+            )
+        }
+        val categories = mutableListOf<DiscoveryCategory>()
+        val photos = nonTrashMedia.filterNot { it.isVideo }
+        if (photos.isNotEmpty()) {
+            categories.add(
+                DiscoveryCategory(
+                    id = "cat_photos",
+                    title = "Photos",
+                    itemCount = photos.size,
+                    sampleUris = photos.take(3).map { it.uri },
+                    filterAction = SearchFilterState(mediaType = MediaTypeFilter.PHOTOS)
+                )
+            )
+        }
+        val videos = nonTrashMedia.filter { it.isVideo }
+        if (videos.isNotEmpty()) {
+            categories.add(
+                DiscoveryCategory(
+                    id = "cat_videos",
+                    title = "Videos",
+                    itemCount = videos.size,
+                    sampleUris = videos.take(3).map { it.uri },
+                    filterAction = SearchFilterState(mediaType = MediaTypeFilter.VIDEOS)
+                )
+            )
+        }
+        if (favourites.isNotEmpty()) {
+            val favItems = nonTrashMedia.filter { it.uri in favourites }
+            if (favItems.isNotEmpty()) {
+                categories.add(
+                    DiscoveryCategory(
+                        id = "cat_favs",
+                        title = "Favorites",
+                        itemCount = favItems.size,
+                        sampleUris = favItems.take(3).map { it.uri },
+                        filterAction = SearchFilterState(favoritesOnly = true)
+                    )
+                )
+            }
+        }
+        val cached = lastDiscoveryData
+        return DiscoveryData(
+            categories = categories,
+            people = cached?.people.orEmpty(),
+            places = cached?.places.orEmpty(),
+            albums = albumItems,
+            folders = folderItems,
+            tags = tagItems
+        )
+    }
+
     suspend fun getDiscoveryContent(
         media: List<MediaItem>,
         customAlbums: List<CustomAlbum>,
@@ -447,9 +552,14 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // Documents: items with cached OCR text
-        val documentItems = nonTrashMedia.filter {
-            TesseractOcr.hasCachedResult(context, Uri.parse(it.uri))
+        // Documents: single bulk SQLite URI lookup instead of per-file disk/hash checks
+        val cachedOcrUris = runCatching {
+            com.amresalehin.emregallery.ocr.OcrResultStore.get(context).cachedMediaUris()
+        }.getOrDefault(emptySet())
+        val documentItems = if (cachedOcrUris.isEmpty()) {
+            emptyList()
+        } else {
+            nonTrashMedia.filter { it.uri in cachedOcrUris }
         }
         if (documentItems.isNotEmpty()) {
             categories.add(
@@ -499,7 +609,7 @@ class SearchEngine(private val context: Context) {
             albums = albumItems,
             folders = folderItems,
             tags = tagItems
-        )
+        ).also { lastDiscoveryData = it }
     }
 
     private data class LiveSuggestionIndexHits(
@@ -797,14 +907,9 @@ class SearchEngine(private val context: Context) {
         // MediaStore supplies core metadata; Kotlin evaluates filename, folder, and
         // user-defined labels against the loaded snapshot. AI and OCR retain their own
         // enrichment stores because they contain derived text, not media rows.
-        data class QueryIndexHits(
-            val ai: Map<String, AiMediaAnalysis>,
-            val ocr: Set<String>,
-            val vectors: Map<String, Float>,
-            val unified: Map<String, Float>
-        )
+        data class QueryIndexHits(val ai: Map<String, AiMediaAnalysis>, val ocr: Set<String>)
         val indexHits = if (q.isBlank()) {
-            QueryIndexHits(ai = emptyMap(), ocr = emptySet(), vectors = emptyMap(), unified = emptyMap())
+            QueryIndexHits(ai = emptyMap(), ocr = emptySet())
         } else {
             coroutineScope {
                 val ai = async(Dispatchers.IO) {
@@ -817,28 +922,11 @@ class SearchEngine(private val context: Context) {
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptySet() }
                 }
-                val vectors = async(Dispatchers.IO) {
-                    try { VisionEmbeddingEngine.semanticSearch(context, q) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { emptyMap() }
-                }
-                val unified = async(Dispatchers.IO) {
-                    try { unifiedIndex.search(q) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { emptyMap() }
-                }
-                QueryIndexHits(
-                    ai = ai.await(),
-                    ocr = ocr.await(),
-                    vectors = vectors.await(),
-                    unified = unified.await()
-                )
+                QueryIndexHits(ai = ai.await(), ocr = ocr.await())
             }
         }
         val aiQueryMatches = indexHits.ai
         val ocrMatchUris = indexHits.ocr
-        val vectorMatchScores = indexHits.vectors
-        val unifiedFtsScores = indexHits.unified
         val coreMatchScores = if (q.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
                 val score = computeCoreMatchScore(item, q)
@@ -858,8 +946,6 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(coreMatchScores.keys)
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
-            matchingUris.addAll(vectorMatchScores.keys)
-            matchingUris.addAll(unifiedFtsScores.keys)
             matchingUris.addAll(customMetadataMatchUris)
             customAlbums.asSequence()
                 .filter { it.name.contains(q, ignoreCase = true) }
@@ -1052,9 +1138,7 @@ class SearchEngine(private val context: Context) {
                     aiAnalysis = aiQueryMatches[item.uri],
                     ocrMatched = item.uri in ocrMatchUris
                 )
-                val vectorScore = ((vectorMatchScores[item.uri] ?: 0f) * 120f).toInt()
-                val unifiedScore = ((unifiedFtsScores[item.uri] ?: 0f) * 80f).toInt()
-                val score = coreScore + enrichmentScore + vectorScore + unifiedScore
+                val score = coreScore + enrichmentScore
                 if (score > 0) item to score else null
             }
             scoredItems.sortedByDescending { it.second }.map { it.first }

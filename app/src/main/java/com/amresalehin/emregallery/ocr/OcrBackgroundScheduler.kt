@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ocr
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
@@ -15,8 +14,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Schedules or cancels automatic Tier-1 background OCR indexing via [WorkManager].
  *
- * Requests are gated by charging + device-idle constraints by default so bulk indexing
- * preserves battery life and thermal headroom.
+ * Requests use WorkManager's default constraints and are not gated by device charging,
+ * idle state, or battery level.
  */
 object OcrBackgroundScheduler {
 
@@ -24,19 +23,9 @@ object OcrBackgroundScheduler {
     const val UNIQUE_CATCHUP_WORK_NAME = "emre_ocr_background_catchup"
     const val WORK_TAG = "emre_ocr_background"
 
-    fun buildBackgroundConstraints(
-        requireCharging: Boolean = true,
-        requireDeviceIdle: Boolean = true
-    ): Constraints = Constraints.Builder()
-        .setRequiresCharging(requireCharging)
-        .setRequiresDeviceIdle(requireDeviceIdle)
-        .build()
-
     fun buildPeriodicRequest(
         repeatIntervalHours: Long = 6L,
-        maxItemsPerRun: Int = OcrBackgroundWorker.DEFAULT_MAX_ITEMS_PER_RUN,
-        requireCharging: Boolean = true,
-        requireDeviceIdle: Boolean = true
+        maxItemsPerRun: Int = OcrBackgroundWorker.DEFAULT_MAX_ITEMS_PER_RUN
     ): PeriodicWorkRequest =
         PeriodicWorkRequestBuilder<OcrBackgroundWorker>(
             repeatIntervalHours.coerceAtLeast(1L),
@@ -44,18 +33,14 @@ object OcrBackgroundScheduler {
             1L,
             TimeUnit.HOURS
         )
-            .setConstraints(buildBackgroundConstraints(requireCharging, requireDeviceIdle))
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
             .addTag(WORK_TAG)
             .build()
 
     fun buildIdleCatchUpRequest(
-        maxItemsPerRun: Int = OcrBackgroundWorker.DEFAULT_MAX_ITEMS_PER_RUN,
-        requireCharging: Boolean = true,
-        requireDeviceIdle: Boolean = true
+        maxItemsPerRun: Int = OcrBackgroundWorker.DEFAULT_MAX_ITEMS_PER_RUN
     ): OneTimeWorkRequest =
         OneTimeWorkRequestBuilder<OcrBackgroundWorker>()
-            .setConstraints(buildBackgroundConstraints(requireCharging, requireDeviceIdle))
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
             .addTag(WORK_TAG)
             .build()

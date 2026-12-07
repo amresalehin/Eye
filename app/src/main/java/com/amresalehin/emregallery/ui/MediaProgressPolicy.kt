@@ -19,3 +19,14 @@ internal fun shouldPublishMediaProgress(
     return (isAtLoadedEnd || isScrollingNearLoadedEnd) &&
         pendingItemCount >= MEDIA_TAIL_PROGRESS_PUBLISH_THRESHOLD
 }
+
+
+/**
+ * Some Home presentations require the full source set for globally correct ordering.
+ * The loaded count is deliberately not part of this decision: small filtered collections
+ * must continue through keyset pages rather than forcing a device-wide scan.
+ */
+internal fun shouldLoadCompleteMediaForHome(
+    sortOrder: String,
+    groupBy: String
+): Boolean = sortOrder != "date_desc" || groupBy == "folder"

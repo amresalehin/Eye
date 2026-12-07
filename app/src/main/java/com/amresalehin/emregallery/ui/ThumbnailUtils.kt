@@ -24,6 +24,7 @@ object ThumbnailUtils {
     const val THUMBNAIL_DIMENSION = 420
 
     fun mediaThumbnailKey(uri: String): String = "${uri}_thumb"
+    fun previewThumbnailKey(uri: String): String = "${uri}_thumb_preview"
 
     fun isThumbnailInMemoryCache(context: Context, uri: String): Boolean {
         if (uri.isBlank()) return false
@@ -60,17 +61,19 @@ object ThumbnailUtils {
         uri: String,
         widthPx: Int = THUMBNAIL_DIMENSION,
         heightPx: Int = THUMBNAIL_DIMENSION,
-        useRgb565: Boolean = true
+        useRgb565: Boolean = true,
+        cacheKey: String? = null
     ): ImageRequest {
+        val requestCacheKey = cacheKey ?: mediaThumbnailKey(uri)
         val builder = ImageRequest.Builder(context)
             .data(Uri.parse(uri))
             .size(widthPx, heightPx)
             .precision(Precision.INEXACT)
             // Disable crossfade so decoded thumbnails snap in with zero GPU animation frames.
             .crossfade(false)
-            .diskCacheKey(mediaThumbnailKey(uri))
+            .diskCacheKey(requestCacheKey)
             .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCacheKey(mediaThumbnailKey(uri))
+            .memoryCacheKey(requestCacheKey)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
             .allowRgb565(true)
@@ -96,8 +99,7 @@ object ThumbnailUtils {
             builder
                 .size(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION)
                 .precision(Precision.INEXACT)
-                .crossfade(true)
-                .crossfade(150)
+                .crossfade(false)
                 .diskCacheKey(mediaThumbnailKey(uri))
                 .memoryCacheKey(mediaThumbnailKey(uri))
         } else if (isGif) {
@@ -123,12 +125,11 @@ object ThumbnailUtils {
                 .placeholderMemoryCacheKey(mediaThumbnailKey(uri))
                 .diskCacheKey("${uri}:viewer-scaled")
                 .memoryCacheKey("${uri}:viewer-scaled")
-                // The full-resolution drawable must remain available while it is on screen,
-                // but it should not be retained in Coil's process-wide memory cache after the
-                // viewer closes. READ_ONLY also preserves the small grid thumbnail placeholder.
-                .memoryCachePolicy(CachePolicy.READ_ONLY)
-                .crossfade(true)
-                .crossfade(150)
+                // Keep recently viewed and prefetched viewer images in Coil's bounded RAM cache
+                // so opening and swiping between photos renders sharp frames immediately without
+                // falling back to a blurry grid thumbnail or a 150ms crossfade.
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
         }
         return builder.build()
     }
@@ -161,6 +162,40 @@ object ThumbnailUtils {
             .crossfade(false)
             .setParameter(COIL_REPEAT_COUNT_KEY, REPEAT_INFINITE)
             .build()
+    }
+
+    fun viewerScaledKey(uri: String): String = "${uri}:viewer-scaled"
+
+    /**
+     * Eagerly decode the current viewer image and its immediate neighbors into Coil's RAM cache
+     * so opening a photo and swiping left/right display crisp full-resolution images immediately.
+     */
+    fun prefetchViewerItems(
+        context: Context,
+        items: List<com.amresalehin.emregallery.data.MediaItem>,
+        centerIndex: Int,
+        radius: Int = 2
+    ) {
+        if (items.isEmpty() || centerIndex !in items.indices) return
+        val appContext = context.applicationContext
+        val loader = Coil.imageLoader(appContext)
+        val memoryCache = loader.memoryCache
+        val orderedOffsets = buildList {
+            add(0)
+            for (d in 1..radius) {
+                add(d)
+                add(-d)
+            }
+        }
+        for (offset in orderedOffsets) {
+            val idx = centerIndex + offset
+            if (idx !in items.indices) continue
+            val candidate = items[idx]
+            if (candidate.isVideo || candidate.uri.isBlank()) continue
+            if (com.amresalehin.emregallery.data.MediaClassifier.isGif(candidate)) continue
+            if (memoryCache?.get(MemoryCache.Key(viewerScaledKey(candidate.uri))) != null) continue
+            loader.enqueue(buildViewerRequest(appContext, candidate.uri, isVideo = false, isGif = false))
+        }
     }
 
     private const val COIL_REPEAT_COUNT_KEY = "coil#repeat_count"

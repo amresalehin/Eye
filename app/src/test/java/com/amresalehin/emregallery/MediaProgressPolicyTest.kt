@@ -76,4 +76,17 @@ class MediaProgressPolicyTest {
             )
         )
     }
+    @Test
+    fun smallDateSortedCollectionsDoNotForceACompleteLibraryScan() {
+        assertFalse(shouldLoadCompleteMediaForHome(sortOrder = "date_desc", groupBy = "day"))
+        assertFalse(shouldLoadCompleteMediaForHome(sortOrder = "date_desc", groupBy = "month"))
+        assertFalse(shouldLoadCompleteMediaForHome(sortOrder = "date_desc", groupBy = "none"))
+    }
+
+    @Test
+    fun nonDefaultSortAndFolderGroupingKeepGlobalOrdering() {
+        assertTrue(shouldLoadCompleteMediaForHome(sortOrder = "name_asc", groupBy = "day"))
+        assertTrue(shouldLoadCompleteMediaForHome(sortOrder = "date_desc", groupBy = "folder"))
+    }
+
 }

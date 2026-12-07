@@ -28,6 +28,9 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.OcrIndexingSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,6 +93,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var locationStartProcessed: Int = 0
     private var aiStartTimeMillis: Long = 0L
     private var aiStartProcessed: Int = 0
+    @Volatile private var optimisticActionGuardUntilMs: Long = 0L
 
     init {
         updateEngineState()
@@ -210,7 +214,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun refreshCounts() {
         updateEngineState()
         viewModelScope.launch {
-            _uiState.update { it.copy(countsReady = false) }
             val photos = currentPhotos
             val ocrIsAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
             val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
@@ -226,44 +229,49 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val aiPhotoUris = aiPhotos.map { it.uri }
 
             val result = withContext(Dispatchers.IO) {
-                val oCount = TesseractOcr.countCachedResults(context, ocrPhotos.map { it.uri })
-                val oFiles = TesseractOcr.cachedResultCount(context)
+                coroutineScope {
+                    val ocrDeferred = async {
+                        TesseractOcr.countCachedResults(context, ocrPhotos.map { it.uri }) to
+                            TesseractOcr.cachedResultCount(context)
+                    }
+                    val buffaloDeferred = async {
+                        faceStore.getEngineIndexingSnapshot(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID) to
+                            faceStore.summaries(BuffaloLFaceEngine.ENGINE_ID)
+                    }
+                    val enteDeferred = async {
+                        faceStore.getEngineIndexingSnapshot(facePhotoUris, EnteFaceConstants.ENGINE_ID) to
+                            faceStore.summaries(EnteFaceConstants.ENGINE_ID)
+                    }
+                    val locDeferred = async {
+                        val locCache = com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(context.applicationContext)
+                        val locMap = locCache.loadAll()
+                        photos.count { locMap.containsKey(it.uri) } to locMap.values.count { it.point != null }
+                    }
+                    val aiDeferred = async {
+                        Triple(
+                            aiStore.getCompletedCount(aiPhotoUris),
+                            aiStore.getFailedItems(aiPhotoUris),
+                            aiPrefs.currentConfig()
+                        )
+                    }
 
-                // Buffalo_L counts (single-pass aggregated SQL scan)
-                val buffaloSnap = faceStore.getEngineIndexingSnapshot(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID)
-                val bCount = buffaloSnap.indexedCount
-                val bWithFaces = buffaloSnap.mediaWithFacesCount
-                val bFaces = buffaloSnap.totalFacesCount
-                val bFailures = buffaloSnap.failedCount
-                val bSummaries = faceStore.summaries(BuffaloLFaceEngine.ENGINE_ID)
-                val bFailedList = buffaloSnap.failedMedia
+                    val (oCount, oFiles) = ocrDeferred.await()
+                    val (buffaloSnap, bSummaries) = buffaloDeferred.await()
+                    val (enteSnap, eSummaries) = enteDeferred.await()
+                    val (lProcessed, lLocated) = locDeferred.await()
+                    val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
 
-                // Ente-Style counts (single-pass aggregated SQL scan)
-                val enteSnap = faceStore.getEngineIndexingSnapshot(facePhotoUris, EnteFaceConstants.ENGINE_ID)
-                val eCount = enteSnap.indexedCount
-                val eWithFaces = enteSnap.mediaWithFacesCount
-                val eFaces = enteSnap.totalFacesCount
-                val eFailures = enteSnap.failedCount
-                val eSummaries = faceStore.summaries(EnteFaceConstants.ENGINE_ID)
-                val eFailedList = enteSnap.failedMedia
-
-                val locCache = com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(context.applicationContext)
-                val locMap = locCache.loadAll()
-                val lProcessed = photos.count { locMap.containsKey(it.uri) }
-                val lLocated = locMap.values.count { it.point != null }
-
-                val aiProcessed = aiStore.getCompletedCount(aiPhotoUris)
-                val aiFailedItems = aiStore.getFailedItems(aiPhotoUris)
-                val aiConfig = aiPrefs.currentConfig()
-
-                FullCountsResult(
-                    oCount, oFiles,
-                    bCount, bWithFaces, bFaces, bFailures, bSummaries, bFailedList,
-                    eCount, eWithFaces, eFaces, eFailures, eSummaries, eFailedList,
-                    lProcessed, lLocated,
-                    aiProcessed, aiFailedItems.size, aiFailedItems,
-                    aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost
-                )
+                    FullCountsResult(
+                        oCount, oFiles,
+                        buffaloSnap.indexedCount, buffaloSnap.mediaWithFacesCount, buffaloSnap.totalFacesCount,
+                        buffaloSnap.failedCount, bSummaries, buffaloSnap.failedMedia,
+                        enteSnap.indexedCount, enteSnap.mediaWithFacesCount, enteSnap.totalFacesCount,
+                        enteSnap.failedCount, eSummaries, enteSnap.failedMedia,
+                        lProcessed, lLocated,
+                        aiProcessed, aiFailedItems.size, aiFailedItems,
+                        aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost
+                    )
+                }
             }
 
             _uiState.update { state ->
@@ -367,7 +375,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 IndexingForegroundService.STATE_PREFS,
                 Context.MODE_PRIVATE
             )
-            IndexingForegroundService.stateVersion.collect {
+            IndexingForegroundService.stateVersion.conflate().collect {
                 // Event-driven: wakes up only when IndexingForegroundService writes state (zero idle polling)
                 val task = prefs.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
                 val running = prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false)
@@ -538,7 +546,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         }
                     }
 
-                    if (!running) {
+                    if (!running && System.currentTimeMillis() >= optimisticActionGuardUntilMs) {
                         newOcr = newOcr.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)
                         newAi = newAi.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")
                         newFace = newFace.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")
@@ -563,9 +571,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     refreshCounts()
                 }
                 wasRunning = running
-                if (running) {
-                    delay(250L)
-                }
+                // Conflated event-driven updates without artificial 250ms UI lag
             }
         }
     }
@@ -584,7 +590,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ) {
         val state = _uiState.value
-        if (!state.countsReady || currentPhotos.isEmpty()) return
+        if (currentPhotos.isEmpty()) return
 
         val targetState = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteFaceFinding else state.faceFinding
         val isInstalled = if (engineId == EnteFaceConstants.ENGINE_ID) state.engine.isEnteInstalled else state.engine.isBuffaloLInstalled
@@ -635,6 +641,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             faceStartProcessed = state.faceFinding.processed
             _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isRunning = true, isPaused = false)) }
         }
+        optimisticActionGuardUntilMs = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startFace(context, rescanAll = false, engineId = engineId)
     }
 
@@ -1075,7 +1082,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleOcr() {
         val state = _uiState.value
-        if (!state.countsReady || currentPhotos.isEmpty()) return
+        if (currentPhotos.isEmpty()) return
         if (state.ocr.isRunning) {
             val paused = !state.ocr.isPaused
             _uiState.update { it.copy(ocr = it.ocr.copy(isPaused = paused)) }
@@ -1094,6 +1101,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         ocrStartTimeMillis = System.currentTimeMillis()
         ocrStartProcessed = state.ocr.processed
         _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false)) }
+        optimisticActionGuardUntilMs = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startOcr(
             context = context,
             languages = currentOcrLanguages.toList(),
@@ -1137,7 +1145,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleAiIndexing() {
         val state = _uiState.value
-        if (!state.countsReady || state.ai.scopedTotalPhotos <= 0 || !state.ai.hasApiKey) return
+        if (state.ai.scopedTotalPhotos <= 0 || !state.ai.hasApiKey) return
         if (state.ai.isRunning) {
             val paused = !state.ai.isPaused
             _uiState.update { it.copy(ai = it.ai.copy(isPaused = paused)) }
@@ -1152,6 +1160,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = state.ai.processed
         _uiState.update { it.copy(ai = it.ai.copy(isRunning = true, isPaused = false, error = null)) }
+        optimisticActionGuardUntilMs = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startAi(context, rescanAll = false, retryFailedOnly = false)
     }
 

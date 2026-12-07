@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.amresalehin.emregallery.data.galleryDataStore
-import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -23,7 +22,6 @@ class OcrPreferencesManager(private val context: Context) {
     private val ocrModelKey = stringPreferencesKey("ocr_model")
     private val ocrEngineKey = stringPreferencesKey("ocr_engine")
     private val ocrAutoIndexEnabledKey = booleanPreferencesKey("ocr_auto_index_enabled")
-    private val ocrAutoEscalateLowConfidenceKey = booleanPreferencesKey("ocr_auto_escalate_low_confidence")
 
     val ocrLanguages: Flow<Set<String>> = context.galleryDataStore.data.map {
         it[ocrLanguagesKey] ?: setOf("eng")
@@ -44,15 +42,11 @@ class OcrPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     val ocrEngine: Flow<String> = context.galleryDataStore.data.map {
-        it[ocrEngineKey] ?: PpOcrV5Engine.ENGINE_ID
+        it[ocrEngineKey] ?: "tesseract"
     }.distinctUntilChanged()
 
     val ocrAutoIndexEnabled: Flow<Boolean> = context.galleryDataStore.data.map {
         it[ocrAutoIndexEnabledKey] ?: false
-    }.distinctUntilChanged()
-
-    val ocrAutoEscalateLowConfidence: Flow<Boolean> = context.galleryDataStore.data.map {
-        it[ocrAutoEscalateLowConfidenceKey] ?: false
     }.distinctUntilChanged()
 
     suspend fun setOcrLanguages(languages: Set<String>) {
@@ -77,9 +71,5 @@ class OcrPreferencesManager(private val context: Context) {
 
     suspend fun setOcrAutoIndexEnabled(enabled: Boolean) {
         context.galleryDataStore.edit { it[ocrAutoIndexEnabledKey] = enabled }
-    }
-
-    suspend fun setOcrAutoEscalateLowConfidence(enabled: Boolean) {
-        context.galleryDataStore.edit { it[ocrAutoEscalateLowConfidenceKey] = enabled }
     }
 }

@@ -421,6 +421,18 @@ fun ViewerScreen(
         pageCount = { if (isStoryMode) currentStoryItems.size else items.size }
     )
 
+    // Keep the current page and +/-2 neighbors warm at full viewer resolution in RAM
+    // so swiping left/right never flashes a blurry grid thumbnail.
+    LaunchedEffect(pagerState.currentPage, isStoryMode, currentStoryItems, items) {
+        val activeList = if (isStoryMode) currentStoryItems else items
+        ThumbnailUtils.prefetchViewerItems(
+            context = context,
+            items = activeList,
+            centerIndex = pagerState.currentPage,
+            radius = 2
+        )
+    }
+
     var storyProgress by remember { mutableFloatStateOf(0f) }
     var isStoryHolding by remember { mutableStateOf(false) }
     var showEndOfStory by remember { mutableStateOf(false) }

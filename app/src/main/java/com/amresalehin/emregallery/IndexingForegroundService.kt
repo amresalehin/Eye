@@ -26,8 +26,6 @@ import com.amresalehin.emregallery.face.FaceProcessingOperation
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.ai.AiIndexingSettings
-import com.amresalehin.emregallery.ai.AiPrivacyDecision
-import com.amresalehin.emregallery.ai.AiPrivacyGuard
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.TesseractOcr
@@ -233,51 +231,38 @@ class IndexingForegroundService : Service() {
         // Unconstrained operation: do not artificially clamp cooldown to at least 30ms.
         // Uses the configured throttle cooldown (0ms for unconstrained/turbo).
         val cooldown = FaceRecognitionSettings.cpuThrottleCooldownMillis(this)
-        try {
-            for (item in pending) {
-                awaitResume()
-                currentCoroutineContext().ensureActive()
-                try {
-                    val mediaUri = Uri.parse(item.uri)
-                    val results = when {
-                        isDeepRead -> listOf(
-                            com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
-                                context = this,
-                                uri = mediaUri,
-                                model = deepReadModel,
-                                releaseAfterInference = false
-                            )
-                        )
-                        isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
-                        isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
-                        else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
-                    }
-                    TesseractOcr.saveCachedResults(this, mediaUri, results)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Failed images are attempted once per run; successful results remain checkpointed.
+        for (item in pending) {
+            awaitResume()
+            currentCoroutineContext().ensureActive()
+            try {
+                val mediaUri = Uri.parse(item.uri)
+                val results = when {
+                    isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
+                    isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
+                    isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
+                    else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
                 }
-                completed++
-                updateState(processed = completed, total = photos.size)
-                if (completed % 4 == 0 || completed == photos.size) {
-                    val titleLabel = when {
-                        isDeepRead -> "Deep Read (${deepReadModel.shortName})"
-                        isPpOcr -> "PP-OCRv5"
-                        isMlKit -> "Google ML Kit"
-                        else -> model.title
-                    }
-                    postProgress("OCR indexing", "Processed $completed of ${photos.size} images ($titleLabel)", completed, photos.size)
-                }
-                if (cooldown > 0L) {
-                    delay(cooldown)
-                }
-                kotlinx.coroutines.yield()
+                TesseractOcr.saveCachedResults(this, mediaUri, results)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Failed images are attempted once per run; successful results remain checkpointed.
             }
-        } finally {
-            if (isDeepRead) {
-                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+            completed++
+            updateState(processed = completed, total = photos.size)
+            if (completed % 4 == 0 || completed == photos.size) {
+                val titleLabel = when {
+                    isDeepRead -> "Deep Read (${deepReadModel.shortName})"
+                    isPpOcr -> "PP-OCRv5"
+                    isMlKit -> "Google ML Kit"
+                    else -> model.title
+                }
+                postProgress("OCR indexing", "Processed $completed of ${photos.size} images ($titleLabel)", completed, photos.size)
             }
+            if (cooldown > 0L) {
+                delay(cooldown)
+            }
+            kotlinx.coroutines.yield()
         }
     }
 
@@ -601,10 +586,6 @@ class IndexingForegroundService : Service() {
         val config = AiPreferencesManager(applicationContext).currentConfig()
         if (!config.isConfigured) {
             throw IllegalStateException("No AI provider configured. Add an API endpoint and model in AI Settings.")
-        }
-        val privacyDecision = AiPrivacyGuard.checkTextCloudRequestAllowed(config)
-        if (privacyDecision is AiPrivacyDecision.Blocked) {
-            throw IllegalStateException(privacyDecision.reason)
         }
         val aiStore = AiMetadataStore.getInstance(applicationContext)
         val aiClient = CustomAiClient()

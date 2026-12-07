@@ -19,6 +19,62 @@ class GalleryNavigationController {
 
     val current: GalleryNavigationState get() = _state.value
 
+    private fun applyNavigation(
+        s: GalleryNavigationState,
+        dest: Destination,
+        rememberPrevious: Boolean = true,
+        newSelectedMedia: MediaItem? = s.selectedMedia,
+        newMapFocusItem: MediaItem? = s.mapFocusItem,
+        newViewerMediaList: List<MediaItem> = s.viewerMediaList,
+        newViewerStoryTitle: String? = if (dest == Destination.VIEWER) s.viewerStoryTitle else null,
+        newViewerStories: List<StoryGroup> = if (dest == Destination.VIEWER) s.viewerStories else emptyList(),
+        newCurrentStoryIndex: Int = if (dest == Destination.VIEWER) s.currentStoryIndex else 0,
+        newInboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
+        newInboxInitialStack: MediaInboxStack? = null
+    ): GalleryNavigationState {
+        val updatedBackStack = if (rememberPrevious && s.destination != dest) {
+            s.backStack + NavBackStackEntry(
+                destination = s.destination,
+                selectedMedia = s.selectedMedia,
+                viewerMediaList = s.viewerMediaList,
+                viewerStoryTitle = s.viewerStoryTitle,
+                viewerStories = s.viewerStories,
+                currentStoryIndex = s.currentStoryIndex,
+                mapFocusItem = s.mapFocusItem,
+                albumFilter = s.albumFilter,
+                albumFilterReturnDestination = s.albumFilterReturnDestination,
+                inboxInitialViewMode = s.inboxInitialViewMode,
+                inboxInitialStack = s.inboxInitialStack,
+                isDeviceFolderCollection = s.isDeviceFolderCollection
+            )
+        } else {
+            s.backStack
+        }
+        val updatedPrevious = if (rememberPrevious && s.destination != dest) {
+            s.destination
+        } else {
+            s.previousDestination
+        }
+        return s.copy(
+            hasOpenedPeopleScreen = s.hasOpenedPeopleScreen || dest == Destination.PEOPLE,
+            hasOpenedAlbumsScreen = s.hasOpenedAlbumsScreen || dest == Destination.ALBUMS,
+            showInboxGlobalNavigation = if (dest == Destination.MEDIA_INBOX) true else s.showInboxGlobalNavigation,
+            isLockedFolderUnlocked = if (dest != Destination.LOCKED_FOLDER && dest != Destination.VIEWER) false else s.isLockedFolderUnlocked,
+            homeSelectedUris = emptySet(),
+            backStack = updatedBackStack,
+            previousDestination = updatedPrevious,
+            destination = dest,
+            selectedMedia = newSelectedMedia,
+            mapFocusItem = newMapFocusItem,
+            viewerMediaList = newViewerMediaList,
+            viewerStoryTitle = newViewerStoryTitle,
+            viewerStories = newViewerStories,
+            currentStoryIndex = newCurrentStoryIndex,
+            inboxInitialViewMode = newInboxInitialViewMode,
+            inboxInitialStack = newInboxInitialStack
+        )
+    }
+
     fun navigateTo(
         dest: Destination,
         rememberPrevious: Boolean = true,
@@ -32,57 +88,26 @@ class GalleryNavigationController {
         newInboxInitialStack: MediaInboxStack? = null
     ) {
         _state.update { s ->
-            val updatedBackStack = if (rememberPrevious && s.destination != dest) {
-                s.backStack + NavBackStackEntry(
-                    destination = s.destination,
-                    selectedMedia = s.selectedMedia,
-                    viewerMediaList = s.viewerMediaList,
-                    viewerStoryTitle = s.viewerStoryTitle,
-                    viewerStories = s.viewerStories,
-                    currentStoryIndex = s.currentStoryIndex,
-                    mapFocusItem = s.mapFocusItem,
-                    albumFilter = s.albumFilter,
-                    albumFilterReturnDestination = s.albumFilterReturnDestination,
-                    inboxInitialViewMode = s.inboxInitialViewMode,
-                    inboxInitialStack = s.inboxInitialStack,
-                    isDeviceFolderCollection = s.isDeviceFolderCollection
-                )
-            } else {
-                s.backStack
-            }
-            val updatedPrevious = if (rememberPrevious && s.destination != dest) {
-                s.destination
-            } else {
-                s.previousDestination
-            }
-            s.copy(
-                hasOpenedPeopleScreen = s.hasOpenedPeopleScreen || dest == Destination.PEOPLE,
-                hasOpenedAlbumsScreen = s.hasOpenedAlbumsScreen || dest == Destination.ALBUMS,
-                showInboxGlobalNavigation = if (dest == Destination.MEDIA_INBOX) true else s.showInboxGlobalNavigation,
-                isLockedFolderUnlocked = if (dest != Destination.LOCKED_FOLDER && dest != Destination.VIEWER) false else s.isLockedFolderUnlocked,
-                homeSelectedUris = emptySet(),
-                backStack = updatedBackStack,
-                previousDestination = updatedPrevious,
-                destination = dest,
-                selectedMedia = newSelectedMedia,
-                mapFocusItem = newMapFocusItem,
-                viewerMediaList = newViewerMediaList,
-                viewerStoryTitle = newViewerStoryTitle,
-                viewerStories = newViewerStories,
-                currentStoryIndex = newCurrentStoryIndex,
-                inboxInitialViewMode = newInboxInitialViewMode,
-                inboxInitialStack = newInboxInitialStack
+            applyNavigation(
+                s = s,
+                dest = dest,
+                rememberPrevious = rememberPrevious,
+                newSelectedMedia = newSelectedMedia,
+                newMapFocusItem = newMapFocusItem,
+                newViewerMediaList = newViewerMediaList,
+                newViewerStoryTitle = newViewerStoryTitle,
+                newViewerStories = newViewerStories,
+                newCurrentStoryIndex = newCurrentStoryIndex,
+                newInboxInitialViewMode = newInboxInitialViewMode,
+                newInboxInitialStack = newInboxInitialStack
             )
         }
     }
 
     fun openCollection(filter: String, returnDestination: Destination) {
         _state.update { s ->
-            s.copy(collectionOpenGeneration = s.collectionOpenGeneration + 1)
-        }
-        navigateTo(Destination.HOME)
-        _state.update { s ->
-            s.copy(
+            applyNavigation(s = s, dest = Destination.HOME).copy(
+                collectionOpenGeneration = s.collectionOpenGeneration + 1,
                 albumFilterReturnDestination = returnDestination,
                 albumFilter = filter,
                 isDeviceFolderCollection = false
@@ -92,11 +117,8 @@ class GalleryNavigationController {
 
     fun openDeviceFolder(normalizedPath: String, returnDestination: Destination) {
         _state.update { s ->
-            s.copy(folderOpenGeneration = s.folderOpenGeneration + 1)
-        }
-        navigateTo(Destination.HOME)
-        _state.update { s ->
-            s.copy(
+            applyNavigation(s = s, dest = Destination.HOME).copy(
+                folderOpenGeneration = s.folderOpenGeneration + 1,
                 albumFilterReturnDestination = returnDestination,
                 albumFilter = normalizedPath,
                 isDeviceFolderCollection = true
@@ -107,20 +129,17 @@ class GalleryNavigationController {
     fun openMediaInViewer(item: MediaItem, list: List<MediaItem>) {
         val safeList = if (list.any { it.uri == item.uri }) list else listOf(item)
         _state.update { s ->
-            s.copy(
-                showViewerControls = false,
-                showDetails = false
+            applyNavigation(
+                s = s.copy(showViewerControls = false, showDetails = false),
+                dest = Destination.VIEWER,
+                rememberPrevious = true,
+                newSelectedMedia = item,
+                newViewerMediaList = safeList,
+                newViewerStoryTitle = null,
+                newViewerStories = emptyList(),
+                newCurrentStoryIndex = 0
             )
         }
-        navigateTo(
-            dest = Destination.VIEWER,
-            rememberPrevious = true,
-            newSelectedMedia = item,
-            newViewerMediaList = safeList,
-            newViewerStoryTitle = null,
-            newViewerStories = emptyList(),
-            newCurrentStoryIndex = 0
-        )
     }
 
     fun performBackNavigation(onInvalidateDeviceFolderScan: () -> Unit = {}) {
@@ -216,7 +235,7 @@ class GalleryNavigationController {
 
     fun selectBottomNavDestination(dest: Destination) {
         _state.update { s ->
-            s.copy(
+            val reset = s.copy(
                 backStack = emptyList(),
                 albumFilter = null,
                 isDeviceFolderCollection = false,
@@ -224,71 +243,70 @@ class GalleryNavigationController {
                 inboxInitialViewMode = if (dest == Destination.MEDIA_INBOX) DownloaderViewMode.SEARCH_PAGE else s.inboxInitialViewMode,
                 inboxInitialStack = if (dest == Destination.MEDIA_INBOX) null else s.inboxInitialStack
             )
+            applyNavigation(
+                s = reset,
+                dest = dest,
+                rememberPrevious = false,
+                newSelectedMedia = null,
+                newMapFocusItem = null,
+                newInboxInitialViewMode = reset.inboxInitialViewMode,
+                newInboxInitialStack = reset.inboxInitialStack
+            )
         }
-        navigateTo(dest, rememberPrevious = false, newSelectedMedia = null, newMapFocusItem = null)
     }
 
     fun navigateFromDrawer(dest: Destination) {
-        _state.update { it.copy(isAlbumBrowserVisible = false, showSidePanel = false) }
-        if (dest in TOP_LEVEL_DESTINATIONS) {
-            _state.update { it.copy(backStack = emptyList(), albumFilter = null, isDeviceFolderCollection = false) }
-            navigateTo(dest, rememberPrevious = false, newSelectedMedia = null, newMapFocusItem = null)
-        } else {
-            _state.update { it.copy(albumFilter = null, isDeviceFolderCollection = false) }
-            val focusItem = if (dest == Destination.MAP) null else _state.value.mapFocusItem
-            navigateTo(dest, rememberPrevious = true, newMapFocusItem = focusItem)
+        _state.update { s ->
+            val closed = s.copy(isAlbumBrowserVisible = false, showSidePanel = false)
+            if (dest in TOP_LEVEL_DESTINATIONS) {
+                applyNavigation(
+                    s = closed.copy(backStack = emptyList(), albumFilter = null, isDeviceFolderCollection = false),
+                    dest = dest,
+                    rememberPrevious = false,
+                    newSelectedMedia = null,
+                    newMapFocusItem = null
+                )
+            } else {
+                val focusItem = if (dest == Destination.MAP) null else closed.mapFocusItem
+                applyNavigation(
+                    s = closed.copy(albumFilter = null, isDeviceFolderCollection = false),
+                    dest = dest,
+                    rememberPrevious = true,
+                    newMapFocusItem = focusItem
+                )
+            }
         }
     }
 
     fun openAlbumsFilterShortcut(filter: String) {
-        when (filter) {
-            "Map" -> navigateTo(Destination.MAP, rememberPrevious = true, newMapFocusItem = null)
-            "Folders" -> navigateTo(Destination.DEVICE_FOLDERS)
-            "Albums" -> navigateTo(Destination.ALBUM_CATALOG)
-            "Favourites" -> {
-                clearAlbumFilter()
-                navigateTo(Destination.FAVOURITES)
-            }
-            "Bin" -> {
-                clearAlbumFilter()
-                navigateTo(Destination.BIN)
-            }
-            "Videos" -> {
-                clearAlbumFilter()
-                navigateTo(Destination.VIDEOS)
-            }
-            "Recently added" -> {
-                clearAlbumFilter()
-                navigateTo(Destination.RECENTLY_ADDED)
-            }
-            "Hidden", "Locked folder" -> {
-                clearAlbumFilter()
-                navigateTo(Destination.LOCKED_FOLDER)
-            }
-            "Archive" -> {
-                clearAlbumFilter()
-                navigateTo(Destination.ARCHIVE)
-            }
-            "People" -> {
-                clearAlbumFilter()
-                setActivePersonId(null)
-                navigateTo(Destination.PEOPLE)
-            }
-            "Saved", "Saved Media Library", "Saved Library" -> {
-                clearAlbumFilter()
-                navigateTo(
+        _state.update { s ->
+            when (filter) {
+                "Map" -> applyNavigation(s, Destination.MAP, rememberPrevious = true, newMapFocusItem = null)
+                "Folders" -> applyNavigation(s, Destination.DEVICE_FOLDERS)
+                "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
+                "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)
+                "Bin" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BIN)
+                "Videos" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.VIDEOS)
+                "Recently added" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.RECENTLY_ADDED)
+                "Hidden", "Locked folder" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.LOCKED_FOLDER)
+                "Archive" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.ARCHIVE)
+                "People" -> applyNavigation(
+                    s.copy(albumFilter = null, isDeviceFolderCollection = false, activePersonId = null),
+                    Destination.PEOPLE
+                )
+                "Saved", "Saved Media Library", "Saved Library" -> applyNavigation(
+                    s = s.copy(albumFilter = null, isDeviceFolderCollection = false),
                     dest = Destination.MEDIA_INBOX,
                     rememberPrevious = true,
                     newInboxInitialViewMode = DownloaderViewMode.SAVED_LIBRARY
                 )
-            }
-            "Media Downloader", "Media Inbox", "Inbox" -> {
-                clearAlbumFilter()
-                navigateTo(
+                "Media Downloader", "Media Inbox", "Inbox" -> applyNavigation(
+                    s = s.copy(albumFilter = null, isDeviceFolderCollection = false),
                     dest = Destination.MEDIA_INBOX,
                     rememberPrevious = true,
                     newInboxInitialViewMode = DownloaderViewMode.SEARCH_PAGE
                 )
+                else -> s
             }
         }
     }

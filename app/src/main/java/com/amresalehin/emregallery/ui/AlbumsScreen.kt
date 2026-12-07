@@ -205,7 +205,7 @@ fun AlbumsScreen(
         )
     ) {
         // 0. The tiles - Collections (Favourites, Bin, Locked folder, Inbox) moved to top
-        item {
+        item(key = "collections_shortcuts", contentType = "collections_shortcuts") {
             // Top primary pills: Favourites & Bin
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -287,13 +287,12 @@ fun AlbumsScreen(
         }
 
         // 1. People card: single row, very large clickable faces, model dropdown pill, and 'See all >'
-        item {
+        item(key = "collections_people", contentType = "collections_people") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 2.dp,
-                shadowElevation = 4.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -511,13 +510,12 @@ fun AlbumsScreen(
         }
 
         // 2. Albums Section (full-width section with header, count, 'See all >' pill, and carousel)
-        item {
+        item(key = "collections_albums", contentType = "collections_albums") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 2.dp,
-                shadowElevation = 4.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -621,13 +619,12 @@ fun AlbumsScreen(
         }
 
         // 3. Folders Section (full-width section with header, count, 'See all >' pill, and carousel)
-        item {
+        item(key = "collections_folders", contentType = "collections_folders") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 2.dp,
-                shadowElevation = 4.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -727,13 +724,12 @@ fun AlbumsScreen(
         }
 
         // 3. Maps Card (strictly black-grey-white)
-        item {
+        item(key = "collections_map", contentType = "collections_map") {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 2.dp,
-                shadowElevation = 5.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -836,6 +832,8 @@ private val AlbumPalettes = listOf(
     CardPalette(bgColor = Color(0xFFFFD9D0), textColor = Color(0xFF3B120B), badgeBg = Color(0xFF54251D))
 )
 
+private val DefaultFolderTabShape = FolderTabShape()
+
 class FolderTabShape(
     private val tabWidthRatio: Float = 0.44f,
     private val tabHeightDp: Dp = 12.dp,
@@ -886,7 +884,7 @@ private fun FolderCardItem(
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
-        shape = FolderTabShape(),
+        shape = DefaultFolderTabShape,
         color = palette.bgColor,
         modifier = modifier
             .width(160.dp)
@@ -956,8 +954,9 @@ private fun FolderCardItem(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                        if (menuOpen) {
                         DropdownMenu(
-                            expanded = menuOpen,
+                            expanded = true,
                             onDismissRequest = { menuOpen = false }
                         ) {
                             DropdownMenuItem(
@@ -970,6 +969,7 @@ private fun FolderCardItem(
                                     Icon(Icons.Default.FolderOpen, contentDescription = null)
                                 }
                             )
+                        }
                         }
                     }
                 }
@@ -1075,8 +1075,9 @@ private fun AlbumCardItem(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                        if (menuOpen) {
                         DropdownMenu(
-                            expanded = menuOpen,
+                            expanded = true,
                             onDismissRequest = { menuOpen = false }
                         ) {
                             DropdownMenuItem(
@@ -1109,6 +1110,7 @@ private fun AlbumCardItem(
                                     Icon(Icons.Default.Delete, contentDescription = null)
                                 }
                             )
+                        }
                         }
                     }
                 }
@@ -1306,7 +1308,7 @@ private fun FoldersEmptyState() {
     ) {
         items(4) {
             Surface(
-                shape = FolderTabShape(),
+                shape = DefaultFolderTabShape,
                 color = cardBg,
                 border = BorderStroke(1.dp, cardBorder),
                 modifier = Modifier

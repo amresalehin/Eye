@@ -24,11 +24,115 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * ViewModel managing the photo GPS indexing, location cache, and UI state for the Photo Map screen.
  */
+data class MapBackgroundIndexSnapshot(
+    val cachedLocations: Map<String, GeoPoint> = emptyMap(),
+    val isIndexing: Boolean = false,
+    val scanProgress: Int = 0,
+    val scanTotal: Int = 0,
+    val version: Long = 0L
+)
+
+/**
+ * Process-scoped background GPS indexer so map location indexing runs continuously
+ * in the background even when the Map screen is not open.
+ */
+object PhotoMapBackgroundIndexer {
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
+    private val lock = Any()
+    private var indexingJob: Job? = null
+    private var lastSubmittedCount = -1
+    private var lastSubmittedFirstUri: String? = null
+
+    private val _snapshot = MutableStateFlow(MapBackgroundIndexSnapshot())
+    val snapshot: StateFlow<MapBackgroundIndexSnapshot> = _snapshot.asStateFlow()
+
+    fun ensureIndexing(
+        context: Context,
+        media: List<MediaItem>,
+        forceRescan: Boolean = false
+    ) {
+        if (media.isEmpty()) return
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            if (!forceRescan &&
+                indexingJob?.isActive == true &&
+                media.size == lastSubmittedCount &&
+                media.firstOrNull()?.uri == lastSubmittedFirstUri
+            ) {
+                return
+            }
+            lastSubmittedCount = media.size
+            lastSubmittedFirstUri = media.firstOrNull()?.uri
+            indexingJob?.cancel()
+            indexingJob = scope.launch {
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                val locationCache = PhotoMapLocationCache.getInstance(appContext)
+                if (forceRescan) {
+                    locationCache.clearAll()
+                }
+                val cached = locationCache.loadAll()
+                val locatedMap = HashMap<String, GeoPoint>(cached.size)
+                for ((uri, entry) in cached) {
+                    entry.point?.let { locatedMap[uri] = it }
+                }
+                val uncachedItems = if (forceRescan) media else media.filterNot { cached.containsKey(it.uri) }
+                _snapshot.update { prev ->
+                    prev.copy(
+                        cachedLocations = HashMap(locatedMap),
+                        isIndexing = uncachedItems.isNotEmpty(),
+                        scanProgress = 0,
+                        scanTotal = uncachedItems.size,
+                        version = prev.version + 1L
+                    )
+                }
+                if (uncachedItems.isEmpty()) return@launch
+
+                var scanned = 0
+                for (item in uncachedItems) {
+                    if (!isActive) break
+                    val point = PhotoMapLocationCache.extractLocation(appContext, item.uri, isVideo = item.isVideo)
+                    locationCache.save(item.uri, point)
+                    if (point != null) {
+                        locatedMap[item.uri] = point
+                    }
+                    scanned++
+                    if (scanned % 64 == 0 || scanned == uncachedItems.size) {
+                        val copyMap = HashMap(locatedMap)
+                        val currentScanned = scanned
+                        _snapshot.update { prev ->
+                            prev.copy(
+                                cachedLocations = copyMap,
+                                isIndexing = currentScanned < uncachedItems.size,
+                                scanProgress = currentScanned,
+                                scanTotal = uncachedItems.size,
+                                version = prev.version + 1L
+                            )
+                        }
+                        yield()
+                    }
+                }
+                _snapshot.update { prev ->
+                    prev.copy(
+                        cachedLocations = HashMap(locatedMap),
+                        isIndexing = false,
+                        scanProgress = uncachedItems.size,
+                        scanTotal = uncachedItems.size,
+                        version = prev.version + 1L
+                    )
+                }
+            }
+        }
+    }
+}
+
 class PhotoMapViewModel(application: Application) : AndroidViewModel(application) {
 
     private val locationCache = PhotoMapLocationCache.getInstance(application.applicationContext)
     private val placeNameCache = ConcurrentHashMap<String, String>()
-    private var indexingJob: Job? = null
+    private var observeJob: Job? = null
+    private var currentMedia: List<MediaItem> = emptyList()
 
     private val _uiState = MutableStateFlow(PhotoMapUiState())
     val uiState: StateFlow<PhotoMapUiState> = _uiState.asStateFlow()
@@ -64,82 +168,35 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loadAndScanMedia(media: List<MediaItem>, forceRescan: Boolean = false) {
-        indexingJob?.cancel()
-        indexingJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    loading = true,
-                    scanProgress = 0,
-                    scanTotal = 0
-                )
-            }
-
-            if (forceRescan) {
-                withContext(Dispatchers.IO) { locationCache.clearAll() }
-            }
-
-            val items = media
-            val cached = withContext(Dispatchers.IO) { locationCache.loadAll() }
-            val cachedLocated = items.mapNotNull { item ->
-                cached[item.uri]?.point?.let { item to it }
-            }
-
-            val uncachedItems = if (forceRescan) items else items.filterNot { cached.containsKey(it.uri) }
-            _uiState.update {
-                it.copy(
-                    locatedMedia = cachedLocated,
-                    scanTotal = uncachedItems.size,
-                    loading = uncachedItems.isNotEmpty()
-                )
-            }
-
-            if (uncachedItems.isEmpty()) {
-                _uiState.update { it.copy(loading = false) }
-                return@launch
-            }
-
-            val context = getApplication<Application>()
-            val result = cachedLocated.toMutableList()
-            var scanned = 0
-
-            withContext(Dispatchers.IO) {
-                for (item in uncachedItems) {
-                    if (!isActive) break
-                    val point = PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
-                    locationCache.save(item.uri, point)
-                    if (point != null) {
-                        result.add(item to point)
-                    }
-                    scanned++
-                    if (scanned % 128 == 0 || scanned == uncachedItems.size) {
-                        val currentList = result.toList()
-                        val currentScanned = scanned
-                        _uiState.update {
-                            it.copy(
-                                locatedMedia = currentList,
-                                scanProgress = currentScanned
-                            )
-                        }
-                        yield()
-                    }
+        currentMedia = media
+        PhotoMapBackgroundIndexer.ensureIndexing(
+            context = getApplication(),
+            media = media,
+            forceRescan = forceRescan
+        )
+        observeJob?.cancel()
+        observeJob = viewModelScope.launch {
+            PhotoMapBackgroundIndexer.snapshot.collect { snap ->
+                val items = currentMedia
+                val located = withContext(Dispatchers.Default) {
+                    items.mapNotNull { item -> snap.cachedLocations[item.uri]?.let { item to it } }
                 }
-            }
-
-            _uiState.update {
-                it.copy(
-                    locatedMedia = result.toList(),
-                    scanProgress = uncachedItems.size,
-                    loading = false
-                )
+                _uiState.update {
+                    it.copy(
+                        locatedMedia = located,
+                        scanProgress = snap.scanProgress,
+                        scanTotal = snap.scanTotal,
+                        loading = snap.isIndexing
+                    )
+                }
             }
         }
     }
 
-    /** Stop EXIF/GPS reads when the Map destination is no longer on screen. */
+    /** Kept for compatibility; background map indexing now continues when leaving the Map screen. */
     fun cancelIndexing() {
-        indexingJob?.cancel()
-        indexingJob = null
-        _uiState.update { it.copy(loading = false) }
+        observeJob?.cancel()
+        observeJob = null
     }
 
     fun rescanMedia(media: List<MediaItem>) {

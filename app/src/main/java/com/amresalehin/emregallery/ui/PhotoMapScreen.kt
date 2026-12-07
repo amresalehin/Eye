@@ -243,9 +243,7 @@ fun PhotoMapScreen(
     var selectedPlaceName by remember { mutableStateOf<String?>(null) }
     var lastFocusedUri by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(viewModel) {
-        onDispose { viewModel.cancelIndexing() }
-    }
+// Map GPS indexing continues in the background via PhotoMapBackgroundIndexer.
 
     LaunchedEffect(media) {
         viewModel.loadAndScanMedia(media)

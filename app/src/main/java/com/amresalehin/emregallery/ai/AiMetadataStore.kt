@@ -5,7 +5,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
-import com.amresalehin.emregallery.data.UnifiedMediaSearchIndex
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -24,10 +23,7 @@ data class AiMediaAnalysis(
     val suggestedCollections: List<String> = suggestedCollection
         .takeIf { it.isNotBlank() }
         ?.let { listOf(it) }
-        ?: emptyList(),
-    val category: String = "",
-    val detectedLanguages: List<String> = emptyList(),
-    val extractedTextMarkdown: String? = null
+        ?: emptyList()
 ) {
     val isCompleted: Boolean get() = status == STATUS_COMPLETED
     val isFailed: Boolean get() = status == STATUS_FAILED
@@ -64,7 +60,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     null,
     DB_VERSION
 ) {
-    private val appContext: Context = context.applicationContext
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -89,10 +84,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 model_used TEXT NOT NULL DEFAULT '',
                 analyzed_at_millis INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'completed',
-                error_message TEXT,
-                category TEXT NOT NULL DEFAULT '',
-                detected_languages_json TEXT NOT NULL DEFAULT '[]',
-                extracted_text_markdown TEXT
+                error_message TEXT
             )
             """.trimIndent()
         )
@@ -132,85 +124,32 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 )
             }
         }
-        if (oldVersion < 6) {
-            if (!hasColumn(db, TABLE_ANALYSIS, "category")) {
-                db.execSQL("ALTER TABLE $TABLE_ANALYSIS ADD COLUMN category TEXT NOT NULL DEFAULT ''")
-            }
-            if (!hasColumn(db, TABLE_ANALYSIS, "detected_languages_json")) {
-                db.execSQL("ALTER TABLE $TABLE_ANALYSIS ADD COLUMN detected_languages_json TEXT NOT NULL DEFAULT '[]'")
-            }
-            if (!hasColumn(db, TABLE_ANALYSIS, "extracted_text_markdown")) {
-                db.execSQL("ALTER TABLE $TABLE_ANALYSIS ADD COLUMN extracted_text_markdown TEXT")
-            }
-        }
-        if (oldVersion < 7) {
+        if (oldVersion < 5) {
             db.execSQL("DROP TABLE IF EXISTS ai_search_fts")
             createAiSearchIndex(db)
             rebuildAiSearchIndex(db)
         }
     }
 
-    private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean =
-        db.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
-            val nameIdx = cursor.getColumnIndex("name")
-            while (cursor.moveToNext()) {
-                if (nameIdx >= 0 && cursor.getString(nameIdx).equals(columnName, ignoreCase = true)) {
-                    return@use true
-                }
-            }
-            false
-        }
-
     private fun createAiSearchIndex(db: SQLiteDatabase) {
-        val fts5Created = runCatching {
+        runCatching {
             db.execSQL(
                 """
-                CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts5(
-                    media_uri UNINDEXED,
+                CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
+                    media_uri,
                     title,
                     description,
                     tags,
                     collections,
                     search_grams,
-                    tokenize='unicode61 remove_diacritics 2',
-                    prefix='1 2 3 4 5'
+                    notindexed=media_uri,
+                    tokenize=unicode61 "remove_diacritics=2",
+                    prefix='1,2,3,4,5'
                 )
                 """.trimIndent()
             )
-            true
-        }.getOrDefault(false)
-
-        if (!fts5Created) {
-            runCatching {
-                db.execSQL(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS ai_search_fts USING fts4(
-                        media_uri,
-                        title,
-                        description,
-                        tags,
-                        collections,
-                        search_grams,
-                        notindexed=media_uri,
-                        tokenize=unicode61 "remove_diacritics=2",
-                        prefix='1,2,3,4,5'
-                    )
-                    """.trimIndent()
-                )
-            }
         }
     }
-
-    internal fun isUsingFts5(): Boolean = isFts5Table(readableDatabase)
-
-    private fun isFts5Table(db: SQLiteDatabase): Boolean =
-        db.rawQuery(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_search_fts' LIMIT 1",
-            null
-        ).use { cursor ->
-            if (!cursor.moveToFirst() || cursor.isNull(0)) return@use false
-            cursor.getString(0).contains("fts5", ignoreCase = true)
-        }
 
     private fun hasAiSearchIndex(db: SQLiteDatabase): Boolean =
         db.rawQuery(
@@ -231,28 +170,23 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         title: String,
         description: String,
         tags: String,
-        collections: String,
-        category: String = "",
-        extractedTextMarkdown: String = ""
+        collections: String
     ) {
         if (!hasAiSearchIndex(db)) return
-        // N-grams are reserved for short labels. Long descriptions and extracted markdown
-        // remain token-prefix indexed, avoiding a several-fold expansion of the AI text index.
-        val searchableText = "$title $tags $collections $category".lowercase(java.util.Locale.ROOT)
+        // N-grams are reserved for short labels. Long descriptions remain token-prefix
+        // indexed by FTS4, avoiding a several-fold expansion of the AI text index.
+        val searchableText = "$title $tags $collections".lowercase(java.util.Locale.ROOT)
         val grams = Regex("[\\p{L}\\p{N}]+")
             .findAll(searchableText)
             .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
             .joinToString(" ")
-        val combinedDescription = listOf(description, extractedTextMarkdown)
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
         val values = ContentValues().apply {
             put("rowid", rowId)
             put("media_uri", uri)
             put("title", title)
-            put("description", combinedDescription)
+            put("description", description)
             put("tags", tags)
-            put("collections", listOf(collections, category).filter { it.isNotBlank() }.joinToString(" "))
+            put("collections", collections)
             put("search_grams", grams)
         }
         db.insert("ai_search_fts", null, values)
@@ -263,23 +197,20 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         db.delete("ai_search_fts", null, null)
         db.rawQuery(
             """
-            SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json,
-                   category, extracted_text_markdown
+            SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json
             FROM $TABLE_ANALYSIS WHERE status = ?
             """.trimIndent(),
             arrayOf(AiMediaAnalysis.STATUS_COMPLETED)
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 insertAiSearchDocument(
-                    db = db,
-                    rowId = cursor.getLong(0),
-                    uri = cursor.getString(1),
-                    title = cursor.getString(2).orEmpty(),
-                    description = cursor.getString(3).orEmpty(),
-                    tags = cursor.getString(4).orEmpty(),
-                    collections = cursor.getString(5).orEmpty(),
-                    category = cursor.getString(6).orEmpty(),
-                    extractedTextMarkdown = cursor.getString(7).orEmpty()
+                    db,
+                    cursor.getLong(0),
+                    cursor.getString(1),
+                    cursor.getString(2).orEmpty(),
+                    cursor.getString(3).orEmpty(),
+                    cursor.getString(4).orEmpty(),
+                    cursor.getString(5).orEmpty()
                 )
             }
         }
@@ -289,8 +220,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         if (!hasAiSearchIndex(db)) return
         db.rawQuery(
             """
-            SELECT rowid, title, description, tags_json, suggested_collections_json, status,
-                   category, extracted_text_markdown
+            SELECT rowid, title, description, tags_json, suggested_collections_json, status
             FROM $TABLE_ANALYSIS WHERE media_uri = ?
             """.trimIndent(),
             arrayOf(uri)
@@ -300,15 +230,13 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             db.delete("ai_search_fts", "rowid = ?", arrayOf(rowId.toString()))
             if (cursor.getString(5) != AiMediaAnalysis.STATUS_COMPLETED) return
             insertAiSearchDocument(
-                db = db,
-                rowId = rowId,
-                uri = uri,
-                title = cursor.getString(1).orEmpty(),
-                description = cursor.getString(2).orEmpty(),
-                tags = cursor.getString(3).orEmpty(),
-                collections = cursor.getString(4).orEmpty(),
-                category = cursor.getString(6).orEmpty(),
-                extractedTextMarkdown = cursor.getString(7).orEmpty()
+                db,
+                rowId,
+                uri,
+                cursor.getString(1).orEmpty(),
+                cursor.getString(2).orEmpty(),
+                cursor.getString(3).orEmpty(),
+                cursor.getString(4).orEmpty()
             )
         }
     }
@@ -353,12 +281,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             analysis.suggestedCollections.ifEmpty { listOf(analysis.suggestedCollection) }
         )
         val collectionsArr = JSONArray().apply { collections.forEach { put(it) } }
-        val languagesArr = JSONArray().apply {
-            analysis.detectedLanguages.map { it.trim().lowercase(java.util.Locale.ROOT) }
-                .filter { it.isNotBlank() }
-                .distinct()
-                .forEach { put(it) }
-        }
         val cv = ContentValues().apply {
             put("media_uri", analysis.mediaUri)
             put("title", analysis.title.trim())
@@ -370,11 +292,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             put("analyzed_at_millis", analysis.analyzedAtMillis)
             put("status", analysis.status)
             put("error_message", analysis.errorMessage)
-            put("category", analysis.category.trim().lowercase(java.util.Locale.ROOT))
-            put("detected_languages_json", languagesArr.toString())
-            val extracted = analysis.extractedTextMarkdown?.trim()?.takeIf { it.isNotEmpty() }
-            if (extracted == null) putNull("extracted_text_markdown")
-            else put("extracted_text_markdown", extracted)
         }
         val db = writableDatabase
         // One transaction: the FTS row and the analysis row must never get out of sync
@@ -387,18 +304,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
-        }
-        if (analysis.isCompleted) {
-            runCatching {
-                UnifiedMediaSearchIndex.getInstance(appContext).upsertAiMetadata(
-                    mediaUri = analysis.mediaUri,
-                    title = analysis.title,
-                    description = analysis.description,
-                    tags = analysis.tags,
-                    category = analysis.category,
-                    extractedTextMarkdown = analysis.extractedTextMarkdown
-                )
-            }
         }
         AiStoreEvents.notifyMediaUpdated(analysis.mediaUri)
     }
@@ -436,7 +341,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
 
     fun getAnalysis(uri: String): AiMediaAnalysis? {
         readableDatabase.rawQuery(
-            "SELECT media_uri, title, description, tags_json, suggested_collection, suggested_collections_json, model_used, analyzed_at_millis, status, error_message, category, detected_languages_json, extracted_text_markdown FROM $TABLE_ANALYSIS WHERE media_uri=?",
+            "SELECT media_uri, title, description, tags_json, suggested_collection, suggested_collections_json, model_used, analyzed_at_millis, status, error_message FROM $TABLE_ANALYSIS WHERE media_uri=?",
             arrayOf(uri)
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
@@ -456,26 +361,20 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         val matchQuery = buildAiFtsQuery(trimmed)
         if (hasAiSearchDocuments(db) && matchQuery != null) {
-            val useBm25 = isFts5Table(db)
             val sql = buildString {
                 append(
                     """
                     SELECT a.media_uri, a.title, a.description, a.tags_json,
                            a.suggested_collection, a.suggested_collections_json,
-                           a.model_used, a.analyzed_at_millis, a.status, a.error_message,
-                           a.category, a.detected_languages_json, a.extracted_text_markdown
+                           a.model_used, a.analyzed_at_millis, a.status, a.error_message
                     FROM ai_search_fts
                     INNER JOIN $TABLE_ANALYSIS a ON a.rowid = ai_search_fts.rowid
                     WHERE ai_search_fts MATCH ? AND a.status = ?
                     ORDER BY
                         CASE WHEN a.title COLLATE NOCASE LIKE ? THEN 0 ELSE 1 END,
+                        a.analyzed_at_millis DESC
                     """.trimIndent()
                 )
-                if (useBm25) {
-                    append(" bm25(ai_search_fts) ASC, a.analyzed_at_millis DESC")
-                } else {
-                    append(" a.analyzed_at_millis DESC")
-                }
                 if (limit != null && limit > 0) append(" LIMIT ").append(limit)
             }
             val results = LinkedHashMap<String, AiMediaAnalysis>()
@@ -499,8 +398,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         // Fallback for SQLite builds without a populated FTS4 index. Every query
         // token must match somewhere across the searchable metadata fields.
         val searchableColumns = listOf(
-            "title", "description", "tags_json", "suggested_collection", "suggested_collections_json",
-            "category", "extracted_text_markdown"
+            "title", "description", "tags_json", "suggested_collection", "suggested_collections_json"
         )
         val tokens = Regex("[\\p{L}\\p{N}]+")
             .findAll(trimmed.lowercase(java.util.Locale.ROOT))
@@ -524,8 +422,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             append(
                 """
                 SELECT media_uri, title, description, tags_json, suggested_collection,
-                       suggested_collections_json, model_used, analyzed_at_millis, status, error_message,
-                       category, detected_languages_json, extracted_text_markdown
+                       suggested_collections_json, model_used, analyzed_at_millis, status, error_message
                 FROM $TABLE_ANALYSIS
                 WHERE status = ? AND (${predicates.joinToString(" AND ")})
                 ORDER BY analyzed_at_millis DESC
@@ -551,7 +448,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     fun getAllCompleted(): Map<String, AiMediaAnalysis> {
         val map = LinkedHashMap<String, AiMediaAnalysis>()
         readableDatabase.rawQuery(
-            "SELECT media_uri, title, description, tags_json, suggested_collection, suggested_collections_json, model_used, analyzed_at_millis, status, error_message, category, detected_languages_json, extracted_text_markdown FROM $TABLE_ANALYSIS WHERE status=?",
+            "SELECT media_uri, title, description, tags_json, suggested_collection, suggested_collections_json, model_used, analyzed_at_millis, status, error_message FROM $TABLE_ANALYSIS WHERE status=?",
             arrayOf(AiMediaAnalysis.STATUS_COMPLETED)
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -643,7 +540,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        runCatching { UnifiedMediaSearchIndex.getInstance(appContext).clearAiMetadataForUri(uri) }
         AiStoreEvents.notifyMediaUpdated(uri)
     }
 
@@ -721,7 +617,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         if (hasAiSearchIndex(db)) db.delete("ai_search_fts", null, null)
         db.delete(TABLE_ANALYSIS, null, null)
-        runCatching { UnifiedMediaSearchIndex.getInstance(appContext).clearAllAiMetadata() }
         AiStoreEvents.notifyMediaUpdated()
     }
 
@@ -749,15 +644,6 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             }.getOrDefault(emptyList())
         )
         val collections = decodeCollectionNames(cursor.getString(5), cursor.getString(4))
-        val category = if (cursor.columnCount > 10 && !cursor.isNull(10)) cursor.getString(10).orEmpty() else ""
-        val langsRaw = if (cursor.columnCount > 11 && !cursor.isNull(11)) cursor.getString(11) else "[]"
-        val detectedLanguages = runCatching {
-            val arr = JSONArray(langsRaw ?: "[]")
-            (0 until arr.length()).map { arr.optString(it, "").trim() }.filter { it.isNotEmpty() }.distinct()
-        }.getOrDefault(emptyList())
-        val extractedTextMarkdown = if (cursor.columnCount > 12 && !cursor.isNull(12)) {
-            cursor.getString(12)?.takeIf { it.isNotBlank() }
-        } else null
         return AiMediaAnalysis(
             mediaUri = cursor.getString(0),
             title = cursor.getString(1) ?: "",
@@ -768,16 +654,13 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
             modelUsed = cursor.getString(6) ?: "",
             analyzedAtMillis = cursor.getLong(7),
             status = cursor.getString(8) ?: AiMediaAnalysis.STATUS_COMPLETED,
-            errorMessage = cursor.getString(9),
-            category = category,
-            detectedLanguages = detectedLanguages,
-            extractedTextMarkdown = extractedTextMarkdown
+            errorMessage = cursor.getString(9)
         )
     }
 
     companion object {
         private const val DB_NAME = "emre_ai_metadata.db"
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 5
         private const val TABLE_ANALYSIS = "ai_media_analysis"
 
         @Volatile

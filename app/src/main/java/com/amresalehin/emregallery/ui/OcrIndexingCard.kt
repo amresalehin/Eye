@@ -255,11 +255,11 @@ fun OcrIndexingCard(
                         onClick = {
                             if (isCompleted) {
                                 showActionMenu = true
-                            } else if (countsReady && indexingPhotoCount > 0) {
+                            } else if (indexingPhotoCount > 0) {
                                 onToggleOcr()
                             }
                         },
-                        enabled = countsReady && indexingPhotoCount > 0,
+                        enabled = indexingPhotoCount > 0,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -276,8 +276,8 @@ fun OcrIndexingCard(
                             }
                         ),
                         modifier = Modifier
-                            .height(36.dp)
-                            .defaultMinSize(minWidth = 84.dp)
+                            .height(40.dp)
+                            .defaultMinSize(minWidth = 92.dp)
                             .testTag("ocr_corner_box_action")
                     ) {
                         Row(

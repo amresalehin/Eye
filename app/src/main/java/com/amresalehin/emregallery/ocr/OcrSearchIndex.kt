@@ -20,7 +20,6 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     null,
     DATABASE_VERSION
 ) {
-    private val appContext: Context = context.applicationContext
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -125,10 +124,6 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
-        }
-        runCatching {
-            com.amresalehin.emregallery.data.UnifiedMediaSearchIndex.getInstance(appContext)
-                .upsertOcrText(uri, text)
         }
     }
 
@@ -253,10 +248,6 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
-        }
-        runCatching {
-            com.amresalehin.emregallery.data.UnifiedMediaSearchIndex.getInstance(appContext)
-                .clearAllOcrText()
         }
     }
 

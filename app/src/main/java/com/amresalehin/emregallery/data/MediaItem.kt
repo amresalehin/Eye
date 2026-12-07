@@ -18,5 +18,9 @@ data class MediaItem(
     val durationMillis: Long = 0L,
     val isTrashed: Boolean = false,
     /** Clockwise video-track rotation from MediaStore (0, 90, 180, or 270 degrees). */
-    val orientationDegrees: Int = 0
+    val orientationDegrees: Int = 0,
+    /** MediaStore file modification time, in seconds since epoch. */
+    val dateModifiedSeconds: Long = 0L,
+    /** Original MediaStore DATE_TAKEN value, kept separate from the resolved capture date. */
+    val mediaStoreDateTakenMillis: Long? = null
 )

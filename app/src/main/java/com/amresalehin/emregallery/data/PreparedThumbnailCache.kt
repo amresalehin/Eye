@@ -164,7 +164,7 @@ object PreparedThumbnailCache {
             heightPx = CACHED_THUMBNAIL_HEIGHT,
             allowHardware = false,
             preferRgb565 = false,
-            writeAsync = false
+            writeAsync = true
         )
         result?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -430,6 +430,10 @@ object ThumbnailPrewarmManager {
     suspend fun <T> withVisibleRequest(block: suspend () -> T): T {
         synchronized(lock) {
             activeVisibleRequests++
+            // Visible cells must never queue behind speculative disk preparation. Cancelling
+            // the one low-priority worker releases its per-thumbnail lock so the foreground
+            // request can decode the item immediately; the remaining queue resumes when idle.
+            worker?.cancel()
         }
         try {
             return block()
@@ -447,7 +451,10 @@ object ThumbnailPrewarmManager {
             appContext = context.applicationContext
             priorityQueue.clear()
             queuedPriorityUris.clear()
-            boundedThumbnailLookAhead(items, MAX_QUEUED_ITEMS)
+            // Still images use the platform's native MediaStore thumbnail loader on
+            // visible requests. Speculatively encoding them to a second WebP cache only
+            // competes with visible decoding, so background preparation is video-only.
+            boundedThumbnailLookAhead(items.filter { it.isVideo }, MAX_QUEUED_ITEMS)
                 .forEach { item ->
                     priorityQueue.addLast(item)
                     queuedPriorityUris.add(item.uri)

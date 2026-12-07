@@ -372,8 +372,10 @@ fun PeopleScreen(
         }.orEmpty()
     }
 
-    val detailPinchZoomState = rememberSmoothPinchZoomState(externalColumns = gridColumns)
-    val detailPinchGridColumns = detailPinchZoomState.columns
+    var detailPinchGridColumns by remember(gridColumns) {
+        mutableIntStateOf(gridColumns.coerceIn(1, 6))
+    }
+    var detailPinchZoomRemainder by remember { mutableFloatStateOf(1f) }
     var detailGridStyle by remember(gridStyle) {
         mutableStateOf(normalizeHomeGridStyle(gridStyle))
     }
@@ -432,20 +434,6 @@ fun PeopleScreen(
         } else {
             flattenHomeGridRows(detailGroupedRows)
         }
-    }
-    LaunchedEffect(detailGroupedRows, detailPinchGridColumns) {
-        val anchorUri = detailPinchZoomState.pendingAnchorUri ?: return@LaunchedEffect
-        val targetIndex = findLazyColumnRowIndexForUri(
-            groupedRows = detailGroupedRows,
-            targetUri = anchorUri,
-            leadingItemCount = if (selectedPerson != null) 1 else 0,
-            collapsedGroupLabels = collapsedDayLabels.toSet(),
-            listMode = detailListView
-        )
-        if (targetIndex != null) {
-            detailListState.scrollToItem(targetIndex)
-        }
-        detailPinchZoomState.pendingAnchorUri = null
     }
     val collapsedLabelSet = collapsedDayLabels.toSet()
     val detailLeadingCount = if (selectedPerson != null) 1 else 0
@@ -804,19 +792,28 @@ fun PeopleScreen(
                     state = detailListState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .smoothPinchZoom(
-                            pinchState = detailPinchZoomState,
-                            enabled = !detailListView,
-                            resolveAnchorUri = {
-                                findVisibleViewportAnchorUri(
-                                    listState = detailListState,
-                                    groupedRows = detailGroupedRows,
-                                    leadingItemCount = detailLeadingCount,
-                                    collapsedGroupLabels = collapsedLabelSet,
-                                    listMode = false
-                                )
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.size >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        if (zoomChange != 1f) {
+                                            detailPinchZoomRemainder *= zoomChange
+                                            if (detailPinchZoomRemainder < 0.82f) {
+                                                detailPinchGridColumns = (detailPinchGridColumns + 1).coerceAtMost(6)
+                                                detailPinchZoomRemainder = 1f
+                                            } else if (detailPinchZoomRemainder > 1.22f) {
+                                                detailPinchGridColumns = (detailPinchGridColumns - 1).coerceAtLeast(1)
+                                                detailPinchZoomRemainder = 1f
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
-                        ),
+                        },
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -1012,7 +1009,7 @@ fun PeopleScreen(
             onSortOrderChange = { detailSortOrder = it },
             onGroupByChange = { detailGroupBy = it },
             onFolderSortOrderChange = { detailFolderSortOrder = it },
-            onGridColumnsChange = { detailPinchZoomState.syncExternalColumns(it) },
+            onGridColumnsChange = { detailPinchGridColumns = it.coerceIn(1, 6) },
             onGridStyleChange = { detailGridStyle = normalizeHomeGridStyle(it) },
             onDismiss = { showPersonDetailViewOptions = false },
             showListOption = true,

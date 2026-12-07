@@ -93,6 +93,13 @@ fun GalleryApp(
     )
 
     fun openMediaInViewer(item: MediaItem, list: List<MediaItem>) {
+        val targetIndex = list.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+        ThumbnailUtils.prefetchViewerItems(
+            context = context,
+            items = if (list.isNotEmpty()) list else listOf(item),
+            centerIndex = targetIndex,
+            radius = 1
+        )
         scope.launch { viewerTransitionProgress.snapTo(0f) }
         viewModel.navigation.openMediaInViewer(item, list)
     }

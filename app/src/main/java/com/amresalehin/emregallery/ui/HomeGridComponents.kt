@@ -17,8 +17,6 @@ import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -40,10 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -416,12 +411,12 @@ internal fun HomeFastScrollbar(
     )
     // The large highlighted dot belongs to the active Group by section.
     // The pill independently follows the active media row's selected sort value.
-    val activeGroupSection by remember(listState, sections) {
+    val activeGroupSectionState = remember(listState, sections) {
         derivedStateOf {
             findActiveFastScrollSection(sections, listState.firstVisibleItemIndex)
         }
     }
-    val activeSortPreviewSection by remember(listState, previewSections) {
+    val activeSortPreviewSectionState = remember(listState, previewSections) {
         derivedStateOf {
             findActiveFastScrollSection(previewSections, listState.firstVisibleItemIndex)
         }
@@ -536,7 +531,7 @@ internal fun HomeFastScrollbar(
                     // Group dots stay on the scrollbar's centerline; the active group is
                     // emphasized separately. Neither indicator affects thumb drag behavior.
                     drawPath(markerPath, thumbColor.copy(alpha = 0.58f))
-                    val activeGroup = activeGroupSection
+                    val activeGroup = activeGroupSectionState.value
                     if (
                         activeGroup != null &&
                         activeGroup.itemIndex in 0 until geometry.totalItemsCount
@@ -720,7 +715,7 @@ internal fun HomeFastScrollbar(
             FastScrollbarPreviewPill(
                 visible = dragging || normalScrollPillVisible,
                 canScroll = scrollbarGeometry.canScroll,
-                activeSectionProvider = { activeSortPreviewSection },
+                activeSectionProvider = { activeSortPreviewSectionState.value },
                 scrollbarMetricsState = scrollbarMetricsState,
                 dragThumbTopState = dragThumbTopState,
                 viewportHeightPx = viewportHeightPx,
@@ -1841,6 +1836,10 @@ internal fun rememberSlideSelectionGestureModifier(
                         requireUnconsumed = false,
                         pass = PointerEventPass.Initial
                     )
+                    // Never open media or start long-press selection when tapping to stop an active scroll/fling.
+                    if (gridState.isScrollInProgress) {
+                        return@awaitEachGesture
+                    }
                     val startCoordinates = latestGridCoordinates.value
                         ?: return@awaitEachGesture
                     val startPositionInRoot = startCoordinates.localToRoot(down.position)
@@ -1850,7 +1849,14 @@ internal fun rememberSlideSelectionGestureModifier(
                     val longPress = awaitLongPressOrCancellation(down.id)
                     if (longPress == null) {
                         val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
-                        if (upChange != null && !upChange.pressed && !upChange.isConsumed) {
+                        val singlePointer = currentEvent.changes.size == 1
+                        if (upChange != null &&
+                            !upChange.pressed &&
+                            !upChange.isConsumed &&
+                            !down.isConsumed &&
+                            singlePointer &&
+                            !gridState.isScrollInProgress
+                        ) {
                             val delta = upChange.position - down.position
                             val touchSlop = viewConfiguration.touchSlop
                             val distanceSquared = delta.x * delta.x + delta.y * delta.y
@@ -2511,233 +2517,4 @@ fun MosaicMediaItem(
             }
         }
     }
-}
-
-/**
- * Draw-phase GPU-scaled pinch-to-zoom controller for media grids.
- * Scales smoothly around the live two-finger centroid with zero per-frame recompositions,
- * fires a subtle haptic tick + counter-scale spring settle when crossing a column step,
- * and remembers an anchor URI so the viewport stays locked on the same photos across relayouts.
- */
-internal class SmoothPinchZoomState(
-    initialColumns: Int,
-    private val minColumns: Int = 1,
-    private val maxColumns: Int = 6
-) {
-    var columns by mutableIntStateOf(initialColumns.coerceIn(minColumns, maxColumns))
-    val visualScale = Animatable(1f)
-    var transformOrigin by mutableStateOf(TransformOrigin.Center)
-    var pendingAnchorUri by mutableStateOf<String?>(null)
-
-    fun syncExternalColumns(externalColumns: Int) {
-        columns = externalColumns.coerceIn(minColumns, maxColumns)
-    }
-
-    internal suspend fun stepColumns(delta: Int, anchorUri: String?) {
-        val next = (columns + delta).coerceIn(minColumns, maxColumns)
-        if (next == columns) return
-        pendingAnchorUri = anchorUri
-        columns = next
-        // Brief counter-scale in the direction of the new layout, then spring-settle to 1f
-        // so the column count change reads as a continuous physical zoom instead of a pop.
-        val counterScale = if (delta > 0) 1.07f else 0.93f
-        visualScale.snapTo(counterScale)
-        visualScale.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        )
-    }
-
-    internal suspend fun settleScale() {
-        if (visualScale.value != 1f) {
-            visualScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
-    }
-}
-
-@Composable
-internal fun rememberSmoothPinchZoomState(
-    externalColumns: Int,
-    minColumns: Int = 1,
-    maxColumns: Int = 6
-): SmoothPinchZoomState {
-    val state = remember { SmoothPinchZoomState(externalColumns, minColumns, maxColumns) }
-    LaunchedEffect(externalColumns) {
-        state.syncExternalColumns(externalColumns)
-    }
-    return state
-}
-
-/**
- * Finds the exact LazyColumn item index of the row containing [targetUri], accounting for
- * optional leading items, visible group headers, and collapsed groups.
- */
-internal fun findLazyColumnRowIndexForUri(
-    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
-    targetUri: String,
-    leadingItemCount: Int = 0,
-    collapsedGroupLabels: Set<String> = emptySet(),
-    listMode: Boolean = false
-): Int? {
-    var itemIndex = leadingItemCount.coerceAtLeast(0)
-    for ((group, rows) in groupedRows) {
-        if (group.dayLabel.isNotBlank()) {
-            itemIndex += 1
-        }
-        if (group.dayLabel in collapsedGroupLabels) continue
-        if (listMode) {
-            val found = group.items.indexOfFirst { it.uri == targetUri }
-            if (found >= 0) return itemIndex + found
-            itemIndex += group.items.size
-        } else {
-            for (row in rows) {
-                if (row.any { it.uri == targetUri }) return itemIndex
-                itemIndex += 1
-            }
-        }
-    }
-    return null
-}
-
-/**
- * Resolves a media URI near the vertical center of the currently visible LazyColumn viewport
- * so pinch-to-zoom can keep the same photo under the user's fingers after relayout.
- */
-internal fun findVisibleViewportAnchorUri(
-    listState: LazyListState,
-    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
-    leadingItemCount: Int = 0,
-    collapsedGroupLabels: Set<String> = emptySet(),
-    listMode: Boolean = false
-): String? {
-    val visible = listState.layoutInfo.visibleItemsInfo
-    if (visible.isEmpty()) return null
-    val midIndex = visible[visible.size / 2].index
-
-    var itemIndex = leadingItemCount.coerceAtLeast(0)
-    var bestFallback: String? = null
-    for ((group, rows) in groupedRows) {
-        if (group.dayLabel.isNotBlank()) {
-            if (itemIndex == midIndex) {
-                return group.items.firstOrNull()?.uri
-            }
-            itemIndex += 1
-        }
-        if (group.dayLabel in collapsedGroupLabels) continue
-        if (listMode) {
-            if (midIndex in itemIndex until (itemIndex + group.items.size)) {
-                return group.items[midIndex - itemIndex].uri
-            }
-            if (itemIndex >= visible.first().index && bestFallback == null) {
-                bestFallback = group.items.firstOrNull()?.uri
-            }
-            itemIndex += group.items.size
-        } else {
-            if (midIndex in itemIndex until (itemIndex + rows.size)) {
-                return rows[midIndex - itemIndex].firstOrNull()?.uri
-            }
-            if (itemIndex >= visible.first().index && bestFallback == null) {
-                bestFallback = rows.firstOrNull()?.firstOrNull()?.uri
-            }
-            itemIndex += rows.size
-        }
-    }
-    return bestFallback
-}
-
-@Composable
-internal fun Modifier.smoothPinchZoom(
-    pinchState: SmoothPinchZoomState,
-    enabled: Boolean = true,
-    resolveAnchorUri: () -> String? = { null }
-): Modifier {
-    if (!enabled) return this
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val latestResolveAnchor by rememberUpdatedState(resolveAnchorUri)
-    var viewportWidthPx by remember { mutableFloatStateOf(1f) }
-    var viewportHeightPx by remember { mutableFloatStateOf(1f) }
-
-    return this
-        .onSizeChanged { size ->
-            if (size.width > 0) viewportWidthPx = size.width.toFloat()
-            if (size.height > 0) viewportHeightPx = size.height.toFloat()
-        }
-        .graphicsLayer {
-            val s = pinchState.visualScale.value
-            if (s != 1f) {
-                scaleX = s
-                scaleY = s
-                transformOrigin = pinchState.transformOrigin
-            }
-        }
-        .pointerInput(pinchState) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                var cumulativeZoom = 1f
-                var didPinch = false
-                do {
-                    val event = awaitPointerEvent()
-                    val pressedCount = event.changes.count { it.pressed }
-                    if (pressedCount >= 2) {
-                        val zoomChange = event.calculateZoom()
-                        if (zoomChange != 1f) {
-                            didPinch = true
-                            val centroid = event.calculateCentroid(useCurrent = true)
-                            if (centroid != Offset.Unspecified && viewportWidthPx > 1f && viewportHeightPx > 1f) {
-                                pinchState.transformOrigin = TransformOrigin(
-                                    pivotFractionX = (centroid.x / viewportWidthPx).coerceIn(0.1f, 0.9f),
-                                    pivotFractionY = (centroid.y / viewportHeightPx).coerceIn(0.1f, 0.9f)
-                                )
-                            }
-
-                            cumulativeZoom *= zoomChange
-                            val atMinCols = pinchState.columns <= 1
-                            val atMaxCols = pinchState.columns >= 6
-
-                            when {
-                                cumulativeZoom < 0.84f && !atMaxCols -> {
-                                    cumulativeZoom = 1f
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val anchor = latestResolveAnchor()
-                                    scope.launch { pinchState.stepColumns(+1, anchor) }
-                                }
-                                cumulativeZoom > 1.18f && !atMinCols -> {
-                                    cumulativeZoom = 1f
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val anchor = latestResolveAnchor()
-                                    scope.launch { pinchState.stepColumns(-1, anchor) }
-                                }
-                                else -> {
-                                    // Smooth live GPU scale with soft rubber-band resistance at 1/6 column bounds
-                                    val targetVisual = when {
-                                        atMinCols && cumulativeZoom > 1f ->
-                                            1f + ((cumulativeZoom - 1f) * 0.25f).coerceAtMost(0.08f)
-                                        atMaxCols && cumulativeZoom < 1f ->
-                                            1f - ((1f - cumulativeZoom) * 0.25f).coerceAtMost(0.08f)
-                                        else ->
-                                            cumulativeZoom.coerceIn(0.84f, 1.18f)
-                                    }
-                                    scope.launch { pinchState.visualScale.snapTo(targetVisual) }
-                                }
-                            }
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                } while (event.changes.any { it.pressed })
-
-                if (didPinch) {
-                    scope.launch { pinchState.settleScale() }
-                }
-            }
-        }
 }

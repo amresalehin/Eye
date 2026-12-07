@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,26 +69,49 @@ fun GalleryDestinationHost(
         )
     }
 
-    // Keep the main Home/collection grid mounted so navigating away and back does not
-    // recreate its grid, scroll effects, or remembered UI state.
+    val isHomeCollectionOverlay = baseDestination == Destination.HOME && navState.albumFilter != null
+    // Keep the main Home grid permanently mounted and untouched by folder/album filters so
+    // navigating away and back preserves its exact LazyListState index and pixel offset.
     PersistentHomeHost(
-        homeVisible = baseDestination == Destination.HOME,
+        homeVisible = baseDestination == Destination.HOME && !isHomeCollectionOverlay,
         navState = navState,
         mediaState = mediaState,
         visibleMediaState = visibleMediaState,
         scrollStates = scrollStates,
-        activeCustomAlbum = activeCustomAlbum,
-        activeCollectionMediaType = activeCollectionMediaType,
-        activeAlbumTitle = activeAlbumTitle,
         topContentPadding = topContentPadding,
         bottomContentPadding = bottomContentPadding,
         viewModel = viewModel,
         actions = actions,
         modalState = modalState,
-        onOpenInViewer = onOpenInViewer,
-        onBack = onBack
+        onOpenInViewer = onOpenInViewer
     )
 
+    if (isHomeCollectionOverlay) {
+        CollectionMediaHost(
+            navState = navState,
+            mediaState = mediaState,
+            visibleMediaState = visibleMediaState,
+            scrollStates = scrollStates,
+            activeCustomAlbum = activeCustomAlbum,
+            activeCollectionMediaType = activeCollectionMediaType,
+            activeAlbumTitle = activeAlbumTitle,
+            topContentPadding = topContentPadding,
+            bottomContentPadding = bottomContentPadding,
+            viewModel = viewModel,
+            actions = actions,
+            modalState = modalState,
+            onOpenInViewer = onOpenInViewer,
+            onBack = onBack
+        )
+    }
+
+    if (baseDestination !in setOf(Destination.HOME, Destination.ALBUMS, Destination.VIEWER, Destination.PEOPLE)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .zIndex(2f)
+        ) {
     when (baseDestination) {
         Destination.HOME,
         Destination.ALBUMS,
@@ -343,6 +368,8 @@ fun GalleryDestinationHost(
             onBack = onBack
         )
     }
+        }
+    }
 }
 
 @Composable
@@ -440,6 +467,84 @@ private fun PersistentHomeHost(
     mediaState: MediaLibraryState,
     visibleMediaState: VisibleMediaUiState,
     scrollStates: GalleryScrollStateHolder,
+    topContentPadding: Dp,
+    bottomContentPadding: Dp,
+    viewModel: GalleryViewModel,
+    actions: MediaActionsController,
+    modalState: GalleryModalState,
+    onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
+) {
+    val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
+    val media = mediaState.media
+    val homePresentation = homeAndCollections.home
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = if (homeVisible) 1f else 0f
+                translationX = if (homeVisible) 0f else size.width * 2f
+            }
+            .zIndex(if (homeVisible) 1f else -1f)
+    ) {
+        HomeScreen(
+            isVisible = homeVisible,
+            listState = scrollStates.homeListState,
+            gridState = scrollStates.homeGridState,
+            media = visibleMediaState.homeVisibleMedia,
+            loading = mediaState.loading && visibleMediaState.homeVisibleMedia.isEmpty(),
+            collectionLoading = false,
+            mediaLoadError = mediaState.mediaLoadError,
+            hasMoreMedia = mediaState.hasMoreMedia,
+            isLoadingMoreMedia = mediaState.isLoadingMoreMedia,
+            isHydratingMediaOutline = mediaState.isHydratingMediaOutline,
+            onLoadMoreMedia = { viewModel.loadMoreMedia() },
+            onMediaPageRetryReset = { viewModel.resetAutoLoadRetryForCurrentDestination() },
+            onLoadAllMedia = { viewModel.loadAllMedia() },
+            isRefreshing = mediaState.isRefreshing,
+            onRefresh = { viewModel.refreshMedia(userInitiated = true) },
+            onPermissionGranted = { viewModel.refreshMedia() },
+            albumTitle = null,
+            sortOrder = homePresentation.sortOrder,
+            folderSortOrder = homeAndCollections.folderSortOrder,
+            groupBy = homePresentation.groupBy,
+            gridColumns = homePresentation.gridColumns,
+            gridStyle = homePresentation.gridStyle,
+            collectionMediaType = null,
+            collectionListView = homePresentation.listView,
+            onCollectionListViewChange = { viewModel.setCollectionListView(null, it) },
+            onCollectionSortOrderChange = { viewModel.setCollectionSortOrder(null, it) },
+            onCollectionFolderSortOrderChange = { viewModel.setFolderSortOrder(it) },
+            onCollectionGroupByChange = { viewModel.setCollectionGroupBy(null, it) },
+            onCollectionGridColumnsChange = { viewModel.setCollectionGridColumns(null, it) },
+            onCollectionGridStyleChange = { viewModel.setCollectionGridStyle(null, it) },
+            topContentPadding = topContentPadding,
+            bottomContentPadding = bottomContentPadding,
+            onClearAlbumFilter = {},
+            onAddPhotosToAlbum = null,
+            onMoveToBin = { uris -> actions.moveToDeviceTrash(media.filter { it.uri in uris }) },
+            onMoveToLocked = { uris ->
+                actions.moveItemsToLocked(uris, viewModel.prefsSlices.general.value.lockedFolderPinHash) {
+                    modalState.showLockedFolderSetupPrompt = true
+                }
+            },
+            onShareItems = { uris -> actions.shareItems(media.filter { it.uri in uris }) },
+            onAddToAlbum = { uris ->
+                media.firstOrNull { it.uri in uris }?.let { modalState.openAddToAlbum(it) }
+            },
+            selectedUris = if (homeVisible) navState.homeSelectedUris else emptySet(),
+            onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
+            enableSlideSelection = homeVisible,
+            onOpen = onOpenInViewer
+        )
+    }
+}
+
+@Composable
+private fun CollectionMediaHost(
+    navState: GalleryNavigationState,
+    mediaState: MediaLibraryState,
+    visibleMediaState: VisibleMediaUiState,
+    scrollStates: GalleryScrollStateHolder,
     activeCustomAlbum: CustomAlbum?,
     activeCollectionMediaType: String?,
     activeAlbumTitle: String?,
@@ -456,19 +561,12 @@ private fun PersistentHomeHost(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                alpha = if (homeVisible) 1f else 0f
-                translationX = if (homeVisible) 0f else size.width * 2f
-            }
-            .zIndex(if (homeVisible) 1f else -1f)
+            .background(MaterialTheme.colorScheme.background)
+            .zIndex(2f)
     ) {
         key(
-            when (activeCollectionMediaType) {
-                "folder" -> "folder-grid"
-                "album" -> "album-grid"
-                else -> "home-grid"
-            },
-            if (activeCollectionMediaType == "folder") navState.albumFilter else null,
+            activeCollectionMediaType ?: "collection-grid",
+            navState.albumFilter,
             if (activeCollectionMediaType == "folder") navState.folderOpenGeneration else navState.collectionOpenGeneration
         ) {
             val activePresentation = when (activeCollectionMediaType) {
@@ -477,19 +575,17 @@ private fun PersistentHomeHost(
                 else -> homeAndCollections.home
             }
             HomeScreen(
-                isVisible = homeVisible,
+                isVisible = true,
                 listState = when (activeCollectionMediaType) {
                     "folder" -> scrollStates.folderListState
-                    "album" -> scrollStates.albumCollectionListState
-                    else -> scrollStates.homeListState
+                    else -> scrollStates.albumCollectionListState
                 },
                 gridState = when (activeCollectionMediaType) {
                     "folder" -> scrollStates.folderGridState
-                    "album" -> scrollStates.albumCollectionGridState
-                    else -> scrollStates.homeGridState
+                    else -> scrollStates.albumCollectionGridState
                 },
                 media = visibleMediaState.visibleMediaForCurrentFilter,
-                loading = !navState.isDeviceFolderCollection && (mediaState.loading || visibleMediaState.visibleMediaLoading),
+                loading = mediaState.loading || visibleMediaState.visibleMediaLoading,
                 collectionLoading = visibleMediaState.folderCollectionLoading,
                 mediaLoadError = mediaState.mediaLoadError,
                 hasMoreMedia = mediaState.hasMoreMedia,
@@ -533,7 +629,7 @@ private fun PersistentHomeHost(
                 },
                 selectedUris = navState.homeSelectedUris,
                 onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
-                enableSlideSelection = navState.baseDestination == Destination.HOME && activeCollectionMediaType == null,
+                enableSlideSelection = false,
                 onOpen = onOpenInViewer
             )
         }

@@ -19,7 +19,7 @@ import java.util.PriorityQueue
 object MediaSnapshotCache {
     private const val FILE_NAME = "recent_media_snapshot.bin"
     private const val MAGIC = 0x454D5245 // EMRE
-    private const val VERSION = 2
+    private const val VERSION = 4
     private const val MAX_ITEMS = 180
     private const val TAG = "MediaSnapshotCache"
 
@@ -32,6 +32,8 @@ object MediaSnapshotCache {
             hash = hash * 31L + item.id
             hash = hash * 31L + item.dateAddedSeconds
             hash = hash * 31L + item.dateTakenMillis
+            hash = hash * 31L + (item.mediaStoreDateTakenMillis ?: Long.MIN_VALUE)
+            hash = hash * 31L + item.dateModifiedSeconds
             hash = hash * 31L + item.uri.hashCode().toLong()
             if (item.isTrashed) hash += 1L
             hash = hash * 31L + item.orientationDegrees
@@ -116,6 +118,12 @@ object MediaSnapshotCache {
                         val durationMillis = input.readLong()
                         val isTrashed = input.readBoolean()
                         val orientationDegrees = if (storedVersion >= 2) input.readInt() else 0
+                        val dateModifiedSeconds = if (storedVersion >= 3) input.readLong() else 0L
+                        val mediaStoreDateTakenMillis = if (storedVersion >= 4) {
+                            input.readLong().takeIf { it != Long.MIN_VALUE }
+                        } else {
+                            null
+                        }
                         add(
                             MediaItem(
                                 id = id,
@@ -131,7 +139,9 @@ object MediaSnapshotCache {
                                 isVideo = isVideo,
                                 durationMillis = durationMillis,
                                 isTrashed = isTrashed,
-                                orientationDegrees = orientationDegrees
+                                orientationDegrees = orientationDegrees,
+                                dateModifiedSeconds = dateModifiedSeconds,
+                                mediaStoreDateTakenMillis = mediaStoreDateTakenMillis
                             )
                         )
                     }
@@ -183,6 +193,8 @@ object MediaSnapshotCache {
                     output.writeLong(item.durationMillis)
                     output.writeBoolean(item.isTrashed)
                     output.writeInt(item.orientationDegrees)
+                    output.writeLong(item.dateModifiedSeconds)
+                    output.writeLong(item.mediaStoreDateTakenMillis ?: Long.MIN_VALUE)
                 }
                 output.flush()
                 atomicFile.finishWrite(stream)

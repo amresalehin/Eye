@@ -16,7 +16,8 @@ import kotlinx.coroutines.flow.map
  * Older installs may still have stored "date", while the UI exposes "day".
  */
 internal fun normalizeGroupByPreference(value: String?): String = when (value) {
-    null, "date" -> "day"
+    null -> "none"
+    "date" -> "day"
     else -> value
 }
 
@@ -171,7 +172,7 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val deviceFoldersCatalogueGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        normalizeGroupByPreference(it[deviceFoldersCatalogueGroupByKey] ?: "initial")
+        normalizeGroupByPreference(it[deviceFoldersCatalogueGroupByKey] ?: "none")
     }.distinctUntilChanged()
 
     suspend fun setDeviceFoldersCatalogueGroupBy(value: String) {
@@ -181,11 +182,11 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val albumCatalogueGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        it[albumCatalogueGroupByKey]?.takeIf { value -> value in setOf("none", "initial") } ?: "initial"
+        it[albumCatalogueGroupByKey]?.takeIf { value -> value in setOf("none", "initial") } ?: "none"
     }.distinctUntilChanged()
 
     suspend fun setAlbumCatalogueGroupBy(value: String) {
-        val normalized = value.takeIf { it in setOf("none", "initial") } ?: "initial"
+        val normalized = value.takeIf { it in setOf("none", "initial") } ?: "none"
         context.galleryDataStore.edit {
             it[albumCatalogueGroupByKey] = normalized
         }
@@ -243,7 +244,7 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val searchGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        it[searchGroupByKey] ?: "day"
+        it[searchGroupByKey] ?: "none"
     }.distinctUntilChanged()
 
     suspend fun setSearchGroupBy(value: String) {
@@ -283,7 +284,7 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val albumContentGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        it[albumContentGroupByKey] ?: "day"
+        it[albumContentGroupByKey] ?: "none"
     }.distinctUntilChanged()
     suspend fun setAlbumContentGroupBy(value: String) {
         context.galleryDataStore.edit { it[albumContentGroupByKey] = value }
@@ -319,7 +320,7 @@ class UiPreferencesManager(private val context: Context) {
     }
 
     val folderContentGroupBy: Flow<String> = context.galleryDataStore.data.map {
-        it[folderContentGroupByKey] ?: "day"
+        it[folderContentGroupByKey] ?: "none"
     }.distinctUntilChanged()
     suspend fun setFolderContentGroupBy(value: String) {
         context.galleryDataStore.edit { it[folderContentGroupByKey] = value }
@@ -372,7 +373,7 @@ class UiPreferencesManager(private val context: Context) {
     suspend fun setBinGroupBy(value: String) {
         val allowed = setOf("none", "day", "month", "year", "folder", "initial")
         context.galleryDataStore.edit {
-            it[binGroupByKey] = value.takeIf(allowed::contains) ?: "day"
+            it[binGroupByKey] = value.takeIf(allowed::contains) ?: "none"
         }
     }
 

@@ -169,3 +169,38 @@ fun CollectionMediaListRow(
         }
     }
 }
+
+
+@Composable
+fun BoxScope.CollectionBackToTopButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+    bottomPadding: androidx.compose.ui.unit.Dp = 16.dp
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottomPadding),
+        enter = fadeIn(tween(160)) + scaleIn(tween(160)),
+        exit = fadeOut(tween(120)) + scaleOut(tween(120))
+    ) {
+        SmallFloatingActionButton(
+            onClick = onClick,
+            shape = CircleShape,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                focusedElevation = 0.dp,
+                hoveredElevation = 0.dp
+            ),
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowUp,
+                contentDescription = "Back to top"
+            )
+        }
+    }
+}

@@ -6,8 +6,8 @@ import org.junit.Test
 class GroupByPreferenceNormalizationTest {
 
     @Test
-    fun missingPreferenceDefaultsToDay() {
-        assertEquals("day", normalizeGroupByPreference(null))
+    fun missingPreferenceDefaultsToNone() {
+        assertEquals("none", normalizeGroupByPreference(null))
     }
 
     @Test

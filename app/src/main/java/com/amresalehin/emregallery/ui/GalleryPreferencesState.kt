@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.stateIn
 @Immutable
 data class PresentationOptions(
     val sortOrder: String = "date_desc",
-    val groupBy: String = "day",
+    val groupBy: String = "none",
     val gridColumns: Int = 3,
     val gridStyle: String = "square",
     val listView: Boolean = false
@@ -64,7 +64,7 @@ data class HomeAndCollectionPresentationState(
 @Immutable
 data class AlbumCataloguePresentationState(
     val sortOrder: String = "name_asc",
-    val groupBy: String = "initial"
+    val groupBy: String = "none"
 )
 
 /**
@@ -223,7 +223,7 @@ class GalleryPreferencesStateHolder(
         started = SharingStarted.Eagerly,
         initialValue = PresentationOptions(
             sortOrder = "name_asc",
-            groupBy = "initial",
+            groupBy = "none",
             gridColumns = 3,
             gridStyle = "square",
             listView = true

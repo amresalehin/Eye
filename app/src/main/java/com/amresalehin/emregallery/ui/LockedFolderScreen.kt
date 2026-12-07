@@ -610,6 +610,28 @@ fun LockedFolderScreen(
                         sections = scrollbarSections,
                         previewSections = scrollbarPreviewSections
                     )
+                    val scrollScope = rememberCoroutineScope()
+                    val useStaggered = !listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic"
+                    val showBackToTop by remember(useStaggered, gridState, staggeredGridState) {
+                        derivedStateOf {
+                            if (useStaggered) {
+                                staggeredGridState.firstVisibleItemIndex > 4 ||
+                                    staggeredGridState.firstVisibleItemScrollOffset > 1200
+                            } else {
+                                gridState.firstVisibleItemIndex > 4 ||
+                                    gridState.firstVisibleItemScrollOffset > 1200
+                            }
+                        }
+                    }
+                    CollectionBackToTopButton(
+                        visible = showBackToTop,
+                        onClick = {
+                            scrollScope.launch {
+                                if (useStaggered) staggeredGridState.scrollToItem(0)
+                                else gridState.scrollToItem(0)
+                            }
+                        }
+                    )
                     }
                 }
             }

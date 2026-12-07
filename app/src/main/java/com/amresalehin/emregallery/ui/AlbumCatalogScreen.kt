@@ -20,6 +20,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -303,6 +306,13 @@ fun AlbumCatalogScreen(
                         }
                     }
                     }
+                    val albumScope = rememberCoroutineScope()
+                    val showBackToTop by remember(catalogueListState) {
+                        derivedStateOf {
+                            catalogueListState.firstVisibleItemIndex > 4 ||
+                                catalogueListState.firstVisibleItemScrollOffset > 1200
+                        }
+                    }
                     HomeFastScrollbar(
                         listState = catalogueListState,
                         topContentPadding = 0.dp,
@@ -310,6 +320,10 @@ fun AlbumCatalogScreen(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         sections = scrollbarSections,
                         previewSections = scrollbarPreviewSections
+                    )
+                    CollectionBackToTopButton(
+                        visible = showBackToTop,
+                        onClick = { albumScope.launch { catalogueListState.scrollToItem(0) } }
                     )
                 }
             }

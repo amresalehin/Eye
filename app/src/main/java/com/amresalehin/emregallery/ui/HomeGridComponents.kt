@@ -757,6 +757,7 @@ internal fun HomeFastScrollbar(
             }
             FastScrollbarPreviewPill(
                 visible = dragging || normalScrollPillVisible,
+                isFastScrollDragging = dragging,
                 canScroll = scrollbarGeometry.canScroll,
                 activeSectionProvider = liveDragSectionProvider,
                 scrollbarMetricsState = scrollbarMetricsState,
@@ -1100,6 +1101,7 @@ internal fun HomeFastGridScrollbar(
 
         FastScrollbarPreviewPill(
             visible = dragging || scrollbarVisible,
+            isFastScrollDragging = dragging,
             canScroll = scrollbarGeometry.canScroll,
             activeSectionProvider = { activeGroupSection ?: activePreviewSection },
             scrollbarMetricsState = scrollbarMetricsState,
@@ -1431,6 +1433,7 @@ internal fun HomeFastStaggeredGridScrollbar(
         }
         FastScrollbarPreviewPill(
             visible = dragging || scrollbarVisible,
+            isFastScrollDragging = dragging,
             canScroll = scrollbarGeometry.canScroll,
             activeSectionProvider = { activeGroupSection ?: activePreviewSection },
             scrollbarMetricsState = scrollbarMetricsState,
@@ -1502,6 +1505,7 @@ private fun BoxScope.FastScrollbarMilestoneLabels(
 @Composable
 private fun BoxScope.FastScrollbarPreviewPill(
     visible: Boolean,
+    isFastScrollDragging: Boolean,
     canScroll: Boolean,
     activeSectionProvider: () -> FastScrollSection?,
     scrollbarMetricsState: State<FastScrollbarMetrics>,
@@ -1513,23 +1517,28 @@ private fun BoxScope.FastScrollbarPreviewPill(
     val previewSection = activeSectionProvider() ?: return
     Surface(
         modifier = Modifier
-            .align(Alignment.TopEnd)
+            .align(if (isFastScrollDragging) Alignment.TopEnd else Alignment.TopCenter)
             .widthIn(min = 112.dp, max = 184.dp)
             .heightIn(min = 42.dp)
             .graphicsLayer {
-                val metrics = scrollbarMetricsState.value
-                val liveDragTop = dragThumbTopState.floatValue
-                val effectiveThumbTop = if (!liveDragTop.isNaN()) {
-                    liveDragTop
+                if (isFastScrollDragging) {
+                    val metrics = scrollbarMetricsState.value
+                    val liveDragTop = dragThumbTopState.floatValue
+                    val effectiveThumbTop = if (!liveDragTop.isNaN()) {
+                        liveDragTop
+                    } else {
+                        metrics.thumbTopPx
+                    }
+                    val bubbleHeightPx = 42.dp.toPx()
+                    val bubbleTopPx = (
+                        effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
+                    ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+                    translationX = -44.dp.toPx()
+                    translationY = bubbleTopPx
                 } else {
-                    metrics.thumbTopPx
+                    translationX = 0f
+                    translationY = 8.dp.toPx()
                 }
-                val bubbleHeightPx = 42.dp.toPx()
-                val bubbleTopPx = (
-                    effectiveThumbTop + metrics.thumbHeightPx / 2f - bubbleHeightPx / 2f
-                ).coerceIn(0f, (viewportHeightPx - bubbleHeightPx).coerceAtLeast(0f))
-                translationX = -44.dp.toPx()
-                translationY = bubbleTopPx
                 alpha = pillAlphaProvider()
             },
         shape = CircleShape,

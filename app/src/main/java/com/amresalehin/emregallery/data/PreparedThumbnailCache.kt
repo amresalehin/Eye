@@ -430,6 +430,10 @@ object ThumbnailPrewarmManager {
     suspend fun <T> withVisibleRequest(block: suspend () -> T): T {
         synchronized(lock) {
             activeVisibleRequests++
+            // Visible cells must never queue behind speculative disk preparation. Cancelling
+            // the one low-priority worker releases its per-thumbnail lock so the foreground
+            // request can decode the item immediately; the remaining queue resumes when idle.
+            worker?.cancel()
         }
         try {
             return block()

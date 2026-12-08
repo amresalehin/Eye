@@ -315,6 +315,13 @@ class CustomAiClient(
     ): Result<AiMediaAnalysis> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
+            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                return@suspendRunCatching com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.analyzeImage(
+                    context = context,
+                    mediaUri = mediaUri,
+                    config = config
+                )
+            }
             validateCredentials(config)
 
             val mediaMetadata = readMediaPromptMetadata(context.applicationContext, mediaUri)
@@ -350,9 +357,17 @@ class CustomAiClient(
     ): Result<String> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
-            validateCredentials(config)
             val trimmedQuestion = question.trim()
             require(trimmedQuestion.isNotEmpty()) { "Enter a question first." }
+            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                return@suspendRunCatching com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.askAboutImage(
+                    context = context,
+                    mediaUri = mediaUri,
+                    question = trimmedQuestion,
+                    config = config
+                )
+            }
+            validateCredentials(config)
 
             val prompt = buildString {
                 append("Answer the user's question about this image accurately and concisely.\n")
@@ -630,8 +645,12 @@ class CustomAiClient(
 
     private fun validateCredentials(config: AiConfig) {
         require(config.normalizedBaseUrl.isNotBlank()) { "Base URL is required." }
-        require(config.apiKey.isNotBlank() || isOllamaEndpoint(config.baseUrl)) {
-            "API key is required unless this is an Ollama endpoint."
+        require(
+            config.apiKey.isNotBlank() ||
+                isOllamaEndpoint(config.baseUrl) ||
+                com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+        ) {
+            "API key is required unless this is an Ollama or on-device endpoint."
         }
         require(config.modelId.isNotBlank()) { "Model ID is required." }
     }

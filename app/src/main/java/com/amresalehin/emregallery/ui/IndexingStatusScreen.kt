@@ -205,6 +205,7 @@ fun IndexingStatusScreen(
                 onRetryFailedAi = viewModel::retryFailedAi,
                 onClearCache = viewModel::clearAiCache,
                 onSelectProvider = viewModel::selectAiProvider,
+                onDownloadLocalVlm = viewModel::downloadLocalVlmForVision,
                 onOpenAiSettings = onOpenAiSettings,
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->

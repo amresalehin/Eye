@@ -102,7 +102,10 @@ data class AiIndexingState(
     val providersLoaded: Boolean = false,
     val isAllFolders: Boolean = true,
     val selectedFolders: Set<String> = emptySet(),
-    val scopedTotalPhotos: Int = 0
+    val scopedTotalPhotos: Int = 0,
+    val isLocalVlmInstalled: Boolean = false,
+    val isDownloadingLocalVlm: Boolean = false,
+    val localVlmDownloadProgress: Float = 0f
 )
 
 data class SemanticSearchIndexingState(

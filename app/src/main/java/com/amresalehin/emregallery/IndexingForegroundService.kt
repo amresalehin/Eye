@@ -853,12 +853,18 @@ class IndexingForegroundService : Service() {
                     completed,
                     photos.size
                 )
-                if (config.batchDelayMs > 0L) {
+                val isOnDeviceVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+                if (!isOnDeviceVlm && config.batchDelayMs > 0L) {
                     delay(config.batchDelayMs)
                 }
                 kotlinx.coroutines.yield()
             }
         } finally {
+            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl) &&
+                taskJobs[TASK_OCR]?.isActive != true
+            ) {
+                com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release()
+            }
             // Shared process-wide AiMetadataStore stays open
         }
     }

@@ -121,11 +121,18 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             aiPrefs.providers.collect { providers ->
+                val localInstalled = withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(
+                        context,
+                        com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+                    )
+                }
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
                             configuredProviders = providers.filter { it.isConfigured },
-                            providersLoaded = true
+                            providersLoaded = true,
+                            isLocalVlmInstalled = localInstalled
                         )
                     )
                 }
@@ -1233,6 +1240,61 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         if (_uiState.value.ai.isRunning) return
         viewModelScope.launch {
             runCatching { aiPrefs.selectProvider(providerId) }
+        }
+    }
+
+    // Download LFM2.5-VL 450M directly from the Vision Card Model Pill and select it once ready.
+    fun downloadLocalVlmForVision() {
+        val ai = _uiState.value.ai
+        if (ai.isDownloadingLocalVlm || ai.isLocalVlmInstalled) return
+        val model = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+        _uiState.update { state ->
+            state.copy(
+                ai = state.ai.copy(
+                    isDownloadingLocalVlm = true,
+                    localVlmDownloadProgress = 0f,
+                    error = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.downloadModel(
+                        context = context,
+                        model = model
+                    ) { downloaded, total, _ ->
+                        val prog = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        _uiState.update { state ->
+                            state.copy(ai = state.ai.copy(localVlmDownloadProgress = prog))
+                        }
+                    }
+                }
+                val providerId = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
+                aiPrefs.selectProvider(providerId)
+            }.onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        ai = state.ai.copy(
+                            isLocalVlmInstalled = true,
+                            isDownloadingLocalVlm = false,
+                            localVlmDownloadProgress = 1f,
+                            error = null
+                        )
+                    )
+                }
+                refreshCounts()
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        ai = state.ai.copy(
+                            isDownloadingLocalVlm = false,
+                            localVlmDownloadProgress = 0f,
+                            error = err.localizedMessage ?: err.message ?: "Failed to download ${model.shortName}."
+                        )
+                    )
+                }
+            }
         }
     }
 

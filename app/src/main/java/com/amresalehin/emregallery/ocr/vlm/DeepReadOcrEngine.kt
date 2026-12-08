@@ -1,27 +1,32 @@
 package com.amresalehin.emregallery.ocr.vlm
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import com.amresalehin.emregallery.face.FaceImageDecoder
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * Tier-2 on-demand "Deep Read / Copy All" OCR engine.
  *
  * Reconstructs complex multi-column documents, tables, formulas, and messy handwriting
- * into clean Markdown using an optional downloaded GGUF VLM (GLM-OCR 0.9B or PaddleOCR-VL 1.6).
- * Results are stored under `engine_id = "deep_read_vlm"` so they coexist cleanly with
- * Tier-1 (PP-OCRv5 / ML Kit / Tesseract) results and are automatically indexed into FTS5.
+ * into clean Markdown using an optional downloaded GGUF VLM (GLM-OCR 0.9B, PaddleOCR-VL 1.6,
+ * or LFM2.5-VL 450M). Results are stored under `engine_id = "deep_read_vlm"` so they coexist
+ * cleanly with Tier-1 (PP-OCRv5 / ML Kit / Tesseract) results and are automatically indexed into FTS5.
  */
 object DeepReadOcrEngine {
 
     const val ENGINE_ID = "deep_read_vlm"
     const val LANGUAGE_CODE = "markdown"
-    private const val MAX_VLM_IMAGE_DIMENSION = 1280
-    private const val DEFAULT_MAX_TOKENS = 1024
+    private const val MAX_VLM_IMAGE_DIMENSION = 1920
+    private const val DEFAULT_MAX_TOKENS = 2048
     private const val DEFAULT_THREADS = 4
 
     const val DEFAULT_PROMPT = "Text Recognition:"
@@ -59,16 +64,16 @@ object DeepReadOcrEngine {
         var tempImage: File? = null
 
         try {
-            val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
+            val bitmap = decodeSharpDocumentBitmap(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
                 ?: error("Could not decode image for Deep Read.")
 
             val markdown = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
-                val width = decoded.bitmap.width
-                val height = decoded.bitmap.height
+                val width = bitmap.width
+                val height = bitmap.height
                 val rgbBytes = try {
-                    LlamaCppBridge.bitmapToRgbBytes(decoded.bitmap)
+                    LlamaCppBridge.bitmapToRgbBytes(bitmap)
                 } finally {
-                    decoded.bitmap.recycle()
+                    bitmap.recycle()
                 }
                 backend.extractDocumentRgb(
                     modelPath = modelPath,
@@ -85,10 +90,10 @@ object DeepReadOcrEngine {
                 tempImage = jpegFile
                 try {
                     jpegFile.outputStream().use { out ->
-                        decoded.bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
                     }
                 } finally {
-                    decoded.bitmap.recycle()
+                    bitmap.recycle()
                 }
                 backend.extractDocument(
                     modelPath = modelPath,
@@ -120,5 +125,52 @@ object DeepReadOcrEngine {
         } finally {
             tempImage?.let { file -> runCatching { file.delete() } }
         }
+    }
+
+    /**
+     * Decodes a document photo to an exact aspect-preserving long-edge resolution (up to [maxDimension])
+     * instead of power-of-2 `sampleSize` downsampling, keeping small body text crisp for VLM OCR.
+     */
+    private fun decodeSharpDocumentBitmap(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                uri.scheme == ContentResolver.SCHEME_CONTENT
+            ) {
+                runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+            } else {
+                uri
+            }
+            val decoded = runCatching {
+                val source = if (uri.scheme == null || uri.scheme == ContentResolver.SCHEME_FILE || uri.scheme == "file") {
+                    val file = File(uri.path ?: uri.toString())
+                    if (file.exists() && file.canRead()) {
+                        ImageDecoder.createSource(file)
+                    } else {
+                        ImageDecoder.createSource(context.contentResolver, targetUri)
+                    }
+                } else {
+                    ImageDecoder.createSource(context.contentResolver, targetUri)
+                }
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                    val w = info.size.width
+                    val h = info.size.height
+                    val longest = maxOf(w, h)
+                    if (longest > maxDimension && longest > 0) {
+                        val scale = maxDimension.toFloat() / longest.toFloat()
+                        val targetW = (w * scale).roundToInt().coerceAtLeast(1)
+                        val targetH = (h * scale).roundToInt().coerceAtLeast(1)
+                        decoder.setTargetSize(targetW, targetH)
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+        return FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = maxDimension)?.bitmap
     }
 }

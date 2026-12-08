@@ -22,8 +22,11 @@ internal fun isOllamaEndpoint(rawBaseUrl: String): Boolean =
         uri.port == 11434 || host == "ollama" || host.endsWith(".ollama")
     }.getOrDefault(false)
 
+internal fun isOnDeviceDeepReadEndpoint(rawBaseUrl: String): Boolean =
+    com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(rawBaseUrl)
+
 internal fun isLocalEndpoint(rawBaseUrl: String): Boolean =
-    isOllamaEndpoint(rawBaseUrl) || runCatching {
+    isOnDeviceDeepReadEndpoint(rawBaseUrl) || isOllamaEndpoint(rawBaseUrl) || runCatching {
         val host = URI(rawBaseUrl.trim()).host.orEmpty().lowercase()
         host == "localhost" ||
             host == "127.0.0.1" ||
@@ -42,7 +45,7 @@ data class AiProviderProfile(
 ) {
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() &&
-            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl)) &&
+            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isOnDeviceDeepReadEndpoint(baseUrl)) &&
             modelId.isNotBlank()
 }
 
@@ -164,7 +167,7 @@ Existing collections:
 
     val hasCredentials: Boolean
         get() = normalizedBaseUrl.isNotBlank() &&
-            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl)) &&
+            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isOnDeviceDeepReadEndpoint(baseUrl)) &&
             modelId.isNotBlank()
 
     val isConfigured: Boolean
@@ -177,9 +180,13 @@ Existing collections:
         get() = apiKey.isNotBlank()
 
     val endpointHost: String
-        get() = runCatching {
-            URI(normalizedBaseUrl).host?.removePrefix("www.")
-        }.getOrNull().orEmpty().ifBlank { normalizedBaseUrl }
+        get() = if (isOnDeviceDeepReadEndpoint(baseUrl)) {
+            "On-Device (llama.cpp)"
+        } else {
+            runCatching {
+                URI(normalizedBaseUrl).host?.removePrefix("www.")
+            }.getOrNull().orEmpty().ifBlank { normalizedBaseUrl }
+        }
 }
 
 /**
@@ -208,15 +215,26 @@ class AiPreferencesManager(private val context: Context) {
      * A stored, valid but *empty* list means the user deleted every provider, and must not be
      * "resurrected" from the legacy keys (which would also bring back an old API key).
      */
-    private fun profilesOf(prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
+    private fun storedProfilesOf(prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
         val raw = prefs[aiProfilesKey]
         val profiles = if (raw.isNullOrBlank()) {
             listOfNotNull(legacyProfile(prefs))
         } else {
             decodeProfilesOrNull(raw) ?: listOfNotNull(legacyProfile(prefs))
         }
-        // Ignore legacy records created by the retired built-in VLM pathway.
-        return profiles.filterNot { it.baseUrl.trim().startsWith("local://", ignoreCase = true) }
+        // Ignore legacy records created by the retired built-in VLM pathway and any virtual on-device records.
+        return profiles.filterNot {
+            it.baseUrl.trim().startsWith("local://", ignoreCase = true) ||
+                isOnDeviceDeepReadEndpoint(it.baseUrl)
+        }
+    }
+
+    private fun profilesOf(prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
+        val stored = storedProfilesOf(prefs)
+        val onDevice = runCatching {
+            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+        }.getOrDefault(emptyList())
+        return stored + onDevice
     }
 
     private fun decodeProfilesOrNull(raw: String): List<AiProviderProfile>? {
@@ -243,7 +261,7 @@ class AiPreferencesManager(private val context: Context) {
 
     private fun encodeProfiles(profiles: List<AiProviderProfile>): String =
         JSONArray().apply {
-            profiles.forEach { profile ->
+            profiles.filterNot { isOnDeviceDeepReadEndpoint(it.baseUrl) }.forEach { profile ->
                 put(
                     JSONObject().apply {
                         put("id", profile.id)
@@ -340,7 +358,7 @@ class AiPreferencesManager(private val context: Context) {
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
         val id = UUID.randomUUID().toString()
         context.galleryDataStore.edit { prefs ->
-            val profiles = profilesOf(prefs).toMutableList()
+            val profiles = storedProfilesOf(prefs).toMutableList()
             profiles.add(AiProviderProfile(id = id, name = cleanName))
             prefs[aiProfilesKey] = encodeProfiles(profiles)
             prefs[aiActiveProfileIdKey] = id
@@ -360,7 +378,7 @@ class AiPreferencesManager(private val context: Context) {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Enter a provider name." }
         context.galleryDataStore.edit { prefs ->
-            val profiles = profilesOf(prefs)
+            val profiles = storedProfilesOf(prefs)
             val index = profiles.indexOfFirst { it.id == id }
             require(index >= 0) { "Provider not found." }
             prefs[aiProfilesKey] = encodeProfiles(profiles.toMutableList().also {
@@ -371,7 +389,7 @@ class AiPreferencesManager(private val context: Context) {
 
     suspend fun deleteProvider(id: String) {
         context.galleryDataStore.edit { prefs ->
-            val profiles = profilesOf(prefs).filterNot { it.id == id }
+            val profiles = storedProfilesOf(prefs).filterNot { it.id == id }
             prefs[aiProfilesKey] = encodeProfiles(profiles)
             if (prefs[aiActiveProfileIdKey] == id) {
                 prefs[aiActiveProfileIdKey] = profiles.firstOrNull()?.id.orEmpty()
@@ -412,7 +430,7 @@ class AiPreferencesManager(private val context: Context) {
         }
         var savedId = providerId
         context.galleryDataStore.edit { prefs ->
-            val profiles = profilesOf(prefs).toMutableList()
+            val profiles = storedProfilesOf(prefs).toMutableList()
             var index = profiles.indexOfFirst { it.id == savedId }
             if (index < 0) {
                 savedId = UUID.randomUUID().toString()

@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -87,6 +88,7 @@ fun AiIndexingCard(
     onRetryFailedAi: () -> Unit,
     onClearCache: () -> Unit,
     onSelectProvider: (String) -> Unit = {},
+    onDownloadLocalVlm: () -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
@@ -405,7 +407,7 @@ fun AiIndexingCard(
                     }
                 }
 
-                if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty()) {
+                if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || !aiState.isLocalVlmInstalled) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Model",
@@ -498,6 +500,72 @@ fun AiIndexingCard(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                }
+                                            }
+                                        }
+                                        if (!aiState.isLocalVlmInstalled) {
+                                            if (aiState.configuredProviders.isNotEmpty()) {
+                                                VerticalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                                    modifier = Modifier
+                                                        .fillMaxHeight(0.6f)
+                                                        .width(1.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                onClick = onDownloadLocalVlm,
+                                                enabled = !aiState.isRunning && !aiState.isDownloadingLocalVlm,
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = Color.Transparent,
+                                                modifier = Modifier
+                                                    .height(38.dp)
+                                                    .widthIn(min = 104.dp, max = 180.dp)
+                                                    .testTag("ai_vision_download_local_vlm")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier
+                                                        .fillMaxHeight()
+                                                        .padding(horizontal = 12.dp)
+                                                ) {
+                                                    if (aiState.isDownloadingLocalVlm) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(13.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        val dlPct = (aiState.localVlmDownloadProgress * 100f).roundToInt()
+                                                        Text(
+                                                            text = "LFM2.5 · $dlPct%",
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Download,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text(
+                                                            text = "LFM2.5 (~320 MB)",
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Normal,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

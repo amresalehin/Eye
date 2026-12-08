@@ -1,0 +1,68 @@
+package com.amresalehin.emregallery.ocr.vlm
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LocalVlmVisionAnalyzerTest {
+
+    @Test
+    fun recognizesOnDeviceDeepReadEndpoints() {
+        assertTrue(LocalVlmVisionAnalyzer.isOnDeviceEndpoint("ondevice://deepread/lfm2_5_vl_450m_q4_0"))
+        assertFalse(LocalVlmVisionAnalyzer.isOnDeviceEndpoint("https://api.openai.com/v1"))
+        assertEquals(
+            DeepReadModel.LFM2_5_VL_450M,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/lfm2_5_vl_450m_q4_0", "")
+        )
+    }
+
+    @Test
+    fun parsesStructuredJsonMetadataResponse() {
+        val raw = """
+            {
+              "title": "Golden Sunset Over Beach",
+              "description": "Warm orange sunset reflecting across calm ocean waves on a sandy shoreline.",
+              "tags": ["sunset", "beach", "ocean", "golden hour"],
+              "collections": ["Travel", "Nature & Landscapes"]
+            }
+        """.trimIndent()
+        val parsed = LocalVlmVisionAnalyzer.parseLocalVisionResponse(
+            mediaUri = "content://media/external/images/media/101",
+            rawText = raw,
+            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+        )
+
+        assertEquals("Golden Sunset Over Beach", parsed.title)
+        assertTrue(parsed.description.contains("orange sunset"))
+        assertTrue(parsed.tags.contains("Sunset"))
+        assertTrue(parsed.tags.contains("Beach"))
+        assertTrue(parsed.suggestedCollections.contains("Travel"))
+        assertEquals(DeepReadModel.LFM2_5_VL_450M.id, parsed.modelUsed)
+    }
+
+    @Test
+    fun fallsBackCleanlyOnKeyValueFormattedOutput() {
+        val raw = """
+            Title: Espresso Latte Art
+            Description: A ceramic cup of latte with leaf foam art on a wooden cafe table.
+            Tags: coffee, latte art, cafe, wooden table
+            Albums: Food & Drinks, Coffee Shops
+        """.trimIndent()
+        val parsed = LocalVlmVisionAnalyzer.parseLocalVisionResponse(
+            mediaUri = "content://media/external/images/media/102",
+            rawText = raw,
+            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+        )
+
+        assertEquals("Espresso Latte Art", parsed.title)
+        assertTrue(parsed.description.contains("latte"))
+        assertTrue(parsed.tags.contains("Coffee"))
+        assertTrue(parsed.suggestedCollections.contains("Coffee Shops"))
+    }
+}

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "llama.h"
@@ -17,7 +18,7 @@
 namespace {
 
 constexpr const char * kLogTag = "EmreLlamaOcr";
-constexpr int32_t kContextSize = 4096;
+constexpr int32_t kContextSize = 8192;
 constexpr int32_t kBatchSize = 512;
 
 std::mutex g_log_mutex;
@@ -307,7 +308,9 @@ bool should_add_special(const llama_model * model, const std::string & formatted
 
 std::string apply_model_template(const llama_model * model, const std::string & user_prompt) {
     const char * marker = mtmd_default_marker();
-    const std::string user_content = std::string(marker) + user_prompt;
+    const std::string user_content = (!user_prompt.empty() && user_prompt.front() != '\n')
+        ? (std::string(marker) + "\n" + user_prompt)
+        : (std::string(marker) + user_prompt);
 
     const char * tmpl = llama_model_chat_template(model, nullptr);
     if (tmpl != nullptr && tmpl[0] != '\0') {
@@ -344,12 +347,12 @@ std::string apply_model_template(const llama_model * model, const std::string & 
             return "[gMASK]<sop><|user|>\n" + user_content + "<|assistant|>\n";
         }
         if (std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
-            return "<|begin_of_sentence|>User: " + user_content + "\nAssistant: ";
+            return "<|begin_of_sentence|>User: " + user_content + "\nAssistant:\n";
         }
         return "<|im_start|>user\n" + user_content + "<|im_end|>\n<|im_start|>assistant\n";
     }
 
-    return "User: " + user_content + "\nAssistant: ";
+    return "User: " + user_content + "\nAssistant:\n";
 }
 
 size_t count_substr(const std::string & haystack, const std::string & needle) {
@@ -412,9 +415,9 @@ std::string build_formatted_prompt(const llama_model * model, const std::string 
         return "[gMASK]<sop><|user|>\n" + marker + user_prompt + "<|assistant|>\n";
     }
     if (tmpl != nullptr && std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
-        return "<|begin_of_sentence|>User: " + marker + user_prompt + "\nAssistant: ";
+        return "<|begin_of_sentence|>User: " + marker + "\n" + user_prompt + "\nAssistant:\n";
     }
-    return "<|im_start|>user\n" + marker + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+    return "<|im_start|>user\n" + marker + "\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
 }
 
 std::string run_inference_locked(
@@ -494,12 +497,41 @@ std::string run_inference_locked(
     if (!sampler) {
         throw std::runtime_error("Failed to create llama sampler chain.");
     }
+    // Apply top-k before penalties (per llama.h recommendation) so repetition penalties
+    // stay fast on mobile CPUs, then finish with greedy selection for deterministic OCR.
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(40));
+    auto make_penalties = [&](auto fn) -> llama_sampler * {
+        using Fn = decltype(fn);
+        if constexpr (std::is_invocable_v<Fn, int32_t, int32_t, float, float, float>) {
+            return fn(llama_vocab_n_tokens(vocab), /*penalty_last_n=*/128, /*penalty_repeat=*/1.15f, /*penalty_freq=*/0.05f, /*penalty_present=*/0.0f);
+        } else {
+            return fn(/*penalty_last_n=*/128, /*penalty_repeat=*/1.15f, /*penalty_freq=*/0.05f, /*penalty_present=*/0.0f);
+        }
+    };
+    llama_sampler_chain_add(sampler.get(), make_penalties(&llama_sampler_init_penalties));
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
 
-    const int32_t token_budget = std::clamp(max_tokens, 1, 2048);
+    const int32_t token_budget = std::clamp(max_tokens, 1, 4096);
     const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(g_runtime.ctx));
     std::string output;
     output.reserve(static_cast<size_t>(token_budget) * 4);
+
+    // Detects and trims degenerate 3x consecutive block repetition loops (e.g. same 2-3 lines
+    // repeating endlessly on small quantized VLMs) and terminates decoding early.
+    auto trim_repeating_tail_if_looping = [](std::string & text) -> bool {
+        const size_t n = text.size();
+        if (n < 48) return false;
+        const size_t max_period = std::min<size_t>(400, n / 3);
+        for (size_t period = 16; period <= max_period; ++period) {
+            const size_t base = n - 3 * period;
+            if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
+                std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
+                text.resize(base + period);
+                return true;
+            }
+        }
+        return false;
+    };
 
     std::vector<char> piece_buf(256);
     for (int32_t i = 0; i < token_budget && n_past < n_ctx - 1; ++i) {
@@ -531,6 +563,15 @@ std::string run_inference_locked(
         }
         if (piece_len > 0) {
             output.append(piece_buf.data(), static_cast<size_t>(piece_len));
+            if ((i & 7) == 7 && trim_repeating_tail_if_looping(output)) {
+                __android_log_print(
+                    ANDROID_LOG_WARN,
+                    kLogTag,
+                    "Stopped Deep Read decoding early after detecting a 3x repetition loop at token %d.",
+                    i
+                );
+                break;
+            }
         }
 
         llama_batch batch = llama_batch_get_one(&token, 1);
@@ -540,6 +581,7 @@ std::string run_inference_locked(
         ++n_past;
     }
 
+    trim_repeating_tail_if_looping(output);
     return output;
 }
 

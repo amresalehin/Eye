@@ -183,6 +183,9 @@ class IndexingForegroundService : Service() {
         }
 
         pauseSignalFor(taskKey).value = false
+        if (taskKey == TASK_SEMANTIC || taskKey == TASK_SEMANTIC_MODEL) {
+            updateState(task = taskKey, running = true, paused = false, error = null)
+        }
         val job = serviceScope.launch {
             try {
                 when (action) {
@@ -222,8 +225,10 @@ class IndexingForegroundService : Service() {
             } catch (cancelled: CancellationException) {
                 updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
                 throw cancelled
-            } catch (e: Exception) {
-                updateState(task = taskKey, running = false, paused = false, error = e.localizedMessage ?: "Indexing failed")
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                android.util.Log.e("IndexingService", "Task $taskKey failed", e)
+                updateState(task = taskKey, running = false, paused = false, error = e.localizedMessage ?: e.javaClass.simpleName)
             } finally {
                 taskJobs.remove(taskKey)
                 pauseSignalFor(taskKey).value = false
@@ -928,6 +933,7 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runSemantic(rescanAll: Boolean) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+        updateState(task = TASK_SEMANTIC, running = true, paused = false, error = null)
         val hasClip = SemanticModelManager.isInstalled(applicationContext)
         val hasKnowledge = SemanticModelManager.isKnowledgeModelInstalled(applicationContext)
         check(hasClip || hasKnowledge) {
@@ -981,6 +987,7 @@ class IndexingForegroundService : Service() {
         val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris()
         val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes()
         var processed = 0
+        var firstError: String? = null
         updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = 0, total = total, error = null)
 
         try {
@@ -1016,7 +1023,12 @@ class IndexingForegroundService : Service() {
                     )
                     if (rescanAll || existingHashes[item.uri] != doc.contentHash) {
                         val chunkVecs = doc.chunks.mapNotNull { chunk ->
-                            runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk) }.getOrNull()
+                            runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk) }
+                                .onFailure { err ->
+                                    if (firstError == null) firstError = "Knowledge embedder: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                                    android.util.Log.e("IndexingService", "MiniLM embed failed for ${item.name}", err)
+                                }
+                                .getOrNull()
                         }
                         if (chunkVecs.size == doc.chunks.size) {
                             knowledgeStore.saveDocumentWithEmbeddings(doc, chunkVecs)
@@ -1028,6 +1040,9 @@ class IndexingForegroundService : Service() {
                 if (hasClip && !item.isVideo && (rescanAll || item.uri !in alreadyClip)) {
                     val vec = runCatching {
                         ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri))
+                    }.onFailure { err ->
+                        if (firstError == null) firstError = "CLIP encoder: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                        android.util.Log.e("IndexingService", "CLIP embed failed for ${item.name}", err)
                     }.getOrNull()
                     if (vec != null) {
                         clipStore.saveEmbedding(item.uri, vec)
@@ -1035,14 +1050,15 @@ class IndexingForegroundService : Service() {
                 }
 
                 processed++
-                if (processed % 4 == 0 || processed == total) {
+                if (processed <= 5 || processed % 4 == 0 || processed == total) {
                     updateState(
                         task = TASK_SEMANTIC,
                         running = true,
                         paused = false,
                         processed = processed,
                         total = total,
-                        currentItemName = item.name
+                        currentItemName = item.name,
+                        error = firstError
                     )
                 }
             }

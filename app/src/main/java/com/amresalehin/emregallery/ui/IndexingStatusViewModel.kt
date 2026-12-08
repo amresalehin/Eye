@@ -77,6 +77,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     )
     val uiState: StateFlow<IndexingStatusUiState> = _uiState.asStateFlow()
 
+    private var currentAllMedia: List<MediaItem> = emptyList()
     private var currentPhotos: List<MediaItem> = emptyList()
     private var currentPhotoUris: List<String> = emptyList()
     private var currentOcrLanguages: Set<String> = emptySet()
@@ -147,6 +148,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         _uiState.update { state ->
             val ocrSnap = snapshots[IndexingForegroundService.TASK_OCR]
             val aiSnap = snapshots[IndexingForegroundService.TASK_AI]
+            val semanticSnap = snapshots[IndexingForegroundService.TASK_SEMANTIC]
+            val semanticModelSnap = snapshots[IndexingForegroundService.TASK_SEMANTIC_MODEL]
             val faceSnap = snapshots[IndexingForegroundService.TASK_FACE]
             state.copy(
                 totalPhotos = photosCount,
@@ -163,6 +166,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     isRunning = aiSnap?.running ?: state.ai.isRunning,
                     isPaused = if (aiSnap?.running == true) aiSnap.paused else false,
                     processed = if (aiSnap != null && aiSnap.total > 0) aiSnap.processed else state.ai.processed
+                ),
+                semantic = state.semantic.copy(
+                    isRunning = semanticSnap?.running ?: state.semantic.isRunning,
+                    isPaused = if (semanticSnap?.running == true) semanticSnap.paused else false,
+                    isDownloadingModel = semanticModelSnap?.running ?: state.semantic.isDownloadingModel,
+                    processed = if (semanticSnap != null && semanticSnap.total > 0) semanticSnap.processed else state.semantic.processed
                 ),
                 faceFinding = if (faceSnap != null && faceSnap.engineId != EnteFaceConstants.ENGINE_ID) {
                     state.faceFinding.copy(
@@ -190,8 +199,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         mlKitLanguages: Set<String> = setOf("latin"),
         ppOcrScriptPacks: Set<String> = setOf("en")
     ) {
-        val photos = media.filterNot { it.isVideo }
+        val visibleMedia = media.filterNot { it.isTrashed }
+        val photos = visibleMedia.filterNot { it.isVideo }
         val uris = photos.map { it.uri }
+        currentAllMedia = visibleMedia
         currentPhotos = photos
         currentPhotoUris = uris
         currentOcrLanguages = ocrLanguages
@@ -203,6 +214,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val ocrAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
         val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
         val scopedOcrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+        val semanticAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
+        val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
+        val scopedSemanticMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, visibleMedia) { it.relativePath }
         _uiState.update {
             it.copy(
                 totalPhotos = photos.size,
@@ -214,6 +228,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     isAllFolders = ocrAllFolders,
                     selectedFolders = ocrSelectedFolders,
                     scopedTotalPhotos = scopedOcrPhotos.size
+                ),
+                semantic = it.semantic.copy(
+                    isAllFolders = semanticAllFolders,
+                    selectedFolders = semanticSelectedFolders,
+                    scopedTotalPhotos = scopedSemanticMedia.size
                 )
             )
         }
@@ -286,8 +305,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
             val semanticIsAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
             val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
-            val semanticPhotos = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, photos) { it.relativePath }
-            val semanticPhotoUris = semanticPhotos.map { it.uri }
+            val semanticMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, currentAllMedia.ifEmpty { photos }) { it.relativePath }
+            val semanticPhotoUris = semanticMedia.map { it.uri }
 
             val result = withContext(Dispatchers.IO) {
                 coroutineScope {
@@ -369,11 +388,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         scopedTotalPhotos = aiPhotos.size
                     ),
                     semantic = state.semantic.copy(
-                        processed = result.semanticProcessed.coerceIn(0, semanticPhotos.size),
+                        processed = result.semanticProcessed.coerceIn(0, semanticMedia.size),
                         isModelInstalled = result.semanticInstalled,
                         isAllFolders = semanticIsAllFolders,
                         selectedFolders = semanticSelectedFolders,
-                        scopedTotalPhotos = semanticPhotos.size
+                        scopedTotalPhotos = semanticMedia.size
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
@@ -621,7 +640,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 isDownloadingModel = snap.running,
                                 downloadBytes = snap.bytes,
                                 downloadTotalBytes = snap.bytesTotal,
-                                error = snap.error
+                                error = if (snap.running) snap.error else (snap.error ?: newSemantic.error)
                             )
                         }
                         if (prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] == true && !snap.running) anyFinished = true

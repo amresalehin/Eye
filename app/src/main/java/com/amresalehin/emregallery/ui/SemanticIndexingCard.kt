@@ -390,10 +390,10 @@ fun SemanticIndexingCard(
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (semanticState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             border = BorderStroke(
                                 1.dp,
-                                if (semanticState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier
                                 .height(36.dp)
@@ -409,7 +409,7 @@ fun SemanticIndexingCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (semanticState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (semanticState.isAllFolders) Color.White else MaterialTheme.colorScheme.onSurface
+                                        color = if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                     )
                                 )
                             }
@@ -440,30 +440,14 @@ fun SemanticIndexingCard(
 
                 // Engine / Model capsule matching AiIndexingCard's Model section
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Model",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                    Text(
+                        text = "Model",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (semanticState.isModelInstalled) {
-                            Text(
-                                text = "${numberFormat.format(semanticState.processed)} / ${numberFormat.format(scopedTotal)}",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            )
-                        }
-                    }
+                    )
 
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -512,26 +496,6 @@ fun SemanticIndexingCard(
                                 modifier = Modifier.weight(1f),
                                 testTag = "semantic_model_pill_accurate"
                             )
-                            val statusPillLabel = when {
-                                isDownloading -> {
-                                    val mbDone = semanticState.downloadBytes / (1024L * 1024L)
-                                    val mbTotal = (semanticState.downloadTotalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-                                    "$mbDone / $mbTotal MB"
-                                }
-                                semanticState.isModelInstalled -> "Installed"
-                                else -> semanticState.selectedProfile.sizeLabel
-                            }
-                            Text(
-                                text = statusPillLabel,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            )
                         }
                     }
                 }
@@ -560,10 +524,10 @@ private fun SemanticFolderChip(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             1.dp,
-            if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .height(38.dp)
@@ -580,7 +544,7 @@ private fun SemanticFolderChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -597,9 +561,8 @@ private fun SemanticModelPill(
     modifier: Modifier = Modifier,
     testTag: String
 ) {
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val activeBg = if (lightAppearance) Color(0xFF161A20) else MaterialTheme.colorScheme.primary
-    val activeText = if (lightAppearance) Color.White else MaterialTheme.colorScheme.onPrimary
+    val activeBg = MaterialTheme.colorScheme.inverseSurface
+    val activeText = MaterialTheme.colorScheme.inverseOnSurface
 
     Surface(
         shape = RoundedCornerShape(16.dp),

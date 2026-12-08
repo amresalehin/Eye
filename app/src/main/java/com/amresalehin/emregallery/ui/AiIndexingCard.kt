@@ -359,10 +359,10 @@ fun AiIndexingCard(
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (aiState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             border = BorderStroke(
                                 1.dp,
-                                if (aiState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier
                                 .height(36.dp)
@@ -378,7 +378,7 @@ fun AiIndexingCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (aiState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (aiState.isAllFolders) Color.White else MaterialTheme.colorScheme.onSurface
+                                        color = if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                     )
                                 )
                             }
@@ -478,7 +478,7 @@ fun AiIndexingCard(
                                                 onClick = { onSelectProvider(provider.id) },
                                                 enabled = !aiState.isRunning,
                                                 shape = RoundedCornerShape(20.dp),
-                                                color = if (selected) Color(0xFF161A20) else Color.Transparent,
+                                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
                                                 modifier = Modifier
                                                     .height(38.dp)
                                                     .widthIn(min = 72.dp, max = 160.dp)
@@ -495,7 +495,7 @@ fun AiIndexingCard(
                                                         style = MaterialTheme.typography.bodySmall.copy(
                                                             fontSize = 13.sp,
                                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                                            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                                         ),
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
@@ -631,10 +631,10 @@ private fun AiFolderChip(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             1.dp,
-            if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .height(38.dp)
@@ -651,7 +651,7 @@ private fun AiFolderChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -667,9 +667,8 @@ private fun AiHeaderPill(
     onClick: () -> Unit,
     testTag: String
 ) {
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val activeBg = if (lightAppearance) Color(0xFF161A20) else MaterialTheme.colorScheme.primary
-    val activeText = if (lightAppearance) Color.White else MaterialTheme.colorScheme.onPrimary
+    val activeBg = MaterialTheme.colorScheme.inverseSurface
+    val activeText = MaterialTheme.colorScheme.inverseOnSurface
 
     Surface(
         shape = RoundedCornerShape(16.dp),

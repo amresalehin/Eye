@@ -18,7 +18,6 @@
 namespace {
 
 constexpr const char * kLogTag = "EmreLlamaOcr";
-constexpr int32_t kContextSize = 8192;
 constexpr int32_t kBatchSize = 512;
 
 std::mutex g_log_mutex;
@@ -158,15 +157,26 @@ struct OcrRuntimeState {
             throw std::runtime_error("Failed to load GGUF language model from " + new_model_path);
         }
 
+        const int32_t train_ctx = llama_model_n_ctx_train(model);
+        int32_t target_ctx = (train_ctx > 0) ? train_ctx : 0;
+
         llama_context_params cparams = llama_context_default_params();
-        cparams.n_ctx = kContextSize;
         cparams.n_batch = kBatchSize;
         cparams.n_ubatch = kBatchSize;
         cparams.n_threads = clamped_threads;
         cparams.n_threads_batch = clamped_threads;
         cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
 
-        ctx = llama_init_from_model(model, cparams);
+        // Use the model's full native context length (n_ctx_train); only step down if
+        // physical device RAM cannot allocate the full KV cache.
+        while (ctx == nullptr) {
+            cparams.n_ctx = static_cast<uint32_t>(target_ctx);
+            ctx = llama_init_from_model(model, cparams);
+            if (ctx != nullptr || target_ctx <= 2048) {
+                break;
+            }
+            target_ctx /= 2;
+        }
         if (ctx == nullptr) {
             release_locked();
             throw std::runtime_error("Failed to initialize llama_context for Deep Read.");
@@ -511,10 +521,11 @@ std::string run_inference_locked(
     llama_sampler_chain_add(sampler.get(), make_penalties(&llama_sampler_init_penalties));
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
 
-    const int32_t token_budget = std::clamp(max_tokens, 1, 4096);
     const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(g_runtime.ctx));
+    const int32_t remaining_ctx = std::max<int32_t>(1, n_ctx - n_past - 1);
+    const int32_t token_budget = (max_tokens > 0) ? std::min<int32_t>(max_tokens, remaining_ctx) : remaining_ctx;
     std::string output;
-    output.reserve(static_cast<size_t>(token_budget) * 4);
+    output.reserve(static_cast<size_t>(std::min<int32_t>(token_budget, 8192)) * 4);
 
     // Detects and trims degenerate 3x consecutive block repetition loops (e.g. same 2-3 lines
     // repeating endlessly on small quantized VLMs) and terminates decoding early.

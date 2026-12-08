@@ -191,7 +191,7 @@ object MediaKnowledgeDocumentBuilder {
             0
         }
 
-        while (start < ocrWords.size && chunks.size < 8) {
+        while (start < ocrWords.size) {
             val end = minOf(start + bodyLimit, ocrWords.size)
             val body = ocrWords.subList(start, end).joinToString(" ")
             chunks.add("$shortAnchor. Text: $body")

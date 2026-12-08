@@ -26,7 +26,7 @@ object DeepReadOcrEngine {
     const val ENGINE_ID = "deep_read_vlm"
     const val LANGUAGE_CODE = "markdown"
     private const val MAX_VLM_IMAGE_DIMENSION = 1920
-    private const val DEFAULT_MAX_TOKENS = 2048
+    private const val DEFAULT_MAX_TOKENS = 0 // 0 = use full remaining model context
     private const val DEFAULT_THREADS = 4
 
     const val DEFAULT_PROMPT = "Text Recognition:"

@@ -4,6 +4,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class ClipTokenizedInput(
     val inputIds: LongArray,
@@ -20,7 +21,7 @@ class ClipBpeTokenizer(
     private val maxLength: Int = SemanticSearchConstants.MAX_TEXT_TOKENS
 ) {
     private val byteEncoder: Map<Int, Char> = buildByteEncoder()
-    private val cache = HashMap<String, List<String>>()
+    private val cache = ConcurrentHashMap<String, List<String>>()
 
     private val bosTokenId: Int = encoder[BOS_TOKEN] ?: DEFAULT_BOS_ID
     private val eosTokenId: Int = encoder[EOS_TOKEN] ?: DEFAULT_EOS_ID

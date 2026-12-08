@@ -130,7 +130,7 @@ enum class SemanticModelProfile(
         knowledgeMaxTokens = 512,
         chunkWordLimit = 300,
         chunkWordOverlap = 40,
-        knowledgeMinSimilarity = 0.76f,
+        knowledgeMinSimilarity = 0.81f,
         knowledgeQueryPrefix = "query: ",
         knowledgePassagePrefix = "passage: ",
         estimatedTotalBytes = 685L * 1024L * 1024L,
@@ -141,8 +141,7 @@ enum class SemanticModelProfile(
                 expectedMinBytes = 60_000_000L,
                 downloadUrl = "https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/resolve/main/onnx/vision_model_quantized.onnx",
                 fallbackUrls = listOf(
-                    "https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/resolve/main/onnx/vision_model_int8.onnx",
-                    "https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/resolve/main/onnx/vision_model.onnx"
+                    "https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/resolve/main/onnx/vision_model_int8.onnx"
                 )
             ),
             SemanticModelArtifact(

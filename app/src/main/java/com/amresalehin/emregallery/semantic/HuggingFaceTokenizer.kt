@@ -8,6 +8,7 @@ import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class HfTokenizedInput(
     val inputIds: LongArray,
@@ -16,7 +17,8 @@ data class HfTokenizedInput(
 
 /**
  * Pure-Kotlin streaming Hugging Face `tokenizer.json` tokenizer supporting both:
- * - SentencePiece **BPE** (e.g., Google SigLIP 2 / Gemma 256k vocab with `<0xHH>` byte fallback)
+ * - SentencePiece **BPE** (e.g., Google SigLIP 2 / Gemma 256k vocab with `<0xHH>` byte fallback
+ *   and `split_digits` handling)
  * - SentencePiece **Unigram** (e.g., XLM-RoBERTa / `Xenova/multilingual-e5-base` 250k vocab via Viterbi DP)
  *
  * Uses [JsonReader] streaming so 17–34 MB `tokenizer.json` files parse cleanly on Android
@@ -28,6 +30,7 @@ class HuggingFaceTokenizer private constructor(
     private val unigramScores: FloatArray?,
     private val unigramMaxPieceLen: Int,
     private val bpeRanks: Map<Pair<String, String>, Int>,
+    private val specialTokenIds: Set<Int>,
     private val unkId: Int,
     private val bosId: Int?,
     private val eosId: Int?,
@@ -35,7 +38,7 @@ class HuggingFaceTokenizer private constructor(
 ) {
     enum class ModelType { BPE, UNIGRAM }
 
-    private val bpeCache = HashMap<String, List<String>>()
+    private val bpeCache = ConcurrentHashMap<String, List<String>>()
 
     /**
      * Tokenizes text for **SigLIP 2** (lowercased, SentencePiece-BPE/Unigram, `<eos>` appended,
@@ -49,7 +52,7 @@ class HuggingFaceTokenizer private constructor(
 
         if (cleaned.isNotEmpty()) {
             val spText = cleaned.replace(' ', METASPACE)
-            val pieceIds = encodeRawPieces(spText)
+            val pieceIds = encodeRawPieces(spText, splitDigits = true)
             val limit = maxLength - 1
             for (id in pieceIds) {
                 if (ids.size >= limit) break
@@ -81,7 +84,7 @@ class HuggingFaceTokenizer private constructor(
 
         if (cleaned.isNotEmpty()) {
             val spText = METASPACE + cleaned.replace(' ', METASPACE)
-            val pieceIds = encodeRawPieces(spText)
+            val pieceIds = encodeRawPieces(spText, splitDigits = false)
             val limit = maxLength - 1
             for (id in pieceIds) {
                 if (ids.size >= limit) break
@@ -96,10 +99,10 @@ class HuggingFaceTokenizer private constructor(
         return HfTokenizedInput(inputIds = inputIds, attentionMask = attentionMask)
     }
 
-    private fun encodeRawPieces(spText: String): List<Int> {
+    private fun encodeRawPieces(spText: String, splitDigits: Boolean): List<Int> {
         return when (modelType) {
             ModelType.UNIGRAM -> encodeUnigramViterbi(spText)
-            ModelType.BPE -> encodeBpe(spText)
+            ModelType.BPE -> encodeBpe(spText, splitDigits = splitDigits)
         }
     }
 
@@ -124,7 +127,7 @@ class HuggingFaceTokenizer private constructor(
             for (j in (i + 1)..endLimit) {
                 val sub = text.substring(i, j)
                 val id = vocab[sub]
-                if (id != null && id in scores.indices) {
+                if (id != null && id in scores.indices && id !in specialTokenIds) {
                     val candidate = base + scores[id].toDouble()
                     if (candidate > bestScore[j]) {
                         bestScore[j] = candidate
@@ -163,9 +166,11 @@ class HuggingFaceTokenizer private constructor(
         return reversed
     }
 
-    private fun encodeBpe(spText: String): List<Int> {
+    private fun encodeBpe(spText: String, splitDigits: Boolean): List<Int> {
         val out = ArrayList<Int>()
-        // Split on metaspace boundaries while keeping metaspace attached to the start of each word
+        // Split on metaspace boundaries while keeping metaspace attached to the start of each word.
+        // For Gemma / SigLIP 2 (`split_digits = true`), isolate each ASCII digit so multi-digit
+        // numbers tokenize as individual digits rather than merging.
         var i = 0
         val n = spText.length
         while (i < n) {
@@ -174,17 +179,20 @@ class HuggingFaceTokenizer private constructor(
                 j++
             }
             val chunk = spText.substring(i, j)
-            val pieces = runBpeOnWord(chunk)
-            for (piece in pieces) {
-                val id = vocab[piece]
-                if (id != null) {
-                    out.add(id)
-                } else {
-                    // SentencePiece UTF-8 byte fallback: `<0xHH>`
-                    val bytes = piece.toByteArray(StandardCharsets.UTF_8)
-                    for (b in bytes) {
-                        val hex = String.format(Locale.US, "<0x%02X>", b.toInt() and 0xFF)
-                        out.add(vocab[hex] ?: unkId)
+            val segments = if (splitDigits) splitChunkOnDigits(chunk) else listOf(chunk)
+            for (segment in segments) {
+                val pieces = runBpeOnWord(segment)
+                for (piece in pieces) {
+                    val id = vocab[piece]
+                    if (id != null) {
+                        out.add(id)
+                    } else {
+                        // SentencePiece UTF-8 byte fallback: `<0xHH>`
+                        val bytes = piece.toByteArray(StandardCharsets.UTF_8)
+                        for (b in bytes) {
+                            val hex = String.format(Locale.US, "<0x%02X>", b.toInt() and 0xFF)
+                            out.add(vocab[hex] ?: unkId)
+                        }
                     }
                 }
             }
@@ -193,14 +201,38 @@ class HuggingFaceTokenizer private constructor(
         return out
     }
 
+    private fun splitChunkOnDigits(chunk: String): List<String> {
+        var hasDigit = false
+        for (c in chunk) {
+            if (c in '0'..'9') {
+                hasDigit = true
+                break
+            }
+        }
+        if (!hasDigit) return listOf(chunk)
+
+        val parts = ArrayList<String>(chunk.length)
+        val current = StringBuilder()
+        for (c in chunk) {
+            if (c in '0'..'9') {
+                if (current.isNotEmpty()) {
+                    parts.add(current.toString())
+                    current.setLength(0)
+                }
+                parts.add(c.toString())
+            } else {
+                current.append(c)
+            }
+        }
+        if (current.isNotEmpty()) {
+            parts.add(current.toString())
+        }
+        return parts
+    }
+
     private fun runBpeOnWord(word: String): List<String> {
         bpeCache[word]?.let { return it }
         if (word.isEmpty()) return emptyList()
-        if (vocab.containsKey(word)) {
-            val single = listOf(word)
-            if (bpeCache.size < 4096) bpeCache[word] = single
-            return single
-        }
 
         var symbols = ArrayList<String>(word.length)
         var idx = 0
@@ -257,6 +289,7 @@ class HuggingFaceTokenizer private constructor(
             val unigramPieces = ArrayList<String>()
             val unigramScoreList = ArrayList<Float>()
             val addedTokens = HashMap<String, Int>()
+            val specialIds = HashSet<Int>()
 
             JsonReader(BufferedReader(InputStreamReader(FileInputStream(file), StandardCharsets.UTF_8), 64 * 1024)).use { reader ->
                 reader.beginObject()
@@ -267,17 +300,22 @@ class HuggingFaceTokenizer private constructor(
                             while (reader.hasNext()) {
                                 var tokId = -1
                                 var tokContent: String? = null
+                                var isSpecial = false
                                 reader.beginObject()
                                 while (reader.hasNext()) {
                                     when (reader.nextName()) {
                                         "id" -> tokId = reader.nextInt()
                                         "content" -> tokContent = reader.nextString()
+                                        "special" -> isSpecial = reader.nextBoolean()
                                         else -> reader.skipValue()
                                     }
                                 }
                                 reader.endObject()
                                 if (tokId >= 0 && tokContent != null) {
                                     addedTokens[tokContent] = tokId
+                                    if (isSpecial) {
+                                        specialIds.add(tokId)
+                                    }
                                 }
                             }
                             reader.endArray()
@@ -382,12 +420,18 @@ class HuggingFaceTokenizer private constructor(
                 val eos = addedTokens["</s>"] ?: vocabMap["</s>"] ?: addedTokens["<eos>"] ?: vocabMap["<eos>"]
                 val pad = addedTokens["<pad>"] ?: vocabMap["<pad>"] ?: 1
                 val resolvedUnk = unkToken?.let { vocabMap[it] } ?: unkId
+                bos?.let { specialIds.add(it) }
+                eos?.let { specialIds.add(it) }
+                specialIds.add(pad)
+                specialIds.add(resolvedUnk)
+                vocabMap["<mask>"]?.let { specialIds.add(it) }
                 HuggingFaceTokenizer(
                     modelType = ModelType.UNIGRAM,
                     vocab = vocabMap,
                     unigramScores = scores,
                     unigramMaxPieceLen = maxLen,
                     bpeRanks = emptyMap(),
+                    specialTokenIds = specialIds,
                     unkId = resolvedUnk,
                     bosId = bos,
                     eosId = eos,
@@ -402,12 +446,17 @@ class HuggingFaceTokenizer private constructor(
                 val pad = addedTokens["<pad>"] ?: bpeVocab["<pad>"] ?: 0
                 val resolvedUnk = unkToken?.let { bpeVocab[it] }
                     ?: addedTokens["<unk>"] ?: bpeVocab["<unk>"] ?: unkId
+                bos?.let { specialIds.add(it) }
+                eos?.let { specialIds.add(it) }
+                specialIds.add(pad)
+                specialIds.add(resolvedUnk)
                 HuggingFaceTokenizer(
                     modelType = ModelType.BPE,
                     vocab = bpeVocab,
                     unigramScores = null,
                     unigramMaxPieceLen = 1,
                     bpeRanks = bpeRanks,
+                    specialTokenIds = specialIds,
                     unkId = resolvedUnk,
                     bosId = bos,
                     eosId = eos,

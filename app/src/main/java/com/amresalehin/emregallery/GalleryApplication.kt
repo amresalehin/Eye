@@ -143,7 +143,11 @@ class GalleryApplication : Application() {
                 level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_CRITICAL -> {
                     coilCache?.clear()
                     com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
+                    com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
+                    com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+                        com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll()
+                        com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close()
                     }
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW -> {
@@ -159,6 +163,10 @@ class GalleryApplication : Application() {
         runCatching {
             Coil.imageLoader(this).memoryCache?.clear()
             com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache()
+            com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
+            com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
+            com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll()
+            com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close()
         }
     }
 }

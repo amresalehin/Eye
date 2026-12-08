@@ -12,6 +12,7 @@ import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.min
 
 /**
@@ -22,10 +23,13 @@ import kotlin.math.min
  *
  * Vision and text sessions are loaded lazily and independently so searching only loads
  * the text encoder and background indexing releases the vision encoder when finished.
+ * All native [OrtSession] runs are protected by a [ReentrantReadWriteLock] so concurrent
+ * `close*()` or profile switches never cause use-after-close native crashes.
  */
 object ClipOnnxEngine {
 
-    private val lock = Any()
+    private val sessionLock = ReentrantReadWriteLock()
+    private val tokenizerLock = Any()
     @Volatile private var activeVisionProfile: SemanticModelProfile? = null
     @Volatile private var activeTextProfile: SemanticModelProfile? = null
     @Volatile private var activeTokenizerProfile: SemanticModelProfile? = null
@@ -43,55 +47,94 @@ object ClipOnnxEngine {
         }
     }
 
-    private fun getOrCreateVisionSession(context: Context, profile: SemanticModelProfile): OrtSession {
-        if (activeVisionProfile == profile) {
-            visionSession?.let { return it }
-        }
-        synchronized(lock) {
-            if (activeVisionProfile == profile) {
-                visionSession?.let { return it }
-            } else {
-                runCatching { visionSession?.close() }
-                visionSession = null
-            }
-            val file = SemanticModelManager.getVisionModelFile(context, profile)
-            check(file.isFile) { "${profile.displayName} vision model is not installed." }
-            val env = OrtEnvironment.getEnvironment()
-            val opts = createSessionOptions()
-            return try {
-                env.createSession(file.absolutePath, opts).also {
-                    visionSession = it
-                    activeVisionProfile = profile
+    private inline fun <T> withVisionSession(
+        context: Context,
+        profile: SemanticModelProfile,
+        block: (OrtSession) -> T
+    ): T {
+        val readLock = sessionLock.readLock()
+        val writeLock = sessionLock.writeLock()
+
+        readLock.lock()
+        var session = if (activeVisionProfile == profile) visionSession else null
+        if (session == null) {
+            readLock.unlock()
+            writeLock.lock()
+            try {
+                if (activeVisionProfile == profile && visionSession != null) {
+                    session = visionSession
+                } else {
+                    runCatching { visionSession?.close() }
+                    visionSession = null
+                    activeVisionProfile = null
+                    val file = SemanticModelManager.getVisionModelFile(context, profile)
+                    check(file.isFile) { "${profile.displayName} vision model is not installed." }
+                    val env = OrtEnvironment.getEnvironment()
+                    val opts = createSessionOptions()
+                    session = try {
+                        env.createSession(file.absolutePath, opts).also {
+                            visionSession = it
+                            activeVisionProfile = profile
+                        }
+                    } finally {
+                        opts.close()
+                    }
                 }
+                // Safe lock downgrade: acquire readLock before releasing writeLock
+                readLock.lock()
             } finally {
-                opts.close()
+                writeLock.unlock()
             }
+        }
+        return try {
+            block(checkNotNull(session))
+        } finally {
+            readLock.unlock()
         }
     }
 
-    private fun getOrCreateTextSession(context: Context, profile: SemanticModelProfile): OrtSession {
-        if (activeTextProfile == profile) {
-            textSession?.let { return it }
-        }
-        synchronized(lock) {
-            if (activeTextProfile == profile) {
-                textSession?.let { return it }
-            } else {
-                runCatching { textSession?.close() }
-                textSession = null
-            }
-            val file = SemanticModelManager.getTextModelFile(context, profile)
-            check(file.isFile) { "${profile.displayName} text model is not installed." }
-            val env = OrtEnvironment.getEnvironment()
-            val opts = createSessionOptions()
-            return try {
-                env.createSession(file.absolutePath, opts).also {
-                    textSession = it
-                    activeTextProfile = profile
+    private inline fun <T> withTextSession(
+        context: Context,
+        profile: SemanticModelProfile,
+        block: (OrtSession) -> T
+    ): T {
+        val readLock = sessionLock.readLock()
+        val writeLock = sessionLock.writeLock()
+
+        readLock.lock()
+        var session = if (activeTextProfile == profile) textSession else null
+        if (session == null) {
+            readLock.unlock()
+            writeLock.lock()
+            try {
+                if (activeTextProfile == profile && textSession != null) {
+                    session = textSession
+                } else {
+                    runCatching { textSession?.close() }
+                    textSession = null
+                    activeTextProfile = null
+                    val file = SemanticModelManager.getTextModelFile(context, profile)
+                    check(file.isFile) { "${profile.displayName} text model is not installed." }
+                    val env = OrtEnvironment.getEnvironment()
+                    val opts = createSessionOptions()
+                    session = try {
+                        env.createSession(file.absolutePath, opts).also {
+                            textSession = it
+                            activeTextProfile = profile
+                        }
+                    } finally {
+                        opts.close()
+                    }
                 }
+                readLock.lock()
             } finally {
-                opts.close()
+                writeLock.unlock()
             }
+        }
+        return try {
+            block(checkNotNull(session))
+        } finally {
+            readLock.unlock()
         }
     }
 
@@ -99,16 +142,18 @@ object ClipOnnxEngine {
         if (activeTokenizerProfile == profile) {
             clipTokenizer?.let { return it }
         }
-        synchronized(lock) {
+        synchronized(tokenizerLock) {
             if (activeTokenizerProfile == profile) {
                 clipTokenizer?.let { return it }
             }
             val vocabFile = SemanticModelManager.getVocabFile(context, profile)
             val mergesFile = SemanticModelManager.getMergesFile(context, profile)
             check(vocabFile.isFile && mergesFile.isFile) { "CLIP tokenizer files are not installed." }
+            val loaded = ClipBpeTokenizer.fromFiles(vocabFile, mergesFile)
             hfTokenizer = null
+            clipTokenizer = loaded
             activeTokenizerProfile = profile
-            return ClipBpeTokenizer.fromFiles(vocabFile, mergesFile).also { clipTokenizer = it }
+            return loaded
         }
     }
 
@@ -116,16 +161,39 @@ object ClipOnnxEngine {
         if (activeTokenizerProfile == profile) {
             hfTokenizer?.let { return it }
         }
-        synchronized(lock) {
+        synchronized(tokenizerLock) {
             if (activeTokenizerProfile == profile) {
                 hfTokenizer?.let { return it }
             }
             val tokFile = SemanticModelManager.getVisionTokenizerJsonFile(context, profile)
             check(tokFile.isFile) { "SigLIP 2 tokenizer.json is not installed." }
+            val loaded = HuggingFaceTokenizer.fromFile(tokFile)
             clipTokenizer = null
+            hfTokenizer = loaded
             activeTokenizerProfile = profile
-            return HuggingFaceTokenizer.fromFile(tokFile).also { hfTokenizer = it }
+            return loaded
         }
+    }
+
+    /**
+     * Wraps bare 1–2 word ASCII concept queries (e.g., "dog", "beach sunset") in a caption-style
+     * prompt to match CLIP / SigLIP 2 zero-shot training distributions, while leaving longer
+     * phrases and non-ASCII multilingual queries untouched.
+     */
+    internal fun formatVisualQueryPrompt(normalizedQuery: String): String {
+        if (normalizedQuery.isEmpty()) return normalizedQuery
+        val isPureAscii = normalizedQuery.all { it.code < 128 }
+        if (!isPureAscii) return normalizedQuery
+        if (normalizedQuery.startsWith("a photo") ||
+            normalizedQuery.startsWith("photo of") ||
+            normalizedQuery.startsWith("picture of") ||
+            normalizedQuery.startsWith("image of")
+        ) {
+            return normalizedQuery
+        }
+        val words = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val hasOnlySimpleWords = words.size in 1..2 && normalizedQuery.all { it.isLetterOrDigit() || it == ' ' || it == '-' }
+        return if (hasOnlySimpleWords) "a photo of $normalizedQuery" else normalizedQuery
     }
 
     fun encodeText(
@@ -138,17 +206,17 @@ object ClipOnnxEngine {
         val cacheKey = "${profile.id}:$normalized"
         textEmbeddingCache.get(cacheKey)?.let { return it }
 
-        val session = getOrCreateTextSession(context, profile)
+        val promptText = formatVisualQueryPrompt(normalized)
         val inputIds: LongArray
         val attentionMask: LongArray
         when (profile.visionTokenizerType) {
             SemanticTokenizerType.CLIP_BPE -> {
-                val encoded = getOrCreateClipTokenizer(context, profile).tokenize(normalized)
+                val encoded = getOrCreateClipTokenizer(context, profile).tokenize(promptText)
                 inputIds = encoded.inputIds
                 attentionMask = encoded.attentionMask
             }
             SemanticTokenizerType.HUGGINGFACE_JSON -> {
-                val encoded = getOrCreateHfTokenizer(context, profile).tokenizeSiglip2(normalized, profile.visionMaxTokens)
+                val encoded = getOrCreateHfTokenizer(context, profile).tokenizeSiglip2(promptText, profile.visionMaxTokens)
                 inputIds = encoded.inputIds
                 attentionMask = encoded.attentionMask
             }
@@ -158,46 +226,48 @@ object ClipOnnxEngine {
         val env = OrtEnvironment.getEnvironment()
         val seqLen = inputIds.size.toLong()
 
-        val inputIdsTensor = OnnxTensor.createTensor(
-            env,
-            LongBuffer.wrap(inputIds),
-            longArrayOf(1L, seqLen)
-        )
-        val attentionMaskTensor = if ("attention_mask" in session.inputNames) {
-            OnnxTensor.createTensor(
+        return withTextSession(context, profile) { session ->
+            val inputIdsTensor = OnnxTensor.createTensor(
                 env,
-                LongBuffer.wrap(attentionMask),
+                LongBuffer.wrap(inputIds),
                 longArrayOf(1L, seqLen)
             )
-        } else {
-            null
-        }
-
-        return try {
-            val inputs = HashMap<String, OnnxTensor>(2)
-            val idsInputName = when {
-                "input_ids" in session.inputNames -> "input_ids"
-                else -> session.inputNames.first()
-            }
-            inputs[idsInputName] = inputIdsTensor
-            if (attentionMaskTensor != null) {
-                inputs["attention_mask"] = attentionMaskTensor
+            val attentionMaskTensor = if ("attention_mask" in session.inputNames) {
+                OnnxTensor.createTensor(
+                    env,
+                    LongBuffer.wrap(attentionMask),
+                    longArrayOf(1L, seqLen)
+                )
+            } else {
+                null
             }
 
-            session.run(inputs).use { results ->
-                val outName = when {
-                    "text_embeds" in session.outputNames -> "text_embeds"
-                    "pooler_output" in session.outputNames -> "pooler_output"
-                    else -> session.outputNames.first()
+            try {
+                val inputs = HashMap<String, OnnxTensor>(2)
+                val idsInputName = when {
+                    "input_ids" in session.inputNames -> "input_ids"
+                    else -> session.inputNames.first()
                 }
-                val raw = extractEmbeddingVector(results.get(outName).get().value)
-                val l2 = SemanticVectorMath.l2Normalize(raw)
-                textEmbeddingCache.put(cacheKey, l2)
-                l2
+                inputs[idsInputName] = inputIdsTensor
+                if (attentionMaskTensor != null) {
+                    inputs["attention_mask"] = attentionMaskTensor
+                }
+
+                session.run(inputs).use { results ->
+                    val outName = when {
+                        "text_embeds" in session.outputNames -> "text_embeds"
+                        "pooler_output" in session.outputNames -> "pooler_output"
+                        else -> session.outputNames.first()
+                    }
+                    val raw = extractEmbeddingVector(results.get(outName).get().value, outName)
+                    val l2 = SemanticVectorMath.l2Normalize(raw)
+                    textEmbeddingCache.put(cacheKey, l2)
+                    l2
+                }
+            } finally {
+                inputIdsTensor.close()
+                attentionMaskTensor?.close()
             }
-        } finally {
-            inputIdsTensor.close()
-            attentionMaskTensor?.close()
         }
     }
 
@@ -237,54 +307,65 @@ object ClipOnnxEngine {
         val floatInput = preprocessImage(prepared, profile.imageMean, profile.imageStd)
         if (shouldRecyclePrepared) prepared.recycle()
 
-        val session = getOrCreateVisionSession(context, profile)
         val env = OrtEnvironment.getEnvironment()
         val size = targetSize.toLong()
-        val tensor = OnnxTensor.createTensor(
-            env,
-            FloatBuffer.wrap(floatInput),
-            longArrayOf(1L, 3L, size, size)
-        )
 
-        return try {
-            val inputName = when {
-                "pixel_values" in session.inputNames -> "pixel_values"
-                else -> session.inputNames.first()
-            }
-            session.run(mapOf(inputName to tensor)).use { results ->
-                val outName = when {
-                    "image_embeds" in session.outputNames -> "image_embeds"
-                    "pooler_output" in session.outputNames -> "pooler_output"
-                    else -> session.outputNames.first()
+        return withVisionSession(context, profile) { session ->
+            val tensor = OnnxTensor.createTensor(
+                env,
+                FloatBuffer.wrap(floatInput),
+                longArrayOf(1L, 3L, size, size)
+            )
+            try {
+                val inputName = when {
+                    "pixel_values" in session.inputNames -> "pixel_values"
+                    else -> session.inputNames.first()
                 }
-                val raw = extractEmbeddingVector(results.get(outName).get().value)
-                SemanticVectorMath.l2Normalize(raw)
+                session.run(mapOf(inputName to tensor)).use { results ->
+                    val outName = when {
+                        "image_embeds" in session.outputNames -> "image_embeds"
+                        "pooler_output" in session.outputNames -> "pooler_output"
+                        else -> session.outputNames.first()
+                    }
+                    val raw = extractEmbeddingVector(results.get(outName).get().value, outName)
+                    SemanticVectorMath.l2Normalize(raw)
+                }
+            } finally {
+                tensor.close()
             }
-        } finally {
-            tensor.close()
         }
     }
 
     fun closeVisionSession() {
-        synchronized(lock) {
+        val writeLock = sessionLock.writeLock()
+        writeLock.lock()
+        try {
             runCatching { visionSession?.close() }
             visionSession = null
             activeVisionProfile = null
+        } finally {
+            writeLock.unlock()
         }
     }
 
     fun closeAll() {
-        synchronized(lock) {
+        val writeLock = sessionLock.writeLock()
+        writeLock.lock()
+        try {
             runCatching { visionSession?.close() }
             runCatching { textSession?.close() }
             visionSession = null
             textSession = null
-            clipTokenizer = null
-            hfTokenizer = null
             activeVisionProfile = null
             activeTextProfile = null
-            activeTokenizerProfile = null
             textEmbeddingCache.evictAll()
+        } finally {
+            writeLock.unlock()
+        }
+        synchronized(tokenizerLock) {
+            clipTokenizer = null
+            hfTokenizer = null
+            activeTokenizerProfile = null
         }
     }
 
@@ -390,19 +471,27 @@ object ClipOnnxEngine {
         return scaled
     }
 
-    private fun extractEmbeddingVector(value: Any?): FloatArray {
+    private fun extractEmbeddingVector(value: Any?, outputName: String): FloatArray {
         return when (value) {
             is FloatArray -> value
             is Array<*> -> {
                 val first = value.firstOrNull()
                 when (first) {
                     is FloatArray -> first
-                    is Array<*> -> (first.firstOrNull() as? FloatArray)
-                        ?: error("Unexpected 3D ONNX output tensor type")
-                    else -> error("Unexpected ONNX output tensor element: ${first?.javaClass?.name}")
+                    is Array<*> -> {
+                        if (first.size == 1 && first[0] is FloatArray) {
+                            first[0] as FloatArray
+                        } else {
+                            error(
+                                "Unexpected unpooled 3D ONNX output '$outputName' with sequence length ${first.size}; " +
+                                    "expected pooled [1, dim] embedding."
+                            )
+                        }
+                    }
+                    else -> error("Unexpected ONNX output '$outputName' element: ${first?.javaClass?.name}")
                 }
             }
-            else -> error("Unexpected ONNX output tensor type: ${value?.javaClass?.name}")
+            else -> error("Unexpected ONNX output '$outputName' type: ${value?.javaClass?.name}")
         }
     }
 }

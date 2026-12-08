@@ -77,9 +77,31 @@ class MediaKnowledgeBaseTest {
         assertTrue(doc.fullText.contains("Family Celebration Dinner"))
         assertTrue(doc.fullText.contains("word1"))
         assertTrue(doc.chunks.size >= 2)
+        // Verify zero OCR word gap between Chunk 0 and subsequent chunks even with rich metadata header
+        val allChunkText = doc.chunks.joinToString(" ")
+        for (i in 1..220) {
+            assertTrue("Missing OCR token word$i across chunks", allChunkText.contains("word$i"))
+        }
 
         val docWithoutOcr = MediaKnowledgeDocumentBuilder.build(item = item, placeName = "Kolkata")
         assertNotEquals(doc.contentHash, docWithoutOcr.contentHash)
+    }
+
+    @Test
+    fun chunkDocumentPreservesAllOcrWordsWhenHeaderIsLong() {
+        val longHeader = (1..90).joinToString(" ") { "meta$it" }
+        val ocr = (1..100).joinToString(" ") { "ocr$it" }
+        val chunks = MediaKnowledgeDocumentBuilder.chunkDocument(
+            header = longHeader,
+            ocrText = ocr,
+            chunkWordLimit = 150,
+            chunkWordOverlap = 25
+        )
+        assertTrue(chunks.size >= 2)
+        val joined = chunks.joinToString(" ")
+        for (i in 1..100) {
+            assertTrue("Missing ocr$i in chunked output", joined.contains("ocr$i"))
+        }
     }
 
     @Test

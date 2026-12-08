@@ -245,10 +245,26 @@ fun SearchScreen(
         AiStoreEvents.updates.collect { aiUpdateTick++ }
     }
     LaunchedEffect(Unit) {
-        SemanticStoreEvents.updates.collect { aiUpdateTick++ }
-    }
-    LaunchedEffect(Unit) {
-        MediaKnowledgeEvents.updates.collect { aiUpdateTick++ }
+        val pending = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                SemanticStoreEvents.updates.collect { pending.value++ }
+            }
+            launch {
+                MediaKnowledgeEvents.updates.collect { pending.value++ }
+            }
+            launch {
+                var lastHandled = 0L
+                while (true) {
+                    delay(1_500L)
+                    val current = pending.value
+                    if (current != lastHandled) {
+                        lastHandled = current
+                        aiUpdateTick++
+                    }
+                }
+            }
+        }
     }
     // Mirror AlbumsScreen's face-card refresh triggers. Face indexing can update
     // media rows before the aggregate person list emits its people-level event.

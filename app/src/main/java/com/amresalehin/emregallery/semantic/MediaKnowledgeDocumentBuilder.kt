@@ -159,24 +159,40 @@ object MediaKnowledgeDocumentBuilder {
         }
         val limit = chunkWordLimit.coerceAtLeast(60)
         val overlap = chunkWordOverlap.coerceIn(0, limit / 2)
+        val headerWords = header.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val ocrWords = ocrText.split(Regex("\\s+")).filter { it.isNotBlank() }
         val combined = "$header. Text: $ocrText"
-        val words = combined.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.size <= limit) {
+        if (headerWords.size + 1 + ocrWords.size <= limit) {
             return listOf(combined)
         }
 
-        // Chunk 0 carries the full metadata header + opening OCR text; subsequent chunks
-        // carry a short anchor + overlapping OCR windows so long screenshots/documents remain
-        // fully searchable without losing context.
+        // Chunk 0 carries the full metadata header + as many opening OCR words as fit
+        // within `limit`. Subsequent chunks start at `firstOcrCount - overlap` (never
+        // skipping OCR words regardless of header length) and budget the short anchor
+        // inside `limit` so chunks stay within the encoder's token window.
         val chunks = ArrayList<String>()
-        val shortAnchor = header.take(180)
-        val ocrWords = ocrText.split(Regex("\\s+")).filter { it.isNotBlank() }
-        chunks.add(words.take(limit).joinToString(" "))
+        val firstOcrCount = (limit - headerWords.size - 1).coerceAtLeast(0).coerceAtMost(ocrWords.size)
+        if (firstOcrCount > 0) {
+            val openingOcr = ocrWords.subList(0, firstOcrCount).joinToString(" ")
+            chunks.add("$header. Text: $openingOcr")
+        } else {
+            chunks.add(header)
+        }
 
-        val step = (limit - overlap).coerceAtLeast(40)
-        var start = step
+        val shortAnchor = header.take(180).trimEnd()
+        val anchorWordCount = shortAnchor.split(Regex("\\s+")).count { it.isNotBlank() } + 1
+        val bodyLimit = (limit - anchorWordCount).coerceAtLeast(40)
+        val effectiveOverlap = overlap.coerceAtMost(bodyLimit / 2)
+        val step = (bodyLimit - effectiveOverlap).coerceAtLeast(20)
+
+        var start = if (firstOcrCount > 0) {
+            (firstOcrCount - effectiveOverlap).coerceAtLeast(0)
+        } else {
+            0
+        }
+
         while (start < ocrWords.size && chunks.size < 8) {
-            val end = minOf(start + limit, ocrWords.size)
+            val end = minOf(start + bodyLimit, ocrWords.size)
             val body = ocrWords.subList(start, end).joinToString(" ")
             chunks.add("$shortAnchor. Text: $body")
             if (end >= ocrWords.size) break

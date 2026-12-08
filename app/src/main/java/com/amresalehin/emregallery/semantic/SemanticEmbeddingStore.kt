@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.util.concurrent.ConcurrentHashMap
 
 data class SemanticSearchHit(
     val mediaUri: String,
@@ -24,7 +25,8 @@ object SemanticStoreEvents {
 
 /**
  * WAL-mode SQLite store for L2-normalized visual-semantic image embeddings (CLIP / SigLIP 2)
- * keyed by `(media_uri, model_id)` with an in-memory vector cache for fast cosine similarity search.
+ * keyed by `(media_uri, model_id)` with an atomic, incrementally-updated in-memory vector cache
+ * and per-model failed-item tracking so unreadable files do not block indexing completion.
  */
 class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -32,10 +34,13 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     null,
     DB_VERSION
 ) {
+    private class VectorCache(
+        val modelId: String,
+        val vectors: ConcurrentHashMap<String, FloatArray>
+    )
+
     @Volatile
-    private var cachedVectors: Map<String, FloatArray>? = null
-    @Volatile
-    private var cachedModelId: String? = null
+    private var vectorCache: VectorCache? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -61,6 +66,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_semantic_model ON $TABLE_EMBEDDINGS(model_id)")
+        createFailedTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -93,6 +99,24 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
                 db.endTransaction()
             }
         }
+        if (oldVersion < 3) {
+            createFailedTable(db)
+        }
+    }
+
+    private fun createFailedTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_FAILED (
+                media_uri TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                error_reason TEXT NOT NULL DEFAULT '',
+                failed_at_millis INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (media_uri, model_id)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_semantic_failed_model ON $TABLE_FAILED(model_id)")
     }
 
     @Synchronized
@@ -109,11 +133,49 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             put("embedding", SemanticVectorMath.toByteArray(normalized))
             put("indexed_at_millis", System.currentTimeMillis())
         }
-        writableDatabase.insertWithOnConflict(TABLE_EMBEDDINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        if (cachedModelId == modelId) {
-            cachedVectors = null
+        val db = writableDatabase
+        db.insertWithOnConflict(TABLE_EMBEDDINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        db.delete(TABLE_FAILED, "media_uri = ? AND model_id = ?", arrayOf(mediaUri, modelId))
+
+        // Update in-memory cache incrementally if already loaded for this model
+        val currentCache = vectorCache
+        if (currentCache != null && currentCache.modelId == modelId) {
+            currentCache.vectors[mediaUri] = normalized
         }
         SemanticStoreEvents.notifyUpdated(mediaUri)
+    }
+
+    @Synchronized
+    fun recordFailure(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.MODEL_ID,
+        reason: String = ""
+    ) {
+        val cv = ContentValues().apply {
+            put("media_uri", mediaUri)
+            put("model_id", modelId)
+            put("error_reason", reason.take(240))
+            put("failed_at_millis", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(TABLE_FAILED, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getFailedUris(modelId: String = SemanticSearchConstants.MODEL_ID): Set<String> {
+        val set = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri FROM $TABLE_FAILED WHERE model_id = ?",
+            arrayOf(modelId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                set.add(cursor.getString(0))
+            }
+        }
+        return set
+    }
+
+    @Synchronized
+    fun clearFailuresForModel(modelId: String) {
+        writableDatabase.delete(TABLE_FAILED, "model_id = ?", arrayOf(modelId))
     }
 
     fun getIndexedUris(modelId: String = SemanticSearchConstants.MODEL_ID): Set<String> {
@@ -148,27 +210,33 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun loadAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> {
-        if (cachedModelId == modelId) {
-            cachedVectors?.let { return it }
+        val existing = vectorCache
+        if (existing != null && existing.modelId == modelId) {
+            return existing.vectors
         }
-        val map = HashMap<String, FloatArray>()
-        readableDatabase.rawQuery(
-            "SELECT media_uri, dim, embedding FROM $TABLE_EMBEDDINGS WHERE model_id = ?",
-            arrayOf(modelId)
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0)
-                val dim = cursor.getInt(1)
-                val blob = cursor.getBlob(2)
-                val vec = SemanticVectorMath.fromByteArray(blob, dim)
-                if (vec != null) {
-                    map[uri] = vec
+        synchronized(this) {
+            val current = vectorCache
+            if (current != null && current.modelId == modelId) {
+                return current.vectors
+            }
+            val map = ConcurrentHashMap<String, FloatArray>()
+            readableDatabase.rawQuery(
+                "SELECT media_uri, dim, embedding FROM $TABLE_EMBEDDINGS WHERE model_id = ?",
+                arrayOf(modelId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = cursor.getString(0)
+                    val dim = cursor.getInt(1)
+                    val blob = cursor.getBlob(2)
+                    val vec = SemanticVectorMath.fromByteArray(blob, dim)
+                    if (vec != null) {
+                        map[uri] = vec
+                    }
                 }
             }
+            vectorCache = VectorCache(modelId = modelId, vectors = map)
+            return map
         }
-        cachedModelId = modelId
-        cachedVectors = map
-        return map
     }
 
     fun searchSimilar(
@@ -195,6 +263,10 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         return if (hits.size > limit) hits.subList(0, limit) else hits
     }
 
+    fun trimCache() {
+        vectorCache = null
+    }
+
     @Synchronized
     fun deleteBatch(uris: Collection<String>, modelId: String? = null) {
         val distinct = uris.distinct()
@@ -205,51 +277,72 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             distinct.chunked(900).forEach { chunk ->
                 val placeholders = chunk.joinToString(",") { "?" }
                 if (modelId != null) {
-                    db.delete(
-                        TABLE_EMBEDDINGS,
-                        "model_id = ? AND media_uri IN ($placeholders)",
-                        arrayOf(modelId) + chunk.toTypedArray()
-                    )
+                    val args = arrayOf(modelId) + chunk.toTypedArray()
+                    db.delete(TABLE_EMBEDDINGS, "model_id = ? AND media_uri IN ($placeholders)", args)
+                    db.delete(TABLE_FAILED, "model_id = ? AND media_uri IN ($placeholders)", args)
                 } else {
-                    db.delete(TABLE_EMBEDDINGS, "media_uri IN ($placeholders)", chunk.toTypedArray())
+                    val args = chunk.toTypedArray()
+                    db.delete(TABLE_EMBEDDINGS, "media_uri IN ($placeholders)", args)
+                    db.delete(TABLE_FAILED, "media_uri IN ($placeholders)", args)
                 }
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        if (modelId == null || cachedModelId == modelId) {
-            cachedVectors = null
+        val currentCache = vectorCache
+        if (currentCache != null && (modelId == null || currentCache.modelId == modelId)) {
+            distinct.forEach { currentCache.vectors.remove(it) }
         }
         SemanticStoreEvents.notifyUpdated()
     }
 
     @Synchronized
     fun clearForModel(modelId: String) {
-        writableDatabase.delete(TABLE_EMBEDDINGS, "model_id = ?", arrayOf(modelId))
-        if (cachedModelId == modelId) {
-            cachedVectors = null
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_EMBEDDINGS, "model_id = ?", arrayOf(modelId))
+            db.delete(TABLE_FAILED, "model_id = ?", arrayOf(modelId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (vectorCache?.modelId == modelId) {
+            vectorCache = null
         }
         SemanticStoreEvents.notifyUpdated()
     }
 
     @Synchronized
     fun clearAll() {
-        writableDatabase.delete(TABLE_EMBEDDINGS, null, null)
-        cachedVectors = null
-        cachedModelId = null
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_EMBEDDINGS, null, null)
+            db.delete(TABLE_FAILED, null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        vectorCache = null
         SemanticStoreEvents.notifyUpdated()
     }
 
     companion object {
         private const val DB_NAME = "emre_semantic_embeddings.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_EMBEDDINGS = "semantic_embeddings"
+        private const val TABLE_FAILED = "semantic_failed"
 
         @Volatile
         private var sharedInstance: SemanticEmbeddingStore? = null
         @Volatile
         private var sharedAppContext: Context? = null
+
+        fun trimCacheIfInitialized() {
+            sharedInstance?.trimCache()
+        }
 
         fun getInstance(context: Context): SemanticEmbeddingStore {
             val appCtx = context.applicationContext

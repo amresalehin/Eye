@@ -341,9 +341,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         val isInstalled = SemanticModelManager.isInstalled(context, semanticProfile)
                         val knowledgeUris = knowledgeStore.getIndexedHashes(semanticProfile.knowledgeModelId).keys
                         val clipUris = semanticStore.getIndexedUris(semanticProfile.visionModelId)
+                        val failedClipUris = semanticStore.getFailedUris(semanticProfile.visionModelId)
                         val count = semanticMedia.count { item ->
                             val hasKnowledge = item.uri in knowledgeUris
-                            val hasVisual = item.isVideo || item.uri in clipUris
+                            val hasVisual = item.isVideo || item.uri in clipUris || item.uri in failedClipUris
                             hasKnowledge && hasVisual
                         }
                         count to isInstalled

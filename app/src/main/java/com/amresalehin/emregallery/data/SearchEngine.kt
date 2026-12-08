@@ -1060,7 +1060,7 @@ class SearchEngine(private val context: Context) {
             val semantic: Map<String, Float>,
             val knowledge: Map<String, KnowledgeSearchHit>
         )
-        val indexHits = if (freeText.isBlank() && semanticQuery.isBlank() && q.isBlank()) {
+        val indexHits = if (freeText.isBlank() && semanticQuery.isBlank()) {
             QueryIndexHits(ai = emptyMap(), ocr = emptySet(), semantic = emptyMap(), knowledge = emptyMap())
         } else {
             coroutineScope {
@@ -1092,13 +1092,18 @@ class SearchEngine(private val context: Context) {
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (_: Exception) {
+                        } catch (err: Throwable) {
+                            android.util.Log.e(
+                                "SearchEngine",
+                                "Visual semantic search failed (${activeSemanticProfile.id})",
+                                err
+                            )
                             emptyMap()
                         }
                     }
                 }
                 val knowledge = async(Dispatchers.IO) {
-                    val kbQuery = q.ifBlank { semanticQuery }
+                    val kbQuery = semanticQuery.ifBlank { freeText }
                     if (kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
                         emptyMap()
                     } else {
@@ -1113,7 +1118,12 @@ class SearchEngine(private val context: Context) {
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (_: Exception) {
+                        } catch (err: Throwable) {
+                            android.util.Log.e(
+                                "SearchEngine",
+                                "Knowledge semantic search failed (${activeSemanticProfile.id})",
+                                err
+                            )
                             emptyMap()
                         }
                     }
@@ -1435,9 +1445,11 @@ class SearchEngine(private val context: Context) {
 
         // When visual semantic search produced matches and no explicit sort override was set,
         // preserve relevance ranking so the best visual matches surface at the top.
+        val isDefaultSortOrder = sortOrder == "date_desc" || sortOrder == "date_taken_desc"
         val effectiveSortedList = if (
             inlineSort == null &&
             sortMode == null &&
+            isDefaultSortOrder &&
             (semanticScoresByUri.isNotEmpty() || knowledgeScoresByUri.isNotEmpty()) &&
             freeText.isNotBlank()
         ) {

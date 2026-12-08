@@ -683,12 +683,7 @@ class IndexingForegroundService : Service() {
         }
         val summary = active.joinToString(" · ") { snap ->
             val label = taskDisplayName(snap.task)
-            val status = when {
-                snap.paused -> "Paused"
-                snap.total > 0 -> "${snap.processed}/${snap.total}"
-                snap.bytesTotal > 0L -> "${((snap.bytes * 100L) / snap.bytesTotal).coerceIn(0L, 100L)}%"
-                else -> "Running"
-            }
+            val status = if (snap.paused) "Paused" else if (snap.total > 0) "${snap.processed}/${snap.total}" else "Running"
             "$label: $status"
         }
         val totalProcessed = active.sumOf { it.processed.coerceAtLeast(0) }
@@ -905,10 +900,7 @@ class IndexingForegroundService : Service() {
 
     private suspend fun downloadSemanticModel(force: Boolean) {
         val profile = SemanticIndexingSettings.getSelectedProfile(applicationContext)
-        val notifTitle = "Downloading ${profile.shortLabel}"
-        var lastNotifTimeMs = 0L
         updateState(task = TASK_SEMANTIC_MODEL, running = true, paused = false, stage = "connecting", error = null)
-        postProgress(notifTitle, "Connecting…", 0, 0)
         SemanticModelManager.downloadModel(
             context = applicationContext,
             profile = profile,
@@ -924,10 +916,6 @@ class IndexingForegroundService : Service() {
             },
             onStage = { stg ->
                 updateState(task = TASK_SEMANTIC_MODEL, running = true, stage = stg)
-                when (stg) {
-                    "connecting" -> postProgress(notifTitle, "Connecting…", 0, 0)
-                    "verifying" -> postProgress(notifTitle, "Verifying models…", 100, 100)
-                }
             },
             awaitIfResumed = {
                 val signal = pauseSignalFor(TASK_SEMANTIC_MODEL)
@@ -944,16 +932,6 @@ class IndexingForegroundService : Service() {
                     speed = prog.speedBytesPerSec,
                     eta = prog.etaSeconds
                 )
-                val nowMs = System.currentTimeMillis()
-                if (prog.stage == "downloading" && prog.totalBytes > 0L &&
-                    (nowMs - lastNotifTimeMs >= 500L || prog.bytesReceived >= prog.totalBytes)
-                ) {
-                    lastNotifTimeMs = nowMs
-                    val pct = ((prog.bytesReceived * 100L) / prog.totalBytes).toInt().coerceIn(0, 100)
-                    val mbDone = prog.bytesReceived / (1024L * 1024L)
-                    val mbTotal = (prog.totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-                    postProgress(notifTitle, "$mbDone / $mbTotal MB ($pct%)", pct, 100)
-                }
             }
         )
     }
@@ -1033,12 +1011,24 @@ class IndexingForegroundService : Service() {
         }
 
         val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris(profile.visionModelId)
+        val alreadyFailedClip = if (rescanAll) emptySet() else clipStore.getFailedUris(profile.visionModelId)
         val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
-        var processed = 0
+        val initialCompleted = if (rescanAll) 0 else allMedia.count { item ->
+            val hasKb = !hasKnowledge || item.uri in existingHashes
+            val hasVis = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip
+            hasKb && hasVis
+        }
+        var processed = initialCompleted
         var visited = 0
         var firstError: String? = null
-        updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = 0, total = total, error = null)
-        postProgress("Semantic search indexing", "Indexing $total items (${profile.shortLabel})", 0, total)
+        var fatalFailure: Throwable? = null
+        updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = null)
+
+        fun isFatalEngineError(err: Throwable): Boolean =
+            err is IllegalStateException ||
+                err is UnsatisfiedLinkError ||
+                err is OutOfMemoryError ||
+                err.javaClass.name.contains("OrtException")
 
         try {
             for (item in allMedia) {
@@ -1046,13 +1036,15 @@ class IndexingForegroundService : Service() {
                 val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
                 if (pauseSignal.value) {
                     updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
-                    postProgress("Semantic search indexing", "Paused ($processed / $total)", processed, total)
                     pauseSignal.first { !it }
                     updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = firstError)
-                    postProgress("Semantic search indexing", "Resuming ($processed / $total)", processed, total)
                 }
 
-                // 1. Build & embed unified MediaKnowledgeDocument (all-MiniLM-L6-v2) if new or metadata changed.
+                val wasAlreadyCounted = !rescanAll &&
+                    (!hasKnowledge || item.uri in existingHashes) &&
+                    (item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip)
+
+                // 1. Build & embed unified MediaKnowledgeDocument if new or metadata changed.
                 var knowledgeOk = !hasKnowledge
                 if (hasKnowledge) {
                     val ocrText = if (item.isVideo) null else runCatching {
@@ -1077,14 +1069,24 @@ class IndexingForegroundService : Service() {
                         chunkWordOverlap = profile.chunkWordOverlap
                     )
                     if (rescanAll || existingHashes[item.uri] != doc.contentHash) {
-                        val chunkVecs = doc.chunks.mapNotNull { chunk ->
-                            runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk, profile) }
-                                .onFailure { err ->
-                                    if (firstError == null) firstError = "Knowledge embedder: ${err.localizedMessage ?: err.javaClass.simpleName}"
-                                    android.util.Log.e("IndexingService", "Knowledge embed failed for ${item.name}", err)
+                        val chunkVecs = ArrayList<FloatArray>(doc.chunks.size)
+                        for (chunk in doc.chunks) {
+                            val result = runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk, profile) }
+                            val err = result.exceptionOrNull()
+                            if (err != null) {
+                                if (err is CancellationException) throw err
+                                if (firstError == null) firstError = "Knowledge embedder: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                                android.util.Log.e("IndexingService", "Knowledge embed failed for ${item.name}", err)
+                                if (isFatalEngineError(err)) {
+                                    fatalFailure = err
+                                    break
                                 }
-                                .getOrNull()
+                                break
+                            }
+                            val vec = result.getOrNull() ?: break
+                            chunkVecs.add(vec)
                         }
+                        if (fatalFailure != null) break
                         if (chunkVecs.size == doc.chunks.size) {
                             knowledgeStore.saveDocumentWithEmbeddings(doc, chunkVecs, profile.knowledgeModelId)
                             knowledgeOk = true
@@ -1095,24 +1097,39 @@ class IndexingForegroundService : Service() {
                 }
 
                 // 2. Encode raw photo pixels with active visual encoder (CLIP / SigLIP 2).
-                var clipOk = item.isVideo || (!rescanAll && item.uri in alreadyClip)
-                if (!item.isVideo && (rescanAll || item.uri !in alreadyClip)) {
-                    val vec = runCatching {
+                var clipOk = item.isVideo || (!rescanAll && (item.uri in alreadyClip || item.uri in alreadyFailedClip))
+                if (!item.isVideo && (rescanAll || (item.uri !in alreadyClip && item.uri !in alreadyFailedClip))) {
+                    val result = runCatching {
                         ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri), profile)
-                    }.onFailure { err ->
-                        if (firstError == null) firstError = "Visual encoder: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                    }
+                    val err = result.exceptionOrNull()
+                    if (err != null) {
+                        if (err is CancellationException) throw err
+                        val reason = err.localizedMessage ?: err.javaClass.simpleName
+                        if (firstError == null) firstError = "Visual encoder: $reason"
                         android.util.Log.e("IndexingService", "Visual embed failed for ${item.name}", err)
-                    }.getOrNull()
-                    if (vec != null) {
-                        clipStore.saveEmbedding(item.uri, vec, profile.visionModelId)
+                        if (isFatalEngineError(err)) {
+                            fatalFailure = err
+                            break
+                        }
+                        clipStore.recordFailure(item.uri, profile.visionModelId, reason)
                         clipOk = true
-                    } else if (firstError == null) {
-                        firstError = "Visual encoder: failed to decode ${item.name}"
+                    } else {
+                        val vec = result.getOrNull()
+                        if (vec != null) {
+                            clipStore.saveEmbedding(item.uri, vec, profile.visionModelId)
+                            clipOk = true
+                        } else {
+                            val reason = "Visual encoder: failed to decode ${item.name}"
+                            if (firstError == null) firstError = reason
+                            clipStore.recordFailure(item.uri, profile.visionModelId, reason)
+                            clipOk = true
+                        }
                     }
                 }
 
-                if (knowledgeOk && clipOk) {
-                    processed++
+                if (knowledgeOk && clipOk && !wasAlreadyCounted) {
+                    processed = (processed + 1).coerceAtMost(total)
                 }
                 visited++
                 if (visited <= 5 || visited % 4 == 0 || visited == total) {
@@ -1125,17 +1142,11 @@ class IndexingForegroundService : Service() {
                         currentItemName = item.name,
                         error = firstError
                     )
-                    val itemLabel = item.name.ifBlank { item.uri.substringAfterLast('/') }
-                    postProgress(
-                        "Semantic search indexing",
-                        "Indexed $processed of $total · $itemLabel",
-                        processed,
-                        total
-                    )
                 }
             }
         } finally {
             ClipOnnxEngine.closeVisionSession()
+            MediaKnowledgeEmbedder.close()
         }
         return firstError
     }

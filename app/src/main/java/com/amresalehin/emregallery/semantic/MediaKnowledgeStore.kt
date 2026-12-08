@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.util.concurrent.ConcurrentHashMap
 
 data class KnowledgeSearchHit(
     val mediaUri: String,
@@ -30,6 +31,9 @@ object MediaKnowledgeEvents {
  * one or more chunked L2-normalized embeddings (`media_knowledge_chunks`) keyed by
  * `(media_uri, model_id)` so Fast (MiniLM 384-dim) and Accurate Multilingual (E5-Base 768-dim)
  * indexes coexist cleanly.
+ *
+ * The in-memory cache stores only lean `(chunkIndex, embedding)` vectors grouped by `media_uri`
+ * and fetches `chunk_text` lazily from SQLite for top-K matches only, reducing JVM heap footprint.
  */
 class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -37,16 +41,18 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     null,
     DB_VERSION
 ) {
-    private data class CachedChunk(
-        val mediaUri: String,
-        val chunkText: String,
+    private data class CachedChunkVector(
+        val chunkIndex: Int,
         val embedding: FloatArray
     )
 
+    private class ChunkCache(
+        val modelId: String,
+        val chunksByUri: ConcurrentHashMap<String, List<CachedChunkVector>>
+    )
+
     @Volatile
-    private var cachedChunks: List<CachedChunk>? = null
-    @Volatile
-    private var cachedModelId: String? = null
+    private var chunkCache: ChunkCache? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -199,6 +205,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         require(doc.chunks.size == chunkEmbeddings.size) {
             "Chunk text count (${doc.chunks.size}) must match embedding count (${chunkEmbeddings.size})"
         }
+        val cachedVectors = ArrayList<CachedChunkVector>(doc.chunks.size)
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -214,6 +221,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
             for (i in doc.chunks.indices) {
                 val norm = SemanticVectorMath.l2Normalize(chunkEmbeddings[i])
+                cachedVectors.add(CachedChunkVector(chunkIndex = i, embedding = norm))
                 val chunkValues = ContentValues().apply {
                     put("media_uri", doc.mediaUri)
                     put("chunk_index", i)
@@ -228,35 +236,74 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        if (cachedModelId == modelId) {
-            cachedChunks = null
+        // Incrementally update cache if already loaded for this model
+        val currentCache = chunkCache
+        if (currentCache != null && currentCache.modelId == modelId) {
+            currentCache.chunksByUri[doc.mediaUri] = cachedVectors
         }
         MediaKnowledgeEvents.notifyUpdated(doc.mediaUri)
     }
 
-    private fun loadAllChunks(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): List<CachedChunk> {
-        if (cachedModelId == modelId) {
-            cachedChunks?.let { return it }
+    private fun loadAllChunkVectors(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, List<CachedChunkVector>> {
+        val existing = chunkCache
+        if (existing != null && existing.modelId == modelId) {
+            return existing.chunksByUri
         }
-        val list = ArrayList<CachedChunk>()
-        readableDatabase.rawQuery(
-            "SELECT media_uri, chunk_text, dim, embedding FROM $TABLE_CHUNKS WHERE model_id = ?",
-            arrayOf(modelId)
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0)
-                val chunkText = cursor.getString(1)
-                val dim = cursor.getInt(2)
-                val blob = cursor.getBlob(3)
-                val vec = SemanticVectorMath.fromByteArray(blob, dim)
-                if (vec != null) {
-                    list.add(CachedChunk(uri, chunkText, vec))
+        synchronized(this) {
+            val current = chunkCache
+            if (current != null && current.modelId == modelId) {
+                return current.chunksByUri
+            }
+            val grouped = HashMap<String, MutableList<CachedChunkVector>>()
+            readableDatabase.rawQuery(
+                "SELECT media_uri, chunk_index, dim, embedding FROM $TABLE_CHUNKS WHERE model_id = ?",
+                arrayOf(modelId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = cursor.getString(0)
+                    val chunkIdx = cursor.getInt(1)
+                    val dim = cursor.getInt(2)
+                    val blob = cursor.getBlob(3)
+                    val vec = SemanticVectorMath.fromByteArray(blob, dim)
+                    if (vec != null) {
+                        grouped.getOrPut(uri) { ArrayList(2) }.add(CachedChunkVector(chunkIdx, vec))
+                    }
+                }
+            }
+            val map = ConcurrentHashMap<String, List<CachedChunkVector>>(grouped.size)
+            for ((uri, list) in grouped) {
+                map[uri] = list
+            }
+            chunkCache = ChunkCache(modelId = modelId, chunksByUri = map)
+            return map
+        }
+    }
+
+    private fun loadChunkTexts(
+        keys: List<Pair<String, Int>>,
+        modelId: String
+    ): Map<Pair<String, Int>, String> {
+        if (keys.isEmpty()) return emptyMap()
+        val result = HashMap<Pair<String, Int>, String>(keys.size)
+        val uris = keys.map { it.first }.distinct()
+        val wantedByUri = keys.groupBy({ it.first }, { it.second })
+        uris.chunked(400).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            val args = arrayOf(modelId) + chunk.toTypedArray()
+            readableDatabase.rawQuery(
+                "SELECT media_uri, chunk_index, chunk_text FROM $TABLE_CHUNKS WHERE model_id = ? AND media_uri IN ($placeholders)",
+                args
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = cursor.getString(0)
+                    val idx = cursor.getInt(1)
+                    if (wantedByUri[uri]?.contains(idx) == true) {
+                        result[uri to idx] = cursor.getString(2)
+                    }
                 }
             }
         }
-        cachedModelId = modelId
-        cachedChunks = list
-        return list
+        return result
     }
 
     /**
@@ -270,28 +317,45 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
     ): List<KnowledgeSearchHit> {
-        val chunks = loadAllChunks(modelId)
-        if (chunks.isEmpty()) return emptyList()
+        val chunksByUri = loadAllChunkVectors(modelId)
+        if (chunksByUri.isEmpty()) return emptyList()
 
         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
-        val bestByUri = HashMap<String, KnowledgeSearchHit>()
-        for (chunk in chunks) {
-            if (candidateUris != null && chunk.mediaUri !in candidateUris) continue
-            if (chunk.embedding.size != qNorm.size) continue
-            val sim = SemanticVectorMath.dotProduct(qNorm, chunk.embedding)
-            if (sim >= minSimilarity) {
-                val prev = bestByUri[chunk.mediaUri]
-                if (prev == null || sim > prev.similarity) {
-                    bestByUri[chunk.mediaUri] = KnowledgeSearchHit(
-                        mediaUri = chunk.mediaUri,
-                        similarity = sim,
-                        matchedChunkText = chunk.chunkText
-                    )
+        data class RawHit(val uri: String, val chunkIndex: Int, val similarity: Float)
+        val bestHits = ArrayList<RawHit>()
+
+        for ((uri, chunks) in chunksByUri) {
+            if (candidateUris != null && uri !in candidateUris) continue
+            var bestSim = Float.NEGATIVE_INFINITY
+            var bestIdx = -1
+            for (chunk in chunks) {
+                if (chunk.embedding.size != qNorm.size) continue
+                val sim = SemanticVectorMath.dotProduct(qNorm, chunk.embedding)
+                if (sim >= minSimilarity && sim > bestSim) {
+                    bestSim = sim
+                    bestIdx = chunk.chunkIndex
                 }
             }
+            if (bestIdx >= 0) {
+                bestHits.add(RawHit(uri = uri, chunkIndex = bestIdx, similarity = bestSim))
+            }
         }
-        val sorted = bestByUri.values.sortedByDescending { it.similarity }
-        return if (sorted.size > limit) sorted.subList(0, limit) else sorted
+        if (bestHits.isEmpty()) return emptyList()
+
+        bestHits.sortByDescending { it.similarity }
+        val topHits = if (bestHits.size > limit) bestHits.subList(0, limit) else bestHits
+        val texts = loadChunkTexts(topHits.map { it.uri to it.chunkIndex }, modelId)
+        return topHits.map { hit ->
+            KnowledgeSearchHit(
+                mediaUri = hit.uri,
+                similarity = hit.similarity,
+                matchedChunkText = texts[hit.uri to hit.chunkIndex].orEmpty()
+            )
+        }
+    }
+
+    fun trimCache() {
+        chunkCache = null
     }
 
     @Synchronized
@@ -317,8 +381,9 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        if (modelId == null || cachedModelId == modelId) {
-            cachedChunks = null
+        val currentCache = chunkCache
+        if (currentCache != null && (modelId == null || currentCache.modelId == modelId)) {
+            distinct.forEach { currentCache.chunksByUri.remove(it) }
         }
         MediaKnowledgeEvents.notifyUpdated()
     }
@@ -334,8 +399,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        if (cachedModelId == modelId) {
-            cachedChunks = null
+        if (chunkCache?.modelId == modelId) {
+            chunkCache = null
         }
         MediaKnowledgeEvents.notifyUpdated()
     }
@@ -351,8 +416,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        cachedChunks = null
-        cachedModelId = null
+        chunkCache = null
         MediaKnowledgeEvents.notifyUpdated()
     }
 
@@ -366,6 +430,10 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         private var sharedInstance: MediaKnowledgeStore? = null
         @Volatile
         private var sharedAppContext: Context? = null
+
+        fun trimCacheIfInitialized() {
+            sharedInstance?.trimCache()
+        }
 
         fun getInstance(context: Context): MediaKnowledgeStore {
             val appCtx = context.applicationContext

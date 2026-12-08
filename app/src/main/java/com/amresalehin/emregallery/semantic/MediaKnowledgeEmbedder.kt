@@ -7,6 +7,7 @@ import android.content.Context
 import android.util.LruCache
 import java.nio.LongBuffer
 import java.util.Locale
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * On-device dense text embedding engine powered by ONNX Runtime.
@@ -14,73 +15,103 @@ import java.util.Locale
  * - [SemanticModelProfile.FAST]: `Xenova/all-MiniLM-L6-v2` (384-dim, 256 tokens, WordPiece)
  * - [SemanticModelProfile.ACCURATE_MULTILINGUAL]: `Xenova/multilingual-e5-base` (768-dim, 512 tokens,
  *   100+ languages, SentencePiece Unigram with `query: ` / `passage: ` asymmetric prefixes)
+ *
+ * All native [OrtSession] runs are guarded by a [ReentrantReadWriteLock] so concurrent
+ * [close] or profile switches never cause use-after-close native crashes.
  */
 object MediaKnowledgeEmbedder {
 
-    private val lock = Any()
+    private val sessionLock = ReentrantReadWriteLock()
+    private val tokenizerLock = Any()
     @Volatile private var activeProfile: SemanticModelProfile? = null
+    @Volatile private var activeTokenizerProfile: SemanticModelProfile? = null
     @Volatile private var session: OrtSession? = null
     @Volatile private var wordPieceTokenizer: WordPieceTokenizer? = null
     @Volatile private var hfTokenizer: HuggingFaceTokenizer? = null
     private val queryCache = object : LruCache<String, FloatArray>(32) {}
 
-    private fun getOrCreateSession(context: Context, profile: SemanticModelProfile): OrtSession {
-        if (activeProfile == profile) {
-            session?.let { return it }
-        }
-        synchronized(lock) {
-            if (activeProfile == profile) {
-                session?.let { return it }
-            } else {
-                runCatching { session?.close() }
-                session = null
-                wordPieceTokenizer = null
-                hfTokenizer = null
-            }
-            val modelFile = SemanticModelManager.getTextEmbedderModelFile(context, profile)
-            check(modelFile.isFile) { "Knowledge embedding model (${profile.knowledgeModelId}) is not installed." }
-            val env = OrtEnvironment.getEnvironment()
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            }
-            return try {
-                env.createSession(modelFile.absolutePath, opts).also {
-                    session = it
-                    activeProfile = profile
+    private inline fun <T> withSession(
+        context: Context,
+        profile: SemanticModelProfile,
+        block: (OrtSession) -> T
+    ): T {
+        val readLock = sessionLock.readLock()
+        val writeLock = sessionLock.writeLock()
+
+        readLock.lock()
+        var ortSession = if (activeProfile == profile) session else null
+        if (ortSession == null) {
+            readLock.unlock()
+            writeLock.lock()
+            try {
+                if (activeProfile == profile && session != null) {
+                    ortSession = session
+                } else {
+                    runCatching { session?.close() }
+                    session = null
+                    activeProfile = null
+                    val modelFile = SemanticModelManager.getTextEmbedderModelFile(context, profile)
+                    check(modelFile.isFile) { "Knowledge embedding model (${profile.knowledgeModelId}) is not installed." }
+                    val env = OrtEnvironment.getEnvironment()
+                    val opts = OrtSession.SessionOptions().apply {
+                        setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+                        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    }
+                    ortSession = try {
+                        env.createSession(modelFile.absolutePath, opts).also {
+                            session = it
+                            activeProfile = profile
+                        }
+                    } finally {
+                        opts.close()
+                    }
                 }
+                // Safe lock downgrade: acquire readLock before releasing writeLock
+                readLock.lock()
             } finally {
-                opts.close()
+                writeLock.unlock()
             }
+        }
+        return try {
+            block(checkNotNull(ortSession))
+        } finally {
+            readLock.unlock()
         }
     }
 
     private fun getOrCreateWordPieceTokenizer(context: Context, profile: SemanticModelProfile): WordPieceTokenizer {
-        if (activeProfile == profile) {
+        if (activeTokenizerProfile == profile) {
             wordPieceTokenizer?.let { return it }
         }
-        synchronized(lock) {
-            if (activeProfile == profile) {
+        synchronized(tokenizerLock) {
+            if (activeTokenizerProfile == profile) {
                 wordPieceTokenizer?.let { return it }
             }
             val vocabFile = SemanticModelManager.getTextEmbedderVocabFile(context, profile)
             check(vocabFile.isFile) { "Knowledge embedding vocab.txt is not installed." }
-            return WordPieceTokenizer.fromVocabFile(vocabFile, profile.knowledgeMaxTokens)
-                .also { wordPieceTokenizer = it }
+            val loaded = WordPieceTokenizer.fromVocabFile(vocabFile, profile.knowledgeMaxTokens)
+            hfTokenizer = null
+            wordPieceTokenizer = loaded
+            activeTokenizerProfile = profile
+            return loaded
         }
     }
 
     private fun getOrCreateHfTokenizer(context: Context, profile: SemanticModelProfile): HuggingFaceTokenizer {
-        if (activeProfile == profile) {
+        if (activeTokenizerProfile == profile) {
             hfTokenizer?.let { return it }
         }
-        synchronized(lock) {
-            if (activeProfile == profile) {
+        synchronized(tokenizerLock) {
+            if (activeTokenizerProfile == profile) {
                 hfTokenizer?.let { return it }
             }
             val tokFile = SemanticModelManager.getTextEmbedderVocabFile(context, profile)
             check(tokFile.isFile) { "Knowledge embedding tokenizer.json is not installed." }
-            return HuggingFaceTokenizer.fromFile(tokFile).also { hfTokenizer = it }
+            val loaded = HuggingFaceTokenizer.fromFile(tokFile)
+            wordPieceTokenizer = null
+            hfTokenizer = loaded
+            activeTokenizerProfile = profile
+            return loaded
         }
     }
 
@@ -119,7 +150,6 @@ object MediaKnowledgeEmbedder {
     }
 
     private fun embedRaw(context: Context, text: String, profile: SemanticModelProfile): FloatArray? {
-        val ortSession = getOrCreateSession(context, profile)
         val inputIds: LongArray
         val attentionMask: LongArray
         val tokenTypeIds: LongArray?
@@ -143,36 +173,38 @@ object MediaKnowledgeEmbedder {
         val seqLen = inputIds.size.toLong()
         val env = OrtEnvironment.getEnvironment()
 
-        val inputIdsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(inputIds), longArrayOf(1L, seqLen))
-        val attentionMaskTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(attentionMask), longArrayOf(1L, seqLen))
-        val tokenTypeIdsTensor = if ("token_type_ids" in ortSession.inputNames) {
-            val typeArr = tokenTypeIds ?: LongArray(inputIds.size) { 0L }
-            OnnxTensor.createTensor(env, LongBuffer.wrap(typeArr), longArrayOf(1L, seqLen))
-        } else null
+        return withSession(context, profile) { ortSession ->
+            val inputIdsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(inputIds), longArrayOf(1L, seqLen))
+            val attentionMaskTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(attentionMask), longArrayOf(1L, seqLen))
+            val tokenTypeIdsTensor = if ("token_type_ids" in ortSession.inputNames) {
+                val typeArr = tokenTypeIds ?: LongArray(inputIds.size) { 0L }
+                OnnxTensor.createTensor(env, LongBuffer.wrap(typeArr), longArrayOf(1L, seqLen))
+            } else null
 
-        return try {
-            val inputs = HashMap<String, OnnxTensor>(3)
-            inputs["input_ids"] = inputIdsTensor
-            if ("attention_mask" in ortSession.inputNames) {
-                inputs["attention_mask"] = attentionMaskTensor
-            }
-            if (tokenTypeIdsTensor != null) {
-                inputs["token_type_ids"] = tokenTypeIdsTensor
-            }
-
-            ortSession.run(inputs).use { results ->
-                val outName = when {
-                    "last_hidden_state" in ortSession.outputNames -> "last_hidden_state"
-                    else -> ortSession.outputNames.first()
+            try {
+                val inputs = HashMap<String, OnnxTensor>(3)
+                inputs["input_ids"] = inputIdsTensor
+                if ("attention_mask" in ortSession.inputNames) {
+                    inputs["attention_mask"] = attentionMaskTensor
                 }
-                val raw = results.get(outName).get().value
-                val pooled = meanPool(raw, attentionMask, profile.knowledgeEmbeddingDim)
-                SemanticVectorMath.l2Normalize(pooled)
+                if (tokenTypeIdsTensor != null) {
+                    inputs["token_type_ids"] = tokenTypeIdsTensor
+                }
+
+                ortSession.run(inputs).use { results ->
+                    val outName = when {
+                        "last_hidden_state" in ortSession.outputNames -> "last_hidden_state"
+                        else -> ortSession.outputNames.first()
+                    }
+                    val raw = results.get(outName).get().value
+                    val pooled = meanPool(raw, attentionMask, profile.knowledgeEmbeddingDim)
+                    SemanticVectorMath.l2Normalize(pooled)
+                }
+            } finally {
+                inputIdsTensor.close()
+                attentionMaskTensor.close()
+                tokenTypeIdsTensor?.close()
             }
-        } finally {
-            inputIdsTensor.close()
-            attentionMaskTensor.close()
-            tokenTypeIdsTensor?.close()
         }
     }
 
@@ -207,13 +239,20 @@ object MediaKnowledgeEmbedder {
     }
 
     fun close() {
-        synchronized(lock) {
+        val writeLock = sessionLock.writeLock()
+        writeLock.lock()
+        try {
             runCatching { session?.close() }
             session = null
-            wordPieceTokenizer = null
-            hfTokenizer = null
             activeProfile = null
             queryCache.evictAll()
+        } finally {
+            writeLock.unlock()
+        }
+        synchronized(tokenizerLock) {
+            wordPieceTokenizer = null
+            hfTokenizer = null
+            activeTokenizerProfile = null
         }
     }
 }

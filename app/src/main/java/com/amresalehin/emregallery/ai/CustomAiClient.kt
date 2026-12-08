@@ -315,21 +315,21 @@ class CustomAiClient(
     ): Result<AiMediaAnalysis> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
-            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                return@suspendRunCatching com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.analyzeImage(
-                    context = context,
-                    mediaUri = mediaUri,
-                    config = config
-                )
-            }
-            validateCredentials(config)
-
             val mediaMetadata = readMediaPromptMetadata(context.applicationContext, mediaUri)
             val prompt = buildAnalysisPrompt(
                 template = config.analysisPromptTemplate,
                 mediaMetadata = mediaMetadata,
                 outputRequirements = config.analysisOutputRequirements
             )
+            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                return@suspendRunCatching com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.analyzeImage(
+                    context = context,
+                    mediaUri = mediaUri,
+                    config = config,
+                    prompt = prompt
+                )
+            }
+            validateCredentials(config)
             val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
                 ?: error("Could not decode image for AI analysis.")
             val adapter = selectAdapter(config.normalizedBaseUrl)

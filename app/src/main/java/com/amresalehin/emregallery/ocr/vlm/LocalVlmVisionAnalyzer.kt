@@ -31,8 +31,8 @@ object LocalVlmVisionAnalyzer {
     private const val ON_DEVICE_PROVIDER_ID_PREFIX = "ondevice_deepread_"
     private const val ANALYSIS_IMAGE_MAX_DIM = 640
     private const val QA_IMAGE_MAX_DIM = 768
-    private const val ANALYSIS_MAX_TOKENS = 320
-    private const val QA_MAX_TOKENS = 512
+    private const val ANALYSIS_MAX_TOKENS = 0 // 0 = use full remaining model context
+    private const val QA_MAX_TOKENS = 0 // 0 = use full remaining model context
     private const val DEFAULT_THREADS = 4
 
     fun isOnDeviceEndpoint(rawBaseUrl: String): Boolean =
@@ -72,6 +72,7 @@ object LocalVlmVisionAnalyzer {
         context: Context,
         mediaUri: String,
         config: AiConfig,
+        prompt: String? = null,
         backend: DeepReadBackend = LlamaCppBridge
     ): AiMediaAnalysis {
         val model = resolveModel(config.baseUrl, config.modelId)
@@ -79,7 +80,7 @@ object LocalVlmVisionAnalyzer {
             "${model.shortName} is an OCR-only model. Download LFM2.5-VL 450M for on-device tagging, descriptions, and album suggestions."
         }
         require(DeepReadModelManager.isModelInstalled(context, model)) {
-            "${model.title} is not downloaded. Install it in OCR Settings → Tier 2 Deep Read."
+            "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
         }
         require(backend.isAvailable()) {
             "On-device llama.cpp runtime is not bundled in this APK."
@@ -87,13 +88,20 @@ object LocalVlmVisionAnalyzer {
 
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
-        val prompt = buildFocusedVisionPrompt(config.customPromptInstructions)
+        val effectivePrompt = prompt?.takeIf { it.isNotBlank() } ?: buildString {
+            append(config.analysisPromptTemplate.trim())
+            if (config.analysisOutputRequirements.isNotBlank()) {
+                append("
+
+").append(config.analysisOutputRequirements.trim())
+            }
+        }
         val rawResponse = runVisionPrompt(
             context = context,
             mediaUri = mediaUri,
             modelPath = modelPath,
             mmprojPath = mmprojPath,
-            prompt = prompt,
+            prompt = effectivePrompt,
             maxDimension = ANALYSIS_IMAGE_MAX_DIM,
             maxTokens = ANALYSIS_MAX_TOKENS,
             backend = backend

@@ -19,6 +19,7 @@ namespace {
 
 constexpr const char * kLogTag = "EmreLlamaOcr";
 constexpr int32_t kBatchSize = 512;
+constexpr int32_t kMaxMobileCtx = 8192;
 
 std::mutex g_log_mutex;
 std::string g_last_error_log;
@@ -158,20 +159,31 @@ struct OcrRuntimeState {
         }
 
         const int32_t train_ctx = llama_model_n_ctx_train(model);
-        int32_t target_ctx = (train_ctx > 0) ? train_ctx : 0;
+        int32_t target_ctx = (train_ctx > 0)
+            ? std::min<int32_t>(train_ctx, kMaxMobileCtx)
+            : kMaxMobileCtx;
 
         llama_context_params cparams = llama_context_default_params();
         cparams.n_batch = kBatchSize;
         cparams.n_ubatch = kBatchSize;
         cparams.n_threads = clamped_threads;
         cparams.n_threads_batch = clamped_threads;
-        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
 
-        // Use the model's full native context length (n_ctx_train); only step down if
-        // physical device RAM cannot allocate the full KV cache.
+        // Cap context to kMaxMobileCtx (8192) so models with 32K–256K training windows
+        // (e.g. LFM2.5-VL, Qwen3-VL) do not trigger Android LMK / native OOM kills.
+        // Prefer Q8_0 KV cache (~50% less RAM) when supported by Flash Attention, falling
+        // back to F16 for architectures that require unquantized V cache.
         while (ctx == nullptr) {
             cparams.n_ctx = static_cast<uint32_t>(target_ctx);
+            cparams.type_k = GGML_TYPE_Q8_0;
+            cparams.type_v = GGML_TYPE_Q8_0;
             ctx = llama_init_from_model(model, cparams);
+            if (ctx == nullptr) {
+                cparams.type_k = GGML_TYPE_F16;
+                cparams.type_v = GGML_TYPE_F16;
+                ctx = llama_init_from_model(model, cparams);
+            }
             if (ctx != nullptr || target_ctx <= 2048) {
                 break;
             }
@@ -187,7 +199,8 @@ struct OcrRuntimeState {
         mtmd_params.print_timings = false;
         mtmd_params.n_threads = clamped_threads;
         mtmd_params.media_marker = mtmd_default_marker();
-        mtmd_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        mtmd_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+        mtmd_params.warmup = false;
 
         mctx = mtmd_init_from_file(new_mmproj_path.c_str(), model, mtmd_params);
         if (mctx == nullptr) {
@@ -242,18 +255,27 @@ struct OcrRuntimeState {
         }
 
         const int32_t train_ctx = llama_model_n_ctx_train(model);
-        int32_t target_ctx = (train_ctx > 0) ? train_ctx : 4096;
+        int32_t target_ctx = (train_ctx > 0)
+            ? std::min<int32_t>(train_ctx, kMaxMobileCtx)
+            : kMaxMobileCtx;
 
         llama_context_params cparams = llama_context_default_params();
         cparams.n_batch = kBatchSize;
         cparams.n_ubatch = kBatchSize;
         cparams.n_threads = clamped_threads;
         cparams.n_threads_batch = clamped_threads;
-        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
 
         while (ctx == nullptr) {
             cparams.n_ctx = static_cast<uint32_t>(target_ctx);
+            cparams.type_k = GGML_TYPE_Q8_0;
+            cparams.type_v = GGML_TYPE_Q8_0;
             ctx = llama_init_from_model(model, cparams);
+            if (ctx == nullptr) {
+                cparams.type_k = GGML_TYPE_F16;
+                cparams.type_v = GGML_TYPE_F16;
+                ctx = llama_init_from_model(model, cparams);
+            }
             if (ctx != nullptr || target_ctx <= 2048) {
                 break;
             }

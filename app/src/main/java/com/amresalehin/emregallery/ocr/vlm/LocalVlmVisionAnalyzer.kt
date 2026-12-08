@@ -31,8 +31,8 @@ object LocalVlmVisionAnalyzer {
     private const val ON_DEVICE_PROVIDER_ID_PREFIX = "ondevice_deepread_"
     private const val ANALYSIS_IMAGE_MAX_DIM = 640
     private const val QA_IMAGE_MAX_DIM = 768
-    private const val ANALYSIS_MAX_TOKENS = 0 // 0 = use full remaining model context
-    private const val QA_MAX_TOKENS = 0 // 0 = use full remaining model context
+    private const val ANALYSIS_MAX_TOKENS = 384
+    private const val QA_MAX_TOKENS = 512
     private const val DEFAULT_THREADS = 4
 
     fun isOnDeviceEndpoint(rawBaseUrl: String): Boolean =
@@ -88,12 +88,8 @@ object LocalVlmVisionAnalyzer {
 
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
-        val effectivePrompt = prompt?.takeIf { it.isNotBlank() } ?: buildString {
-            append(config.analysisPromptTemplate.trim())
-            if (config.analysisOutputRequirements.isNotBlank()) {
-                append("\n\n").append(config.analysisOutputRequirements.trim())
-            }
-        }
+        val effectivePrompt = prompt?.takeIf { it.isNotBlank() }
+            ?: buildFocusedVisionPrompt(config.customPromptInstructions)
         val rawResponse = runVisionPrompt(
             context = context,
             mediaUri = mediaUri,

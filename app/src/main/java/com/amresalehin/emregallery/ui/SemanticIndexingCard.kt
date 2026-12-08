@@ -224,7 +224,7 @@ fun SemanticIndexingCard(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "$percent% · Saving",
+                                        text = "$percent%",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
@@ -440,50 +440,34 @@ fun SemanticIndexingCard(
 
                 // Engine / Model capsule matching AiIndexingCard's Model section
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Model",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                    Text(
+                        text = "Model",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (semanticState.isModelInstalled) {
-                            Text(
-                                text = "${numberFormat.format(semanticState.processed)} / ${numberFormat.format(scopedTotal)}",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            )
-                        }
-                    }
+                    )
 
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .fillMaxSize()
+                                .padding(3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SemanticModelPill(
-                                label = SemanticModelProfile.FAST.shortLabel,
-                                isActive = semanticState.selectedProfile == SemanticModelProfile.FAST,
+                            val fastSelected = semanticState.selectedProfile == SemanticModelProfile.FAST
+                            Surface(
                                 onClick = {
                                     if (!semanticState.isRunning && !isDownloading) {
-                                        if (semanticState.selectedProfile != SemanticModelProfile.FAST) {
+                                        if (!fastSelected) {
                                             onSelectProfile(SemanticModelProfile.FAST)
                                         } else if (semanticState.isModelInstalled) {
                                             showActionMenu = true
@@ -492,15 +476,45 @@ fun SemanticIndexingCard(
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f),
-                                testTag = "semantic_model_pill_fast"
+                                enabled = !semanticState.isRunning && !isDownloading,
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (fastSelected) Color(0xFF161A20) else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("semantic_model_pill_fast")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = SemanticModelProfile.FAST.shortLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = if (fastSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (fastSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            VerticalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier
+                                    .fillMaxHeight(0.6f)
+                                    .width(1.dp)
                             )
-                            SemanticModelPill(
-                                label = SemanticModelProfile.ACCURATE_MULTILINGUAL.shortLabel,
-                                isActive = semanticState.selectedProfile == SemanticModelProfile.ACCURATE_MULTILINGUAL,
+
+                            val accurateSelected = semanticState.selectedProfile == SemanticModelProfile.ACCURATE_MULTILINGUAL
+                            Surface(
                                 onClick = {
                                     if (!semanticState.isRunning && !isDownloading) {
-                                        if (semanticState.selectedProfile != SemanticModelProfile.ACCURATE_MULTILINGUAL) {
+                                        if (!accurateSelected) {
                                             onSelectProfile(SemanticModelProfile.ACCURATE_MULTILINGUAL)
                                         } else if (semanticState.isModelInstalled) {
                                             showActionMenu = true
@@ -509,29 +523,32 @@ fun SemanticIndexingCard(
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f),
-                                testTag = "semantic_model_pill_accurate"
-                            )
-                            val statusPillLabel = when {
-                                isDownloading -> {
-                                    val mbDone = semanticState.downloadBytes / (1024L * 1024L)
-                                    val mbTotal = (semanticState.downloadTotalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-                                    "$mbDone / $mbTotal MB"
+                                enabled = !semanticState.isRunning && !isDownloading,
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (accurateSelected) Color(0xFF161A20) else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("semantic_model_pill_accurate")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = SemanticModelProfile.ACCURATE_MULTILINGUAL.shortLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = if (accurateSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (accurateSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                semanticState.isModelInstalled -> "Installed"
-                                else -> semanticState.selectedProfile.sizeLabel
                             }
-                            Text(
-                                text = statusPillLabel,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            )
                         }
                     }
                 }

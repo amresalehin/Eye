@@ -683,7 +683,12 @@ class IndexingForegroundService : Service() {
         }
         val summary = active.joinToString(" · ") { snap ->
             val label = taskDisplayName(snap.task)
-            val status = if (snap.paused) "Paused" else if (snap.total > 0) "${snap.processed}/${snap.total}" else "Running"
+            val status = when {
+                snap.paused -> "Paused"
+                snap.total > 0 -> "${snap.processed}/${snap.total}"
+                snap.bytesTotal > 0L -> "${((snap.bytes * 100L) / snap.bytesTotal).coerceIn(0L, 100L)}%"
+                else -> "Running"
+            }
             "$label: $status"
         }
         val totalProcessed = active.sumOf { it.processed.coerceAtLeast(0) }
@@ -900,7 +905,10 @@ class IndexingForegroundService : Service() {
 
     private suspend fun downloadSemanticModel(force: Boolean) {
         val profile = SemanticIndexingSettings.getSelectedProfile(applicationContext)
+        val notifTitle = "Downloading ${profile.shortLabel}"
+        var lastNotifTimeMs = 0L
         updateState(task = TASK_SEMANTIC_MODEL, running = true, paused = false, stage = "connecting", error = null)
+        postProgress(notifTitle, "Connecting…", 0, 0)
         SemanticModelManager.downloadModel(
             context = applicationContext,
             profile = profile,
@@ -916,6 +924,10 @@ class IndexingForegroundService : Service() {
             },
             onStage = { stg ->
                 updateState(task = TASK_SEMANTIC_MODEL, running = true, stage = stg)
+                when (stg) {
+                    "connecting" -> postProgress(notifTitle, "Connecting…", 0, 0)
+                    "verifying" -> postProgress(notifTitle, "Verifying models…", 100, 100)
+                }
             },
             awaitIfResumed = {
                 val signal = pauseSignalFor(TASK_SEMANTIC_MODEL)
@@ -932,6 +944,16 @@ class IndexingForegroundService : Service() {
                     speed = prog.speedBytesPerSec,
                     eta = prog.etaSeconds
                 )
+                val nowMs = System.currentTimeMillis()
+                if (prog.stage == "downloading" && prog.totalBytes > 0L &&
+                    (nowMs - lastNotifTimeMs >= 500L || prog.bytesReceived >= prog.totalBytes)
+                ) {
+                    lastNotifTimeMs = nowMs
+                    val pct = ((prog.bytesReceived * 100L) / prog.totalBytes).toInt().coerceIn(0, 100)
+                    val mbDone = prog.bytesReceived / (1024L * 1024L)
+                    val mbTotal = (prog.totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                    postProgress(notifTitle, "$mbDone / $mbTotal MB ($pct%)", pct, 100)
+                }
             }
         )
     }
@@ -1016,6 +1038,7 @@ class IndexingForegroundService : Service() {
         var visited = 0
         var firstError: String? = null
         updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = 0, total = total, error = null)
+        postProgress("Semantic search indexing", "Indexing $total items (${profile.shortLabel})", 0, total)
 
         try {
             for (item in allMedia) {
@@ -1023,8 +1046,10 @@ class IndexingForegroundService : Service() {
                 val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
                 if (pauseSignal.value) {
                     updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
+                    postProgress("Semantic search indexing", "Paused ($processed / $total)", processed, total)
                     pauseSignal.first { !it }
                     updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = firstError)
+                    postProgress("Semantic search indexing", "Resuming ($processed / $total)", processed, total)
                 }
 
                 // 1. Build & embed unified MediaKnowledgeDocument (all-MiniLM-L6-v2) if new or metadata changed.
@@ -1099,6 +1124,13 @@ class IndexingForegroundService : Service() {
                         total = total,
                         currentItemName = item.name,
                         error = firstError
+                    )
+                    val itemLabel = item.name.ifBlank { item.uri.substringAfterLast('/') }
+                    postProgress(
+                        "Semantic search indexing",
+                        "Indexed $processed of $total · $itemLabel",
+                        processed,
+                        total
                     )
                 }
             }

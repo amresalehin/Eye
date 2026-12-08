@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import com.amresalehin.emregallery.ui.UiResponsivenessCoordinator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -16,8 +17,6 @@ import java.util.Locale
  * - Dot-prefixed media files (e.g. `.photo.jpg`)
  * - Folders (and subtrees) containing a `.nomedia` marker
  * - `Android/media/` subdirectories (e.g. WhatsApp/Telegram app media folders)
- *
- * Runs strictly off the main thread and only when the user enables "Show Hidden Files & Folders".
  */
 object HiddenMediaScanner {
 
@@ -50,6 +49,17 @@ object HiddenMediaScanner {
         "flv" to "video/x-flv"
     )
 
+    // Common non-media file extensions skipped by name before issuing FUSE stat() calls.
+    private val NON_MEDIA_FILE_EXTENSIONS = setOf(
+        "opus", "ogg", "mp3", "m4a", "aac", "wav", "flac", "amr", "wma",
+        "pdf", "txt", "md", "csv", "json", "xml", "html", "htm", "log",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "rtf",
+        "zip", "rar", "7z", "tar", "gz", "xz", "bz2", "apk", "apks", "xapk", "obb",
+        "db", "db-wal", "db-shm", "sqlite", "sqlite3", "crypt12", "crypt14", "crypt15",
+        "bin", "dat", "bak", "tmp", "part", "crdownload", "ini", "cfg", "properties",
+        "so", "dex", "odex", "vdex", "jar", "class", "py", "js", "kt", "java", "cpp", "h"
+    )
+
     private const val MAX_SCAN_DEPTH = 14
 
     // Standard Android/OEM system cache, thumbnail, and trash directories to skip even when
@@ -67,7 +77,16 @@ object HiddenMediaScanner {
         ".temp",
         ".tmp",
         ".android_secure",
+        ".git",
+        "node_modules",
         "lost.dir"
+    )
+
+    private data class DirNode(
+        val dir: File,
+        val relativePath: String,
+        val insideHiddenTree: Boolean,
+        val depth: Int
     )
 
     suspend fun scanHiddenMedia(
@@ -76,12 +95,159 @@ object HiddenMediaScanner {
     ): List<MediaItem> = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
         val roots = collectStorageRoots(context)
         if (roots.isEmpty()) return@withContext emptyList()
-        scanRoots(roots, existingMedia)
+        scanRoots(roots, existingMedia, yieldForUi = true)
+    }
+
+    /**
+     * Fast, UI-priority hidden folder discovery for View Options.
+     *
+     * Runs on [Dispatchers.IO] (never queued behind OCR/AI/Face background indexers and never
+     * paused while the user scrolls), emits at most one representative cover [MediaItem] per
+     * hidden folder to avoid per-file FUSE stat() overhead, and invokes [onProgress] progressively
+     * as new hidden folders are found.
+     */
+    suspend fun scanHiddenFolderCovers(
+        context: Context,
+        onProgress: suspend (List<MediaItem>) -> Unit = {}
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
+        val roots = collectStorageRoots(context)
+        if (roots.isEmpty()) return@withContext emptyList()
+        scanRootsForFolderCovers(roots, onProgress)
+    }
+
+    internal suspend fun scanRootsForFolderCovers(
+        roots: List<File>,
+        onProgress: suspend (List<MediaItem>) -> Unit = {}
+    ): List<MediaItem> {
+        val discovered = ArrayList<MediaItem>(32)
+        val visitedDirs = HashSet<String>(256)
+        var dirsScanned = 0
+        var lastEmittedCount = 0
+        var lastEmitTimeMs = System.currentTimeMillis()
+
+        for (root in roots) {
+            if (!root.exists() || !root.isDirectory || !root.canRead()) continue
+            val stack = ArrayDeque<DirNode>()
+            stack.addLast(DirNode(root, "", false, 0))
+
+            while (stack.isNotEmpty()) {
+                val node = stack.removeLast()
+                dirsScanned++
+                if (dirsScanned % 64 == 0) {
+                    currentCoroutineContext().ensureActive()
+                }
+
+                val dirKey = if (node.depth <= 1) {
+                    runCatching { node.dir.canonicalPath }.getOrElse { node.dir.absolutePath }
+                } else {
+                    node.dir.absolutePath
+                }
+                if (!visitedDirs.add(dirKey)) continue
+
+                // Use File.list() (readdir only) so we can filter by filename & extension
+                // before issuing any per-entry FUSE stat() syscalls.
+                val names = node.dir.list() ?: continue
+                if (names.isEmpty()) continue
+
+                val hasNoMediaMarker = !node.insideHiddenTree &&
+                    names.any { it.equals(".nomedia", ignoreCase = true) }
+                val dirIsHidden = node.insideHiddenTree || hasNoMediaMarker
+
+                var coverFoundForDir = false
+
+                for (childName in names) {
+                    if (childName.equals(".nomedia", ignoreCase = true)) continue
+                    if (childName.startsWith(".trashed-", ignoreCase = true)) continue
+                    if (childName.startsWith(".pending-", ignoreCase = true)) continue
+                    if (childName.startsWith(".thumbdata", ignoreCase = true)) continue
+
+                    val dotIdx = childName.lastIndexOf('.')
+                    val ext = if (dotIdx > 0 && dotIdx < childName.length - 1) {
+                        childName.substring(dotIdx + 1).lowercase(Locale.ROOT)
+                    } else {
+                        ""
+                    }
+
+                    val imageMime = if (ext.isNotEmpty()) IMAGE_MIME_TYPES[ext] else null
+                    val videoMime = if (ext.isNotEmpty() && imageMime == null) VIDEO_MIME_TYPES[ext] else null
+                    val mimeType = imageMime ?: videoMime
+
+                    if (mimeType != null) {
+                        // Known media file extension: only stat() one valid cover file per hidden folder.
+                        if (!coverFoundForDir && (dirIsHidden || childName.startsWith("."))) {
+                            val child = File(node.dir, childName)
+                            val sizeBytes = child.length()
+                            if (sizeBytes > 0L && child.isFile) {
+                                val lastModifiedMillis = child.lastModified().coerceAtLeast(0L)
+                                val lastModifiedSec = lastModifiedMillis / 1000L
+                                discovered.add(
+                                    MediaItem(
+                                        id = stableNegativeId(child.absolutePath),
+                                        uri = Uri.fromFile(child).toString(),
+                                        name = childName,
+                                        mimeType = mimeType,
+                                        dateAddedSeconds = lastModifiedSec,
+                                        dateTakenMillis = lastModifiedMillis,
+                                        sizeBytes = sizeBytes,
+                                        width = 0,
+                                        height = 0,
+                                        relativePath = node.relativePath,
+                                        isVideo = videoMime != null,
+                                        durationMillis = 0L,
+                                        isTrashed = false,
+                                        orientationDegrees = 0,
+                                        dateModifiedSeconds = lastModifiedSec,
+                                        mediaStoreDateTakenMillis = lastModifiedMillis
+                                    )
+                                )
+                                coverFoundForDir = true
+                            }
+                        }
+                        continue
+                    }
+
+                    if (ext.isNotEmpty() && ext in NON_MEDIA_FILE_EXTENSIONS) continue
+                    if (node.depth >= MAX_SCAN_DEPTH) continue
+
+                    val childNameLower = childName.lowercase(Locale.ROOT)
+                    if (childNameLower in IGNORED_DIR_NAMES) continue
+
+                    val childRel = if (node.relativePath.isEmpty()) childName else "${node.relativePath}/$childName"
+                    val childRelLower = childRel.lowercase(Locale.ROOT)
+                    if (childRelLower == "android/data" || childRelLower == "android/obb") continue
+
+                    val child = File(node.dir, childName)
+                    if (!child.isDirectory) continue
+
+                    val childHidden = dirIsHidden ||
+                        childName.startsWith(".") ||
+                        childRelLower == "android/media" ||
+                        childRelLower.startsWith("android/media/")
+
+                    stack.addLast(DirNode(child, childRel, childHidden, node.depth + 1))
+                }
+
+                if (discovered.size > lastEmittedCount) {
+                    val now = System.currentTimeMillis()
+                    if (discovered.size - lastEmittedCount >= 4 || now - lastEmitTimeMs >= 180L) {
+                        lastEmittedCount = discovered.size
+                        lastEmitTimeMs = now
+                        onProgress(ArrayList(discovered))
+                    }
+                }
+            }
+        }
+
+        if (discovered.size != lastEmittedCount) {
+            onProgress(ArrayList(discovered))
+        }
+        return discovered
     }
 
     internal suspend fun scanRoots(
         roots: List<File>,
-        existingMedia: List<MediaItem>
+        existingMedia: List<MediaItem>,
+        yieldForUi: Boolean = true
     ): List<MediaItem> {
         val existingByPathAndName = HashSet<String>(existingMedia.size * 2)
         val existingUris = HashSet<String>(existingMedia.size)
@@ -93,15 +259,8 @@ object HiddenMediaScanner {
         }
 
         val results = ArrayList<MediaItem>(64)
-        val visitedCanonicalDirs = HashSet<String>(256)
+        val visitedDirs = HashSet<String>(256)
         var dirsScanned = 0
-
-        data class DirNode(
-            val dir: File,
-            val relativePath: String,
-            val insideHiddenTree: Boolean,
-            val depth: Int
-        )
 
         for (root in roots) {
             if (!root.exists() || !root.isDirectory || !root.canRead()) continue
@@ -113,60 +272,57 @@ object HiddenMediaScanner {
                 dirsScanned++
                 if (dirsScanned % 128 == 0) {
                     currentCoroutineContext().ensureActive()
-                    UiResponsivenessCoordinator.awaitUiIdle()
+                    if (yieldForUi) {
+                        UiResponsivenessCoordinator.awaitUiIdle()
+                    }
                 }
 
-                val canonical = runCatching { node.dir.canonicalPath }.getOrElse { node.dir.absolutePath }
-                if (!visitedCanonicalDirs.add(canonical)) continue
+                val dirKey = if (node.depth <= 1) {
+                    runCatching { node.dir.canonicalPath }.getOrElse { node.dir.absolutePath }
+                } else {
+                    node.dir.absolutePath
+                }
+                if (!visitedDirs.add(dirKey)) continue
 
-                val children = node.dir.listFiles() ?: continue
+                val names = node.dir.list() ?: continue
+                if (names.isEmpty()) continue
 
-                // Check if this directory itself is hidden (contains .nomedia, starts with '.', or is Android/media).
+                // Check .nomedia by filename first to avoid per-entry stat() calls.
                 val hasNoMediaMarker = !node.insideHiddenTree &&
-                    children.any { !it.isDirectory && it.name.equals(".nomedia", ignoreCase = true) }
+                    names.any { it.equals(".nomedia", ignoreCase = true) }
                 val dirIsHidden = node.insideHiddenTree || hasNoMediaMarker
+                val relPathLower = node.relativePath.lowercase(Locale.ROOT)
 
-                for (child in children) {
-                    val childName = child.name
-                    if (child.isDirectory) {
-                        if (node.depth >= MAX_SCAN_DEPTH) continue
-                        val childRel = if (node.relativePath.isEmpty()) childName else "${node.relativePath}/$childName"
-                        val childRelLower = childRel.lowercase(Locale.ROOT)
-                        val childNameLower = childName.lowercase(Locale.ROOT)
-                        // Skip OS-protected app sandbox directories and standard system cache/thumbnail/trash folders.
-                        if (childRelLower == "android/data" ||
-                            childRelLower == "android/obb" ||
-                            childNameLower in IGNORED_DIR_NAMES
-                        ) continue
+                for (childName in names) {
+                    if (childName.equals(".nomedia", ignoreCase = true)) continue
+                    if (childName.startsWith(".trashed-", ignoreCase = true)) continue
+                    if (childName.startsWith(".pending-", ignoreCase = true)) continue
+                    if (childName.startsWith(".thumbdata", ignoreCase = true)) continue
 
-                        val childHidden = dirIsHidden ||
-                            childName.startsWith(".") ||
-                            childRelLower == "android/media" ||
-                            childRelLower.startsWith("android/media/")
+                    val dotIdx = childName.lastIndexOf('.')
+                    val ext = if (dotIdx > 0 && dotIdx < childName.length - 1) {
+                        childName.substring(dotIdx + 1).lowercase(Locale.ROOT)
+                    } else {
+                        ""
+                    }
 
-                        stack.addLast(DirNode(child, childRel, childHidden, node.depth + 1))
-                    } else if (child.isFile) {
+                    val imageMime = if (ext.isNotEmpty()) IMAGE_MIME_TYPES[ext] else null
+                    val videoMime = if (ext.isNotEmpty() && imageMime == null) VIDEO_MIME_TYPES[ext] else null
+                    val mimeType = imageMime ?: videoMime
+
+                    if (mimeType != null) {
                         val isHiddenFile = dirIsHidden || childName.startsWith(".")
                         if (!isHiddenFile) continue
-                        // Skip Android MediaStore trash/pending placeholders, thumbnail cache files, and .nomedia markers.
-                        if (childName.startsWith(".trashed-", ignoreCase = true)) continue
-                        if (childName.startsWith(".pending-", ignoreCase = true)) continue
-                        if (childName.startsWith(".thumbdata", ignoreCase = true)) continue
-                        if (childName.equals(".nomedia", ignoreCase = true)) continue
 
-                        val sizeBytes = child.length()
-                        if (sizeBytes <= 0L) continue
-
-                        val ext = childName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                        val imageMime = IMAGE_MIME_TYPES[ext]
-                        val videoMime = if (imageMime == null) VIDEO_MIME_TYPES[ext] else null
-                        val mimeType = imageMime ?: videoMime ?: continue
-
-                        val normKey = "${node.relativePath.lowercase(Locale.ROOT)}/${childName.lowercase(Locale.ROOT)}"
+                        val normKey = "$relPathLower/${childName.lowercase(Locale.ROOT)}"
                         if (normKey in existingByPathAndName) continue
 
+                        val child = File(node.dir, childName)
                         val uriString = Uri.fromFile(child).toString()
                         if (uriString in existingUris) continue
+
+                        val sizeBytes = child.length()
+                        if (sizeBytes <= 0L || !child.isFile) continue
 
                         val lastModifiedMillis = child.lastModified().coerceAtLeast(0L)
                         val lastModifiedSec = lastModifiedMillis / 1000L
@@ -192,7 +348,28 @@ object HiddenMediaScanner {
                                 mediaStoreDateTakenMillis = lastModifiedMillis
                             )
                         )
+                        continue
                     }
+
+                    if (ext.isNotEmpty() && ext in NON_MEDIA_FILE_EXTENSIONS) continue
+                    if (node.depth >= MAX_SCAN_DEPTH) continue
+
+                    val childNameLower = childName.lowercase(Locale.ROOT)
+                    if (childNameLower in IGNORED_DIR_NAMES) continue
+
+                    val childRel = if (node.relativePath.isEmpty()) childName else "${node.relativePath}/$childName"
+                    val childRelLower = childRel.lowercase(Locale.ROOT)
+                    if (childRelLower == "android/data" || childRelLower == "android/obb") continue
+
+                    val child = File(node.dir, childName)
+                    if (!child.isDirectory) continue
+
+                    val childHidden = dirIsHidden ||
+                        childName.startsWith(".") ||
+                        childRelLower == "android/media" ||
+                        childRelLower.startsWith("android/media/")
+
+                    stack.addLast(DirNode(child, childRel, childHidden, node.depth + 1))
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,11 +10,99 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.MediaItem
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 private object ViewOptionsHiddenFolderCache {
+    private const val PREFS_NAME = "view_options_hidden_folder_cache"
+    private const val KEY_FOLDERS_JSON = "discovered_folder_covers_v1"
+
+    @Volatile
+    private var loadedFromDisk = false
+
     @Volatile
     var discoveredMedia: List<MediaItem> = emptyList()
+
+    fun getCached(context: Context): List<MediaItem> {
+        if (!loadedFromDisk) {
+            synchronized(this) {
+                if (!loadedFromDisk) {
+                    discoveredMedia = loadFromPrefs(context.applicationContext)
+                    loadedFromDisk = true
+                }
+            }
+        }
+        return discoveredMedia
+    }
+
+    fun update(context: Context, items: List<MediaItem>, persist: Boolean) {
+        discoveredMedia = items
+        loadedFromDisk = true
+        if (persist) {
+            saveToPrefs(context.applicationContext, items)
+        }
+    }
+
+    private fun loadFromPrefs(context: Context): List<MediaItem> = runCatching {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_FOLDERS_JSON, null)
+            ?: return emptyList()
+        val arr = JSONArray(raw)
+        buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val uri = obj.optString("uri")
+                val relPath = obj.optString("relativePath")
+                if (uri.isBlank() || relPath.isBlank()) continue
+                val lastMod = obj.optLong("dateTakenMillis", 0L)
+                val lastModSec = lastMod / 1000L
+                add(
+                    MediaItem(
+                        id = obj.optLong("id", -1L - i),
+                        uri = uri,
+                        name = obj.optString("name", ""),
+                        mimeType = obj.optString("mimeType", "image/jpeg"),
+                        dateAddedSeconds = lastModSec,
+                        dateTakenMillis = lastMod,
+                        sizeBytes = obj.optLong("sizeBytes", 1L),
+                        width = 0,
+                        height = 0,
+                        relativePath = relPath,
+                        isVideo = obj.optBoolean("isVideo", false),
+                        durationMillis = 0L,
+                        isTrashed = false,
+                        orientationDegrees = 0,
+                        dateModifiedSeconds = lastModSec,
+                        mediaStoreDateTakenMillis = lastMod
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveToPrefs(context: Context, items: List<MediaItem>) {
+        runCatching {
+            val arr = JSONArray()
+            for (item in items) {
+                arr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("uri", item.uri)
+                        .put("name", item.name)
+                        .put("mimeType", item.mimeType)
+                        .put("dateTakenMillis", item.dateTakenMillis)
+                        .put("sizeBytes", item.sizeBytes)
+                        .put("relativePath", item.relativePath)
+                        .put("isVideo", item.isVideo)
+                )
+            }
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_FOLDERS_JSON, arr.toString())
+                .apply()
+        }
+    }
 }
 
 @Composable
@@ -35,19 +124,26 @@ fun ViewOptionsScreen(
     val context = LocalContext.current
     val allFilesGranted = remember { hasAllFilesAccess() }
 
-    // Show cached hidden folders immediately on frame 1 and refresh in the background so every
-    // hidden folder appears in the unified list (toggled off by default unless opted in).
+    // Show persisted hidden folder covers immediately on frame 1 (even after cold restart),
+    // then refresh progressively on Dispatchers.IO without competing with background indexers.
     var discoveredHiddenMedia by remember {
         mutableStateOf(
-            if (allFilesGranted) ViewOptionsHiddenFolderCache.discoveredMedia else emptyList()
+            if (allFilesGranted) ViewOptionsHiddenFolderCache.getCached(context) else emptyList()
         )
     }
     LaunchedEffect(allFilesGranted) {
         if (allFilesGranted) {
+            val appCtx = context.applicationContext
+            val hadCached = discoveredHiddenMedia.isNotEmpty()
             val scanned = runCatching {
-                HiddenMediaScanner.scanHiddenMedia(context.applicationContext, media)
-            }.getOrDefault(emptyList())
-            ViewOptionsHiddenFolderCache.discoveredMedia = scanned
+                HiddenMediaScanner.scanHiddenFolderCovers(appCtx) { partial ->
+                    // On cold start with no cache, stream folders into the list as they are found.
+                    if (!hadCached) {
+                        discoveredHiddenMedia = partial
+                    }
+                }
+            }.getOrDefault(discoveredHiddenMedia)
+            ViewOptionsHiddenFolderCache.update(appCtx, scanned, persist = true)
             discoveredHiddenMedia = scanned
         }
     }

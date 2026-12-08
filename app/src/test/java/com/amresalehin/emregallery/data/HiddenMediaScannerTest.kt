@@ -80,4 +80,28 @@ class HiddenMediaScannerTest {
         assertTrue(found.all { it.id < 0L })
         assertTrue(found.first { it.name == "status_clip.mp4" }.isVideo)
     }
+
+    @Test
+    fun scanRootsForFolderCoversEmitsAtMostOneCoverPerHiddenFolder() = runBlocking {
+        val root = tempFolder.newFolder("cover_scan_root")
+        val hiddenAlbum = File(root, "Private/HiddenAlbum").apply { mkdirs() }
+        File(hiddenAlbum, ".nomedia").writeText("")
+        File(hiddenAlbum, "img1.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        File(hiddenAlbum, "img2.jpg").writeBytes(byteArrayOf(4, 5, 6))
+        File(hiddenAlbum, "img3.png").writeBytes(byteArrayOf(7, 8, 9))
+
+        val statuses = File(root, "WhatsApp/Media/.Statuses").apply { mkdirs() }
+        File(statuses, "clip1.mp4").writeBytes(byteArrayOf(1, 2, 3))
+        File(statuses, "clip2.mp4").writeBytes(byteArrayOf(4, 5, 6))
+
+        val progressSnapshots = mutableListOf<Int>()
+        val covers = HiddenMediaScanner.scanRootsForFolderCovers(listOf(root)) { partial ->
+            progressSnapshots.add(partial.size)
+        }
+
+        val paths = covers.map { it.relativePath }.toSet()
+        assertEquals(setOf("Private/HiddenAlbum", "WhatsApp/Media/.Statuses"), paths)
+        assertEquals(2, covers.size)
+        assertTrue(progressSnapshots.isNotEmpty())
+    }
 }

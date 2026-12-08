@@ -952,8 +952,8 @@ class IndexingForegroundService : Service() {
         // Snapshot auxiliary metadata across the full MediaStore once per indexing run.
         val prefsRepo = PreferencesRepository.getInstance(applicationContext)
         val favourites = runCatching { prefsRepo.favourites.first() }.getOrDefault(emptySet())
-        val customTagsMap = runCatching { prefsRepo.customTags.first() }.getOrDefault(emptyMap())
-        val customPeopleMap = runCatching { prefsRepo.customPeople.first() }.getOrDefault(emptyMap())
+        val customTagsMap = runCatching { prefsRepo.customTagsMap.first() }.getOrDefault(emptyMap())
+        val customPeopleMap = runCatching { prefsRepo.customPeopleMap.first() }.getOrDefault(emptyMap())
         val customAlbums = runCatching { prefsRepo.customAlbums.first() }.getOrDefault(emptyList())
         val albumsByUri = HashMap<String, MutableList<String>>()
         for (album in customAlbums) {

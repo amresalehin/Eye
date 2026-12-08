@@ -545,8 +545,12 @@ fun SearchScreen(
                             query = query,
                             suggestions = liveSuggestions,
                             onSelectSuggestion = { suggestion ->
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
+                                val isOperatorTemplate = suggestion.type == SuggestionType.OPERATOR &&
+                                    (suggestion.targetQuery ?: suggestion.title).endsWith(":")
+                                if (!isOperatorTemplate) {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }
 
                                 // Media suggestions should open the matched asset itself.
                                 // AI-enriched title matches represent individual media rows and
@@ -578,6 +582,17 @@ fun SearchScreen(
                                         // into their filtered media results.
                                         filterState = suggestion.targetFilter
                                         onSubmitSearch("")
+                                    }
+                                    suggestion.type == SuggestionType.OPERATOR -> {
+                                        val target = suggestion.targetQuery ?: suggestion.title
+                                        onQueryChange(target)
+                                        if (target.endsWith(":")) {
+                                            // Operator template (e.g. `year:`): keep typing so user can pick/type a value.
+                                            focusRequester.requestFocus()
+                                            keyboardController?.show()
+                                        } else {
+                                            onSubmitSearch(target)
+                                        }
                                     }
                                     else -> {
                                         // Non-entity suggestions (such as recent queries) remain
@@ -683,6 +698,13 @@ fun SearchScreen(
             onRequestCustomDatePicker = {
                 showFilterSheet = false
                 showDatePickerDialog = true
+            },
+            onInsertQueryOperator = { opToken ->
+                val trimmed = query.trim()
+                val nextQuery = if (trimmed.isEmpty()) opToken else "$trimmed, $opToken"
+                onQueryChange(nextQuery)
+                focusRequester.requestFocus()
+                keyboardController?.show()
             },
             isDark = isDark
         )
@@ -1325,10 +1347,15 @@ private fun TypingLiveSuggestionsContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val parsedHint = remember(query) {
+                            SearchQueryParser.parse(query).formatSummary()
+                        }
                         Text(
-                            text = "Search photos, locations, and text",
+                            text = parsedHint.ifBlank { "Search photos, locations, and text" },
                             style = MaterialTheme.typography.bodySmall,
-                            color = secondaryText
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(

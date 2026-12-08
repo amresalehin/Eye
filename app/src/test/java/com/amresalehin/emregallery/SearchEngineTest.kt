@@ -15,6 +15,7 @@ import com.amresalehin.emregallery.face.EmbeddingProvenance
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import kotlinx.coroutines.runBlocking
+import java.util.Calendar
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -732,5 +733,159 @@ class SearchEngineTest {
         )
         assertTrue(noFaceResults.items.any { it.uri == "content://media/external/images/media/3" })
         assertFalse(noFaceResults.items.any { it.uri == "content://media/external/images/media/1" })
+    }
+
+    private fun timestampFor(year: Int, month1Based: Int, day: Int): Long {
+        return Calendar.getInstance().apply {
+            set(year, month1Based - 1, day, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    @Test
+    fun testPowerSearch_yearMonthCombinedAndTagOperators() = runBlocking {
+        val mar2026Book = sampleMedia[0].copy(
+            id = 101L,
+            uri = "content://media/external/images/media/101",
+            name = "Reading_Notes.jpg",
+            dateTakenMillis = timestampFor(2026, 3, 14),
+            sizeBytes = 6L * 1024L * 1024L,
+            width = 1080,
+            height = 1920
+        )
+        val apr2026Video = sampleMedia[1].copy(
+            id = 102L,
+            uri = "content://media/external/images/media/102",
+            name = "Spring_Walk.mp4",
+            dateTakenMillis = timestampFor(2026, 4, 8),
+            durationMillis = 45_000L,
+            sizeBytes = 12L * 1024L * 1024L,
+            isVideo = true
+        )
+        val mar2025Photo = sampleMedia[2].copy(
+            id = 103L,
+            uri = "content://media/external/images/media/103",
+            name = "Old_March.jpg",
+            dateTakenMillis = timestampFor(2025, 3, 22),
+            sizeBytes = 200L * 1024L
+        )
+        val library = listOf(mar2026Book, apr2026Video, mar2025Photo)
+        val tags = mapOf(mar2026Book.uri to setOf("book", "study"))
+
+        // year:2026 -> both 2026 items
+        val year2026 = searchEngine.searchMedia(
+            query = "year:2026",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = tags,
+            customPeopleMap = emptyMap(),
+            favourites = setOf(mar2026Book.uri)
+        )
+        assertEquals(setOf(mar2026Book.uri, apr2026Video.uri), year2026.items.map { it.uri }.toSet())
+
+        // month: mar -> both March items (2026 & 2025)
+        val monthMar = searchEngine.searchMedia(
+            query = "month: mar",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = tags,
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(setOf(mar2026Book.uri, mar2025Photo.uri), monthMar.items.map { it.uri }.toSet())
+
+        // year:2026, month: mar -> only March 2026
+        val mar2026 = searchEngine.searchMedia(
+            query = "year:2026, month: mar",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = tags,
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(mar2026Book.uri), mar2026.items.map { it.uri })
+        assertEquals("Year: 2026 · Month: Mar", mar2026.parsedSummary)
+
+        // tag: book -> matches custom tag
+        val tagBook = searchEngine.searchMedia(
+            query = "tag: book",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = tags,
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(mar2026Book.uri), tagBook.items.map { it.uri })
+
+        // Negation, size, duration, orientation, favorite
+        val nonVideo2026 = searchEngine.searchMedia(
+            query = "year:2026 -type:video is:portrait is:fav size:>5mb",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = tags,
+            customPeopleMap = emptyMap(),
+            favourites = setOf(mar2026Book.uri)
+        )
+        assertEquals(listOf(mar2026Book.uri), nonVideo2026.items.map { it.uri })
+
+        val longVideo = searchEngine.searchMedia(
+            query = "type:video duration:>30s",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = tags,
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(apr2026Video.uri), longVideo.items.map { it.uri })
+    }
+
+    @Test
+    fun testPowerSearch_tagMatchesAiTagsAndLiveAutocompleteSuggestsValues() = runBlocking {
+        val item = sampleMedia[0].copy(
+            dateTakenMillis = timestampFor(2026, 3, 10)
+        )
+        AiMetadataStore(context).saveAnalysis(
+            AiMediaAnalysis(
+                mediaUri = item.uri,
+                title = "Hardcover novel on desk",
+                description = "Open pages on a wooden table",
+                tags = listOf("book", "reading"),
+                suggestedCollection = "Library"
+            )
+        )
+
+        val aiTagResults = searchEngine.searchMedia(
+            query = "tag: book",
+            media = listOf(item),
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(item.uri), aiTagResults.items.map { it.uri })
+
+        val monthSuggestions = searchEngine.getLiveSuggestions(
+            query = "year:2026, month: m",
+            media = listOf(item),
+            recentSearches = emptyList(),
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap()
+        )
+        assertTrue(monthSuggestions.any { it.type == SuggestionType.OPERATOR && it.targetQuery == "year:2026, month:mar" })
     }
 }

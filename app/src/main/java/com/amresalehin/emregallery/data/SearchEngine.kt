@@ -33,7 +33,8 @@ enum class SuggestionType {
     FILE,
     TAG,
     DOCUMENT,
-    AI_MEDIA
+    AI_MEDIA,
+    OPERATOR
 }
 
 data class SearchSuggestion(
@@ -645,6 +646,42 @@ class SearchEngine(private val context: Context) {
 
         val suggestions = mutableListOf<SearchSuggestion>()
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
+        val parsed = SearchQueryParser.parse(q)
+        val completion = SearchQueryParser.inspectCompletion(query)
+        val effectiveQuery = if (parsed.hasStructuredOperators) parsed.freeTextQuery else q
+
+        // When typing a structured operator value (e.g. `year:`, `month: m`, `year:2026, tag: bo`),
+        // prioritize fast, real-library contextual operator suggestions without noisy raw-query FTS hits.
+        if (completion != null && completion.hasColon) {
+            val personSummaries = if (completion.canonicalKey == SearchOperatorKey.PERSON) {
+                runCatching {
+                    faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val operatorSuggestions = buildOperatorSuggestions(
+                completion = completion,
+                media = media,
+                customAlbums = customAlbums,
+                customTagsMap = customTagsMap,
+                customPeopleMap = customPeopleMap,
+                personSummaries = personSummaries
+            )
+            if (operatorSuggestions.isNotEmpty()) {
+                return@withContext operatorSuggestions
+            }
+        }
+
+        if (completion != null && !completion.hasColon) {
+            suggestions.addAll(
+                buildOperatorKeySuggestions(completion).take(2)
+            )
+        }
+
+        if (effectiveQuery.isBlank()) {
+            return@withContext suggestions
+        }
 
         // These independent local indexes are queried concurrently. Results are then
         // assembled on this I/O dispatcher without scanning the media list.
@@ -656,10 +693,10 @@ class SearchEngine(private val context: Context) {
                 )
             }.getOrDefault(emptyList()) }
             val ocr = async { runCatching {
-                TesseractOcr.searchCachedResults(context, q, limit = 2)
+                TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 2)
             }.getOrDefault(emptySet()) }
             val ai = async { runCatching {
-                aiStore.searchCompleted(q, limit = 8)
+                aiStore.searchCompleted(effectiveQuery, limit = 8)
             }.getOrDefault(emptyMap()) }
             LiveSuggestionIndexHits(
                 people = people.await(),
@@ -705,7 +742,7 @@ class SearchEngine(private val context: Context) {
         val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
         val matchingPeople = personSummaries.mapNotNull { person ->
             if (person.displayName.isBlank()) return@mapNotNull null
-            val nameScore = FuzzySearchMatcher.score(person.displayName, q)
+            val nameScore = FuzzySearchMatcher.score(person.displayName, effectiveQuery)
             if (nameScore <= 0) return@mapNotNull null
             val index = personMediaIndex[person.id] ?: return@mapNotNull null
             if (index.faceCount <= 0 || (!person.isNamed && index.faceCount < minimumGroupFaces)) {
@@ -747,7 +784,7 @@ class SearchEngine(private val context: Context) {
             val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
             peopleNames.distinct()
                 .mapNotNull { name ->
-                    val s = FuzzySearchMatcher.score(name, q)
+                    val s = FuzzySearchMatcher.score(name, effectiveQuery)
                     if (s > 0) name to s else null
                 }
                 .filter { (name, _) -> suggestions.none { it.title.equals(name, ignoreCase = true) } }
@@ -777,7 +814,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // 3. Matching Places from the existing place-name cache, not by scanning all media.
-        val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(q)
+        val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(effectiveQuery)
         var placeSuggestionCount = 0
         for ((placeName, uris) in matchingPlaces.entries) {
             if (placeSuggestionCount >= 2) break
@@ -801,7 +838,7 @@ class SearchEngine(private val context: Context) {
         val matchingAlbums = customAlbums
             .mapNotNull { album ->
                 if (album.mediaUris.isEmpty()) return@mapNotNull null
-                val s = FuzzySearchMatcher.score(album.name, q)
+                val s = FuzzySearchMatcher.score(album.name, effectiveQuery)
                 if (s > 0) album to s else null
             }
             .sortedByDescending { it.second }
@@ -824,7 +861,7 @@ class SearchEngine(private val context: Context) {
         // 5. Matching files are resolved from the current MediaStore-backed snapshot (exact + fuzzy).
         val matchingFiles = media.asSequence()
             .mapNotNull { item ->
-                val s = FuzzySearchMatcher.bestScore(q, item.name, item.relativePath)
+                val s = FuzzySearchMatcher.bestScore(effectiveQuery, item.name, item.relativePath)
                 if (s > 0) item to s else null
             }
             .sortedByDescending { it.second }
@@ -850,7 +887,7 @@ class SearchEngine(private val context: Context) {
         val tagNames = customTagsMap.values.asSequence().flatten()
         val matchingTags = tagNames.distinct()
             .mapNotNull { tag ->
-                val s = FuzzySearchMatcher.score(tag, q)
+                val s = FuzzySearchMatcher.score(tag, effectiveQuery)
                 if (s > 0) tag to s else null
             }
             .sortedByDescending { it.second }
@@ -882,8 +919,8 @@ class SearchEngine(private val context: Context) {
         for (uri in ocrMatches) {
             val item = mediaLookup[uri] ?: continue
             val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri)).orEmpty()
-            val snippet = (ocrText.lineSequence().firstOrNull { it.contains(q, ignoreCase = true) }
-                ?: ocrText.lineSequence().firstOrNull { FuzzySearchMatcher.matches(it, q) })
+            val snippet = (ocrText.lineSequence().firstOrNull { it.contains(effectiveQuery, ignoreCase = true) }
+                ?: ocrText.lineSequence().firstOrNull { FuzzySearchMatcher.matches(it, effectiveQuery) })
                 ?.trim()
                 ?.take(40)
             suggestions.add(
@@ -943,23 +980,25 @@ class SearchEngine(private val context: Context) {
         faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): SearchResultData = withContext(Dispatchers.Default) {
         val q = query.trim()
+        val parsedQuery = SearchQueryParser.parse(q)
+        val freeText = parsedQuery.freeTextQuery
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
 
         // MediaStore supplies core metadata; Kotlin evaluates filename, folder, and
         // user-defined labels against the loaded snapshot. AI and OCR retain their own
         // enrichment stores because they contain derived text, not media rows.
         data class QueryIndexHits(val ai: Map<String, AiMediaAnalysis>, val ocr: Set<String>)
-        val indexHits = if (q.isBlank()) {
+        val indexHits = if (freeText.isBlank()) {
             QueryIndexHits(ai = emptyMap(), ocr = emptySet())
         } else {
             coroutineScope {
                 val ai = async(Dispatchers.IO) {
-                    try { aiStore.searchCompleted(q) }
+                    try { aiStore.searchCompleted(freeText) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptyMap() }
                 }
                 val ocr = async(Dispatchers.IO) {
-                    try { TesseractOcr.searchCachedResults(context, q) }
+                    try { TesseractOcr.searchCachedResults(context, freeText) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptySet() }
                 }
@@ -968,19 +1007,19 @@ class SearchEngine(private val context: Context) {
         }
         val aiQueryMatches = indexHits.ai
         val ocrMatchUris = indexHits.ocr
-        val coreMatchScores = if (q.isBlank()) emptyMap() else {
+        val coreMatchScores = if (freeText.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
-                val score = computeCoreMatchScore(item, q)
+                val score = computeCoreMatchScore(item, freeText)
                 if (score > 0) item.uri to score else null
             }.toMap()
         }
-        val customMetadataMatchUris = if (q.isBlank()) emptySet() else {
+        val customMetadataMatchUris = if (freeText.isBlank()) emptySet() else {
             (customTagsMap.entries.asSequence() + customPeopleMap.entries.asSequence())
-                .filter { (_, values) -> values.any { FuzzySearchMatcher.matches(it, q) } }
+                .filter { (_, values) -> values.any { FuzzySearchMatcher.matches(it, freeText) } }
                 .map { it.key }
                 .toSet()
         }
-        val nonTrashSource = if (q.isBlank()) {
+        val nonTrashSource = if (freeText.isBlank()) {
             media
         } else {
             val matchingUris = LinkedHashSet<String>()
@@ -989,9 +1028,9 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(ocrMatchUris)
             matchingUris.addAll(customMetadataMatchUris)
             customAlbums.asSequence()
-                .filter { FuzzySearchMatcher.matches(it.name, q) }
+                .filter { FuzzySearchMatcher.matches(it.name, freeText) }
                 .forEach { matchingUris.addAll(it.mediaUris) }
-            PlaceLocationResolver.searchCachedPlaces(q).values.forEach { matchingUris.addAll(it) }
+            PlaceLocationResolver.searchCachedPlaces(freeText).values.forEach { matchingUris.addAll(it) }
             matchingUris.mapNotNull(mediaLookup::get)
         }
         val nonTrash = nonTrashSource.filterNot { it.isTrashed }
@@ -1165,14 +1204,29 @@ class SearchEngine(private val context: Context) {
             AiFilter.NOT_ANALYZED -> candidateList.filter { it.uri !in aiAnalysesForFilters }
         }
 
-        val matchedList = if (q.isBlank()) {
+        // Apply structured power-search operators (e.g. `year:2026, month: mar`, `tag: book`, `-type:video`)
+        if (parsedQuery.hasStructuredOperators) {
+            candidateList = applyStructuredQueryClauses(
+                candidates = candidateList,
+                parsed = parsedQuery,
+                nowMillis = now,
+                customAlbums = customAlbums,
+                customTagsMap = customTagsMap,
+                customPeopleMap = customPeopleMap,
+                favourites = favourites,
+                existingAiAnalyses = aiAnalysesForFilters,
+                faceEngineId = faceEngineId
+            )
+        }
+
+        val matchedList = if (freeText.isBlank()) {
             candidateList
         } else {
             val scoredItems = candidateList.mapNotNull { item ->
                 val coreScore = coreMatchScores[item.uri] ?: 0
                 val enrichmentScore = computeMatchScore(
                     item = item,
-                    query = q,
+                    query = freeText,
                     customAlbums = customAlbums,
                     customTagsMap = customTagsMap,
                     customPeopleMap = customPeopleMap,
@@ -1223,7 +1277,8 @@ class SearchEngine(private val context: Context) {
             items = sortedList,
             dynamicChips = dynamicChips,
             totalPhotosCount = sortedList.count { !it.isVideo },
-            totalVideosCount = sortedList.count { it.isVideo }
+            totalVideosCount = sortedList.count { it.isVideo },
+            parsedSummary = parsedQuery.formatSummary().takeIf { it.isNotBlank() }
         )
     }
 
@@ -1390,6 +1445,882 @@ class SearchEngine(private val context: Context) {
         return chips.take(6)
     }
 
+    private suspend fun applyStructuredQueryClauses(
+        candidates: List<MediaItem>,
+        parsed: ParsedSearchQuery,
+        nowMillis: Long,
+        customAlbums: List<CustomAlbum>,
+        customTagsMap: Map<String, Set<String>>,
+        customPeopleMap: Map<String, Set<String>>,
+        favourites: Set<String>,
+        existingAiAnalyses: Map<String, AiMediaAnalysis>,
+        faceEngineId: String
+    ): List<MediaItem> {
+        if (candidates.isEmpty()) return emptyList()
+        val clauses = parsed.clauses
+        val excludedTerms = parsed.excludedTerms
+
+        // Lazily load only the auxiliary stores actually referenced by the query clauses.
+        val needsAllAi = clauses.any { clause ->
+            clause.key == SearchOperatorKey.TAG ||
+                clause.key == SearchOperatorKey.COLLECTION ||
+                (clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                    val v = it.lowercase(Locale.ROOT)
+                    v == "ai" || v == "analyzed" || v == "analysed"
+                })
+        }
+        val allAiAnalyses: Map<String, AiMediaAnalysis> = if (needsAllAi) {
+            existingAiAnalyses.ifEmpty {
+                withContext(Dispatchers.IO) {
+                    runCatching { aiStore.getAllCompleted() }.getOrDefault(emptyMap())
+                }
+            }
+        } else {
+            existingAiAnalyses
+        }
+
+        val needsOcrPresence = clauses.any { clause ->
+            clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                val v = it.lowercase(Locale.ROOT)
+                v == "text" || v == "ocr"
+            }
+        }
+        val ocrCachedUris: Set<String> = if (needsOcrPresence) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).cachedMediaUris()
+                }.getOrDefault(emptySet())
+            }
+        } else {
+            emptySet()
+        }
+
+        val needsFacePresence = clauses.any { clause ->
+            clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                val v = it.lowercase(Locale.ROOT)
+                v == "face" || v == "faces" || v == "person" || v == "people"
+            }
+        }
+        val mediaUrisWithFaces: Set<String> = if (needsFacePresence) {
+            withContext(Dispatchers.IO) {
+                runCatching { faceStore.getMediaUrisWithFaces(faceEngineId) }.getOrDefault(emptySet())
+            }
+        } else {
+            emptySet()
+        }
+
+        val needsGpsPresence = clauses.any { clause ->
+            clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                val v = it.lowercase(Locale.ROOT)
+                v == "gps" || v == "location" || v == "loc"
+            }
+        }
+        val hasLocationPermission = PhotoMapLocationCache.hasMediaLocationPermission(context)
+        val cachedLocations = if (needsGpsPresence && hasLocationPermission) {
+            withContext(Dispatchers.IO) {
+                locationCache.prepareForMediaLocationPermission(context)
+                locationCache.scanMediaBatch(context, candidates)
+                locationCache.loadAll()
+            }
+        } else {
+            emptyMap()
+        }
+
+        // Pre-resolve named face clusters when `person:` is used.
+        val personClusterUrisByName: List<Pair<String, Set<String>>> = if (
+            clauses.any { it.key == SearchOperatorKey.PERSON }
+        ) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val summaries = faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                        .filter { it.displayName.isNotBlank() }
+                    val photoUris = candidates.asSequence()
+                        .filterNot { it.isVideo }
+                        .map { it.uri }
+                        .distinct()
+                        .toList()
+                    val index = faceStore.personMediaIndex(faceEngineId, photoUris)
+                    summaries.mapNotNull { summary ->
+                        val uris = index[summary.id]?.mediaUris
+                        if (uris.isNullOrEmpty()) null else summary.displayName to uris
+                    }
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
+        }
+
+        // Pre-resolve OCR / AI text search clauses (`text:`, `ocr:`, `ai:`) in IO once.
+        val ocrQueryHitMap = HashMap<String, Set<String>>()
+        val aiQueryHitMap = HashMap<String, Set<String>>()
+        val textTermsToQuery = clauses
+            .filter { it.key == SearchOperatorKey.TEXT }
+            .flatMap { it.alternatives }
+            .distinct()
+        val aiTermsToQuery = clauses
+            .filter { it.key == SearchOperatorKey.AI }
+            .flatMap { it.alternatives }
+            .distinct()
+        if (textTermsToQuery.isNotEmpty() || aiTermsToQuery.isNotEmpty() || excludedTerms.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                for (term in (textTermsToQuery + excludedTerms).distinct()) {
+                    ocrQueryHitMap[term] = runCatching {
+                        TesseractOcr.searchCachedResults(context, term)
+                    }.getOrDefault(emptySet())
+                }
+                for (term in (aiTermsToQuery + excludedTerms).distinct()) {
+                    aiQueryHitMap[term] = runCatching {
+                        aiStore.searchCompleted(term).keys
+                    }.getOrDefault(emptySet())
+                }
+            }
+        }
+
+        // Precompute album membership lookup for `has:album`.
+        val albumMemberUris: Set<String> = if (
+            clauses.any { clause ->
+                clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                    it.equals("album", ignoreCase = true) || it.equals("albums", ignoreCase = true)
+                }
+            }
+        ) {
+            customAlbums.asSequence().flatMap { it.mediaUris.asSequence() }.toHashSet()
+        } else {
+            emptySet()
+        }
+
+        val cal = Calendar.getInstance()
+
+        return candidates.filter { item ->
+            val timestamp = getItemTimestamp(item)
+            val hasTimestamp = timestamp > 0L
+            if (hasTimestamp) {
+                cal.timeInMillis = timestamp
+            }
+            val itemYear = if (hasTimestamp) cal.get(Calendar.YEAR) else -1
+            val itemMonth = if (hasTimestamp) cal.get(Calendar.MONTH) + 1 else -1
+            val itemDay = if (hasTimestamp) cal.get(Calendar.DAY_OF_MONTH) else -1
+            val itemDayOfWeek = if (hasTimestamp) cal.get(Calendar.DAY_OF_WEEK) else -1
+
+            // 1. Evaluate all structured clauses (AND across clauses, OR across `|` alternatives)
+            for (clause in clauses) {
+                val matched = clause.alternatives.any { alt ->
+                    matchesOperatorAlternative(
+                        item = item,
+                        key = clause.key,
+                        alt = alt,
+                        timestamp = timestamp,
+                        hasTimestamp = hasTimestamp,
+                        itemYear = itemYear,
+                        itemMonth = itemMonth,
+                        itemDay = itemDay,
+                        itemDayOfWeek = itemDayOfWeek,
+                        nowMillis = nowMillis,
+                        customAlbums = customAlbums,
+                        customTagsMap = customTagsMap,
+                        customPeopleMap = customPeopleMap,
+                        favourites = favourites,
+                        allAiAnalyses = allAiAnalyses,
+                        ocrCachedUris = ocrCachedUris,
+                        mediaUrisWithFaces = mediaUrisWithFaces,
+                        cachedLocations = cachedLocations,
+                        hasLocationPermission = hasLocationPermission,
+                        personClusterUrisByName = personClusterUrisByName,
+                        ocrQueryHitMap = ocrQueryHitMap,
+                        aiQueryHitMap = aiQueryHitMap,
+                        albumMemberUris = albumMemberUris
+                    )
+                }
+                if (if (clause.negated) matched else !matched) {
+                    return@filter false
+                }
+            }
+
+            // 2. Evaluate negated free-text terms (e.g. `-receipt`)
+            for (excluded in excludedTerms) {
+                val matchesNameOrPath = FuzzySearchMatcher.matches(item.name, excluded) ||
+                    FuzzySearchMatcher.matches(item.relativePath, excluded)
+                val matchesTags = customTagsMap[item.uri]?.any { FuzzySearchMatcher.matches(it, excluded) } == true
+                val matchesPeople = customPeopleMap[item.uri]?.any { FuzzySearchMatcher.matches(it, excluded) } == true
+                val matchesAlbum = customAlbums.any { item.uri in it.mediaUris && FuzzySearchMatcher.matches(it.name, excluded) }
+                val matchesPlace = PlaceLocationResolver.getCachedPlace(item.uri)?.let {
+                    FuzzySearchMatcher.matches(it, excluded)
+                } == true
+                val matchesOcr = ocrQueryHitMap[excluded]?.contains(item.uri) == true
+                val matchesAi = aiQueryHitMap[excluded]?.contains(item.uri) == true
+                if (matchesNameOrPath || matchesTags || matchesPeople || matchesAlbum || matchesPlace || matchesOcr || matchesAi) {
+                    return@filter false
+                }
+            }
+
+            true
+        }
+    }
+
+    private fun matchesOperatorAlternative(
+        item: MediaItem,
+        key: SearchOperatorKey,
+        alt: String,
+        timestamp: Long,
+        hasTimestamp: Boolean,
+        itemYear: Int,
+        itemMonth: Int,
+        itemDay: Int,
+        itemDayOfWeek: Int,
+        nowMillis: Long,
+        customAlbums: List<CustomAlbum>,
+        customTagsMap: Map<String, Set<String>>,
+        customPeopleMap: Map<String, Set<String>>,
+        favourites: Set<String>,
+        allAiAnalyses: Map<String, AiMediaAnalysis>,
+        ocrCachedUris: Set<String>,
+        mediaUrisWithFaces: Set<String>,
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
+        hasLocationPermission: Boolean,
+        personClusterUrisByName: List<Pair<String, Set<String>>>,
+        ocrQueryHitMap: Map<String, Set<String>>,
+        aiQueryHitMap: Map<String, Set<String>>,
+        albumMemberUris: Set<String>
+    ): Boolean {
+        val v = alt.trim()
+        if (v.isEmpty()) return true
+        val lower = v.lowercase(Locale.ROOT)
+
+        return when (key) {
+            SearchOperatorKey.YEAR -> {
+                if (!hasTimestamp) return false
+                val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
+                    ?: return false
+                range.matches(itemYear.toLong())
+            }
+
+            SearchOperatorKey.MONTH -> {
+                if (!hasTimestamp) return false
+                val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) {
+                    SearchQueryParser.parseMonth(it)?.toLong()
+                } ?: return false
+                range.matches(itemMonth.toLong())
+            }
+
+            SearchOperatorKey.DAY -> {
+                if (!hasTimestamp) return false
+                val weekdays = SearchQueryParser.parseDayOfWeek(v)
+                if (weekdays != null) {
+                    itemDayOfWeek in weekdays
+                } else {
+                    val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
+                        ?: return false
+                    range.matches(itemDay.toLong())
+                }
+            }
+
+            SearchOperatorKey.DATE -> {
+                if (!hasTimestamp) return false
+                val range = SearchQueryParser.parseDateRangeMillis(v, nowMillis) ?: return false
+                timestamp in range
+            }
+
+            SearchOperatorKey.BEFORE -> {
+                if (!hasTimestamp) return false
+                val cutoff = SearchQueryParser.parseBeforeMillis(v, nowMillis) ?: return false
+                timestamp < cutoff
+            }
+
+            SearchOperatorKey.AFTER -> {
+                if (!hasTimestamp) return false
+                val cutoff = SearchQueryParser.parseAfterMillis(v, nowMillis) ?: return false
+                timestamp > cutoff
+            }
+
+            SearchOperatorKey.TAG -> {
+                val userTags = customTagsMap[item.uri].orEmpty()
+                val aiTags = allAiAnalyses[item.uri]?.tags.orEmpty()
+                userTags.any { FuzzySearchMatcher.matches(it, v) } ||
+                    aiTags.any { FuzzySearchMatcher.matches(it, v) }
+            }
+
+            SearchOperatorKey.TYPE -> matchesMediaTypeValue(item, lower)
+
+            SearchOperatorKey.EXT -> {
+                val cleanExt = lower.removePrefix(".")
+                val itemExt = SearchQueryParser.extractExtension(item)
+                val mime = item.mimeType?.lowercase(Locale.ROOT).orEmpty()
+                when (cleanExt) {
+                    "jpg", "jpeg" -> itemExt == "jpg" || itemExt == "jpeg" || mime == "image/jpeg"
+                    "raw" -> itemExt in setOf("dng", "raw", "arw", "cr2", "cr3", "nef", "orf", "rw2")
+                    else -> itemExt == cleanExt || mime.contains(cleanExt)
+                }
+            }
+
+            SearchOperatorKey.FOLDER -> {
+                val path = item.relativePath.trim().trim('/')
+                if (path.isBlank()) {
+                    lower == "root" || lower == "internal"
+                } else {
+                    path.contains(v, ignoreCase = true) ||
+                        path.split('/').any { segment -> FuzzySearchMatcher.matches(segment, v) }
+                }
+            }
+
+            SearchOperatorKey.ALBUM -> {
+                customAlbums.any { album ->
+                    item.uri in album.mediaUris && FuzzySearchMatcher.matches(album.name, v)
+                }
+            }
+
+            SearchOperatorKey.PERSON -> {
+                val matchesManual = customPeopleMap[item.uri]?.any { FuzzySearchMatcher.matches(it, v) } == true
+                if (matchesManual) return true
+                personClusterUrisByName.any { (name, uris) ->
+                    item.uri in uris && FuzzySearchMatcher.matches(name, v)
+                }
+            }
+
+            SearchOperatorKey.PLACE -> {
+                val place = PlaceLocationResolver.getCachedPlace(item.uri) ?: return false
+                FuzzySearchMatcher.matches(place, v)
+            }
+
+            SearchOperatorKey.COLLECTION -> {
+                allAiAnalyses[item.uri]?.suggestedCollections?.any {
+                    FuzzySearchMatcher.matches(it, v)
+                } == true
+            }
+
+            SearchOperatorKey.TEXT -> {
+                ocrQueryHitMap[v]?.contains(item.uri) == true
+            }
+
+            SearchOperatorKey.AI -> {
+                aiQueryHitMap[v]?.contains(item.uri) == true
+            }
+
+            SearchOperatorKey.NAME -> {
+                item.name.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(item.name, v)
+            }
+
+            SearchOperatorKey.IS -> when (lower) {
+                "fav", "favorite", "favorites", "favourite", "favourites", "starred" -> item.uri in favourites
+                else -> matchesMediaTypeValue(item, lower)
+            }
+
+            SearchOperatorKey.HAS -> when (lower) {
+                "gps", "location", "loc" -> {
+                    if (!hasLocationPermission) true else cachedLocations[item.uri]?.point != null
+                }
+                "text", "ocr" -> !item.isVideo && item.uri in ocrCachedUris
+                "face", "faces", "person", "people" -> {
+                    item.uri in mediaUrisWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
+                }
+                "ai", "analyzed", "analysed" -> item.uri in allAiAnalyses
+                "tag", "tags" -> {
+                    customTagsMap[item.uri]?.isNotEmpty() == true ||
+                        allAiAnalyses[item.uri]?.tags?.isNotEmpty() == true
+                }
+                "album", "albums" -> item.uri in albumMemberUris
+                else -> false
+            }
+
+            SearchOperatorKey.SIZE -> {
+                when (lower) {
+                    "large", "big" -> item.sizeBytes >= 5L * 1024L * 1024L
+                    "medium" -> item.sizeBytes in (500L * 1024L)..(5L * 1024L * 1024L)
+                    "small", "tiny" -> item.sizeBytes in 1L until (500L * 1024L)
+                    else -> {
+                        val range = SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseSizeBytes(it) }
+                            ?: return false
+                        range.matches(item.sizeBytes)
+                    }
+                }
+            }
+
+            SearchOperatorKey.DURATION -> {
+                if (!item.isVideo) return false
+                when (lower) {
+                    "short" -> item.durationMillis in 1L..15_000L
+                    "medium" -> item.durationMillis in 15_001L..60_000L
+                    "long" -> item.durationMillis >= 60_000L
+                    else -> {
+                        val range = SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseDurationMillis(it) }
+                            ?: return false
+                        range.matches(item.durationMillis)
+                    }
+                }
+            }
+
+            SearchOperatorKey.WIDTH -> {
+                val (w, _) = SearchQueryParser.effectiveDimensions(item)
+                if (w <= 0) return false
+                val range = SearchQueryParser.parseNumericRange(v) { it.toLongOrNull() } ?: return false
+                range.matches(w.toLong())
+            }
+
+            SearchOperatorKey.HEIGHT -> {
+                val (_, h) = SearchQueryParser.effectiveDimensions(item)
+                if (h <= 0) return false
+                val range = SearchQueryParser.parseNumericRange(v) { it.toLongOrNull() } ?: return false
+                range.matches(h.toLong())
+            }
+
+            SearchOperatorKey.ORIENTATION -> when (lower) {
+                "portrait", "vertical" -> SearchQueryParser.isPortrait(item)
+                "landscape", "horizontal" -> SearchQueryParser.isLandscape(item)
+                "square" -> SearchQueryParser.isSquare(item)
+                "panorama", "pano" -> SearchQueryParser.isPanorama(item)
+                else -> false
+            }
+
+            SearchOperatorKey.RESOLUTION -> {
+                val (w, h) = SearchQueryParser.effectiveDimensions(item)
+                if (w <= 0 || h <= 0) return false
+                val longSide = maxOf(w, h)
+                val shortSide = minOf(w, h)
+                when (lower) {
+                    "4k", "uhd", "2160p" -> longSide >= 3840 && shortSide >= 2160
+                    "2k", "1440p", "qhd" -> longSide >= 2560 && shortSide >= 1440
+                    "hd", "fhd", "1080p" -> longSide >= 1920 && shortSide >= 1080
+                    "720p" -> longSide >= 1280 && shortSide >= 720
+                    "sd" -> shortSide < 720
+                    else -> false
+                }
+            }
+
+            SearchOperatorKey.MP -> {
+                val (w, h) = SearchQueryParser.effectiveDimensions(item)
+                if (w <= 0 || h <= 0) return false
+                // Compare in tenths of a megapixel to preserve decimals like `mp:>=12.5`
+                val itemDeciMp = (w.toLong() * h.toLong()) / 100_000L
+                val range = SearchQueryParser.parseNumericRange(v) { rawNum ->
+                    rawNum.toDoubleOrNull()?.let { (it * 10.0).toLong() }
+                } ?: return false
+                range.matches(itemDeciMp)
+            }
+        }
+    }
+
+    private fun matchesMediaTypeValue(item: MediaItem, lower: String): Boolean = when (lower) {
+        "photo", "photos", "image", "images", "img", "pic", "pics", "picture", "pictures" ->
+            !item.isVideo && !isGif(item)
+        "video", "videos", "vid", "vids", "movie", "clip" -> item.isVideo
+        "gif", "gifs", "animated" -> isGif(item)
+        "screenshot", "screenshots", "ss" -> SearchQueryParser.isScreenshot(item)
+        "portrait", "vertical" -> SearchQueryParser.isPortrait(item)
+        "landscape", "horizontal" -> SearchQueryParser.isLandscape(item)
+        "square" -> SearchQueryParser.isSquare(item)
+        "panorama", "pano" -> SearchQueryParser.isPanorama(item)
+        else -> false
+    }
+
+    private fun buildOperatorKeySuggestions(
+        completion: OperatorCompletionContext
+    ): List<SearchSuggestion> {
+        val lower = completion.rawKey.lowercase(Locale.ROOT)
+        val negPrefix = if (completion.negated) "-" else ""
+        val hints = listOf(
+            Triple(SearchOperatorKey.YEAR, "year:", "Filter by year (e.g. year:2026)"),
+            Triple(SearchOperatorKey.MONTH, "month:", "Filter by month (e.g. month:mar)"),
+            Triple(SearchOperatorKey.TAG, "tag:", "Filter by tag (e.g. tag:book)"),
+            Triple(SearchOperatorKey.TYPE, "type:", "photo, video, gif, screenshot, portrait"),
+            Triple(SearchOperatorKey.DATE, "date:", "today, last30d, 2026-03, 2026-03-15"),
+            Triple(SearchOperatorKey.BEFORE, "before:", "Items before a date (e.g. before:2026-06)"),
+            Triple(SearchOperatorKey.AFTER, "after:", "Items after a date (e.g. after:2026-01)"),
+            Triple(SearchOperatorKey.FOLDER, "folder:", "Filter by device folder (e.g. folder:Camera)"),
+            Triple(SearchOperatorKey.ALBUM, "album:", "Filter by custom album"),
+            Triple(SearchOperatorKey.PERSON, "person:", "Filter by person name"),
+            Triple(SearchOperatorKey.PLACE, "place:", "Filter by location / city"),
+            Triple(SearchOperatorKey.EXT, "ext:", "File format (jpg, png, mp4, gif, webp)"),
+            Triple(SearchOperatorKey.IS, "is:", "favorite, screenshot, portrait, landscape"),
+            Triple(SearchOperatorKey.HAS, "has:", "text, face, location, ai, tag"),
+            Triple(SearchOperatorKey.TEXT, "text:", "Search text inside images (OCR)"),
+            Triple(SearchOperatorKey.SIZE, "size:", "File size (e.g. size:>5mb, size:<500kb)"),
+            Triple(SearchOperatorKey.DURATION, "duration:", "Video length (e.g. duration:>30s)"),
+            Triple(SearchOperatorKey.DAY, "day:", "Day of month or weekday (e.g. day:weekend)")
+        )
+        return hints.filter { (op, _, _) ->
+            op.primaryName.startsWith(lower) || op.aliases.any { it.startsWith(lower) }
+        }.take(4).map { (op, token, desc) ->
+            val target = "${completion.prefixBeforeClause}$negPrefix$token"
+            SearchSuggestion(
+                id = "op_key_${op.primaryName}",
+                type = SuggestionType.OPERATOR,
+                title = "$negPrefix$token",
+                subtitle = desc,
+                targetQuery = target
+            )
+        }
+    }
+
+    private fun buildOperatorSuggestions(
+        completion: OperatorCompletionContext,
+        media: List<MediaItem>,
+        customAlbums: List<CustomAlbum>,
+        customTagsMap: Map<String, Set<String>>,
+        customPeopleMap: Map<String, Set<String>>,
+        personSummaries: List<PersonSummary>
+    ): List<SearchSuggestion> {
+        val op = completion.canonicalKey ?: return emptyList()
+        val partial = completion.partialValue.orEmpty().trim()
+        val partialLower = partial.lowercase(Locale.ROOT)
+        val negPrefix = if (completion.negated) "-" else ""
+        val keyPrefix = "$negPrefix${completion.rawKey}:"
+        val nonTrash = media.filterNot { it.isTrashed }
+
+        fun makeQuery(value: String): String {
+            val formattedVal = if (value.contains(' ') || value.contains(',')) ""$value"" else value
+            return "${completion.prefixBeforeClause}$keyPrefix$formattedVal"
+        }
+
+        val results = mutableListOf<SearchSuggestion>()
+
+        when (op) {
+            SearchOperatorKey.YEAR -> {
+                val cal = Calendar.getInstance()
+                val yearCounts = mutableMapOf<Int, Int>()
+                for (item in nonTrash) {
+                    val ts = getItemTimestamp(item)
+                    if (ts > 0L) {
+                        cal.timeInMillis = ts
+                        val y = cal.get(Calendar.YEAR)
+                        yearCounts[y] = (yearCounts[y] ?: 0) + 1
+                    }
+                }
+                yearCounts.entries
+                    .sortedByDescending { it.key }
+                    .filter { (y, _) -> partialLower.isEmpty() || y.toString().startsWith(partialLower) }
+                    .take(6)
+                    .forEach { (y, count) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_year_$y",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$y",
+                                subtitle = "$count items in $y",
+                                targetQuery = makeQuery(y.toString())
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.MONTH -> {
+                val cal = Calendar.getInstance()
+                val monthCounts = IntArray(13)
+                for (item in nonTrash) {
+                    val ts = getItemTimestamp(item)
+                    if (ts > 0L) {
+                        cal.timeInMillis = ts
+                        val m = cal.get(Calendar.MONTH) + 1
+                        if (m in 1..12) monthCounts[m]++
+                    }
+                }
+                (1..12).filter { m ->
+                    val shortName = SearchQueryParser.monthShortName(m).lowercase(Locale.ROOT)
+                    val fullName = SearchQueryParser.monthFullName(m).lowercase(Locale.ROOT)
+                    partialLower.isEmpty() ||
+                        shortName.startsWith(partialLower) ||
+                        fullName.startsWith(partialLower) ||
+                        m.toString().startsWith(partialLower)
+                }.sortedByDescending { monthCounts[it] > 0 }.take(6).forEach { m ->
+                    val shortLower = SearchQueryParser.monthShortName(m).lowercase(Locale.ROOT)
+                    val full = SearchQueryParser.monthFullName(m)
+                    val count = monthCounts[m]
+                    results.add(
+                        SearchSuggestion(
+                            id = "op_month_$m",
+                            type = SuggestionType.OPERATOR,
+                            title = "$keyPrefix$shortLower",
+                            subtitle = if (count > 0) "$full · $count items" else full,
+                            targetQuery = makeQuery(shortLower)
+                        )
+                    )
+                }
+            }
+
+            SearchOperatorKey.TAG -> {
+                val tagCounts = mutableMapOf<String, Int>()
+                for (item in nonTrash) {
+                    customTagsMap[item.uri]?.forEach { t ->
+                        if (t.isNotBlank()) tagCounts[t] = (tagCounts[t] ?: 0) + 1
+                    }
+                }
+                tagCounts.entries
+                    .filter { (t, _) -> partialLower.isEmpty() || FuzzySearchMatcher.matches(t, partial) }
+                    .sortedByDescending { it.value }
+                    .take(6)
+                    .forEach { (tag, count) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_tag_$tag",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$tag",
+                                subtitle = "$count items · Tag",
+                                targetQuery = makeQuery(tag)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.FOLDER -> {
+                val folderCounts = nonTrash
+                    .groupBy { it.relativePath.trim().trim('/') }
+                    .filter { it.key.isNotBlank() }
+                folderCounts.entries
+                    .filter { (path, _) ->
+                        val leaf = path.substringAfterLast('/')
+                        partialLower.isEmpty() ||
+                            path.contains(partial, ignoreCase = true) ||
+                            FuzzySearchMatcher.matches(leaf, partial)
+                    }
+                    .sortedByDescending { it.value.size }
+                    .take(6)
+                    .forEach { (path, items) ->
+                        val leaf = path.substringAfterLast('/')
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_folder_$path",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$leaf",
+                                subtitle = "${items.size} items · $path",
+                                targetQuery = makeQuery(leaf)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.ALBUM -> {
+                customAlbums
+                    .filter { it.mediaUris.isNotEmpty() }
+                    .filter { partialLower.isEmpty() || FuzzySearchMatcher.matches(it.name, partial) }
+                    .take(6)
+                    .forEach { album ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_album_${album.id}",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix${album.name}",
+                                subtitle = "${album.mediaUris.size} items · Album",
+                                targetQuery = makeQuery(album.name)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.PERSON -> {
+                val names = LinkedHashSet<String>()
+                personSummaries.filter { it.isNamed && it.displayName.isNotBlank() }.forEach { names.add(it.displayName) }
+                customPeopleMap.values.forEach { set -> set.filter { it.isNotBlank() }.forEach { names.add(it) } }
+                names
+                    .filter { partialLower.isEmpty() || FuzzySearchMatcher.matches(it, partial) }
+                    .take(6)
+                    .forEach { name ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_person_$name",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$name",
+                                subtitle = "Person",
+                                targetQuery = makeQuery(name)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.EXT -> {
+                val extCounts = mutableMapOf<String, Int>()
+                for (item in nonTrash) {
+                    val ext = SearchQueryParser.extractExtension(item)
+                    if (ext.isNotBlank()) extCounts[ext] = (extCounts[ext] ?: 0) + 1
+                }
+                extCounts.entries
+                    .filter { (ext, _) -> partialLower.isEmpty() || ext.startsWith(partialLower) }
+                    .sortedByDescending { it.value }
+                    .take(6)
+                    .forEach { (ext, count) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_ext_$ext",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$ext",
+                                subtitle = "$count items",
+                                targetQuery = makeQuery(ext)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.TYPE -> {
+                listOf(
+                    "photo" to "Photos only",
+                    "video" to "Videos only",
+                    "gif" to "Animated GIFs",
+                    "screenshot" to "Screenshots",
+                    "portrait" to "Vertical / portrait items",
+                    "landscape" to "Horizontal / landscape items"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .take(6)
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_type_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.IS -> {
+                listOf(
+                    "favorite" to "Starred / favorite items",
+                    "screenshot" to "Screenshots",
+                    "video" to "Videos",
+                    "gif" to "Animated GIFs",
+                    "portrait" to "Portrait orientation",
+                    "landscape" to "Landscape orientation"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .take(6)
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_is_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.HAS -> {
+                listOf(
+                    "text" to "Images with extracted OCR text",
+                    "face" to "Photos containing detected faces",
+                    "location" to "Items with GPS coordinates",
+                    "ai" to "AI Vision analyzed items",
+                    "tag" to "Items with tags",
+                    "album" to "Items inside custom albums"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .take(6)
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_has_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.DATE -> {
+                listOf(
+                    "today" to "Captured today",
+                    "yesterday" to "Captured yesterday",
+                    "thisweek" to "This week",
+                    "thismonth" to "This month",
+                    "last30d" to "Last 30 days",
+                    "thisyear" to "This year"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .take(6)
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_date_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.SIZE -> {
+                listOf(
+                    ">5mb" to "Larger than 5 MB",
+                    ">10mb" to "Larger than 10 MB",
+                    "<500kb" to "Smaller than 500 KB",
+                    "large" to "Large files (5 MB+)"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_size_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.DURATION -> {
+                listOf(
+                    "short" to "Short clips (<= 15s)",
+                    ">30s" to "Longer than 30 seconds",
+                    ">1m" to "Longer than 1 minute",
+                    "<10s" to "Under 10 seconds"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_dur_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.ORIENTATION -> {
+                listOf("portrait", "landscape", "square", "panorama")
+                    .filter { partialLower.isEmpty() || it.startsWith(partialLower) }
+                    .forEach { v ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_orient_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = "Orientation",
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.RESOLUTION -> {
+                listOf(
+                    "4k" to "3840x2160 or higher",
+                    "1080p" to "Full HD (1920x1080+)",
+                    "720p" to "HD (1280x720+)",
+                    "sd" to "Standard definition"
+                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                    .forEach { (v, desc) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_res_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = desc,
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            else -> Unit
+        }
+
+        return results
+    }
+
     private fun getItemTimestamp(item: MediaItem): Long {
         return if (item.dateTakenMillis > 0) item.dateTakenMillis else item.dateAddedSeconds * 1000L
     }
@@ -1432,5 +2363,6 @@ data class SearchResultData(
     val items: List<MediaItem>,
     val dynamicChips: List<DynamicEntityChip>,
     val totalPhotosCount: Int,
-    val totalVideosCount: Int
+    val totalVideosCount: Int,
+    val parsedSummary: String? = null
 )

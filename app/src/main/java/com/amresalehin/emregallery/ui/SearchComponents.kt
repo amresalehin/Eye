@@ -95,7 +95,7 @@ fun SearchBarCapsule(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     isDark: Boolean = false,
-    placeholder: String = "Search photos, people, places…"
+    placeholder: String = "Search photos, year:2026, tag:…"
 ) {
     val barColor = searchBarSurfaceColor(isDark)
     val textColor = searchPrimaryTextColor(isDark)
@@ -793,6 +793,7 @@ fun SearchSuggestionRow(
                             SuggestionType.TAG -> Icons.Default.Tag
                             SuggestionType.DOCUMENT -> Icons.Default.Description
                             SuggestionType.AI_MEDIA -> Icons.Outlined.AutoAwesome
+                            SuggestionType.OPERATOR -> Icons.Default.Tune
                         }
                         Icon(icon, contentDescription = null, tint = secondaryText, modifier = Modifier.size(20.dp))
                     }
@@ -853,6 +854,7 @@ fun SearchAdvancedFilterSheet(
     onApplyFilter: (SearchFilterState) -> Unit,
     onDismiss: () -> Unit,
     onRequestCustomDatePicker: () -> Unit,
+    onInsertQueryOperator: ((String) -> Unit)? = null,
     isDark: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1195,6 +1197,62 @@ fun SearchAdvancedFilterSheet(
                         uncheckedTrackColor = barSurface
                     )
                 )
+            }
+
+            if (onInsertQueryOperator != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Power Search Operators",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = textColor
+                    )
+                    val quickOperators = remember {
+                        listOf(
+                            "year:2026",
+                            "month:mar",
+                            "tag:",
+                            "type:video",
+                            "type:screenshot",
+                            "is:favorite",
+                            "has:text",
+                            "folder:",
+                            "size:>5mb",
+                            "-type:video"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickOperators.forEach { opToken ->
+                            Surface(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onDismiss()
+                                        onInsertQueryOperator(opToken)
+                                    },
+                                shape = CircleShape,
+                                color = barSurface,
+                                border = BorderStroke(1.dp, dividerCol)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = opToken,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = textColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Apply Button

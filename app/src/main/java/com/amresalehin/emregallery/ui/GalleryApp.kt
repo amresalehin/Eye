@@ -98,7 +98,7 @@ fun GalleryApp(
             context = context,
             items = if (list.isNotEmpty()) list else listOf(item),
             centerIndex = targetIndex,
-            radius = 1
+            radius = 0
         )
         scope.launch { viewerTransitionProgress.snapTo(0f) }
         viewModel.navigation.openMediaInViewer(item, list)

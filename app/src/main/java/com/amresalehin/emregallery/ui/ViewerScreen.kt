@@ -326,12 +326,25 @@ fun ViewerScreen(
     // Zoom state of current active image
     var isCurrentZoomed by remember { mutableStateOf(false) }
 
+    val isTransitionSettled by remember(transitionProgress) {
+        derivedStateOf { transitionProgress.value >= 0.99f }
+    }
+    var hasCompletedEnterTransition by remember(item.uri) {
+        mutableStateOf(transitionProgress.value >= 0.99f)
+    }
+    LaunchedEffect(isTransitionSettled) {
+        if (isTransitionSettled) {
+            hasCompletedEnterTransition = true
+        }
+    }
+
     // Interactive on-photo OCR text selection overlay state (Step 4)
     var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.ocr.OcrTextBox>>(emptyList()) }
     var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
     var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
     var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }
-    LaunchedEffect(item.uri, isPlayableMedia) {
+    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition) {
+        if (!hasCompletedEnterTransition) return@LaunchedEffect
         if (!isPlayableMedia) {
             val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val results = com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
@@ -429,8 +442,9 @@ fun ViewerScreen(
     }
 
     // Keep the current page and +/-2 neighbors warm at full viewer resolution in RAM
-    // so swiping left/right never flashes a blurry grid thumbnail.
-    LaunchedEffect(pagerState.currentPage, isStoryMode, currentStoryItems, items) {
+    // once the opening transition has settled so frame-0 animation stays smooth.
+    LaunchedEffect(hasCompletedEnterTransition, pagerState.currentPage, isStoryMode, currentStoryItems, items) {
+        if (!hasCompletedEnterTransition) return@LaunchedEffect
         val activeList = if (isStoryMode) currentStoryItems else items
         ThumbnailUtils.prefetchViewerItems(
             context = context,
@@ -718,9 +732,9 @@ fun ViewerScreen(
             // Horizontal Media Pager with coordinated shared-element geometry
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = if (hasCompletedEnterTransition) 1 else 0,
                 flingBehavior = PagerDefaults.flingBehavior(state = pagerState),
-                userScrollEnabled = !isCurrentZoomed && !videoState.isFullscreen && !showDetails && !isClosing && !isInPipMode && transitionProgress.value >= 0.99f,
+                userScrollEnabled = !isCurrentZoomed && !videoState.isFullscreen && !showDetails && !isClosing && !isInPipMode && isTransitionSettled,
                 pageSpacing = 16.dp,
                 modifier = Modifier.fillMaxSize(),
                 key = { pageIndex ->
@@ -843,9 +857,10 @@ fun ViewerScreen(
                     onStoryTapLeft = stepPrevious,
                     onStoryTapRight = stepNext,
                     onStoryHoldingChanged = { isStoryHolding = it },
-                    transitionProgress = transitionProgress.value,
+                    transitionProgressProvider = { transitionProgress.value },
                     targetBounds = currentBounds,
-                    dismissOffsetY = dismissOffsetY.value
+                    dismissOffsetYProvider = { dismissOffsetY.value },
+                    isVideoSurfaceReady = hasCompletedEnterTransition && !isClosing
                 )
             }
 
@@ -1178,9 +1193,10 @@ private fun ZoomableMediaItem(
     onStoryTapLeft: () -> Unit = {},
     onStoryTapRight: () -> Unit = {},
     onStoryHoldingChanged: (Boolean) -> Unit = {},
-    transitionProgress: Float = 1f,
+    transitionProgressProvider: () -> Float = { 1f },
     targetBounds: androidx.compose.ui.geometry.Rect? = null,
-    dismissOffsetY: Float = 0f,
+    dismissOffsetYProvider: () -> Float = { 0f },
+    isVideoSurfaceReady: Boolean = true,
     textSelectionBoxes: List<com.amresalehin.emregallery.ocr.OcrTextBox> = emptyList(),
     selectedTextBoxIndices: Set<Int> = emptySet(),
     isTextSelectionActive: Boolean = false,
@@ -1552,8 +1568,9 @@ private fun ZoomableMediaItem(
                 Box(
                     modifier = fittedModifier
                         .graphicsLayer {
-                            val p = transitionProgress.coerceIn(0f, 1f)
-                            if (p >= 0.999f && dismissOffsetY == 0f) {
+                            val p = transitionProgressProvider().coerceIn(0f, 1f)
+                            val currentDismissY = dismissOffsetYProvider()
+                            if (p >= 0.999f && currentDismissY == 0f) {
                                 translationX = 0f
                                 translationY = 0f
                                 scaleX = 1f
@@ -1583,7 +1600,7 @@ private fun ZoomableMediaItem(
                                 val destTransX = thumbCenterX - screenCenterX
                                 val destTransY = thumbCenterY - screenCenterY
                                 val currentTransX = destTransX * (1f - p)
-                                val currentTransY = destTransY * (1f - p) + dismissOffsetY * p
+                                val currentTransY = destTransY * (1f - p) + currentDismissY * p
 
                                 // Physical clip window on screen interpolating from fitted size down to thumbnail bounds
                                 val currentPhysClipW = thumbW + (fittedW - thumbW) * p
@@ -1612,24 +1629,11 @@ private fun ZoomableMediaItem(
                                 scaleY = currentScale
 
                                 clip = p < 0.999f
-                                shape = object : androidx.compose.ui.graphics.Shape {
-                                    override fun createOutline(
-                                        size: androidx.compose.ui.geometry.Size,
-                                        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-                                        density: androidx.compose.ui.unit.Density
-                                    ): androidx.compose.ui.graphics.Outline {
-                                        return androidx.compose.ui.graphics.Outline.Rounded(
-                                            androidx.compose.ui.geometry.RoundRect(
-                                                rect = clipRect,
-                                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(currentLocalCornerRadiusPx)
-                                            )
-                                        )
-                                    }
-                                }
+                                shape = SharedElementClipShape(clipRect, currentLocalCornerRadiusPx)
                             } else {
                                 val currentScale = 0.85f + 0.15f * p
-                                val exitY = if (dismissOffsetY > 0f) {
-                                    dismissOffsetY + (1f - p) * (containerHeight * 0.35f)
+                                val exitY = if (currentDismissY > 0f) {
+                                    currentDismissY + (1f - p) * (containerHeight * 0.35f)
                                 } else {
                                     0f
                                 }
@@ -1739,8 +1743,9 @@ private fun ZoomableMediaItem(
                                 )
                             }
 
-                            // Keep normal video playback unchanged.
-                            if (isVideo && videoState != null) {
+                            // Mount video surface only after the enter transition settles so SurfaceView
+                            // creation and compositing never stutter or tear the opening/closing animation.
+                            if (isVideo && videoState != null && isVideoSurfaceReady) {
                                 VideoPlayerSurface(videoState = videoState)
                             }
                         }
@@ -1850,6 +1855,24 @@ internal fun transitionContentScale(progress: Float): ContentScale {
                 scaleY = crop.scaleY + (fit.scaleY - crop.scaleY) * fraction
             )
         }
+    }
+}
+
+private class SharedElementClipShape(
+    private val clipRect: androidx.compose.ui.geometry.Rect,
+    private val cornerRadiusPx: Float
+) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density
+    ): androidx.compose.ui.graphics.Outline {
+        return androidx.compose.ui.graphics.Outline.Rounded(
+            androidx.compose.ui.geometry.RoundRect(
+                rect = clipRect,
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadiusPx)
+            )
+        )
     }
 }
 

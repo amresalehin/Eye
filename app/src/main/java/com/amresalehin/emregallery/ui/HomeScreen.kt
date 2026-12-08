@@ -1166,10 +1166,20 @@ fun HomeScreen(
                     val isGroupExpanded = group.dayLabel !in collapsedGroupLabels
                     if (group.dayLabel.isNotBlank()) {
                         item(key = "header_${group.dayKey}", contentType = "header") {
+                            val allGroupSelected = remember(group.items, selectedUris) {
+                                group.items.isNotEmpty() && group.items.all { it.uri in selectedUris }
+                            }
                             HomeGroupHeader(
                                 group = group,
                                 isExpanded = isGroupExpanded,
-                                onToggleExpand = { toggleGroupCollapse(group.dayLabel) }
+                                onToggleExpand = { toggleGroupCollapse(group.dayLabel) },
+                                allSelected = allGroupSelected,
+                                onToggleSelectGroup = {
+                                    val groupUris = group.items.map { it.uri }.toSet()
+                                    onSelectionChange(
+                                        if (allGroupSelected) selectedUris - groupUris else selectedUris + groupUris
+                                    )
+                                }
                             )
                         }
                     }

@@ -238,23 +238,12 @@ fun PhotoMapScreen(
     }
 
     var mapRef by remember { mutableStateOf<MapView?>(null) }
-    var selectedMapMedia by remember { mutableStateOf<Pair<MediaItem, GeoPoint>?>(null) }
-    // null means "still resolving"; the bar shows its placeholder text until this is set.
-    var selectedPlaceName by remember { mutableStateOf<String?>(null) }
     var lastFocusedUri by remember { mutableStateOf<String?>(null) }
 
 // Map GPS indexing continues in the background via PhotoMapBackgroundIndexer.
 
     LaunchedEffect(media) {
         viewModel.loadAndScanMedia(media)
-    }
-
-    LaunchedEffect(selectedMapMedia) {
-        val selected = selectedMapMedia
-        selectedPlaceName = null
-        if (selected != null) {
-            selectedPlaceName = viewModel.getPlaceName(selected.second) ?: "Place name unavailable"
-        }
     }
 
     // A requested photo is an explicit navigation action, so it may move the camera.
@@ -265,7 +254,6 @@ fun PhotoMapScreen(
 
         val point = viewModel.getLocationForMedia(context, requestedItem)
         if (point != null) {
-            selectedMapMedia = requestedItem to point
             focusSinglePhoto(map, point, animated = true)
             lastFocusedUri = requestedItem.uri
         } else {
@@ -300,7 +288,6 @@ fun PhotoMapScreen(
     }
 
     val onFitAllPhotos: () -> Unit = {
-        selectedMapMedia = null
         mapRef?.let { map ->
             fitPointsToMap(map, uiState.locatedMedia.map { it.second }, animated = true)
         }
@@ -338,11 +325,6 @@ fun PhotoMapScreen(
                 loading = uiState.loading,
                 scanProgress = uiState.scanProgress,
                 scanTotal = uiState.scanTotal,
-                selectedMedia = selectedMapMedia,
-                selectedPlaceName = selectedPlaceName,
-                onOpenSelected = { selectedMapMedia?.first?.let(onOpen) },
-                // Swiping the bar away clears the selection, which also removes the pin.
-                onDismissSelected = { selectedMapMedia = null },
                 onMapReady = { map -> mapRef = map },
                 onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
                 modifier = Modifier.weight(1f)
@@ -355,11 +337,7 @@ fun PhotoMapScreen(
                 scanProgress = uiState.scanProgress,
                 scanTotal = uiState.scanTotal,
                 dayGroups = uiState.dayGroups,
-                onPhotoClick = { photo, point ->
-                    // Selecting a thumbnail only selects its media and marker.
-                    // It must not move or zoom the map camera.
-                    selectedMapMedia = photo to point
-                },
+                onPhotoClick = { photo, _ -> onOpen(photo) },
                 modifier = Modifier.weight(1f)
             )
         }

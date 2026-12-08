@@ -1875,7 +1875,9 @@ internal fun computeTrueMosaicQuiltLayout(
 fun HomeGroupHeader(
     group: DayGroup,
     isExpanded: Boolean,
-    onToggleExpand: () -> Unit
+    onToggleExpand: () -> Unit,
+    allSelected: Boolean = false,
+    onToggleSelectGroup: (() -> Unit)? = null
 ) {
     val headerInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
@@ -1895,6 +1897,39 @@ fun HomeGroupHeader(
             // from the fast-scroll rail, which overlays the rightmost 36 dp.
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
+        if (onToggleSelectGroup != null) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Checkbox, onClick = onToggleSelectGroup),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.size(22.dp),
+                    shape = CircleShape,
+                    color = if (allSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = if (allSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        }
+                    )
+                ) {
+                    if (allSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Deselect all in ${group.dayLabel}",
+                            modifier = Modifier.padding(3.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+        }
         MiddleEllipsizedText(
             text = group.dayLabel,
             style = MaterialTheme.typography.titleLarge,

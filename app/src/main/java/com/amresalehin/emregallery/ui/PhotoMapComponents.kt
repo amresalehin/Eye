@@ -64,16 +64,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
-/** Placeholder shown in the selected-place bar until the place name resolves. */
-private const val PLACE_NAME_PLACEHOLDER = "Even Light isn\u2019t Instant"
-
-/** Fraction of the bar's width/height that must be dragged to dismiss it. */
-private const val DISMISS_WIDTH_FRACTION = 0.35f
-private const val DISMISS_HEIGHT_FRACTION = 0.6f
-
-/** Fling speed (px/s) that dismisses the bar regardless of distance. */
-private const val DISMISS_FLING_VELOCITY = 1200f
-
 @Composable
 fun PhotoMapTopBar(
     mapLayer: String,
@@ -148,151 +138,7 @@ fun PhotoMapTopBar(
 }
 
 /**
- * Full-width bar showing the selected photo's place.
- *
- * - Tap anywhere on the bar to open the media.
- * - Swipe left, right, or down to dismiss. Dragging upward is blocked.
- */
-@Composable
-private fun SelectedPlaceBar(
-    placeName: String?,
-    onOpen: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scope = rememberCoroutineScope()
-    val currentOnDismiss = rememberUpdatedState(onDismiss)
-    val offset = remember { mutableStateOf(Offset.Zero) }
-    val size = remember { mutableStateOf(IntSize.Zero) }
-    val settleJob = remember { mutableStateOf<Job?>(null) }
-    val tracker = remember { VelocityTracker() }
-
-    // Animates the bar either off-screen (dismiss) or back to rest, based on distance and fling speed.
-    val settle: () -> Unit = {
-        val velocity = tracker.calculateVelocity()
-        val o = offset.value
-        val w = size.value.width.toFloat().coerceAtLeast(1f)
-        val h = size.value.height.toFloat().coerceAtLeast(1f)
-        val target: Offset? = when {
-            o.x > w * DISMISS_WIDTH_FRACTION || (velocity.x > DISMISS_FLING_VELOCITY && o.x > 0f) ->
-                Offset(w * 1.5f, o.y)
-            o.x < -w * DISMISS_WIDTH_FRACTION || (velocity.x < -DISMISS_FLING_VELOCITY && o.x < 0f) ->
-                Offset(-w * 1.5f, o.y)
-            o.y > h * DISMISS_HEIGHT_FRACTION || (velocity.y > DISMISS_FLING_VELOCITY && o.y > 0f) ->
-                Offset(o.x, h * 3f)
-            else -> null
-        }
-        settleJob.value?.cancel()
-        settleJob.value = scope.launch {
-            val from = offset.value
-            val to = target ?: Offset.Zero
-            animate(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = if (target != null) tween(durationMillis = 180) else spring(stiffness = 400f)
-            ) { t, _ ->
-                offset.value = Offset(
-                    from.x + (to.x - from.x) * t,
-                    from.y + (to.y - from.y) * t
-                )
-            }
-            if (target != null) currentOnDismiss.value()
-        }
-    }
-
-    Box(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Surface(
-            onClick = onOpen,
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("map_redirect_button")
-                .onSizeChanged { size.value = it }
-                // pointerInput stays outside graphicsLayer so drag coordinates don't shift while the bar moves.
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = {
-                            settleJob.value?.cancel()
-                            tracker.resetTracking()
-                        },
-                        onDragEnd = { settle() },
-                        onDragCancel = { settle() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            val o = offset.value
-                            offset.value = Offset(
-                                o.x + dragAmount.x,
-                                (o.y + dragAmount.y).coerceAtLeast(0f)
-                            )
-                        }
-                    )
-                }
-                .graphicsLayer {
-                    val o = offset.value
-                    val w = size.value.width.toFloat().coerceAtLeast(1f)
-                    val h = size.value.height.toFloat().coerceAtLeast(1f)
-                    translationX = o.x
-                    translationY = o.y
-                    val progress = max(abs(o.x) / w, o.y / h).coerceIn(0f, 1f)
-                    alpha = 1f - 0.7f * progress
-                }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    Icons.Default.Place,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = placeName ?: PLACE_NAME_PLACEHOLDER,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    fontStyle = if (placeName == null) FontStyle.Italic else FontStyle.Normal,
-                    color = if (placeName == null) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "Open selected media",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
  * Container for the interactive map and its heatmap overlay.
- *
- * [onDismissSelected] is called after the user swipes the selected-place bar away.
- * The caller must clear its selection (set [selectedMedia] to null) so the pin is removed too.
  */
 @Composable
 fun PhotoMapViewContainer(
@@ -301,10 +147,6 @@ fun PhotoMapViewContainer(
     loading: Boolean,
     scanProgress: Int,
     scanTotal: Int,
-    selectedMedia: Pair<MediaItem, GeoPoint>? = null,
-    selectedPlaceName: String? = null,
-    onOpenSelected: () -> Unit = {},
-    onDismissSelected: () -> Unit = {},
     onMapReady: (MapView) -> Unit,
     onBoundsChanged: (BoundingBox?) -> Unit,
     modifier: Modifier = Modifier
@@ -314,7 +156,6 @@ fun PhotoMapViewContainer(
     val latestOnBoundsChanged = rememberUpdatedState(onBoundsChanged)
     val heatmapPoints = remember(locatedMedia) { locatedMedia.map { it.second } }
     val heatmapOverlay = remember { PhotoHeatmapOverlay() }
-    val selectedMarker = remember { mutableStateOf<Marker?>(null) }
     val mapInstance = remember { mutableStateOf<MapView?>(null) }
 
     Card(
@@ -407,20 +248,6 @@ fun PhotoMapViewContainer(
                         map.overlays.add(heatmapOverlay)
                     }
 
-                    val selected = selectedMedia
-                    if (selected == null) {
-                        selectedMarker.value?.let { map.overlays.remove(it) }
-                        selectedMarker.value = null
-                    } else {
-                        val marker = selectedMarker.value ?: Marker(map).apply {
-                            icon = ContextCompat.getDrawable(map.context, R.drawable.ic_map_selection_pin)
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                        }.also { selectedMarker.value = it }
-                        marker.position = selected.second
-                        marker.title = selected.first.name
-                        if (!map.overlays.contains(marker)) map.overlays.add(marker)
-                    }
-
                     // Viewport bounds are emitted by map gestures and initial camera setup.
                     // Do not post another bounds update from every AndroidView recomposition.
                     map.invalidate()
@@ -476,18 +303,6 @@ fun PhotoMapViewContainer(
                 modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 10.dp)
             ) {
                 Text("© OpenStreetMap", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-            }
-
-            if (selectedMedia != null) {
-                // key() resets the bar's drag state whenever a different photo is selected.
-                key(selectedMedia.first.uri) {
-                    SelectedPlaceBar(
-                        placeName = selectedPlaceName,
-                        onOpen = onOpenSelected,
-                        onDismiss = onDismissSelected,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
-                }
             }
 
             if (loading && scanTotal > 0) {

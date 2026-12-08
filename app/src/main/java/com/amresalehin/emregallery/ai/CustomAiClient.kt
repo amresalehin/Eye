@@ -561,7 +561,8 @@ class CustomAiClient(
     suspend fun answerFromMediaKnowledge(
         query: String,
         retrievedDocuments: List<Pair<String, String>>,
-        config: AiConfig
+        config: AiConfig,
+        totalMatchingCount: Int = retrievedDocuments.size
     ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
@@ -581,16 +582,17 @@ class CustomAiClient(
                 sourcesJson.put(
                     JSONObject().apply {
                         put("i", idx)
-                        put("source", docText.take(420))
+                        put("source", docText.take(1500))
                     }
                 )
             }
             val prompt = """
                 You are a grounded personal media knowledge assistant (like NotebookLM for a photo/video library).
                 Answer the user's question using ONLY the retrieved media sources below (indexed by "i"). Never invent facts not present in the sources.
+                Total library items matching the search before top-24 selection: $totalMatchingCount.
                 Return ONLY valid JSON with this exact schema:
                 {
-                  "answer": "Concise 1-3 sentence grounded answer based strictly on the retrieved sources.",
+                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources.",
                   "matched_indices": [0, 2]
                 }
                 User question: "$trimmed"

@@ -19,6 +19,7 @@ import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.ClipOnnxEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.semantic.KnowledgeSearchHit
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
@@ -1057,7 +1058,7 @@ class SearchEngine(private val context: Context) {
             val ai: Map<String, AiMediaAnalysis>,
             val ocr: Set<String>,
             val semantic: Map<String, Float>,
-            val knowledge: Map<String, Float>
+            val knowledge: Map<String, KnowledgeSearchHit>
         )
         val indexHits = if (freeText.isBlank() && semanticQuery.isBlank() && q.isBlank()) {
             QueryIndexHits(ai = emptyMap(), ocr = emptySet(), semantic = emptyMap(), knowledge = emptyMap())
@@ -1108,7 +1109,7 @@ class SearchEngine(private val context: Context) {
                                     queryEmbedding = qVec,
                                     minSimilarity = activeSemanticProfile.knowledgeMinSimilarity,
                                     modelId = activeSemanticProfile.knowledgeModelId
-                                ).associate { it.mediaUri to it.similarity }
+                                ).associateBy { it.mediaUri }
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -1128,7 +1129,8 @@ class SearchEngine(private val context: Context) {
         val aiQueryMatches = indexHits.ai
         val ocrMatchUris = indexHits.ocr
         val semanticScoresByUri = indexHits.semantic
-        val knowledgeScoresByUri = indexHits.knowledge
+        val knowledgeHitsByUri = indexHits.knowledge
+        val knowledgeScoresByUri = knowledgeHitsByUri.mapValues { it.value.similarity }
         val coreMatchScores = if (freeText.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
                 val score = computeCoreMatchScore(item, freeText)
@@ -1466,7 +1468,7 @@ class SearchEngine(private val context: Context) {
                             .getOrDefault(emptyMap())
                     }
                     val retrievedDocs = topCandidates.map { item ->
-                        val docText = storedDocs[item.uri] ?: MediaKnowledgeDocumentBuilder.build(
+                        val baseText = storedDocs[item.uri] ?: MediaKnowledgeDocumentBuilder.build(
                             item = item,
                             placeName = PlaceLocationResolver.getCachedPlace(item.uri),
                             peopleNames = customPeopleMap[item.uri].orEmpty(),
@@ -1475,13 +1477,28 @@ class SearchEngine(private val context: Context) {
                             isFavorite = item.uri in favourites,
                             aiAnalysis = aiQueryMatches[item.uri]
                         ).fullText
-                        item.uri to docText
+                        val matchedChunk = knowledgeHitsByUri[item.uri]?.matchedChunkText?.trim().orEmpty()
+                        val enrichedText = if (matchedChunk.isNotBlank() && !baseText.take(1200).contains(matchedChunk)) {
+                            val headerLine = baseText.lineSequence().firstOrNull().orEmpty()
+                            val rest = baseText.removePrefix(headerLine).trim()
+                            buildString {
+                                if (headerLine.isNotBlank()) append(headerLine).append('
+')
+                                append("Matched excerpt: ").append(matchedChunk)
+                                if (rest.isNotBlank()) append('
+').append(rest)
+                            }
+                        } else {
+                            baseText
+                        }
+                        item.uri to enrichedText
                     }
                     val kbAnswer = runCatching {
                         aiClient.answerFromMediaKnowledge(
                             query = q,
                             retrievedDocuments = retrievedDocs,
-                            config = aiConfig
+                            config = aiConfig,
+                            totalMatchingCount = rankedFinalList.size
                         ).getOrNull()
                     }.getOrNull()
                     if (kbAnswer != null) {

@@ -34,6 +34,36 @@ object AiOcrEnricher {
     const val LANGUAGE_CODE = "enriched"
     private const val DEFAULT_THREADS = 4
     private const val MAX_INPUT_CHARS = 6000
+    private const val PREFS_NAME = "deep_read_vlm_prefs"
+    private const val KEY_CUSTOM_ENRICHMENT_PROMPT = "custom_ai_ocr_enrichment_prompt"
+
+    val DEFAULT_ENRICHMENT_INSTRUCTIONS: String = """
+        You are an OCR post-processor. Clean and structure the following raw OCR text without inventing facts, numbers, or names.
+        Rules:
+        - Fix broken line wraps, obvious OCR character typos, and reading order in clean_text.
+        - Preserve all numbers, dates, amounts, and proper nouns verbatim.
+        - Set has_meaningful_text to false if the input is only random symbols or unreadable noise.
+        - Set document_type to a short lowercase label (e.g. receipt, note, screenshot, book_page, form, sign, other).
+        - Write a 1-sentence summary and 2 to 5 concise tags.
+    """.trimIndent()
+
+    fun getCustomEnrichmentPrompt(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_CUSTOM_ENRICHMENT_PROMPT, "").orEmpty()
+    }
+
+    fun setCustomEnrichmentPrompt(context: Context, prompt: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty() || trimmed == DEFAULT_ENRICHMENT_INSTRUCTIONS) {
+            prefs.edit().remove(KEY_CUSTOM_ENRICHMENT_PROMPT).apply()
+        } else {
+            prefs.edit().putString(KEY_CUSTOM_ENRICHMENT_PROMPT, trimmed).apply()
+        }
+    }
+
+    fun resolveEnrichmentInstructions(context: Context): String =
+        getCustomEnrichmentPrompt(context).trim().ifBlank { DEFAULT_ENRICHMENT_INSTRUCTIONS }
 
     /**
      * GBNF grammar enforced at sampling time by llama.cpp:
@@ -81,7 +111,7 @@ object AiOcrEnricher {
             )
         }
 
-        val prompt = buildEnrichmentPrompt(trimmedInput)
+        val prompt = buildEnrichmentPrompt(trimmedInput, resolveEnrichmentInstructions(context))
         val rawJson = backend.generateText(
             modelPath = gguf.absolutePath,
             prompt = prompt,
@@ -134,20 +164,19 @@ object AiOcrEnricher {
         }
     }
 
-    internal fun buildEnrichmentPrompt(rawOcrText: String): String = """
-        You are an OCR post-processor. Clean and structure the following raw OCR text without inventing facts, numbers, or names.
-        Return ONLY valid JSON matching the required schema:
-        {"has_meaningful_text":true,"document_type":"receipt","summary":"1-sentence summary","clean_text":"Cleaned verbatim text","tags":["Tag 1","Tag 2"]}
-        Rules:
-        - Fix broken line wraps, obvious OCR character typos, and reading order in clean_text.
-        - Preserve all numbers, dates, amounts, and proper nouns verbatim.
-        - Set has_meaningful_text to false if the input is only random symbols or unreadable noise.
-        - Set document_type to a short lowercase label (e.g. receipt, note, screenshot, book_page, form, sign, other).
-        - Write a 1-sentence summary and 2 to 5 concise tags.
-
-        RAW OCR TEXT:
-        $rawOcrText
-    """.trimIndent()
+    internal fun buildEnrichmentPrompt(
+        rawOcrText: String,
+        instructions: String = DEFAULT_ENRICHMENT_INSTRUCTIONS
+    ): String {
+        val effectiveInstructions = instructions.trim().ifBlank { DEFAULT_ENRICHMENT_INSTRUCTIONS }
+        return buildString {
+            append(effectiveInstructions)
+            append("\n\nReturn ONLY valid JSON matching the required schema:\n")
+            append("{\"has_meaningful_text\":true,\"document_type\":\"receipt\",\"summary\":\"1-sentence summary\",\"clean_text\":\"Cleaned verbatim text\",\"tags\":[\"Tag 1\",\"Tag 2\"]}")
+            append("\n\nRAW OCR TEXT:\n")
+            append(rawOcrText)
+        }
+    }
 
     internal fun parseEnrichmentJson(
         rawOutput: String,

@@ -26,6 +26,7 @@ class AiOcrEnricherTest {
         context = ApplicationProvider.getApplicationContext()
         LlamaCppBridge.customBackend = null
         DeepReadModel.entries.forEach { DeepReadModelManager.deleteModel(context, it) }
+        AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
     }
 
     @Test
@@ -114,6 +115,52 @@ class AiOcrEnricherTest {
             context = context,
             rawOcrText = "Sample text",
             model = DeepReadModel.GLM_OCR_0_9B
+        )
+    }
+
+    @Test
+    fun usesCustomEnrichmentPromptWhilePreservingSchemaAndRawText() {
+        val model = DeepReadModel.LFM2_5_VL_450M
+        val dir = DeepReadModelManager.getModelDir(context, model)
+        dir.mkdirs()
+        writeDummyFile(DeepReadModelManager.ggufFile(context, model), "GGUF", 1_100_000L)
+
+        val customPrompt = "Clean OCR text and normalize Indian medical prescriptions accurately."
+        AiOcrEnricher.setCustomEnrichmentPrompt(context, customPrompt)
+        assertEquals(customPrompt, AiOcrEnricher.resolveEnrichmentInstructions(context))
+
+        var capturedPrompt = ""
+        val fakeBackend = object : DeepReadBackend {
+            override fun isAvailable(): Boolean = true
+            override fun extractDocument(
+                modelPath: String, mmprojPath: String, imagePath: String,
+                prompt: String, maxTokens: Int, threads: Int
+            ): String = error("unused")
+
+            override fun generateText(
+                modelPath: String, prompt: String, grammar: String?,
+                maxTokens: Int, threads: Int
+            ): String {
+                capturedPrompt = prompt
+                return """{"has_meaningful_text":true,"document_type":"note","summary":"Rx note.","clean_text":"Tab Paracetamol 500mg","tags":["Prescription"]}"""
+            }
+        }
+
+        AiOcrEnricher.enrichText(
+            context = context,
+            rawOcrText = "Tab Paracetam0l 500mg",
+            model = model,
+            backend = fakeBackend
+        )
+
+        assertTrue(capturedPrompt.contains(customPrompt))
+        assertTrue(capturedPrompt.contains("has_meaningful_text"))
+        assertTrue(capturedPrompt.contains("Tab Paracetam0l 500mg"))
+
+        AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
+        assertEquals(
+            AiOcrEnricher.DEFAULT_ENRICHMENT_INSTRUCTIONS,
+            AiOcrEnricher.resolveEnrichmentInstructions(context)
         )
     }
 

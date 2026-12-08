@@ -301,7 +301,6 @@ class SearchEngine(private val context: Context) {
                 compareByDescending<Map.Entry<String, List<MediaItem>>> { it.value.size }
                     .thenBy { it.key.lowercase(Locale.ROOT) }
             )
-            .take(8)
             .map { (folderPath, folderMedia) ->
                 val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
                 DiscoveryEntityItem(
@@ -411,7 +410,7 @@ class SearchEngine(private val context: Context) {
         }
 
         val peopleItems = mutableListOf<DiscoveryEntityItem>()
-        for (summary in personSummaries.take(8)) {
+        for (summary in personSummaries) {
             val photoCount = personPhotoCounts[summary.id]?.mediaUris?.size ?: 0
             peopleItems.add(
                 DiscoveryEntityItem(
@@ -513,7 +512,6 @@ class SearchEngine(private val context: Context) {
                 compareByDescending<Map.Entry<String, List<MediaItem>>> { it.value.size }
                     .thenBy { it.key.lowercase(Locale.ROOT) }
             )
-            .take(8)
             .map { (folderPath, folderMedia) ->
                 val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
                 DiscoveryEntityItem(
@@ -774,7 +772,7 @@ class SearchEngine(private val context: Context) {
             compareByDescending<Pair<Triple<PersonSummary, PersonMediaIndex, String>, Int>> { it.second }
                 .thenByDescending { it.first.second.faceCount }
                 .thenBy { it.first.first.displayName.lowercase(Locale.ROOT) }
-        ).map { it.first }.take(2)
+        ).map { it.first }.take(8)
 
         for ((person, index, sampleUri) in matchingPeople) {
             val photoCount = index.mediaUris.size
@@ -795,10 +793,10 @@ class SearchEngine(private val context: Context) {
 
         // Custom people suggestions use matching URIs from FTS when the enrichment
         // index is ready. Before its first sync, retain the in-memory compatibility path.
-        if (matchingPeople.size < 2) {
+        if (matchingPeople.size < 8) {
             val peopleUris = customPeopleMap.keys.filter { mediaLookup[it]?.isVideo == false }
             val peopleNames = customPeopleMap.values.asSequence().flatten()
-            val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
+            val remainingSlots = (8 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
             peopleNames.distinct()
                 .mapNotNull { name ->
                     val s = FuzzySearchMatcher.score(name, effectiveQuery)
@@ -871,6 +869,39 @@ class SearchEngine(private val context: Context) {
                     thumbnailUri = album.mediaUris.firstOrNull(),
                     targetQuery = album.name,
                     targetFilter = SearchFilterState(selectedAlbumId = album.id)
+                )
+            )
+        }
+
+        // 4b. Matching Device Folders
+        val matchingFolders = media.asSequence()
+            .filterNot { it.isTrashed }
+            .groupBy { it.relativePath.trim().trim('/') }
+            .entries
+            .mapNotNull { (folderPath, folderMedia) ->
+                val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
+                val score = maxOf(
+                    FuzzySearchMatcher.score(folderName, effectiveQuery),
+                    FuzzySearchMatcher.score(folderPath, effectiveQuery)
+                )
+                if (score > 0 && folderMedia.isNotEmpty()) Triple(folderPath, folderName, folderMedia) to score else null
+            }
+            .sortedWith(
+                compareByDescending<Pair<Triple<String, String, List<MediaItem>>, Int>> { it.second }
+                    .thenByDescending { it.first.third.size }
+            )
+            .map { it.first }
+            .take(8)
+        for ((folderPath, folderName, folderMedia) in matchingFolders) {
+            suggestions.add(
+                SearchSuggestion(
+                    id = "folder_$folderPath",
+                    type = SuggestionType.ALBUM,
+                    title = folderName,
+                    subtitle = "${folderMedia.size} items · Folder",
+                    thumbnailUri = folderMedia.firstOrNull()?.uri,
+                    targetQuery = folderName,
+                    targetFilter = SearchFilterState(selectedAlbumId = "folder:$folderPath")
                 )
             )
         }

@@ -5,11 +5,9 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
 import android.util.LruCache
-import androidx.exifinterface.media.ExifInterface
+import com.amresalehin.emregallery.face.FaceImageDecoder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -402,43 +400,15 @@ object ClipOnnxEngine {
         targetSize: Int,
         centerCrop: Boolean
     ): Bitmap? {
-        val cr = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        var sampleSize = 1
-        val minDim = min(bounds.outWidth, bounds.outHeight)
-        while (minDim / (sampleSize * 2) >= targetSize) {
-            sampleSize *= 2
-        }
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
-            ?: return null
-
-        val rotation = runCatching {
-            cr.openInputStream(uri)?.use { input ->
-                when (ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
-
-        val oriented = if (rotation != 0f) {
-            val matrix = Matrix().apply { postRotate(rotation) }
-            val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-            if (rotated !== decoded) decoded.recycle()
-            rotated
-        } else {
-            decoded
-        }
+        // Reuse the established 4-tier FaceImageDecoder pipeline (file://, Android 9+ ImageDecoder
+        // with HEIC/AVIF/WebP + full EXIF orientation/mirroring + ARGB_8888, ParcelFileDescriptor,
+        // and buffered stream fallback). Request 2x targetSize so power-of-2 sampleSize never
+        // undersamples the shorter edge below targetSize prior to center-crop / resize.
+        val oriented = FaceImageDecoder.decodeOrientedImage(
+            context = context,
+            uri = uri,
+            maxDimension = targetSize * 2
+        )?.bitmap ?: return null
 
         val resized = if (centerCrop) {
             centerCropAndScale(oriented, targetSize)

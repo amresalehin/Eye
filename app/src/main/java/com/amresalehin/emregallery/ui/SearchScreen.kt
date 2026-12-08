@@ -27,6 +27,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.*
 import com.amresalehin.emregallery.ai.AiStoreEvents
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
 import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.FaceStoreEvents
@@ -136,6 +139,9 @@ fun SearchScreen(
 
     // Search & Filter State
     var filterState by remember { mutableStateOf(SearchFilterState()) }
+    var aiNaturalSearchEnabled by remember { mutableStateOf(false) }
+    val aiPrefs = remember(context) { AiPreferencesManager(context.applicationContext) }
+    val aiConfig by aiPrefs.aiConfig.collectAsState(initial = AiConfig())
     var pendingLocationFilter by remember { mutableStateOf<SearchFilterState?>(null) }
     val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -229,7 +235,8 @@ fun SearchScreen(
         aiUpdateTick,
         ocrIndexTick,
         faceEngineId,
-        faceStoreUpdateTick
+        faceStoreUpdateTick,
+        aiNaturalSearchEnabled
     ) { Any() }
     var completedSearchRequestKey by remember { mutableStateOf<Any?>(null) }
     val isSearchRunning = shouldComputeSearchResults &&
@@ -239,6 +246,9 @@ fun SearchScreen(
     }
     LaunchedEffect(Unit) {
         SemanticStoreEvents.updates.collect { aiUpdateTick++ }
+    }
+    LaunchedEffect(Unit) {
+        MediaKnowledgeEvents.updates.collect { aiUpdateTick++ }
     }
     // Mirror AlbumsScreen's face-card refresh triggers. Face indexing can update
     // media rows before the aggregate person list emits its people-level event.
@@ -353,7 +363,8 @@ fun SearchScreen(
                 favourites = favourites,
                 sortOrder = sortOrder,
                 mediaByUri = allMediaByUri,
-                faceEngineId = faceEngineId
+                faceEngineId = faceEngineId,
+                useAiQueryTranslation = aiNaturalSearchEnabled
             )
             // Do not publish results from a request which was cancelled by newer input.
             currentCoroutineContext().ensureActive()
@@ -455,6 +466,18 @@ fun SearchScreen(
                 hasActiveFilters = !filterState.isDefault,
                 showResultActions = isResultsScreen,
                 onOpenViewOptionsSheet = { showViewOptionsSheet = true },
+                aiNaturalSearchEnabled = aiNaturalSearchEnabled,
+                onToggleAiNaturalSearch = {
+                    if (!aiNaturalSearchEnabled && (!aiConfig.enabled || !aiConfig.isConfigured)) {
+                        Toast.makeText(
+                            context,
+                            "Configure and enable an AI provider in Settings to use AI search.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        aiNaturalSearchEnabled = !aiNaturalSearchEnabled
+                    }
+                },
                 focusRequester = focusRequester,
                 isDark = isDark
             )
@@ -516,6 +539,41 @@ fun SearchScreen(
             Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                 when {
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            val kbAnswer = searchResultsData.aiKnowledgeAnswer
+                            if (!kbAnswer.isNullOrBlank() && !isSearchRunning) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp)
+                                        .testTag("search_knowledge_answer_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(top = 2.dp, end = 10.dp)
+                                                .size(16.dp)
+                                        )
+                                        Text(
+                                            text = kbAnswer,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp,
+                                                color = textColor
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         SubmittedResultsContent(
                             query = query,
                             resultsData = searchResultsData,
@@ -541,6 +599,8 @@ fun SearchScreen(
                             onAddSelectedToAlbum = onAddSelectedToAlbum,
                             isDark = isDark
                         )
+                            }
+                        }
                     }
 
                     stage == SearchStage.TYPING -> {

@@ -1,0 +1,86 @@
+package com.amresalehin.emregallery.semantic
+
+import com.amresalehin.emregallery.ai.AiMediaAnalysis
+import com.amresalehin.emregallery.ai.CustomAiClient
+import com.amresalehin.emregallery.data.MediaItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaKnowledgeBaseTest {
+
+    @Test
+    fun wordPieceTokenizerHandlesSubwordsAccentsAndSpecialTokens() {
+        val vocab = mapOf(
+            "[PAD]" to 0,
+            "[UNK]" to 100,
+            "[CLS]" to 101,
+            "[SEP]" to 102,
+            "cafe" to 200,
+            "play" to 201,
+            "##ing" to 202,
+            "." to 203
+        )
+        val tok = WordPieceTokenizer(vocab = vocab, maxLength = 16)
+        val encoded = tok.tokenize("Café playing.")
+
+        assertEquals(6, encoded.inputIds.size)
+        assertEquals(101L, encoded.inputIds[0]) // [CLS]
+        assertEquals(200L, encoded.inputIds[1]) // cafe
+        assertEquals(201L, encoded.inputIds[2]) // play
+        assertEquals(202L, encoded.inputIds[3]) // ##ing
+        assertEquals(203L, encoded.inputIds[4]) // .
+        assertEquals(102L, encoded.inputIds[5]) // [SEP]
+    }
+
+    @Test
+    fun documentBuilderSynthesizesFullMediaMetadataAndChunksLongOcr() {
+        val item = MediaItem(
+            id = 42L,
+            uri = "content://media/external/images/media/42",
+            name = "IMG_20260314_193000.jpg",
+            dateAddedSeconds = 1773516600L,
+            dateTakenMillis = 1773516600_000L,
+            isVideo = false,
+            relativePath = "DCIM/Camera/"
+        )
+        val longOcr = (1..220).joinToString(" ") { "word$it" }
+        val doc = MediaKnowledgeDocumentBuilder.build(
+            item = item,
+            placeName = "Kolkata",
+            peopleNames = listOf("Mom"),
+            albumNames = listOf("Family Dinner"),
+            customTags = listOf("celebration"),
+            isFavorite = true,
+            ocrText = longOcr,
+            aiAnalysis = AiMediaAnalysis(
+                mediaUri = item.uri,
+                title = "Family Celebration Dinner",
+                description = "Cake and dinner table at a restaurant",
+                tags = listOf("Dinner", "Cake"),
+                suggestedCollection = "Family"
+            )
+        )
+
+        assertTrue(doc.fullText.contains("Kolkata"))
+        assertTrue(doc.fullText.contains("Mom"))
+        assertTrue(doc.fullText.contains("Family Celebration Dinner"))
+        assertTrue(doc.fullText.contains("word1"))
+        assertTrue(doc.chunks.size >= 2)
+
+        val docWithoutOcr = MediaKnowledgeDocumentBuilder.build(item = item, placeName = "Kolkata")
+        assertNotEquals(doc.contentHash, docWithoutOcr.contentHash)
+    }
+
+    @Test
+    fun parsesGroundedKnowledgeAnswerJson() {
+        val client = CustomAiClient()
+        val uris = listOf("content://media/1", "content://media/2", "content://media/3")
+        val raw = """{"answer":"The celebration dinner with Mom was in Kolkata on March 14, 2026.","matched_indices":[2, 0]}"""
+        val res = client.parseKnowledgeAnswerJson(raw, uris)
+
+        assertEquals("The celebration dinner with Mom was in Kolkata on March 14, 2026.", res.answer)
+        assertEquals(listOf("content://media/3", "content://media/1"), res.matchingUris)
+    }
+}

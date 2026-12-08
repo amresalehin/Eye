@@ -155,7 +155,7 @@ fun SemanticIndexingCard(
                             val mbTotal = (semanticState.downloadTotalBytes / (1024L * 1024L)).coerceAtLeast(1L)
                             "${SemanticSearchConstants.MODEL_DISPLAY_NAME} · $mbDone / $mbTotal MB"
                         }
-                        !semanticState.isModelInstalled -> "${SemanticSearchConstants.MODEL_DISPLAY_NAME} · ~155 MB"
+                        !semanticState.isModelInstalled -> "MiniLM + CLIP · ~178 MB"
                         else -> "${numberFormat.format(semanticState.processed)} / ${numberFormat.format(scopedTotal)} · $percent%"
                     }
                     Text(

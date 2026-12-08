@@ -10,7 +10,10 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
+import android.util.LruCache
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
+import com.amresalehin.emregallery.data.NaturalLanguageKnownEntities
+import com.amresalehin.emregallery.data.preferences.isLocalEndpoint
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
@@ -61,6 +64,21 @@ internal data class AiPromptMediaMetadata(
 data class AiSearchMatchResult(
     val matchingUris: List<String>,
     val summary: String
+)
+
+data class AiNaturalQueryTranslation(
+    val structuredQuery: String,
+    val visualQuery: String,
+    val keywords: List<String>,
+    val summary: String
+) {
+    val hasUsefulOutput: Boolean
+        get() = structuredQuery.isNotBlank() || visualQuery.isNotBlank() || keywords.isNotEmpty()
+}
+
+data class AiKnowledgeAnswerResult(
+    val answer: String,
+    val matchingUris: List<String>
 )
 
 data class CapabilityCheckResult(
@@ -442,6 +460,171 @@ class CustomAiClient(
     private fun semanticSummary(obj: JSONObject, uris: List<String>): String =
         obj.optString("summary", "").trim()
             .ifBlank { if (uris.isEmpty()) "No AI matches found." else "Found ${uris.size} matching items." }
+
+    /**
+     * Translates an open-ended or indirect natural language gallery query into
+     * structured SearchQueryParser operators, a concise CLIP visual description,
+     * and fallback keywords using the user's configured LLM provider.
+     */
+    suspend fun translateNaturalLanguageQuery(
+        query: String,
+        nowMillis: Long,
+        knownEntities: NaturalLanguageKnownEntities,
+        config: AiConfig
+    ): Result<AiNaturalQueryTranslation> = withContext(Dispatchers.IO) {
+        suspendRunCatching {
+            require(config.enabled) { "AI features are currently paused." }
+            validateCredentials(config)
+            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+                error("Strict local-only mode is enabled.")
+            }
+            val trimmed = query.trim()
+            require(trimmed.isNotEmpty()) { "Enter a search query." }
+
+            val cacheKey = "${config.modelId.trim()}|${trimmed.lowercase(Locale.ROOT)}"
+            queryTranslationCache.get(cacheKey)?.let { return@suspendRunCatching it }
+
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+            val prompt = buildNaturalQueryTranslationPrompt(trimmed, todayStr, knownEntities)
+            val raw = executePrompt(
+                adapter = selectAdapter(config.normalizedBaseUrl),
+                prompt = prompt,
+                jpegBase64 = null,
+                config = config,
+                expectJson = true
+            )
+            val parsed = parseNaturalQueryTranslationJson(raw)
+            if (parsed.hasUsefulOutput) {
+                queryTranslationCache.put(cacheKey, parsed)
+            }
+            parsed
+        }
+    }
+
+    internal fun buildNaturalQueryTranslationPrompt(
+        query: String,
+        todayIsoDate: String,
+        entities: NaturalLanguageKnownEntities
+    ): String {
+        val people = entities.peopleNames.take(40).joinToString(", ")
+        val places = entities.placeNames.take(40).joinToString(", ")
+        val albums = entities.albumNames.take(30).joinToString(", ")
+        val folders = entities.folderNames.take(30).joinToString(", ")
+        val tags = entities.tagNames.take(40).joinToString(", ")
+        return """
+            You translate natural-language photo gallery queries into structured search operators and visual search terms.
+            Today's date is $todayIsoDate.
+            Supported operators: type:(photo|video|gif|screenshot), year:YYYY or YYYY..YYYY, month:jan..dec, date:today|yesterday|lastweek|lastmonth|YYYY-MM-DD, before:YYYY-MM, after:YYYY-MM, season:spring|summer|monsoon|autumn|winter, time:morning|afternoon|evening|night|goldenhour, day:mon..sun|weekend|weekday, person:"Name", place:"Name", album:"Name", folder:"Name", tag:"Name", is:favorite|selfie|solo|couple|group|edited|hdr|raw, has:face|text|gps|ai, duration:>1m|<30s|short|long, size:>5mb|large|small, orientation:portrait|landscape|square|panorama, resolution:4k|hd, source:whatsapp|camera|downloads|instagram, sort:newest|oldest|largest|longest, limit:N. Prefix with - to negate.
+            Known library entities (use exact spelling only when relevant):
+            - People: ${people.ifBlank { "(none)" }}
+            - Places: ${places.ifBlank { "(none)" }}
+            - Albums: ${albums.ifBlank { "(none)" }}
+            - Folders: ${folders.ifBlank { "(none)" }}
+            - Tags: ${tags.ifBlank { "(none)" }}
+            Return ONLY valid JSON with this exact schema:
+            {
+              "structured_query": "only valid operator clauses separated by spaces, or empty string",
+              "visual_query": "short concrete visual scene description for CLIP image search, or empty string",
+              "keywords": ["concise", "search", "keywords"],
+              "summary": "short 3-8 word summary of the interpreted intent"
+            }
+            User query: "$query"
+        """.trimIndent()
+    }
+
+    internal fun parseNaturalQueryTranslationJson(rawText: String): AiNaturalQueryTranslation {
+        val obj = extractJsonObject(rawText)
+        val structured = obj.optString("structured_query", "").trim()
+        val visual = obj.optString("visual_query", "").trim()
+        val kwArr = obj.optJSONArray("keywords") ?: JSONArray()
+        val keywords = buildList {
+            for (i in 0 until kwArr.length()) {
+                val tok = kwArr.optString(i, "").trim()
+                if (tok.length >= 2) add(tok)
+            }
+        }.distinct().take(8)
+        val summary = obj.optString("summary", "").trim()
+        return AiNaturalQueryTranslation(
+            structuredQuery = structured,
+            visualQuery = visual,
+            keywords = keywords,
+            summary = summary
+        )
+    }
+
+    /**
+     * NotebookLM-style grounded Q&A over top-K retrieved MediaKnowledgeDocuments.
+     * Only the compact retrieved knowledge excerpts (never raw images or the full
+     * MediaStore) are sent to the configured LLM, returning a grounded answer and
+     * re-ranked matching URIs.
+     */
+    suspend fun answerFromMediaKnowledge(
+        query: String,
+        retrievedDocuments: List<Pair<String, String>>,
+        config: AiConfig
+    ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
+        suspendRunCatching {
+            require(config.enabled) { "AI features are currently paused." }
+            validateCredentials(config)
+            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+                error("Strict local-only mode is enabled.")
+            }
+            val trimmed = query.trim()
+            require(trimmed.isNotEmpty()) { "Enter a search query." }
+            if (retrievedDocuments.isEmpty()) {
+                return@suspendRunCatching AiKnowledgeAnswerResult("", emptyList())
+            }
+
+            val docs = retrievedDocuments.take(24)
+            val sourcesJson = JSONArray()
+            docs.forEachIndexed { idx, (_, docText) ->
+                sourcesJson.put(
+                    JSONObject().apply {
+                        put("i", idx)
+                        put("source", docText.take(420))
+                    }
+                )
+            }
+            val prompt = """
+                You are a grounded personal media knowledge assistant (like NotebookLM for a photo/video library).
+                Answer the user's question using ONLY the retrieved media sources below (indexed by "i"). Never invent facts not present in the sources.
+                Return ONLY valid JSON with this exact schema:
+                {
+                  "answer": "Concise 1-3 sentence grounded answer based strictly on the retrieved sources.",
+                  "matched_indices": [0, 2]
+                }
+                User question: "$trimmed"
+                Retrieved media sources:
+                $sourcesJson
+            """.trimIndent()
+            val raw = executePrompt(
+                adapter = selectAdapter(config.normalizedBaseUrl),
+                prompt = prompt,
+                jpegBase64 = null,
+                config = config,
+                expectJson = true
+            )
+            parseKnowledgeAnswerJson(raw, docs.map { it.first })
+        }
+    }
+
+    internal fun parseKnowledgeAnswerJson(
+        rawText: String,
+        indexedUris: List<String>
+    ): AiKnowledgeAnswerResult {
+        val obj = extractJsonObject(rawText)
+        val answer = obj.optString("answer", "").trim()
+        val arr = obj.optJSONArray("matched_indices") ?: JSONArray()
+        val uris = mutableListOf<String>()
+        for (k in 0 until arr.length()) {
+            val idx = arr.optInt(k, -1)
+            if (idx in indexedUris.indices) {
+                val uri = indexedUris[idx]
+                if (uri !in uris) uris.add(uri)
+            }
+        }
+        return AiKnowledgeAnswerResult(answer = answer, matchingUris = uris)
+    }
 
     private fun validateCredentials(config: AiConfig) {
         require(config.normalizedBaseUrl.isNotBlank()) { "Base URL is required." }
@@ -1184,6 +1367,8 @@ class CustomAiClient(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        private val queryTranslationCache = object : LruCache<String, AiNaturalQueryTranslation>(32) {}
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

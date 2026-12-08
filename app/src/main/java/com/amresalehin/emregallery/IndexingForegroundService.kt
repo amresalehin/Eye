@@ -30,6 +30,9 @@ import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.ClipOnnxEngine
+import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
@@ -556,6 +559,15 @@ class IndexingForegroundService : Service() {
         }
     }
 
+    private suspend fun loadAllVisibleMedia(): List<MediaItem> {
+        val prefsRepo = PreferencesRepository.getInstance(applicationContext)
+        val hiddenUris = runCatching { prefsRepo.hidden.first() }.getOrDefault(emptySet())
+        val binUris = runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
+        return MediaRepository(contentResolver).loadMedia().filterNot {
+            it.isTrashed || it.uri in hiddenUris || it.uri in binUris
+        }
+    }
+
     private fun updateState(
         task: String? = null,
         running: Boolean? = null,
@@ -916,29 +928,63 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runSemantic(rescanAll: Boolean) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        check(SemanticModelManager.isInstalled(applicationContext)) {
-            "CLIP semantic search model is not downloaded yet."
+        val hasClip = SemanticModelManager.isInstalled(applicationContext)
+        val hasKnowledge = SemanticModelManager.isKnowledgeModelInstalled(applicationContext)
+        check(hasClip || hasKnowledge) {
+            "Semantic search models are not downloaded yet."
         }
-        val store = SemanticEmbeddingStore.getInstance(applicationContext)
+        val clipStore = SemanticEmbeddingStore.getInstance(applicationContext)
+        val knowledgeStore = MediaKnowledgeStore.getInstance(applicationContext)
         if (rescanAll) {
-            store.clearAll()
+            clipStore.clearAll()
+            knowledgeStore.clearAll()
         }
-        val photos = SemanticIndexingSettings.filterMediaForSemanticIndexing(
+        val allMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(
             context = applicationContext,
-            media = loadPhotos()
+            media = loadAllVisibleMedia()
         ) { it.relativePath }
-        val total = photos.size
+        val total = allMedia.size
         if (total == 0) {
             updateState(task = TASK_SEMANTIC, running = false, processed = 0, total = 0)
             return
         }
 
-        val alreadyIndexed = if (rescanAll) emptySet() else store.getIndexedUris()
-        var processed = photos.count { it.uri in alreadyIndexed }
-        updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = null)
+        // Snapshot auxiliary metadata across the full MediaStore once per indexing run.
+        val prefsRepo = PreferencesRepository.getInstance(applicationContext)
+        val favourites = runCatching { prefsRepo.favourites.first() }.getOrDefault(emptySet())
+        val customTagsMap = runCatching { prefsRepo.customTags.first() }.getOrDefault(emptyMap())
+        val customPeopleMap = runCatching { prefsRepo.customPeople.first() }.getOrDefault(emptyMap())
+        val customAlbums = runCatching { prefsRepo.customAlbums.first() }.getOrDefault(emptyList())
+        val albumsByUri = HashMap<String, MutableList<String>>()
+        for (album in customAlbums) {
+            for (u in album.mediaUris) {
+                albumsByUri.getOrPut(u) { mutableListOf() }.add(album.name)
+            }
+        }
+        val aiAnalyses = runCatching { AiMetadataStore.getInstance(applicationContext).getAllCompleted() }.getOrDefault(emptyMap())
+        val exifMap = runCatching { com.amresalehin.emregallery.data.ExifMetadataCache.getInstance(applicationContext).loadAll() }.getOrDefault(emptyMap())
+        val faceStore = FaceClusterStore.getInstance(applicationContext)
+        val activeFaceEngine = FaceRecognitionSettings.getActiveEngine(applicationContext)
+        val faceCounts = runCatching { faceStore.getFaceCountsByMediaUri(activeFaceEngine) }.getOrDefault(emptyMap())
+        val namedPeopleByUri = HashMap<String, MutableList<String>>()
+        runCatching {
+            val summaries = faceStore.personSummaries(includeHidden = false, engineId = activeFaceEngine)
+                .filter { it.isNamed && it.displayName.isNotBlank() }
+            val index = faceStore.personMediaIndex(activeFaceEngine, allMedia.filterNot { it.isVideo }.map { it.uri })
+            for (summary in summaries) {
+                index[summary.id]?.mediaUris?.forEach { uri ->
+                    namedPeopleByUri.getOrPut(uri) { mutableListOf() }.add(summary.displayName)
+                }
+            }
+        }
+
+        val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris()
+        val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes()
+        var processed = 0
+        updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = 0, total = total, error = null)
 
         try {
-            for (item in photos) {
+            for (item in allMedia) {
                 currentCoroutineContext().ensureActive()
                 val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
                 if (pauseSignal.value) {
@@ -946,31 +992,59 @@ class IndexingForegroundService : Service() {
                     pauseSignal.first { !it }
                     updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total)
                 }
-                if (!rescanAll && item.uri in alreadyIndexed) continue
 
-                updateState(
-                    task = TASK_SEMANTIC,
-                    running = true,
-                    paused = false,
-                    processed = processed,
-                    total = total,
-                    currentItemName = item.name
-                )
-                val vec = runCatching {
-                    ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri))
-                }.getOrNull()
-                if (vec != null) {
-                    store.saveEmbedding(item.uri, vec)
+                // 1. Build & embed unified MediaKnowledgeDocument (all-MiniLM-L6-v2) if new or metadata changed.
+                if (hasKnowledge) {
+                    val ocrText = if (item.isVideo) null else runCatching {
+                        TesseractOcr.readCachedResult(applicationContext, Uri.parse(item.uri))
+                    }.getOrNull()
+                    val people = buildList {
+                        addAll(namedPeopleByUri[item.uri].orEmpty())
+                        addAll(customPeopleMap[item.uri].orEmpty())
+                    }
+                    val doc = MediaKnowledgeDocumentBuilder.build(
+                        item = item,
+                        placeName = com.amresalehin.emregallery.data.PlaceLocationResolver.getCachedPlace(item.uri),
+                        peopleNames = people,
+                        faceCount = faceCounts[item.uri] ?: 0,
+                        albumNames = albumsByUri[item.uri].orEmpty(),
+                        customTags = customTagsMap[item.uri].orEmpty(),
+                        isFavorite = item.uri in favourites,
+                        ocrText = ocrText,
+                        aiAnalysis = aiAnalyses[item.uri],
+                        exif = exifMap[item.uri]
+                    )
+                    if (rescanAll || existingHashes[item.uri] != doc.contentHash) {
+                        val chunkVecs = doc.chunks.mapNotNull { chunk ->
+                            runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk) }.getOrNull()
+                        }
+                        if (chunkVecs.size == doc.chunks.size) {
+                            knowledgeStore.saveDocumentWithEmbeddings(doc, chunkVecs)
+                        }
+                    }
                 }
+
+                // 2. Encode raw photo pixels with CLIP ViT-B/32 for visual similarity.
+                if (hasClip && !item.isVideo && (rescanAll || item.uri !in alreadyClip)) {
+                    val vec = runCatching {
+                        ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri))
+                    }.getOrNull()
+                    if (vec != null) {
+                        clipStore.saveEmbedding(item.uri, vec)
+                    }
+                }
+
                 processed++
-                updateState(
-                    task = TASK_SEMANTIC,
-                    running = true,
-                    paused = false,
-                    processed = processed,
-                    total = total,
-                    currentItemName = item.name
-                )
+                if (processed % 4 == 0 || processed == total) {
+                    updateState(
+                        task = TASK_SEMANTIC,
+                        running = true,
+                        paused = false,
+                        processed = processed,
+                        total = total,
+                        currentItemName = item.name
+                    )
+                }
             }
         } finally {
             ClipOnnxEngine.closeVisionSession()

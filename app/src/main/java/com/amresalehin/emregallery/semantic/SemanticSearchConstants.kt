@@ -23,8 +23,20 @@ object SemanticSearchConstants {
     const val MERGES_URL =
         "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/merges.txt"
 
-    const val ESTIMATED_TOTAL_BYTES = 155L * 1024L * 1024L
-    const val MIN_FREE_SPACE_BYTES = 210L * 1024L * 1024L
+    // On-device MiniLM text knowledge embedder (full MediaStore knowledge base)
+    const val KNOWLEDGE_MODEL_ID = "all-MiniLM-L6-v2-q8"
+    const val KNOWLEDGE_MODEL_FILENAME = "minilm_l6_v2_quantized.onnx"
+    const val KNOWLEDGE_VOCAB_FILENAME = "minilm_vocab.txt"
+    const val KNOWLEDGE_MODEL_URL =
+        "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx"
+    const val KNOWLEDGE_VOCAB_URL =
+        "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/vocab.txt"
+    const val KNOWLEDGE_EMBEDDING_DIM = 384
+    const val KNOWLEDGE_MAX_TOKENS = 256
+    const val KNOWLEDGE_MIN_SIMILARITY = 0.28f
+
+    const val ESTIMATED_TOTAL_BYTES = 178L * 1024L * 1024L
+    const val MIN_FREE_SPACE_BYTES = 240L * 1024L * 1024L
 
     const val IMAGE_SIZE = 224
     const val EMBEDDING_DIM = 512

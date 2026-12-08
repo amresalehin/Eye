@@ -27,6 +27,7 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.OcrIndexingSettings
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
@@ -53,6 +54,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
     private val semanticStore = SemanticEmbeddingStore.getInstance(context.applicationContext)
+    private val knowledgeStore = MediaKnowledgeStore.getInstance(context.applicationContext)
     private val aiPrefs = AiPreferencesManager(context.applicationContext)
 
     private val _uiState = MutableStateFlow(
@@ -314,7 +316,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     }
                     val semanticDeferred = async {
-                        semanticStore.getIndexedCount(semanticPhotoUris) to SemanticModelManager.isInstalled(context)
+                        val count = maxOf(
+                            knowledgeStore.getIndexedCount(semanticPhotoUris),
+                            semanticStore.getIndexedCount(semanticPhotoUris)
+                        )
+                        count to (SemanticModelManager.isInstalled(context) || SemanticModelManager.isKnowledgeModelInstalled(context))
                     }
 
                     val (oCount, oFiles) = ocrDeferred.await()
@@ -1307,7 +1313,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearSemanticEmbeddings() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { semanticStore.clearAll() }
+            withContext(Dispatchers.IO) {
+                semanticStore.clearAll()
+                knowledgeStore.clearAll()
+            }
             refreshCounts()
         }
     }

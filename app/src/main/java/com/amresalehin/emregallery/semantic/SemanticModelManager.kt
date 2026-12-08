@@ -47,6 +47,16 @@ object SemanticModelManager {
             filename = SemanticSearchConstants.MERGES_FILENAME,
             expectedMinBytes = 300_000L, // ~525 KB
             downloadUrl = SemanticSearchConstants.MERGES_URL
+        ),
+        SemanticModelArtifact(
+            filename = SemanticSearchConstants.KNOWLEDGE_MODEL_FILENAME,
+            expectedMinBytes = 15_000_000L, // ~23 MB all-MiniLM-L6-v2 quantized
+            downloadUrl = SemanticSearchConstants.KNOWLEDGE_MODEL_URL
+        ),
+        SemanticModelArtifact(
+            filename = SemanticSearchConstants.KNOWLEDGE_VOCAB_FILENAME,
+            expectedMinBytes = 150_000L, // ~232 KB WordPiece vocab
+            downloadUrl = SemanticSearchConstants.KNOWLEDGE_VOCAB_URL
         )
     )
 
@@ -64,6 +74,18 @@ object SemanticModelManager {
 
     fun getMergesFile(context: Context): File =
         File(getModelDir(context), SemanticSearchConstants.MERGES_FILENAME)
+
+    fun getTextEmbedderModelFile(context: Context): File =
+        File(getModelDir(context), SemanticSearchConstants.KNOWLEDGE_MODEL_FILENAME)
+
+    fun getTextEmbedderVocabFile(context: Context): File =
+        File(getModelDir(context), SemanticSearchConstants.KNOWLEDGE_VOCAB_FILENAME)
+
+    fun isKnowledgeModelInstalled(context: Context): Boolean {
+        val m = getTextEmbedderModelFile(context)
+        val v = getTextEmbedderVocabFile(context)
+        return m.isFile && m.length() >= 15_000_000L && v.isFile && v.length() >= 150_000L
+    }
 
     fun getModelState(context: Context): SemanticModelState {
         val dir = getModelDir(context)
@@ -91,6 +113,7 @@ object SemanticModelManager {
 
     fun deleteModel(context: Context) {
         ClipOnnxEngine.closeAll()
+        MediaKnowledgeEmbedder.close()
         val dir = getModelDir(context)
         if (dir.exists()) {
             dir.deleteRecursively()

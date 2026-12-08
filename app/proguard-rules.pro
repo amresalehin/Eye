@@ -81,3 +81,22 @@
 # Media3 / ExoPlayer
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
+
+# LibVLC JNI bindings (libvlc-all AAR does not ship consumer ProGuard rules;
+# GalleryApplication warms up LibVLC 600ms after launch, so obfuscating org.videolan.libvlc
+# causes an immediate native JNI crash on startup).
+-keep class org.videolan.libvlc.** { *; }
+-dontwarn org.videolan.libvlc.**
+
+# Jetpack ViewModel / AndroidViewModel reflective constructors (required under R8 full mode)
+-keep class * extends androidx.lifecycle.ViewModel {
+    public <init>(...);
+}
+-keep class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
+}
+
+# Background OCR WorkManager worker
+-keep class com.amresalehin.emregallery.ocr.OcrBackgroundWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

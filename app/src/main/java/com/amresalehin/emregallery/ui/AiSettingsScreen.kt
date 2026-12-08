@@ -375,6 +375,7 @@ fun AiSettingsScreen(
                             }
                         }
 
+                        // Local model catalogue uses model names as the only descriptive label.
                         val localVlmModels = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
                         var installedLocalVlmIds by remember {
                             mutableStateOf<Set<String>>(

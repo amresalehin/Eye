@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
@@ -20,13 +19,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.semantic.SemanticSearchConstants
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -45,6 +45,7 @@ private fun SemanticSearchIcon(
             val w = size.width
             val h = size.height
 
+            // Match the scanner-frame corners used by OCR, Vision, and Face icons.
             drawLine(tint, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(cornerLength, 0f), strokeWidth)
             drawLine(tint, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(0f, cornerLength), strokeWidth)
 
@@ -67,8 +68,9 @@ private fun SemanticSearchIcon(
 }
 
 /**
- * Minimalist 26dp indexing card for on-device CLIP ViT-B/32 visual semantic search,
- * matching OcrIndexingCard and AiIndexingCard.
+ * Minimalist 26dp indexing card for on-device Semantic Search (MiniLM + CLIP),
+ * matching OcrIndexingCard and AiIndexingCard in shape, header corner pill,
+ * integrated 2dp divider progress bar, typography, and folder chips.
  */
 @Composable
 fun SemanticIndexingCard(
@@ -89,24 +91,32 @@ fun SemanticIndexingCard(
     onSelectAllFolders: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val scopedTotal = if (countsReady) semanticState.scopedTotalPhotos
-    else semanticState.scopedTotalPhotos.takeIf { it > 0 } ?: totalPhotos
+    val scopedTotal = if (countsReady) {
+        semanticState.scopedTotalPhotos
+    } else {
+        semanticState.scopedTotalPhotos.takeIf { it > 0 } ?: totalPhotos
+    }
 
     val downloadProgress = if (semanticState.isDownloadingModel && semanticState.downloadTotalBytes > 0L) {
         (semanticState.downloadBytes.toFloat() / semanticState.downloadTotalBytes.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
+    } else {
+        0f
+    }
     val indexProgress = if (scopedTotal > 0) {
         (semanticState.processed.toFloat() / scopedTotal).coerceIn(0f, 1f)
-    } else 0f
+    } else {
+        0f
+    }
 
     val effectiveProgress = if (semanticState.isDownloadingModel) downloadProgress else indexProgress
     val animatedProgress by animateFloatAsState(targetValue = effectiveProgress, label = "semantic_progress")
     val percent = (effectiveProgress * 100f).roundToInt()
 
+    val isDownloading = semanticState.isDownloadingModel
     val isRunning = semanticState.isRunning && !semanticState.isPaused
     val isPaused = semanticState.isRunning && semanticState.isPaused
     val isCompleted = semanticState.isModelInstalled && scopedTotal > 0 && semanticState.processed >= scopedTotal
+    val isActive = isRunning || isDownloading
 
     var showActionMenu by remember { mutableStateOf(false) }
 
@@ -119,7 +129,7 @@ fun SemanticIndexingCard(
             .testTag("semantic_indexing_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row
+            // Header Row: Scanner Icon, Title, Stop button, Dynamic Corner Box Pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -138,38 +148,19 @@ fun SemanticIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Semantic Search",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val subtitle = when {
-                        semanticState.isDownloadingModel -> {
-                            val mbDone = semanticState.downloadBytes / (1024L * 1024L)
-                            val mbTotal = (semanticState.downloadTotalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-                            "${SemanticSearchConstants.MODEL_DISPLAY_NAME} · $mbDone / $mbTotal MB"
-                        }
-                        !semanticState.isModelInstalled -> "MiniLM + CLIP · ~178 MB"
-                        else -> "${numberFormat.format(semanticState.processed)} / ${numberFormat.format(scopedTotal)} · $percent%"
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "Search",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
-                if (semanticState.isRunning || semanticState.isDownloadingModel) {
+                if (semanticState.isRunning || isDownloading) {
                     IconButton(
                         onClick = onStopSemantic,
                         modifier = Modifier
@@ -186,63 +177,137 @@ fun SemanticIndexingCard(
                     Spacer(Modifier.width(6.dp))
                 }
 
+                // Dynamic Corner Box Status Indicator Pill (identical to OcrIndexingCard & AiIndexingCard)
                 Box {
                     Surface(
                         onClick = {
                             when {
-                                semanticState.isDownloadingModel -> Unit
+                                isDownloading -> Unit
                                 !semanticState.isModelInstalled -> onDownloadModel()
                                 isCompleted -> showActionMenu = true
                                 scopedTotal > 0 -> onToggleSemantic()
                             }
                         },
-                        shape = CircleShape,
-                        color = if (isRunning || semanticState.isDownloadingModel) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                        enabled = !semanticState.isModelInstalled || isDownloading || scopedTotal > 0,
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            isPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
                         },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("semantic_primary_action")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        border = BorderStroke(
+                            1.dp,
                             when {
-                                semanticState.isDownloadingModel -> CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                !semanticState.isModelInstalled -> Icon(
-                                    Icons.Default.Download,
-                                    contentDescription = "Download CLIP model",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                isRunning -> Icon(
-                                    Icons.Default.Pause,
-                                    contentDescription = "Pause",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                isPaused -> Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "Resume",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                isCompleted -> Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = "Options",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                else -> Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "Start semantic indexing",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                isPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .defaultMinSize(minWidth = 92.dp)
+                            .testTag("semantic_corner_box_action")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            when {
+                                isDownloading -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "$percent% · Saving",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                }
+                                !semanticState.isModelInstalled -> {
+                                    Icon(
+                                        Icons.Default.Download,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Download",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    )
+                                }
+                                isRunning -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "$percent% · Pause",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                }
+                                isPaused -> {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "$percent% · Resume",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    )
+                                }
+                                isCompleted -> {
+                                    Icon(
+                                        Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "100% · Done",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (semanticState.processed > 0) "Start ($percent%)" else "Start",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -252,21 +317,21 @@ fun SemanticIndexingCard(
                         onDismissRequest = { showActionMenu = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Re-index all") },
+                            text = { Text(if (semanticState.isAllFolders) "Re-index All Media" else "Re-index Selected Folders") },
                             onClick = {
                                 showActionMenu = false
                                 onReindexSemantic()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Clear embeddings") },
+                            text = { Text("Clear Embeddings") },
                             onClick = {
                                 showActionMenu = false
                                 onClearEmbeddings()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Delete CLIP model") },
+                            text = { Text("Delete Models") },
                             onClick = {
                                 showActionMenu = false
                                 onDeleteModel()
@@ -276,64 +341,270 @@ fun SemanticIndexingCard(
                 }
             }
 
-            // Integrated 2dp divider progress bar
-            LinearProgressIndicator(
-                progress = { animatedProgress },
+            // Minimalist Divider with integrated 2dp Progress Indicator
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            )
-
-            // Error line if present
-            if (!semanticState.error.isNullOrBlank()) {
-                Text(
-                    text = semanticState.error,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                    .padding(horizontal = 18.dp)
+            ) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                    thickness = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
-
-            // Folder scope pills (mirrors OCR & AI Vision cards)
-            if (availableFolders.isNotEmpty() && semanticState.isModelInstalled) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = semanticState.isAllFolders,
-                        onClick = onSelectAllFolders,
-                        enabled = !semanticState.isRunning,
-                        label = { Text("All folders", fontSize = 12.sp) }
+                if (effectiveProgress > 0f) {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.Transparent
                     )
-                    availableFolders.take(12).forEach { folder ->
-                        val selected = !semanticState.isAllFolders && folder.path in semanticState.selectedFolders
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onToggleFolder(folder.path) },
-                            enabled = !semanticState.isRunning,
-                            label = {
-                                Text(
-                                    text = "${folder.name} (${folder.photoCount})",
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                    }
                 }
             }
+
+            // Unified Minimal Body: Folders + Model Status Pill (matching AiIndexingCard & OcrIndexingCard)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (availableFolders.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Folders",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (semanticState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (semanticState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clickable(enabled = !semanticState.isRunning, onClick = onSelectAllFolders)
+                                .testTag("semantic_folders_all_pill")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = "All folders",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = if (semanticState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (semanticState.isAllFolders) Color.White else MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("semantic_folders_horizontal_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        availableFolders.forEach { folder ->
+                            val selected = !semanticState.isAllFolders && folder.path in semanticState.selectedFolders
+                            SemanticFolderChip(
+                                label = folder.name,
+                                isSelected = selected,
+                                enabled = !semanticState.isRunning,
+                                onClick = { onToggleFolder(folder.path) },
+                                testTag = "semantic_folder_chip_${folder.path.hashCode()}"
+                            )
+                        }
+                    }
+                }
+
+                // Engine / Model capsule matching AiIndexingCard's Model section
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Model",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                        if (semanticState.isModelInstalled) {
+                            Text(
+                                text = "${numberFormat.format(semanticState.processed)} / ${numberFormat.format(scopedTotal)}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SemanticModelPill(
+                                label = "MiniLM + CLIP",
+                                isActive = semanticState.isModelInstalled,
+                                onClick = {
+                                    if (!semanticState.isModelInstalled && !isDownloading) {
+                                        onDownloadModel()
+                                    } else if (semanticState.isModelInstalled && !semanticState.isRunning) {
+                                        showActionMenu = true
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "semantic_model_pill"
+                            )
+                            val statusPillLabel = when {
+                                isDownloading -> {
+                                    val mbDone = semanticState.downloadBytes / (1024L * 1024L)
+                                    val mbTotal = (semanticState.downloadTotalBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                                    "$mbDone / $mbTotal MB"
+                                }
+                                semanticState.isModelInstalled -> "Installed"
+                                else -> "178 MB"
+                            }
+                            Text(
+                                text = statusPillLabel,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                semanticState.error?.takeIf { it.isNotBlank() }?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SemanticFolderChip(
+    label: String,
+    isSelected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .height(38.dp)
+            .defaultMinSize(minWidth = 72.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SemanticModelPill(
+    label: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String
+) {
+    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val activeBg = if (lightAppearance) Color(0xFF161A20) else MaterialTheme.colorScheme.primary
+    val activeText = if (lightAppearance) Color.White else MaterialTheme.colorScheme.onPrimary
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isActive) activeBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            1.dp,
+            if (isActive) activeBg else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isActive) activeText else MaterialTheme.colorScheme.onSurface
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

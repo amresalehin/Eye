@@ -42,6 +42,10 @@ class MediaKnowledgeBaseTest {
             name = "IMG_20260314_193000.jpg",
             dateAddedSeconds = 1773516600L,
             dateTakenMillis = 1773516600_000L,
+            mimeType = "image/jpeg",
+            sizeBytes = 2_400_000L,
+            width = 4000,
+            height = 3000,
             isVideo = false,
             relativePath = "DCIM/Camera/"
         )

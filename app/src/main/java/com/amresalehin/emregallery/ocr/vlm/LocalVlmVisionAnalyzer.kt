@@ -184,37 +184,64 @@ object LocalVlmVisionAnalyzer {
             }
         }
 
-        // 2. Resilient fallback for small VLMs that emit `Title:` / `Description:` / `Tags:` / `Albums:` lines.
+        // 2. Resilient fallback for small VLMs that emit `Title:` / `Description:` / `Tags:` / `Albums:`
+        // lines or malformed fenced JSON. Strip markdown code fences and structural JSON-only lines so
+        // markers like ```json are never captured as the description.
+        val stripped = trimmed
+            .replace(Regex("(?s)<think>.*?</think>"), "")
+            .lines()
+            .filterNot { rawLine ->
+                val t = rawLine.trim()
+                t.startsWith("```") || t == "{" || t == "}" || t == "}," || t == "[" || t == "]" || t == "]," || t == ","
+            }
+            .joinToString("\n")
+            .trim()
+
         var title = ""
         var description = ""
         val rawTags = mutableListOf<String>()
         val rawCollections = mutableListOf<String>()
 
-        for (rawLine in trimmed.lines()) {
+        for (rawLine in stripped.lines()) {
             val line = rawLine.trim().removePrefix("-").removePrefix("*").trim()
             if (line.isBlank()) continue
             val colonIdx = line.indexOf(':')
             if (colonIdx > 0) {
-                val key = line.substring(0, colonIdx).trim().lowercase()
-                val value = line.substring(colonIdx + 1).trim().trim('"', '\'')
+                val key = line.substring(0, colonIdx).trim().trim('"', '\'').lowercase()
+                val value = line.substring(colonIdx + 1)
+                    .trim()
+                    .trimEnd(',')
+                    .trim()
+                    .trim('[', ']')
+                    .trim()
+                    .trim('"', '\'')
                 when {
                     key == "title" -> if (title.isBlank()) title = value
                     key == "description" || key == "summary" || key == "caption" -> {
-                        description = if (description.isBlank()) value else "$description $value"
+                        if (value.isNotBlank()) {
+                            description = if (description.isBlank()) value else "$description $value"
+                        }
                     }
                     key == "tags" || key == "keywords" -> {
-                        rawTags += value.split(',', ';', '|').map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }
+                        rawTags += value.split(',', ';', '|')
+                            .map { it.trim().trim('"', '\'').removePrefix("#").trim() }
+                            .filter { it.isNotBlank() }
                     }
                     key == "albums" || key == "album" || key == "collections" || key == "collection" -> {
-                        rawCollections += value.split(',', ';', '|').map { it.trim() }.filter { it.isNotBlank() }
+                        rawCollections += value.split(',', ';', '|')
+                            .map { it.trim().trim('"', '\'').trim() }
+                            .filter { it.isNotBlank() }
                     }
                 }
             } else if (description.isBlank()) {
-                description = line
+                description = line.trimEnd(',').trim().trim('"', '\'')
             }
         }
 
-        val cleanDescription = description.ifBlank { trimmed.take(320) }
+        val cleanDescription = description.ifBlank { stripped.take(320) }.trim()
+        require(cleanDescription.isNotBlank() || title.isNotBlank() || rawTags.isNotEmpty() || rawCollections.isNotEmpty()) {
+            "On-device vision model returned incomplete or fence-only output."
+        }
         val cleanTitle = title.ifBlank {
             cleanDescription.split('.', '\n').firstOrNull()?.trim()?.take(64).orEmpty().ifBlank { "Analyzed Image" }
         }

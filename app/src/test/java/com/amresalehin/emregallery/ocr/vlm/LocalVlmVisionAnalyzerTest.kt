@@ -78,4 +78,34 @@ class LocalVlmVisionAnalyzerTest {
         assertTrue(parsed.tags.contains("Coffee"))
         assertTrue(parsed.suggestedCollections.contains("Coffee Shops"))
     }
+
+    @Test
+    fun ignoresMarkdownFenceLinesWhenFallbackParsesMalformedJson() {
+        val raw = """
+            ```json
+            {
+              "title": "Mountain Lake View",
+              "description": "Calm alpine lake reflecting snow-capped peaks under a clear sky.",
+              "tags": ["mountain", "lake", "nature"]
+        """.trimIndent()
+        val parsed = LocalVlmVisionAnalyzer.parseLocalVisionResponse(
+            mediaUri = "content://media/external/images/media/103",
+            rawText = raw,
+            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+        )
+
+        assertFalse(parsed.description.contains("```"))
+        assertEquals("Mountain Lake View", parsed.title)
+        assertTrue(parsed.description.contains("alpine lake"))
+        assertTrue(parsed.tags.contains("Mountain"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsFenceOnlyVisionOutput() {
+        LocalVlmVisionAnalyzer.parseLocalVisionResponse(
+            mediaUri = "content://media/external/images/media/104",
+            rawText = "```json\n",
+            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+        )
+    }
 }

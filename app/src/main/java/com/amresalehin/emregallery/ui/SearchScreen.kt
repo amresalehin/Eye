@@ -174,7 +174,6 @@ fun SearchScreen(
     }
 
     var showViewOptionsSheet by remember { mutableStateOf(false) }
-    var showFilterSheet by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
 
     // Treat filtered Discovery destinations as result screens as well.
@@ -478,8 +477,6 @@ fun SearchScreen(
                         onBack()
                     }
                 },
-                onOpenFilterSheet = { showFilterSheet = true },
-                hasActiveFilters = !filterState.isDefault,
                 showResultActions = isResultsScreen,
                 onOpenViewOptionsSheet = { showViewOptionsSheet = true },
                 aiNaturalSearchEnabled = aiNaturalSearchEnabled,
@@ -766,27 +763,6 @@ fun SearchScreen(
             showListOption = true,
             listViewSelected = listView,
             onListViewSelected = onListViewChange
-        )
-    }
-
-    // Modal Advanced Filter Sheet
-    if (showFilterSheet) {
-        SearchAdvancedFilterSheet(
-            filterState = filterState,
-            onApplyFilter = { newFilter -> applyFilter(newFilter) },
-            onDismiss = { showFilterSheet = false },
-            onRequestCustomDatePicker = {
-                showFilterSheet = false
-                showDatePickerDialog = true
-            },
-            onInsertQueryOperator = { opToken ->
-                val trimmed = query.trim()
-                val nextQuery = if (trimmed.isEmpty()) opToken else "$trimmed, $opToken"
-                onQueryChange(nextQuery)
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            },
-            isDark = isDark
         )
     }
 

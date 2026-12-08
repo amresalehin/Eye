@@ -91,9 +91,7 @@ object LocalVlmVisionAnalyzer {
         val effectivePrompt = prompt?.takeIf { it.isNotBlank() } ?: buildString {
             append(config.analysisPromptTemplate.trim())
             if (config.analysisOutputRequirements.isNotBlank()) {
-                append("
-
-").append(config.analysisOutputRequirements.trim())
+                append("\n\n").append(config.analysisOutputRequirements.trim())
             }
         }
         val rawResponse = runVisionPrompt(

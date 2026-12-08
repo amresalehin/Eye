@@ -377,7 +377,7 @@ fun AiSettingsScreen(
 
                         val localVlmModels = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
                         var installedLocalVlmIds by remember {
-                            mutableStateOf(
+                            mutableStateOf<Set<String>>(
                                 localVlmModels
                                     .filter { com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(context, it) }
                                     .mapTo(HashSet()) { it.id }

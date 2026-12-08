@@ -375,6 +375,7 @@ fun AiSettingsScreen(
                             }
                         }
 
+                        val localVlmModels = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
                         Text(
                             text = "Local Models",
                             style = MaterialTheme.typography.titleSmall,

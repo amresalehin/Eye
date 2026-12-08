@@ -21,6 +21,7 @@ import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1074,15 +1075,19 @@ class SearchEngine(private val context: Context) {
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptySet() }
                 }
+                val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
                 val semantic = async(Dispatchers.IO) {
-                    if (semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context)) {
+                    if (semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context, activeSemanticProfile)) {
                         emptyMap()
                     } else {
                         try {
-                            val textVec = ClipOnnxEngine.encodeText(context, semanticQuery)
+                            val textVec = ClipOnnxEngine.encodeText(context, semanticQuery, activeSemanticProfile)
                             if (textVec != null) {
-                                semanticStore.searchSimilar(textVec)
-                                    .associate { it.mediaUri to it.similarity }
+                                semanticStore.searchSimilar(
+                                    queryEmbedding = textVec,
+                                    minSimilarity = activeSemanticProfile.visionMinSimilarity,
+                                    modelId = activeSemanticProfile.visionModelId
+                                ).associate { it.mediaUri to it.similarity }
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -1093,14 +1098,17 @@ class SearchEngine(private val context: Context) {
                 }
                 val knowledge = async(Dispatchers.IO) {
                     val kbQuery = q.ifBlank { semanticQuery }
-                    if (kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context)) {
+                    if (kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
                         emptyMap()
                     } else {
                         try {
-                            val qVec = MediaKnowledgeEmbedder.embedQuery(context, kbQuery)
+                            val qVec = MediaKnowledgeEmbedder.embedQuery(context, kbQuery, activeSemanticProfile)
                             if (qVec != null) {
-                                knowledgeStore.searchSimilar(qVec)
-                                    .associate { it.mediaUri to it.similarity }
+                                knowledgeStore.searchSimilar(
+                                    queryEmbedding = qVec,
+                                    minSimilarity = activeSemanticProfile.knowledgeMinSimilarity,
+                                    modelId = activeSemanticProfile.knowledgeModelId
+                                ).associate { it.mediaUri to it.similarity }
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -1334,6 +1342,7 @@ class SearchEngine(private val context: Context) {
             )
         }
 
+        val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val matchedList = if (freeText.isBlank()) {
             candidateList
         } else {
@@ -1350,11 +1359,13 @@ class SearchEngine(private val context: Context) {
                 )
                 val semanticSim = semanticScoresByUri[item.uri]
                 val semanticScore = if (semanticSim != null) {
-                    ((semanticSim - 0.18f).coerceAtLeast(0.01f) * 320f).toInt().coerceAtLeast(15)
+                    val base = (activeSemanticProfile.visionMinSimilarity - 0.03f).coerceAtLeast(0f)
+                    ((semanticSim - base).coerceAtLeast(0.01f) * 360f).toInt().coerceAtLeast(15)
                 } else 0
                 val knowledgeSim = knowledgeScoresByUri[item.uri]
                 val knowledgeScore = if (knowledgeSim != null) {
-                    ((knowledgeSim - 0.25f).coerceAtLeast(0.01f) * 280f).toInt().coerceAtLeast(20)
+                    val base = (activeSemanticProfile.knowledgeMinSimilarity - 0.03f).coerceAtLeast(0f)
+                    ((knowledgeSim - base).coerceAtLeast(0.01f) * 320f).toInt().coerceAtLeast(20)
                 } else 0
                 val score = coreScore + enrichmentScore + semanticScore + knowledgeScore
                 if (score > 0) item to score else null

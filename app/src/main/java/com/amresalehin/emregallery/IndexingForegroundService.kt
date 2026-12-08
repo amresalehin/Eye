@@ -899,9 +899,11 @@ class IndexingForegroundService : Service() {
     }
 
     private suspend fun downloadSemanticModel(force: Boolean) {
+        val profile = SemanticIndexingSettings.getSelectedProfile(applicationContext)
         updateState(task = TASK_SEMANTIC_MODEL, running = true, paused = false, stage = "connecting", error = null)
         SemanticModelManager.downloadModel(
             context = applicationContext,
+            profile = profile,
             force = force,
             onProgress = { done, total ->
                 updateState(
@@ -937,10 +939,11 @@ class IndexingForegroundService : Service() {
     private suspend fun runSemantic(rescanAll: Boolean): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         updateState(task = TASK_SEMANTIC, running = true, paused = false, error = null)
-        val hasClip = SemanticModelManager.isInstalled(applicationContext)
-        val hasKnowledge = SemanticModelManager.isKnowledgeModelInstalled(applicationContext)
+        val profile = SemanticIndexingSettings.getSelectedProfile(applicationContext)
+        val hasClip = SemanticModelManager.isInstalled(applicationContext, profile)
+        val hasKnowledge = SemanticModelManager.isKnowledgeModelInstalled(applicationContext, profile)
         check(hasClip) {
-            "Semantic search models are not downloaded yet."
+            "${profile.displayName} models are not downloaded yet."
         }
         val clipStore = SemanticEmbeddingStore.getInstance(applicationContext)
         val knowledgeStore = MediaKnowledgeStore.getInstance(applicationContext)
@@ -948,13 +951,13 @@ class IndexingForegroundService : Service() {
         val visibleUriSet = visibleMedia.mapTo(HashSet(visibleMedia.size)) { it.uri }
 
         // Prune stale embeddings for media that have been deleted, trashed, or hidden.
-        val staleClipUris = clipStore.getIndexedUris().filter { it !in visibleUriSet }
+        val staleClipUris = clipStore.getIndexedUris(profile.visionModelId).filter { it !in visibleUriSet }
         if (staleClipUris.isNotEmpty()) {
-            clipStore.deleteBatch(staleClipUris)
+            clipStore.deleteBatch(staleClipUris, profile.visionModelId)
         }
-        val staleKnowledgeUris = knowledgeStore.getIndexedHashes().keys.filter { it !in visibleUriSet }
+        val staleKnowledgeUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { it !in visibleUriSet }
         if (staleKnowledgeUris.isNotEmpty()) {
-            knowledgeStore.deleteBatch(staleKnowledgeUris)
+            knowledgeStore.deleteBatch(staleKnowledgeUris, profile.knowledgeModelId)
         }
 
         val allMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(
@@ -969,12 +972,12 @@ class IndexingForegroundService : Service() {
 
         if (rescanAll) {
             if (SemanticIndexingSettings.isIndexAllFolders(applicationContext)) {
-                clipStore.clearAll()
-                knowledgeStore.clearAll()
+                clipStore.clearForModel(profile.visionModelId)
+                knowledgeStore.clearForModel(profile.knowledgeModelId)
             } else {
                 val scopedUris = allMedia.map { it.uri }
-                clipStore.deleteBatch(scopedUris)
-                knowledgeStore.deleteBatch(scopedUris)
+                clipStore.deleteBatch(scopedUris, profile.visionModelId)
+                knowledgeStore.deleteBatch(scopedUris, profile.knowledgeModelId)
             }
         }
 
@@ -1007,8 +1010,8 @@ class IndexingForegroundService : Service() {
             }
         }
 
-        val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris()
-        val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes()
+        val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris(profile.visionModelId)
+        val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
         var processed = 0
         var visited = 0
         var firstError: String? = null
@@ -1044,19 +1047,21 @@ class IndexingForegroundService : Service() {
                         isFavorite = item.uri in favourites,
                         ocrText = ocrText,
                         aiAnalysis = aiAnalyses[item.uri],
-                        exif = exifMap[item.uri]
+                        exif = exifMap[item.uri],
+                        chunkWordLimit = profile.chunkWordLimit,
+                        chunkWordOverlap = profile.chunkWordOverlap
                     )
                     if (rescanAll || existingHashes[item.uri] != doc.contentHash) {
                         val chunkVecs = doc.chunks.mapNotNull { chunk ->
-                            runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk) }
+                            runCatching { MediaKnowledgeEmbedder.embedText(applicationContext, chunk, profile) }
                                 .onFailure { err ->
                                     if (firstError == null) firstError = "Knowledge embedder: ${err.localizedMessage ?: err.javaClass.simpleName}"
-                                    android.util.Log.e("IndexingService", "MiniLM embed failed for ${item.name}", err)
+                                    android.util.Log.e("IndexingService", "Knowledge embed failed for ${item.name}", err)
                                 }
                                 .getOrNull()
                         }
                         if (chunkVecs.size == doc.chunks.size) {
-                            knowledgeStore.saveDocumentWithEmbeddings(doc, chunkVecs)
+                            knowledgeStore.saveDocumentWithEmbeddings(doc, chunkVecs, profile.knowledgeModelId)
                             knowledgeOk = true
                         }
                     } else {
@@ -1064,20 +1069,20 @@ class IndexingForegroundService : Service() {
                     }
                 }
 
-                // 2. Encode raw photo pixels with CLIP ViT-B/32 for visual similarity.
+                // 2. Encode raw photo pixels with active visual encoder (CLIP / SigLIP 2).
                 var clipOk = item.isVideo || (!rescanAll && item.uri in alreadyClip)
                 if (!item.isVideo && (rescanAll || item.uri !in alreadyClip)) {
                     val vec = runCatching {
-                        ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri))
+                        ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri), profile)
                     }.onFailure { err ->
-                        if (firstError == null) firstError = "CLIP encoder: ${err.localizedMessage ?: err.javaClass.simpleName}"
-                        android.util.Log.e("IndexingService", "CLIP embed failed for ${item.name}", err)
+                        if (firstError == null) firstError = "Visual encoder: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                        android.util.Log.e("IndexingService", "Visual embed failed for ${item.name}", err)
                     }.getOrNull()
                     if (vec != null) {
-                        clipStore.saveEmbedding(item.uri, vec)
+                        clipStore.saveEmbedding(item.uri, vec, profile.visionModelId)
                         clipOk = true
                     } else if (firstError == null) {
-                        firstError = "CLIP encoder: failed to decode ${item.name}"
+                        firstError = "Visual encoder: failed to decode ${item.name}"
                     }
                 }
 

@@ -27,8 +27,9 @@ object MediaKnowledgeEvents {
  * Local WAL-mode SQLite Vector Knowledge Base over the full MediaStore.
  *
  * Each media item is stored as a synthesized document (`media_knowledge_docs`) plus
- * one or more chunked 384-dim L2-normalized MiniLM embeddings (`media_knowledge_chunks`),
- * enabling NotebookLM-style semantic retrieval across the entire library on-device.
+ * one or more chunked L2-normalized embeddings (`media_knowledge_chunks`) keyed by
+ * `(media_uri, model_id)` so Fast (MiniLM 384-dim) and Accurate Multilingual (E5-Base 768-dim)
+ * indexes coexist cleanly.
  */
 class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -44,6 +45,8 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
     @Volatile
     private var cachedChunks: List<CachedChunk>? = null
+    @Volatile
+    private var cachedModelId: String? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -59,11 +62,12 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE_DOCS (
-                media_uri TEXT PRIMARY KEY,
+                media_uri TEXT NOT NULL,
                 content_hash TEXT NOT NULL,
                 full_text TEXT NOT NULL,
                 model_id TEXT NOT NULL,
-                indexed_at_millis INTEGER NOT NULL DEFAULT 0
+                indexed_at_millis INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (media_uri, model_id)
             )
             """.trimIndent()
         )
@@ -76,7 +80,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 dim INTEGER NOT NULL,
                 embedding BLOB NOT NULL,
                 model_id TEXT NOT NULL,
-                PRIMARY KEY (media_uri, chunk_index)
+                PRIMARY KEY (media_uri, model_id, chunk_index)
             )
             """.trimIndent()
         )
@@ -84,7 +88,57 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Schema v1
+        if (oldVersion < 2) {
+            db.beginTransaction()
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ${TABLE_DOCS}_v2 (
+                        media_uri TEXT NOT NULL,
+                        content_hash TEXT NOT NULL,
+                        full_text TEXT NOT NULL,
+                        model_id TEXT NOT NULL,
+                        indexed_at_millis INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY (media_uri, model_id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO ${TABLE_DOCS}_v2 (media_uri, content_hash, full_text, model_id, indexed_at_millis)
+                    SELECT media_uri, content_hash, full_text, model_id, indexed_at_millis FROM $TABLE_DOCS
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE $TABLE_DOCS")
+                db.execSQL("ALTER TABLE ${TABLE_DOCS}_v2 RENAME TO $TABLE_DOCS")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ${TABLE_CHUNKS}_v2 (
+                        media_uri TEXT NOT NULL,
+                        chunk_index INTEGER NOT NULL,
+                        chunk_text TEXT NOT NULL,
+                        dim INTEGER NOT NULL,
+                        embedding BLOB NOT NULL,
+                        model_id TEXT NOT NULL,
+                        PRIMARY KEY (media_uri, model_id, chunk_index)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO ${TABLE_CHUNKS}_v2 (media_uri, chunk_index, chunk_text, dim, embedding, model_id)
+                    SELECT media_uri, chunk_index, chunk_text, dim, embedding, model_id FROM $TABLE_CHUNKS
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE $TABLE_CHUNKS")
+                db.execSQL("ALTER TABLE ${TABLE_CHUNKS}_v2 RENAME TO $TABLE_CHUNKS")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model ON $TABLE_CHUNKS(model_id)")
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
     }
 
     fun getIndexedHashes(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, String> {
@@ -111,7 +165,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
     fun getDocumentText(mediaUri: String): String? {
         readableDatabase.rawQuery(
-            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? LIMIT 1",
+            "SELECT full_text FROM $TABLE_DOCS WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1",
             arrayOf(mediaUri)
         ).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -125,7 +179,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         distinct.chunked(900).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
             readableDatabase.rawQuery(
-                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE media_uri IN ($placeholders)",
+                "SELECT media_uri, full_text FROM $TABLE_DOCS WHERE media_uri IN ($placeholders) ORDER BY indexed_at_millis ASC",
                 chunk.toTypedArray()
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -148,7 +202,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
-            db.delete(TABLE_CHUNKS, "media_uri = ?", arrayOf(doc.mediaUri))
+            db.delete(TABLE_CHUNKS, "media_uri = ? AND model_id = ?", arrayOf(doc.mediaUri, modelId))
             val docValues = ContentValues().apply {
                 put("media_uri", doc.mediaUri)
                 put("content_hash", doc.contentHash)
@@ -174,12 +228,16 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        cachedChunks = null
+        if (cachedModelId == modelId) {
+            cachedChunks = null
+        }
         MediaKnowledgeEvents.notifyUpdated(doc.mediaUri)
     }
 
     private fun loadAllChunks(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): List<CachedChunk> {
-        cachedChunks?.let { return it }
+        if (cachedModelId == modelId) {
+            cachedChunks?.let { return it }
+        }
         val list = ArrayList<CachedChunk>()
         readableDatabase.rawQuery(
             "SELECT media_uri, chunk_text, dim, embedding FROM $TABLE_CHUNKS WHERE model_id = ?",
@@ -196,6 +254,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
                 }
             }
         }
+        cachedModelId = modelId
         cachedChunks = list
         return list
     }
@@ -218,6 +277,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         val bestByUri = HashMap<String, KnowledgeSearchHit>()
         for (chunk in chunks) {
             if (candidateUris != null && chunk.mediaUri !in candidateUris) continue
+            if (chunk.embedding.size != qNorm.size) continue
             val sim = SemanticVectorMath.dotProduct(qNorm, chunk.embedding)
             if (sim >= minSimilarity) {
                 val prev = bestByUri[chunk.mediaUri]
@@ -235,7 +295,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun deleteBatch(uris: Collection<String>) {
+    fun deleteBatch(uris: Collection<String>, modelId: String? = null) {
         val distinct = uris.distinct()
         if (distinct.isEmpty()) return
         val db = writableDatabase
@@ -243,14 +303,40 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         try {
             distinct.chunked(900).forEach { chunk ->
                 val placeholders = chunk.joinToString(",") { "?" }
-                db.delete(TABLE_CHUNKS, "media_uri IN ($placeholders)", chunk.toTypedArray())
-                db.delete(TABLE_DOCS, "media_uri IN ($placeholders)", chunk.toTypedArray())
+                if (modelId != null) {
+                    val args = arrayOf(modelId) + chunk.toTypedArray()
+                    db.delete(TABLE_CHUNKS, "model_id = ? AND media_uri IN ($placeholders)", args)
+                    db.delete(TABLE_DOCS, "model_id = ? AND media_uri IN ($placeholders)", args)
+                } else {
+                    val args = chunk.toTypedArray()
+                    db.delete(TABLE_CHUNKS, "media_uri IN ($placeholders)", args)
+                    db.delete(TABLE_DOCS, "media_uri IN ($placeholders)", args)
+                }
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        cachedChunks = null
+        if (modelId == null || cachedModelId == modelId) {
+            cachedChunks = null
+        }
+        MediaKnowledgeEvents.notifyUpdated()
+    }
+
+    @Synchronized
+    fun clearForModel(modelId: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_CHUNKS, "model_id = ?", arrayOf(modelId))
+            db.delete(TABLE_DOCS, "model_id = ?", arrayOf(modelId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (cachedModelId == modelId) {
+            cachedChunks = null
+        }
         MediaKnowledgeEvents.notifyUpdated()
     }
 
@@ -266,12 +352,13 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             db.endTransaction()
         }
         cachedChunks = null
+        cachedModelId = null
         MediaKnowledgeEvents.notifyUpdated()
     }
 
     companion object {
         private const val DB_NAME = "emre_media_knowledge.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_DOCS = "media_knowledge_docs"
         private const val TABLE_CHUNKS = "media_knowledge_chunks"
 

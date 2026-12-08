@@ -18,82 +18,83 @@ enum class SemanticModelState {
 data class SemanticModelArtifact(
     val filename: String,
     val expectedMinBytes: Long,
-    val downloadUrl: String
+    val downloadUrl: String,
+    val fallbackUrls: List<String> = emptyList()
 )
 
 /**
- * Manages download, verification, and deletion of on-device CLIP ViT-B/32 quantized ONNX weights
- * and tokenizer files inside an isolated private directory (`models/semantic_clip_vit_b32`).
+ * Manages download, verification, and deletion of on-device Semantic Search ONNX weights
+ * and tokenizer files across selectable [SemanticModelProfile] tiers, each stored in its
+ * own isolated private directory.
  */
 object SemanticModelManager {
 
-    val REQUIRED_ARTIFACTS = listOf(
-        SemanticModelArtifact(
-            filename = SemanticSearchConstants.VISION_MODEL_FILENAME,
-            expectedMinBytes = 60_000_000L, // ~89.1 MB
-            downloadUrl = SemanticSearchConstants.VISION_MODEL_URL
-        ),
-        SemanticModelArtifact(
-            filename = SemanticSearchConstants.TEXT_MODEL_FILENAME,
-            expectedMinBytes = 40_000_000L, // ~64.5 MB
-            downloadUrl = SemanticSearchConstants.TEXT_MODEL_URL
-        ),
-        SemanticModelArtifact(
-            filename = SemanticSearchConstants.VOCAB_FILENAME,
-            expectedMinBytes = 400_000L, // ~862 KB
-            downloadUrl = SemanticSearchConstants.VOCAB_URL
-        ),
-        SemanticModelArtifact(
-            filename = SemanticSearchConstants.MERGES_FILENAME,
-            expectedMinBytes = 300_000L, // ~525 KB
-            downloadUrl = SemanticSearchConstants.MERGES_URL
-        ),
-        SemanticModelArtifact(
-            filename = SemanticSearchConstants.KNOWLEDGE_MODEL_FILENAME,
-            expectedMinBytes = 15_000_000L, // ~23 MB all-MiniLM-L6-v2 quantized
-            downloadUrl = SemanticSearchConstants.KNOWLEDGE_MODEL_URL
-        ),
-        SemanticModelArtifact(
-            filename = SemanticSearchConstants.KNOWLEDGE_VOCAB_FILENAME,
-            expectedMinBytes = 150_000L, // ~232 KB WordPiece vocab
-            downloadUrl = SemanticSearchConstants.KNOWLEDGE_VOCAB_URL
-        )
-    )
+    val REQUIRED_ARTIFACTS: List<SemanticModelArtifact>
+        get() = SemanticModelProfile.FAST.artifacts
 
-    fun getModelDir(context: Context): File =
-        File(context.applicationContext.filesDir, SemanticSearchConstants.MODEL_SUBDIR)
+    fun getModelDir(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(context.applicationContext.filesDir, profile.modelSubdir)
 
-    fun getVisionModelFile(context: Context): File =
-        File(getModelDir(context), SemanticSearchConstants.VISION_MODEL_FILENAME)
+    fun getVisionModelFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), profile.visionModelFilename)
 
-    fun getTextModelFile(context: Context): File =
-        File(getModelDir(context), SemanticSearchConstants.TEXT_MODEL_FILENAME)
+    fun getTextModelFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), profile.textModelFilename)
 
-    fun getVocabFile(context: Context): File =
-        File(getModelDir(context), SemanticSearchConstants.VOCAB_FILENAME)
+    fun getVocabFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), SemanticSearchConstants.VOCAB_FILENAME)
 
-    fun getMergesFile(context: Context): File =
-        File(getModelDir(context), SemanticSearchConstants.MERGES_FILENAME)
+    fun getMergesFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), SemanticSearchConstants.MERGES_FILENAME)
 
-    fun getTextEmbedderModelFile(context: Context): File =
-        File(getModelDir(context), SemanticSearchConstants.KNOWLEDGE_MODEL_FILENAME)
+    fun getVisionTokenizerJsonFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), profile.visionTokenizerFilename)
 
-    fun getTextEmbedderVocabFile(context: Context): File =
-        File(getModelDir(context), SemanticSearchConstants.KNOWLEDGE_VOCAB_FILENAME)
+    fun getTextEmbedderModelFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), profile.knowledgeModelFilename)
 
-    fun isKnowledgeModelInstalled(context: Context): Boolean {
-        val m = getTextEmbedderModelFile(context)
-        val v = getTextEmbedderVocabFile(context)
-        return m.isFile && m.length() >= 15_000_000L && v.isFile && v.length() >= 150_000L
+    fun getTextEmbedderVocabFile(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): File = File(getModelDir(context, profile), profile.knowledgeTokenizerFilename)
+
+    fun isKnowledgeModelInstalled(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): Boolean {
+        val dir = getModelDir(context, profile)
+        val modelArtifact = profile.artifacts.firstOrNull { it.filename == profile.knowledgeModelFilename } ?: return false
+        val tokArtifact = profile.artifacts.firstOrNull { it.filename == profile.knowledgeTokenizerFilename } ?: return false
+        val m = File(dir, modelArtifact.filename)
+        val t = File(dir, tokArtifact.filename)
+        return m.isFile && m.length() >= modelArtifact.expectedMinBytes &&
+            t.isFile && t.length() >= tokArtifact.expectedMinBytes
     }
 
-    fun getModelState(context: Context): SemanticModelState {
-        val dir = getModelDir(context)
+    fun getModelState(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): SemanticModelState {
+        val dir = getModelDir(context, profile)
         if (!dir.exists()) return SemanticModelState.NOT_DOWNLOADED
 
         var hasAll = true
         var isCorrupt = false
-        for (artifact in REQUIRED_ARTIFACTS) {
+        for (artifact in profile.artifacts) {
             val file = File(dir, artifact.filename)
             if (!file.exists()) {
                 hasAll = false
@@ -108,13 +109,18 @@ object SemanticModelManager {
         }
     }
 
-    fun isInstalled(context: Context): Boolean =
-        getModelState(context) == SemanticModelState.INSTALLED_AND_VALID
+    fun isInstalled(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): Boolean = getModelState(context, profile) == SemanticModelState.INSTALLED_AND_VALID
 
-    fun deleteModel(context: Context) {
+    fun deleteModel(
+        context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ) {
         ClipOnnxEngine.closeAll()
         MediaKnowledgeEmbedder.close()
-        val dir = getModelDir(context)
+        val dir = getModelDir(context, profile)
         if (dir.exists()) {
             dir.deleteRecursively()
         }
@@ -122,19 +128,20 @@ object SemanticModelManager {
 
     suspend fun downloadModel(
         context: Context,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context),
         force: Boolean = false,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
         onStage: (String) -> Unit = {},
         awaitIfResumed: suspend () -> Unit = {},
         onDetailedProgress: (DetailedDownloadProgress) -> Unit = {}
     ) {
-        val modelDir = getModelDir(context)
+        val modelDir = getModelDir(context, profile)
         if (!modelDir.exists() && !modelDir.mkdirs()) {
             error("Cannot create semantic model directory: ${modelDir.absolutePath}")
         }
 
-        val totalEstimated = SemanticSearchConstants.ESTIMATED_TOTAL_BYTES
-        if (!force && isInstalled(context)) {
+        val totalEstimated = profile.estimatedTotalBytes
+        if (!force && isInstalled(context, profile)) {
             onStage("ready")
             onProgress(totalEstimated, totalEstimated)
             onDetailedProgress(DetailedDownloadProgress(totalEstimated, totalEstimated, 0L, 0L, "ready"))
@@ -142,8 +149,9 @@ object SemanticModelManager {
         }
 
         val availableBytes = StatFs(modelDir.absolutePath).availableBytes
-        check(availableBytes >= SemanticSearchConstants.MIN_FREE_SPACE_BYTES) {
-            "Insufficient storage space. At least 210 MB free space is required for CLIP semantic search."
+        val requiredMb = profile.minFreeSpaceBytes / (1024L * 1024L)
+        check(availableBytes >= profile.minFreeSpaceBytes) {
+            "Insufficient storage space. At least $requiredMb MB free space is required for ${profile.displayName}."
         }
 
         val stagingDir = File(modelDir, "staging").apply { if (!exists()) mkdirs() }
@@ -153,7 +161,7 @@ object SemanticModelManager {
             onStage("connecting")
             onDetailedProgress(DetailedDownloadProgress(0L, totalEstimated, 0L, 0L, "connecting"))
 
-            for (artifact in REQUIRED_ARTIFACTS) {
+            for (artifact in profile.artifacts) {
                 awaitIfResumed()
                 if (Thread.currentThread().isInterrupted) throw CancellationException("Download cancelled.")
 
@@ -168,44 +176,64 @@ object SemanticModelManager {
                 }
 
                 val stagingFile = File(stagingDir, "${artifact.filename}.part")
-                val startTime = System.currentTimeMillis()
-                var sessionBytes = 0L
+                val candidateUrls = listOf(artifact.downloadUrl) + artifact.fallbackUrls
+                var lastErr: Throwable? = null
+                var downloaded = false
 
-                downloadFile(
-                    urlString = artifact.downloadUrl,
-                    destination = stagingFile,
-                    onBytes = { chunk ->
-                        cumulativeBytes += chunk
-                        sessionBytes += chunk
-                        val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000.0).coerceAtLeast(0.1)
-                        val speed = (sessionBytes / elapsedSec).toLong()
-                        val remaining = (totalEstimated - cumulativeBytes).coerceAtLeast(0L)
-                        val eta = if (speed > 0L) remaining / speed else 0L
-                        onProgress(cumulativeBytes, totalEstimated)
-                        onDetailedProgress(
-                            DetailedDownloadProgress(
-                                bytesReceived = cumulativeBytes,
-                                totalBytes = totalEstimated,
-                                speedBytesPerSec = speed,
-                                etaSeconds = eta,
-                                stage = "downloading"
-                            )
+                for (url in candidateUrls) {
+                    val startTime = System.currentTimeMillis()
+                    var sessionBytes = 0L
+                    val baseBytesBeforeArtifact = cumulativeBytes
+                    if (stagingFile.exists()) stagingFile.delete()
+                    try {
+                        downloadFile(
+                            urlString = url,
+                            destination = stagingFile,
+                            onBytes = { chunk ->
+                                cumulativeBytes += chunk
+                                sessionBytes += chunk
+                                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000.0).coerceAtLeast(0.1)
+                                val speed = (sessionBytes / elapsedSec).toLong()
+                                val remaining = (totalEstimated - cumulativeBytes).coerceAtLeast(0L)
+                                val eta = if (speed > 0L) remaining / speed else 0L
+                                onProgress(cumulativeBytes, totalEstimated)
+                                onDetailedProgress(
+                                    DetailedDownloadProgress(
+                                        bytesReceived = cumulativeBytes,
+                                        totalBytes = totalEstimated,
+                                        speedBytesPerSec = speed,
+                                        etaSeconds = eta,
+                                        stage = "downloading"
+                                    )
+                                )
+                            },
+                            onConnecting = {
+                                onStage("connecting")
+                                onDetailedProgress(
+                                    DetailedDownloadProgress(cumulativeBytes, totalEstimated, 0L, 0L, "connecting")
+                                )
+                            },
+                            onDownloading = { onStage("downloading") },
+                            awaitIfResumed = awaitIfResumed
                         )
-                    },
-                    onConnecting = {
-                        onStage("connecting")
-                        onDetailedProgress(
-                            DetailedDownloadProgress(cumulativeBytes, totalEstimated, 0L, 0L, "connecting")
-                        )
-                    },
-                    onDownloading = { onStage("downloading") },
-                    awaitIfResumed = awaitIfResumed
-                )
+                        downloaded = true
+                        break
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (err: Throwable) {
+                        cumulativeBytes = baseBytesBeforeArtifact
+                        lastErr = err
+                    }
+                }
+                if (!downloaded) {
+                    throw lastErr ?: IllegalStateException("Failed to download ${artifact.filename}")
+                }
 
                 onStage("verifying")
                 if (stagingFile.length() < artifact.expectedMinBytes) {
+                    val actualSize = stagingFile.length()
                     stagingFile.delete()
-                    error("Downloaded ${artifact.filename} is incomplete (${stagingFile.length()} bytes).")
+                    error("Downloaded ${artifact.filename} is incomplete ($actualSize bytes).")
                 }
 
                 if (target.exists()) target.delete()
@@ -215,7 +243,7 @@ object SemanticModelManager {
                 }
             }
 
-            check(isInstalled(context)) { "Semantic model verification failed after download." }
+            check(isInstalled(context, profile)) { "Semantic model verification failed after download." }
             onStage("ready")
             onProgress(totalEstimated, totalEstimated)
             onDetailedProgress(DetailedDownloadProgress(totalEstimated, totalEstimated, 0L, 0L, "ready"))

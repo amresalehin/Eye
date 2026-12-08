@@ -37,7 +37,9 @@ object MediaKnowledgeDocumentBuilder {
         isFavorite: Boolean = false,
         ocrText: String? = null,
         aiAnalysis: AiMediaAnalysis? = null,
-        exif: ExifMetadataCache.CachedExif? = null
+        exif: ExifMetadataCache.CachedExif? = null,
+        chunkWordLimit: Int = CHUNK_WORD_LIMIT,
+        chunkWordOverlap: Int = CHUNK_WORD_OVERLAP
     ): MediaKnowledgeDocument {
         val header = buildString {
             val mediaKind = when {
@@ -131,7 +133,12 @@ object MediaKnowledgeDocumentBuilder {
             header
         }
 
-        val chunks = chunkDocument(header = header, ocrText = cleanOcr)
+        val chunks = chunkDocument(
+            header = header,
+            ocrText = cleanOcr,
+            chunkWordLimit = chunkWordLimit,
+            chunkWordOverlap = chunkWordOverlap
+        )
         val hash = sha256Hex(fullText)
         return MediaKnowledgeDocument(
             mediaUri = item.uri,
@@ -141,13 +148,20 @@ object MediaKnowledgeDocumentBuilder {
         )
     }
 
-    internal fun chunkDocument(header: String, ocrText: String): List<String> {
+    internal fun chunkDocument(
+        header: String,
+        ocrText: String,
+        chunkWordLimit: Int = CHUNK_WORD_LIMIT,
+        chunkWordOverlap: Int = CHUNK_WORD_OVERLAP
+    ): List<String> {
         if (ocrText.isBlank()) {
             return listOf(header)
         }
+        val limit = chunkWordLimit.coerceAtLeast(60)
+        val overlap = chunkWordOverlap.coerceIn(0, limit / 2)
         val combined = "$header. Text: $ocrText"
         val words = combined.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.size <= CHUNK_WORD_LIMIT) {
+        if (words.size <= limit) {
             return listOf(combined)
         }
 
@@ -157,12 +171,12 @@ object MediaKnowledgeDocumentBuilder {
         val chunks = ArrayList<String>()
         val shortAnchor = header.take(180)
         val ocrWords = ocrText.split(Regex("\\s+")).filter { it.isNotBlank() }
-        chunks.add(words.take(CHUNK_WORD_LIMIT).joinToString(" "))
+        chunks.add(words.take(limit).joinToString(" "))
 
-        val step = (CHUNK_WORD_LIMIT - CHUNK_WORD_OVERLAP).coerceAtLeast(40)
+        val step = (limit - overlap).coerceAtLeast(40)
         var start = step
         while (start < ocrWords.size && chunks.size < 8) {
-            val end = minOf(start + CHUNK_WORD_LIMIT, ocrWords.size)
+            val end = minOf(start + limit, ocrWords.size)
             val body = ocrWords.subList(start, end).joinToString(" ")
             chunks.add("$shortAnchor. Text: $body")
             if (end >= ocrWords.size) break

@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.semantic.SemanticModelProfile
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -86,6 +87,7 @@ fun SemanticIndexingCard(
     onReindexSemantic: () -> Unit,
     onClearEmbeddings: () -> Unit,
     onDeleteModel: () -> Unit,
+    onSelectProfile: (SemanticModelProfile) -> Unit = {},
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
     onSelectAllFolders: () -> Unit = {},
@@ -477,17 +479,38 @@ fun SemanticIndexingCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             SemanticModelPill(
-                                label = "MiniLM + CLIP",
-                                isActive = semanticState.isModelInstalled,
+                                label = SemanticModelProfile.FAST.shortLabel,
+                                isActive = semanticState.selectedProfile == SemanticModelProfile.FAST,
                                 onClick = {
-                                    if (!semanticState.isModelInstalled && !isDownloading) {
-                                        onDownloadModel()
-                                    } else if (semanticState.isModelInstalled && !semanticState.isRunning) {
-                                        showActionMenu = true
+                                    if (!semanticState.isRunning && !isDownloading) {
+                                        if (semanticState.selectedProfile != SemanticModelProfile.FAST) {
+                                            onSelectProfile(SemanticModelProfile.FAST)
+                                        } else if (semanticState.isModelInstalled) {
+                                            showActionMenu = true
+                                        } else {
+                                            onDownloadModel()
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
-                                testTag = "semantic_model_pill"
+                                testTag = "semantic_model_pill_fast"
+                            )
+                            SemanticModelPill(
+                                label = SemanticModelProfile.ACCURATE_MULTILINGUAL.shortLabel,
+                                isActive = semanticState.selectedProfile == SemanticModelProfile.ACCURATE_MULTILINGUAL,
+                                onClick = {
+                                    if (!semanticState.isRunning && !isDownloading) {
+                                        if (semanticState.selectedProfile != SemanticModelProfile.ACCURATE_MULTILINGUAL) {
+                                            onSelectProfile(SemanticModelProfile.ACCURATE_MULTILINGUAL)
+                                        } else if (semanticState.isModelInstalled) {
+                                            showActionMenu = true
+                                        } else {
+                                            onDownloadModel()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "semantic_model_pill_accurate"
                             )
                             val statusPillLabel = when {
                                 isDownloading -> {
@@ -496,7 +519,7 @@ fun SemanticIndexingCard(
                                     "$mbDone / $mbTotal MB"
                                 }
                                 semanticState.isModelInstalled -> "Installed"
-                                else -> "178 MB"
+                                else -> semanticState.selectedProfile.sizeLabel
                             }
                             Text(
                                 text = statusPillLabel,

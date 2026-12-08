@@ -31,6 +31,7 @@ import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
+import com.amresalehin.emregallery.semantic.SemanticModelProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -214,6 +215,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val ocrAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
         val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
         val scopedOcrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+        val semanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val semanticAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
         val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
         val scopedSemanticMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, visibleMedia) { it.relativePath }
@@ -232,7 +234,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 semantic = it.semantic.copy(
                     isAllFolders = semanticAllFolders,
                     selectedFolders = semanticSelectedFolders,
-                    scopedTotalPhotos = scopedSemanticMedia.size
+                    scopedTotalPhotos = scopedSemanticMedia.size,
+                    selectedProfile = semanticProfile
                 )
             )
         }
@@ -303,6 +306,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val aiPhotos = AiIndexingSettings.filterMediaForAiIndexing(context, photos) { it.relativePath }
             val aiPhotoUris = aiPhotos.map { it.uri }
 
+            val semanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
             val semanticIsAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
             val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
             val semanticMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, currentAllMedia.ifEmpty { photos }) { it.relativePath }
@@ -334,9 +338,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     }
                     val semanticDeferred = async {
-                        val isInstalled = SemanticModelManager.isInstalled(context)
-                        val knowledgeUris = knowledgeStore.getIndexedHashes().keys
-                        val clipUris = semanticStore.getIndexedUris()
+                        val isInstalled = SemanticModelManager.isInstalled(context, semanticProfile)
+                        val knowledgeUris = knowledgeStore.getIndexedHashes(semanticProfile.knowledgeModelId).keys
+                        val clipUris = semanticStore.getIndexedUris(semanticProfile.visionModelId)
                         val count = semanticMedia.count { item ->
                             val hasKnowledge = item.uri in knowledgeUris
                             val hasVisual = item.isVideo || item.uri in clipUris
@@ -395,7 +399,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         isModelInstalled = result.semanticInstalled,
                         isAllFolders = semanticIsAllFolders,
                         selectedFolders = semanticSelectedFolders,
-                        scopedTotalPhotos = semanticMedia.size
+                        scopedTotalPhotos = semanticMedia.size,
+                        selectedProfile = semanticProfile
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
@@ -1285,6 +1290,14 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     // --- Semantic Search (CLIP ViT-B/32) Actions ---
 
+    fun setSemanticModelProfile(profile: SemanticModelProfile) {
+        val state = _uiState.value.semantic
+        if (state.isRunning || state.isDownloadingModel || state.selectedProfile == profile) return
+        SemanticIndexingSettings.setSelectedProfile(context, profile)
+        _uiState.update { it.copy(semantic = it.semantic.copy(selectedProfile = profile, error = null)) }
+        refreshCounts()
+    }
+
     fun setSemanticIndexingFolders(allFolders: Boolean, folders: Set<String>) {
         if (_uiState.value.semantic.isRunning) return
         SemanticIndexingSettings.setIndexAllFolders(context, allFolders)
@@ -1334,19 +1347,21 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearSemanticEmbeddings() {
+        val profile = SemanticIndexingSettings.getSelectedProfile(context)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                semanticStore.clearAll()
-                knowledgeStore.clearAll()
+                semanticStore.clearForModel(profile.visionModelId)
+                knowledgeStore.clearForModel(profile.knowledgeModelId)
             }
             refreshCounts()
         }
     }
 
     fun deleteSemanticModel() {
+        val profile = SemanticIndexingSettings.getSelectedProfile(context)
         stopSemanticIndexing()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { SemanticModelManager.deleteModel(context) }
+            withContext(Dispatchers.IO) { SemanticModelManager.deleteModel(context, profile) }
             refreshCounts()
         }
     }

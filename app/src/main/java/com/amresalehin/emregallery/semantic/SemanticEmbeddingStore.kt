@@ -23,8 +23,8 @@ object SemanticStoreEvents {
 }
 
 /**
- * WAL-mode SQLite store for L2-normalized CLIP image embeddings with an in-memory
- * vector cache for sub-20ms cosine similarity ranking across the photo library.
+ * WAL-mode SQLite store for L2-normalized visual-semantic image embeddings (CLIP / SigLIP 2)
+ * keyed by `(media_uri, model_id)` with an in-memory vector cache for fast cosine similarity search.
  */
 class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -34,6 +34,8 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
 ) {
     @Volatile
     private var cachedVectors: Map<String, FloatArray>? = null
+    @Volatile
+    private var cachedModelId: String? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -49,11 +51,12 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE_EMBEDDINGS (
-                media_uri TEXT PRIMARY KEY,
+                media_uri TEXT NOT NULL,
                 model_id TEXT NOT NULL,
                 dim INTEGER NOT NULL,
                 embedding BLOB NOT NULL,
-                indexed_at_millis INTEGER NOT NULL DEFAULT 0
+                indexed_at_millis INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (media_uri, model_id)
             )
             """.trimIndent()
         )
@@ -61,7 +64,35 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Schema v1
+        if (oldVersion < 2) {
+            db.beginTransaction()
+            try {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ${TABLE_EMBEDDINGS}_v2 (
+                        media_uri TEXT NOT NULL,
+                        model_id TEXT NOT NULL,
+                        dim INTEGER NOT NULL,
+                        embedding BLOB NOT NULL,
+                        indexed_at_millis INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY (media_uri, model_id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO ${TABLE_EMBEDDINGS}_v2 (media_uri, model_id, dim, embedding, indexed_at_millis)
+                    SELECT media_uri, model_id, dim, embedding, indexed_at_millis FROM $TABLE_EMBEDDINGS
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE $TABLE_EMBEDDINGS")
+                db.execSQL("ALTER TABLE ${TABLE_EMBEDDINGS}_v2 RENAME TO $TABLE_EMBEDDINGS")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_semantic_model ON $TABLE_EMBEDDINGS(model_id)")
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
     }
 
     @Synchronized
@@ -79,7 +110,9 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             put("indexed_at_millis", System.currentTimeMillis())
         }
         writableDatabase.insertWithOnConflict(TABLE_EMBEDDINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        cachedVectors = null
+        if (cachedModelId == modelId) {
+            cachedVectors = null
+        }
         SemanticStoreEvents.notifyUpdated(mediaUri)
     }
 
@@ -115,7 +148,9 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun loadAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> {
-        cachedVectors?.let { return it }
+        if (cachedModelId == modelId) {
+            cachedVectors?.let { return it }
+        }
         val map = HashMap<String, FloatArray>()
         readableDatabase.rawQuery(
             "SELECT media_uri, dim, embedding FROM $TABLE_EMBEDDINGS WHERE model_id = ?",
@@ -131,6 +166,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
                 }
             }
         }
+        cachedModelId = modelId
         cachedVectors = map
         return map
     }
@@ -149,6 +185,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         val hits = ArrayList<SemanticSearchHit>()
         for ((uri, vec) in vectors) {
             if (candidateUris != null && uri !in candidateUris) continue
+            if (vec.size != qNorm.size) continue
             val sim = SemanticVectorMath.dotProduct(qNorm, vec)
             if (sim >= minSimilarity) {
                 hits.add(SemanticSearchHit(mediaUri = uri, similarity = sim))
@@ -159,7 +196,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun deleteBatch(uris: Collection<String>) {
+    fun deleteBatch(uris: Collection<String>, modelId: String? = null) {
         val distinct = uris.distinct()
         if (distinct.isEmpty()) return
         val db = writableDatabase
@@ -167,13 +204,32 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         try {
             distinct.chunked(900).forEach { chunk ->
                 val placeholders = chunk.joinToString(",") { "?" }
-                db.delete(TABLE_EMBEDDINGS, "media_uri IN ($placeholders)", chunk.toTypedArray())
+                if (modelId != null) {
+                    db.delete(
+                        TABLE_EMBEDDINGS,
+                        "model_id = ? AND media_uri IN ($placeholders)",
+                        arrayOf(modelId) + chunk.toTypedArray()
+                    )
+                } else {
+                    db.delete(TABLE_EMBEDDINGS, "media_uri IN ($placeholders)", chunk.toTypedArray())
+                }
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        cachedVectors = null
+        if (modelId == null || cachedModelId == modelId) {
+            cachedVectors = null
+        }
+        SemanticStoreEvents.notifyUpdated()
+    }
+
+    @Synchronized
+    fun clearForModel(modelId: String) {
+        writableDatabase.delete(TABLE_EMBEDDINGS, "model_id = ?", arrayOf(modelId))
+        if (cachedModelId == modelId) {
+            cachedVectors = null
+        }
         SemanticStoreEvents.notifyUpdated()
     }
 
@@ -181,12 +237,13 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
     fun clearAll() {
         writableDatabase.delete(TABLE_EMBEDDINGS, null, null)
         cachedVectors = null
+        cachedModelId = null
         SemanticStoreEvents.notifyUpdated()
     }
 
     companion object {
         private const val DB_NAME = "emre_semantic_embeddings.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_EMBEDDINGS = "semantic_embeddings"
 
         @Volatile

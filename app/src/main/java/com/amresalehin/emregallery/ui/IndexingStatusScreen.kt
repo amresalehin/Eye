@@ -244,6 +244,7 @@ fun IndexingStatusScreen(
                 onReindexSemantic = viewModel::clearAndReindexSemantic,
                 onClearEmbeddings = viewModel::clearSemanticEmbeddings,
                 onDeleteModel = viewModel::deleteSemanticModel,
+                onSelectProfile = viewModel::setSemanticModelProfile,
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.semantic.isAllFolders

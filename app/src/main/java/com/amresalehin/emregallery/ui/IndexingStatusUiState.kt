@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.ui
 
+import com.amresalehin.emregallery.semantic.SemanticModelProfile
+
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceClusterSummary
@@ -115,7 +117,8 @@ data class SemanticSearchIndexingState(
     val error: String? = null,
     val isAllFolders: Boolean = true,
     val selectedFolders: Set<String> = emptySet(),
-    val scopedTotalPhotos: Int = 0
+    val scopedTotalPhotos: Int = 0,
+    val selectedProfile: SemanticModelProfile = SemanticModelProfile.ACCURATE_MULTILINGUAL
 )
 
 data class IndexingStatusUiState(

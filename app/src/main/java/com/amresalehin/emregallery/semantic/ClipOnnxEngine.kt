@@ -15,18 +15,24 @@ import java.nio.LongBuffer
 import kotlin.math.min
 
 /**
- * On-device CLIP ViT-B/32 inference engine powered by ONNX Runtime.
+ * On-device visual-semantic inference engine powered by ONNX Runtime.
+ * Supports both:
+ * - [SemanticModelProfile.FAST]: OpenAI CLIP ViT-B/32 (224x224 center-crop, 512-dim, BPE)
+ * - [SemanticModelProfile.ACCURATE_MULTILINGUAL]: Google SigLIP 2 Base (384x384, 768-dim, multilingual Gemma SentencePiece)
  *
- * Vision and text sessions are loaded lazily and independently so:
- * - Searching only loads the lightweight quantized text encoder (~64 MB) and caches recent query vectors.
- * - Background indexing only loads the quantized vision encoder (~89 MB) and releases it when finished.
+ * Vision and text sessions are loaded lazily and independently so searching only loads
+ * the text encoder and background indexing releases the vision encoder when finished.
  */
 object ClipOnnxEngine {
 
     private val lock = Any()
+    @Volatile private var activeVisionProfile: SemanticModelProfile? = null
+    @Volatile private var activeTextProfile: SemanticModelProfile? = null
+    @Volatile private var activeTokenizerProfile: SemanticModelProfile? = null
     @Volatile private var visionSession: OrtSession? = null
     @Volatile private var textSession: OrtSession? = null
-    @Volatile private var tokenizer: ClipBpeTokenizer? = null
+    @Volatile private var clipTokenizer: ClipBpeTokenizer? = null
+    @Volatile private var hfTokenizer: HuggingFaceTokenizer? = null
 
     private val textEmbeddingCache = object : LruCache<String, FloatArray>(32) {}
 
@@ -37,69 +43,130 @@ object ClipOnnxEngine {
         }
     }
 
-    private fun getOrCreateVisionSession(context: Context): OrtSession {
-        visionSession?.let { return it }
-        synchronized(lock) {
+    private fun getOrCreateVisionSession(context: Context, profile: SemanticModelProfile): OrtSession {
+        if (activeVisionProfile == profile) {
             visionSession?.let { return it }
-            val file = SemanticModelManager.getVisionModelFile(context)
-            check(file.isFile) { "CLIP vision model is not installed." }
+        }
+        synchronized(lock) {
+            if (activeVisionProfile == profile) {
+                visionSession?.let { return it }
+            } else {
+                runCatching { visionSession?.close() }
+                visionSession = null
+            }
+            val file = SemanticModelManager.getVisionModelFile(context, profile)
+            check(file.isFile) { "${profile.displayName} vision model is not installed." }
             val env = OrtEnvironment.getEnvironment()
             val opts = createSessionOptions()
             return try {
-                env.createSession(file.absolutePath, opts).also { visionSession = it }
+                env.createSession(file.absolutePath, opts).also {
+                    visionSession = it
+                    activeVisionProfile = profile
+                }
             } finally {
                 opts.close()
             }
         }
     }
 
-    private fun getOrCreateTextSession(context: Context): OrtSession {
-        textSession?.let { return it }
-        synchronized(lock) {
+    private fun getOrCreateTextSession(context: Context, profile: SemanticModelProfile): OrtSession {
+        if (activeTextProfile == profile) {
             textSession?.let { return it }
-            val file = SemanticModelManager.getTextModelFile(context)
-            check(file.isFile) { "CLIP text model is not installed." }
+        }
+        synchronized(lock) {
+            if (activeTextProfile == profile) {
+                textSession?.let { return it }
+            } else {
+                runCatching { textSession?.close() }
+                textSession = null
+            }
+            val file = SemanticModelManager.getTextModelFile(context, profile)
+            check(file.isFile) { "${profile.displayName} text model is not installed." }
             val env = OrtEnvironment.getEnvironment()
             val opts = createSessionOptions()
             return try {
-                env.createSession(file.absolutePath, opts).also { textSession = it }
+                env.createSession(file.absolutePath, opts).also {
+                    textSession = it
+                    activeTextProfile = profile
+                }
             } finally {
                 opts.close()
             }
         }
     }
 
-    private fun getOrCreateTokenizer(context: Context): ClipBpeTokenizer {
-        tokenizer?.let { return it }
+    private fun getOrCreateClipTokenizer(context: Context, profile: SemanticModelProfile): ClipBpeTokenizer {
+        if (activeTokenizerProfile == profile) {
+            clipTokenizer?.let { return it }
+        }
         synchronized(lock) {
-            tokenizer?.let { return it }
-            val vocabFile = SemanticModelManager.getVocabFile(context)
-            val mergesFile = SemanticModelManager.getMergesFile(context)
+            if (activeTokenizerProfile == profile) {
+                clipTokenizer?.let { return it }
+            }
+            val vocabFile = SemanticModelManager.getVocabFile(context, profile)
+            val mergesFile = SemanticModelManager.getMergesFile(context, profile)
             check(vocabFile.isFile && mergesFile.isFile) { "CLIP tokenizer files are not installed." }
-            return ClipBpeTokenizer.fromFiles(vocabFile, mergesFile).also { tokenizer = it }
+            hfTokenizer = null
+            activeTokenizerProfile = profile
+            return ClipBpeTokenizer.fromFiles(vocabFile, mergesFile).also { clipTokenizer = it }
         }
     }
 
-    fun encodeText(context: Context, query: String): FloatArray? {
-        val normalized = query.trim().lowercase(java.util.Locale.ROOT)
-        if (normalized.isEmpty() || !SemanticModelManager.isInstalled(context)) return null
-        textEmbeddingCache.get(normalized)?.let { return it }
+    private fun getOrCreateHfTokenizer(context: Context, profile: SemanticModelProfile): HuggingFaceTokenizer {
+        if (activeTokenizerProfile == profile) {
+            hfTokenizer?.let { return it }
+        }
+        synchronized(lock) {
+            if (activeTokenizerProfile == profile) {
+                hfTokenizer?.let { return it }
+            }
+            val tokFile = SemanticModelManager.getVisionTokenizerJsonFile(context, profile)
+            check(tokFile.isFile) { "SigLIP 2 tokenizer.json is not installed." }
+            clipTokenizer = null
+            activeTokenizerProfile = profile
+            return HuggingFaceTokenizer.fromFile(tokFile).also { hfTokenizer = it }
+        }
+    }
 
-        val tok = getOrCreateTokenizer(context)
-        val session = getOrCreateTextSession(context)
-        val encoded = tok.tokenize(normalized)
+    fun encodeText(
+        context: Context,
+        query: String,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): FloatArray? {
+        val normalized = query.trim().lowercase(java.util.Locale.ROOT)
+        if (normalized.isEmpty() || !SemanticModelManager.isInstalled(context, profile)) return null
+        val cacheKey = "${profile.id}:$normalized"
+        textEmbeddingCache.get(cacheKey)?.let { return it }
+
+        val session = getOrCreateTextSession(context, profile)
+        val inputIds: LongArray
+        val attentionMask: LongArray
+        when (profile.visionTokenizerType) {
+            SemanticTokenizerType.CLIP_BPE -> {
+                val encoded = getOrCreateClipTokenizer(context, profile).tokenize(normalized)
+                inputIds = encoded.inputIds
+                attentionMask = encoded.attentionMask
+            }
+            SemanticTokenizerType.HUGGINGFACE_JSON -> {
+                val encoded = getOrCreateHfTokenizer(context, profile).tokenizeSiglip2(normalized, profile.visionMaxTokens)
+                inputIds = encoded.inputIds
+                attentionMask = encoded.attentionMask
+            }
+            SemanticTokenizerType.WORDPIECE -> error("Unsupported vision tokenizer type")
+        }
+
         val env = OrtEnvironment.getEnvironment()
-        val seqLen = encoded.inputIds.size.toLong()
+        val seqLen = inputIds.size.toLong()
 
         val inputIdsTensor = OnnxTensor.createTensor(
             env,
-            LongBuffer.wrap(encoded.inputIds),
+            LongBuffer.wrap(inputIds),
             longArrayOf(1L, seqLen)
         )
         val attentionMaskTensor = if ("attention_mask" in session.inputNames) {
             OnnxTensor.createTensor(
                 env,
-                LongBuffer.wrap(encoded.attentionMask),
+                LongBuffer.wrap(attentionMask),
                 longArrayOf(1L, seqLen)
             )
         } else {
@@ -125,7 +192,7 @@ object ClipOnnxEngine {
                 }
                 val raw = extractEmbeddingVector(results.get(outName).get().value)
                 val l2 = SemanticVectorMath.l2Normalize(raw)
-                textEmbeddingCache.put(normalized, l2)
+                textEmbeddingCache.put(cacheKey, l2)
                 l2
             }
         } finally {
@@ -134,31 +201,45 @@ object ClipOnnxEngine {
         }
     }
 
-    fun encodeImageUri(context: Context, uri: Uri): FloatArray? {
-        val bitmap = decodeCenterCroppedBitmap(context, uri, SemanticSearchConstants.IMAGE_SIZE) ?: return null
+    fun encodeImageUri(
+        context: Context,
+        uri: Uri,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): FloatArray? {
+        val bitmap = decodePreparedBitmap(
+            context = context,
+            uri = uri,
+            targetSize = profile.imageSize,
+            centerCrop = profile.centerCropImage
+        ) ?: return null
         return try {
-            encodeImageBitmap(context, bitmap)
+            encodeImageBitmap(context, bitmap, profile)
         } finally {
             bitmap.recycle()
         }
     }
 
-    fun encodeImageBitmap(context: Context, bitmap: Bitmap): FloatArray {
-        val prepared = if (bitmap.width == SemanticSearchConstants.IMAGE_SIZE &&
-            bitmap.height == SemanticSearchConstants.IMAGE_SIZE
-        ) {
+    fun encodeImageBitmap(
+        context: Context,
+        bitmap: Bitmap,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): FloatArray {
+        val targetSize = profile.imageSize
+        val prepared = if (bitmap.width == targetSize && bitmap.height == targetSize) {
             bitmap
+        } else if (profile.centerCropImage) {
+            centerCropAndScale(bitmap, targetSize)
         } else {
-            centerCropAndScale(bitmap, SemanticSearchConstants.IMAGE_SIZE)
+            Bitmap.createScaledBitmap(bitmap, targetSize, targetSize, true)
         }
         val shouldRecyclePrepared = prepared !== bitmap
 
-        val floatInput = preprocessImage(prepared)
+        val floatInput = preprocessImage(prepared, profile.imageMean, profile.imageStd)
         if (shouldRecyclePrepared) prepared.recycle()
 
-        val session = getOrCreateVisionSession(context)
+        val session = getOrCreateVisionSession(context, profile)
         val env = OrtEnvironment.getEnvironment()
-        val size = SemanticSearchConstants.IMAGE_SIZE.toLong()
+        val size = targetSize.toLong()
         val tensor = OnnxTensor.createTensor(
             env,
             FloatBuffer.wrap(floatInput),
@@ -188,6 +269,7 @@ object ClipOnnxEngine {
         synchronized(lock) {
             runCatching { visionSession?.close() }
             visionSession = null
+            activeVisionProfile = null
         }
     }
 
@@ -197,12 +279,16 @@ object ClipOnnxEngine {
             runCatching { textSession?.close() }
             visionSession = null
             textSession = null
-            tokenizer = null
+            clipTokenizer = null
+            hfTokenizer = null
+            activeVisionProfile = null
+            activeTextProfile = null
+            activeTokenizerProfile = null
             textEmbeddingCache.evictAll()
         }
     }
 
-    private fun preprocessImage(bitmap: Bitmap): FloatArray {
+    private fun preprocessImage(bitmap: Bitmap, mean: FloatArray, std: FloatArray): FloatArray {
         val w = bitmap.width
         val h = bitmap.height
         val pixels = IntArray(w * h)
@@ -210,12 +296,12 @@ object ClipOnnxEngine {
 
         val planeSize = w * h
         val output = FloatArray(3 * planeSize)
-        val meanR = SemanticSearchConstants.IMAGE_MEAN[0]
-        val meanG = SemanticSearchConstants.IMAGE_MEAN[1]
-        val meanB = SemanticSearchConstants.IMAGE_MEAN[2]
-        val stdR = SemanticSearchConstants.IMAGE_STD[0]
-        val stdG = SemanticSearchConstants.IMAGE_STD[1]
-        val stdB = SemanticSearchConstants.IMAGE_STD[2]
+        val meanR = mean[0]
+        val meanG = mean[1]
+        val meanB = mean[2]
+        val stdR = std[0]
+        val stdG = std[1]
+        val stdB = std[2]
 
         for (i in 0 until planeSize) {
             val p = pixels[i]
@@ -229,7 +315,12 @@ object ClipOnnxEngine {
         return output
     }
 
-    private fun decodeCenterCroppedBitmap(context: Context, uri: Uri, targetSize: Int): Bitmap? {
+    private fun decodePreparedBitmap(
+        context: Context,
+        uri: Uri,
+        targetSize: Int,
+        centerCrop: Boolean
+    ): Bitmap? {
         val cr = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
@@ -268,9 +359,15 @@ object ClipOnnxEngine {
             decoded
         }
 
-        val cropped = centerCropAndScale(oriented, targetSize)
-        if (cropped !== oriented) oriented.recycle()
-        return cropped
+        val resized = if (centerCrop) {
+            centerCropAndScale(oriented, targetSize)
+        } else if (oriented.width == targetSize && oriented.height == targetSize) {
+            oriented
+        } else {
+            Bitmap.createScaledBitmap(oriented, targetSize, targetSize, true)
+        }
+        if (resized !== oriented) oriented.recycle()
+        return resized
     }
 
     private fun centerCropAndScale(src: Bitmap, targetSize: Int): Bitmap {

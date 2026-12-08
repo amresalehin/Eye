@@ -247,18 +247,20 @@ jobs:
             exit 1
           fi
 
-          MAX_APK_BYTES=$((105 * 1024 * 1024))
+          # Uncompressed page-aligned .so packaging (useLegacyPackaging = false) avoids
+          # extracting a duplicate native copy on device, at the cost of a larger raw APK.
+          MAX_APK_BYTES=$((180 * 1024 * 1024))
           DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
           echo "Debug APK: $DEBUG_BYTES bytes"
           if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "Debug APK exceeds the 105 MiB regression budget"
+            echo "Debug APK exceeds the 180 MiB regression budget"
             exit 1
           fi
           if [ -n "$OPTIMIZED_APK" ]; then
             OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
             echo "Optimized APK: $OPTIMIZED_BYTES bytes"
             if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
-              echo "Optimized APK exceeds the 105 MiB regression budget"
+              echo "Optimized APK exceeds the 180 MiB regression budget"
               exit 1
             fi
             if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then

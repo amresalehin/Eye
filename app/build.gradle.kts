@@ -98,7 +98,9 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            // Keep .so libraries uncompressed and page-aligned so Android mmaps them directly
+            // from the APK instead of extracting a duplicate copy onto internal storage.
+            useLegacyPackaging = false
             pickFirsts += "**/libc++_shared.so"
         }
         resources {

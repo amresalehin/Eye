@@ -46,6 +46,7 @@ android {
                 cmake {
                     val cmakeArgs = mutableListOf(
                         "-DANDROID_STL=c++_shared",
+                        "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                         "-DCMAKE_BUILD_TYPE=Release"
                     )
                     if (localLlamaCppDir.resolve("CMakeLists.txt").isFile) {
@@ -85,6 +86,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("ciDebug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         create("optimized") {
@@ -98,9 +100,10 @@ android {
 
     packaging {
         jniLibs {
-            // Keep .so libraries uncompressed and page-aligned so Android mmaps them directly
-            // from the APK instead of extracting a duplicate copy onto internal storage.
-            useLegacyPackaging = false
+            // Compress and extract .so libraries on install (extractNativeLibs=true) so
+            // third-party prebuilt libraries (Chaquopy Python, LibVLC, Tesseract) never trigger
+            // INSTALL_FAILED_INVALID_APK / package parse errors on Android 14-16 devices.
+            useLegacyPackaging = true
             pickFirsts += "**/libc++_shared.so"
         }
         resources {

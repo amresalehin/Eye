@@ -63,6 +63,7 @@ import com.amresalehin.emregallery.ocr.OcrLanguageResult
 import com.amresalehin.emregallery.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModel
 import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
 import com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine
@@ -1769,7 +1770,7 @@ fun ActionsTabContent(
                             .mapTo(mutableSetOf()) { it.code }
                     }
                     readyDeepReadModels = withContext(Dispatchers.IO) {
-                        DeepReadModel.entries.filter { DeepReadModelManager.isModelInstalled(context, it) }
+                        DeepReadModel.OCR_ONLY_MODELS.filter { DeepReadModelManager.isModelInstalled(context, it) }
                             .mapTo(mutableSetOf()) { it.id }
                     }
                 }
@@ -1998,7 +1999,7 @@ fun ActionsTabContent(
                                 .testTag("viewer_ocr_models_deep_read_row"),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                         ) {
-                        DeepReadModel.entries.forEach { model ->
+                        DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
                             val selected = selectedDeepReadModel == model
                             val isReady = readyDeepReadModels?.contains(model.id) == true
                             val availability = when {
@@ -2178,6 +2179,66 @@ fun ActionsTabContent(
                     ExtractedTextCard(
                         result = result,
                         onCopy = { detailsState.copyOcrText(result) },
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+
+                val sourceOcrText = detailsState.ocrText
+                if (sourceOcrText.isNotBlank()) {
+                    var installedAiOcrModel by remember(context) { mutableStateOf<DeepReadModel?>(null) }
+                    LaunchedEffect(context, detailsState.ocrResults) {
+                        installedAiOcrModel = withContext(Dispatchers.IO) {
+                            AiOcrEnricher.installedModels(context).firstOrNull()
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                detailsState.runAiOcrEnrichment(sourceOcrText)
+                            }
+                        },
+                        enabled = !detailsState.aiOcrBusy && !detailsState.ocrBusy && !detailsState.deepReadBusy && installedAiOcrModel != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viewer_ai_ocr_enrich_button")
+                    ) {
+                        if (detailsState.aiOcrBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Enriching with AI OCR…")
+                        } else {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (installedAiOcrModel != null) {
+                                    "AI OCR · Enrich Text (${installedAiOcrModel.shortName})"
+                                } else {
+                                    "AI OCR · Install LFM2.5-VL or Qwen3-VL in AI Settings"
+                                }
+                            )
+                        }
+                    }
+                }
+
+                detailsState.aiOcrError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                detailsState.aiOcrResult?.let { enrichedResult ->
+                    ExtractedTextCard(
+                        result = enrichedResult,
+                        onCopy = { detailsState.copyOcrText(enrichedResult) },
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }

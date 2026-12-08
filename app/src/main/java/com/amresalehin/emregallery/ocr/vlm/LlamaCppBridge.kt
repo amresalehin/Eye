@@ -34,6 +34,16 @@ interface DeepReadBackend {
         throw UnsupportedOperationException("RGB extraction is not implemented by this backend.")
     }
 
+    fun generateText(
+        modelPath: String,
+        prompt: String,
+        grammar: String? = null,
+        maxTokens: Int = 1024,
+        threads: Int = 4
+    ): String {
+        throw UnsupportedOperationException("Text-only generation is not implemented by this backend.")
+    }
+
     fun release() {}
 }
 
@@ -136,6 +146,28 @@ object LlamaCppBridge : DeepReadBackend {
         )
     }
 
+    override fun generateText(
+        modelPath: String,
+        prompt: String,
+        grammar: String?,
+        maxTokens: Int,
+        threads: Int
+    ): String {
+        customBackend?.let { backend ->
+            return backend.generateText(modelPath, prompt, grammar, maxTokens, threads)
+        }
+        check(ensureLoaded()) {
+            "On-device llama.cpp native runtime (lib$NATIVE_LIB_NAME.so) is not packaged in this build."
+        }
+        return nativeGenerateText(
+            modelPath = modelPath,
+            prompt = prompt,
+            grammar = grammar.orEmpty(),
+            maxTokens = maxTokens,
+            threads = threads
+        )
+    }
+
     override fun release() {
         customBackend?.release()
         if (libraryLoaded) {
@@ -177,6 +209,15 @@ object LlamaCppBridge : DeepReadBackend {
         width: Int,
         height: Int,
         prompt: String,
+        maxTokens: Int,
+        threads: Int
+    ): String
+
+    @JvmStatic
+    private external fun nativeGenerateText(
+        modelPath: String,
+        prompt: String,
+        grammar: String,
         maxTokens: Int,
         threads: Int
     ): String

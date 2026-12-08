@@ -1,0 +1,193 @@
+package com.amresalehin.emregallery.ocr.vlm
+
+import android.content.Context
+import com.amresalehin.emregallery.ai.TruncatedJson
+import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrResultStatus
+import org.json.JSONObject
+
+/**
+ * Structured output returned by the text-only AI OCR enrichment pass.
+ */
+data class AiOcrEnrichment(
+    val hasMeaningfulText: Boolean,
+    val documentType: String,
+    val summary: String,
+    val cleanText: String,
+    val tags: List<String>,
+    val modelId: String
+)
+
+/**
+ * AI OCR text-enrichment engine.
+ *
+ * Runs general-purpose on-device LLMs (LFM2.5-VL 450M, Qwen3-VL 2B, SmolVLM2 2.2B) in fast
+ * text-only mode over already-parsed OCR text (from Tier-1 ML Kit / PP-OCRv5 / Tesseract or
+ * Tier-2 Deep Read) using a GBNF grammar to guarantee a fixed JSON response schema.
+ *
+ * Results are stored under `engine_id = "ai_ocr_enrichment"` so original raw OCR text and
+ * bounding boxes remain untouched.
+ */
+object AiOcrEnricher {
+
+    const val ENGINE_ID = "ai_ocr_enrichment"
+    const val LANGUAGE_CODE = "enriched"
+    private const val DEFAULT_THREADS = 4
+    private const val MAX_INPUT_CHARS = 6000
+
+    /**
+     * GBNF grammar enforced at sampling time by llama.cpp:
+     * {"has_meaningful_text":bool,"document_type":string,"summary":string,"clean_text":string,"tags":[string,...]}
+     */
+    internal val ENRICHMENT_GBNF_GRAMMAR: String = """
+        root    ::= "{" ws "\"has_meaningful_text\":" ws boolean "," ws "\"document_type\":" ws string "," ws "\"summary\":" ws string "," ws "\"clean_text\":" ws string "," ws "\"tags\":" ws strarr ws "}"
+        boolean ::= "true" | "false"
+        strarr  ::= "[" ws (string ("," ws string)*)? ws "]"
+        string  ::= "\"" ([^"\\\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""
+        ws      ::= [ \t\n\r]*
+    """.trimIndent()
+
+    fun installedModels(context: Context): List<DeepReadModel> =
+        DeepReadModel.GENERAL_VISION_PRIORITY.filter { model ->
+            DeepReadModelManager.isValidGgufFile(DeepReadModelManager.ggufFile(context, model))
+        }
+
+    fun enrichText(
+        context: Context,
+        rawOcrText: String,
+        model: DeepReadModel = installedModels(context).firstOrNull() ?: DeepReadModel.LFM2_5_VL_450M,
+        backend: DeepReadBackend = LlamaCppBridge
+    ): AiOcrEnrichment {
+        require(model.supportsGeneralVision) {
+            "${model.shortName} is an OCR-only model. Download LFM2.5-VL 450M, Qwen3-VL 2B, or SmolVLM2 2.2B for AI OCR enrichment."
+        }
+        val gguf = DeepReadModelManager.ggufFile(context, model)
+        require(DeepReadModelManager.isValidGgufFile(gguf)) {
+            "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
+        }
+        require(backend.isAvailable()) {
+            "On-device llama.cpp runtime is not bundled in this APK."
+        }
+
+        val trimmedInput = rawOcrText.trim().take(MAX_INPUT_CHARS)
+        if (trimmedInput.isEmpty()) {
+            return AiOcrEnrichment(
+                hasMeaningfulText = false,
+                documentType = "none",
+                summary = "",
+                cleanText = "",
+                tags = emptyList(),
+                modelId = model.id
+            )
+        }
+
+        val prompt = buildEnrichmentPrompt(trimmedInput)
+        val rawJson = backend.generateText(
+            modelPath = gguf.absolutePath,
+            prompt = prompt,
+            grammar = ENRICHMENT_GBNF_GRAMMAR,
+            maxTokens = 0,
+            threads = DEFAULT_THREADS
+        )
+        return parseEnrichmentJson(
+            rawOutput = rawJson,
+            fallbackText = trimmedInput,
+            modelId = model.id
+        )
+    }
+
+    fun toOcrLanguageResult(enrichment: AiOcrEnrichment): OcrLanguageResult {
+        val modelName = DeepReadModel.fromId(enrichment.modelId).shortName
+        val formattedText = buildFormattedDisplayText(enrichment)
+        return OcrLanguageResult(
+            languageCode = LANGUAGE_CODE,
+            languageName = "AI OCR ($modelName)",
+            engine = ENGINE_ID,
+            status = if (enrichment.hasMeaningfulText && enrichment.cleanText.isNotBlank()) {
+                OcrResultStatus.SUCCESS
+            } else {
+                OcrResultStatus.EMPTY
+            },
+            text = formattedText,
+            modelId = enrichment.modelId
+        )
+    }
+
+    internal fun buildFormattedDisplayText(enrichment: AiOcrEnrichment): String {
+        if (!enrichment.hasMeaningfulText || enrichment.cleanText.isBlank()) return ""
+        return buildString {
+            append(enrichment.cleanText.trim())
+            val metaParts = mutableListOf<String>()
+            if (enrichment.documentType.isNotBlank() && !enrichment.documentType.equals("other", ignoreCase = true)) {
+                metaParts += "Type: ${enrichment.documentType}"
+            }
+            if (enrichment.summary.isNotBlank()) {
+                metaParts += "Summary: ${enrichment.summary}"
+            }
+            if (enrichment.tags.isNotEmpty()) {
+                metaParts += "Tags: ${enrichment.tags.joinToString(", ")}"
+            }
+            if (metaParts.isNotEmpty()) {
+                append("\n\n")
+                append(metaParts.joinToString("\n"))
+            }
+        }
+    }
+
+    internal fun buildEnrichmentPrompt(rawOcrText: String): String = """
+        You are an OCR post-processor. Clean and structure the following raw OCR text without inventing facts, numbers, or names.
+        Return ONLY valid JSON matching the required schema:
+        {"has_meaningful_text":true,"document_type":"receipt","summary":"1-sentence summary","clean_text":"Cleaned verbatim text","tags":["Tag 1","Tag 2"]}
+        Rules:
+        - Fix broken line wraps, obvious OCR character typos, and reading order in clean_text.
+        - Preserve all numbers, dates, amounts, and proper nouns verbatim.
+        - Set has_meaningful_text to false if the input is only random symbols or unreadable noise.
+        - Set document_type to a short lowercase label (e.g. receipt, note, screenshot, book_page, form, sign, other).
+        - Write a 1-sentence summary and 2 to 5 concise tags.
+
+        RAW OCR TEXT:
+        $rawOcrText
+    """.trimIndent()
+
+    internal fun parseEnrichmentJson(
+        rawOutput: String,
+        fallbackText: String,
+        modelId: String
+    ): AiOcrEnrichment {
+        val trimmed = rawOutput.trim()
+        val candidates = listOf(trimmed) + TruncatedJson.repairCandidates(trimmed)
+        for (candidate in candidates) {
+            if (candidate.isBlank()) continue
+            val obj = runCatching { JSONObject(candidate) }.getOrNull() ?: continue
+            val hasText = obj.optBoolean("has_meaningful_text", true)
+            val docType = obj.optString("document_type", "other").trim().ifBlank { "other" }
+            val summary = obj.optString("summary", "").trim()
+            val cleanText = obj.optString("clean_text", "").trim()
+            val tagsArr = obj.optJSONArray("tags")
+            val tags = buildList {
+                if (tagsArr != null) {
+                    for (i in 0 until tagsArr.length()) {
+                        val tag = tagsArr.optString(i).trim()
+                        if (tag.isNotEmpty()) add(tag)
+                    }
+                }
+            }
+            return AiOcrEnrichment(
+                hasMeaningfulText = hasText,
+                documentType = docType,
+                summary = summary,
+                cleanText = if (hasText) cleanText.ifBlank { fallbackText } else "",
+                tags = tags,
+                modelId = modelId
+            )
+        }
+        return AiOcrEnrichment(
+            hasMeaningfulText = fallbackText.isNotBlank(),
+            documentType = "other",
+            summary = "",
+            cleanText = fallbackText,
+            tags = emptyList(),
+            modelId = modelId
+        )
+    }
+}

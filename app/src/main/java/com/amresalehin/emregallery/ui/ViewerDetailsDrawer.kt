@@ -103,6 +103,12 @@ class ViewerDetailsState(
     var ocrBusy by mutableStateOf(false)
     var deepReadBusy by mutableStateOf(false)
     var deepReadError by mutableStateOf<String?>(null)
+    var aiOcrBusy by mutableStateOf(false)
+    var aiOcrError by mutableStateOf<String?>(null)
+    val aiOcrResult: OcrLanguageResult?
+        get() = ocrResults.lastOrNull {
+            it.engine.equals(com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.ENGINE_ID, ignoreCase = true)
+        }
     var ocrModel by mutableStateOf(initialOcrModel)
     val ocrLanguages = mutableStateListOf<String>().apply {
         addAll(if (defaultOcrLanguages.isNotEmpty()) defaultOcrLanguages else setOf("eng"))
@@ -123,6 +129,7 @@ class ViewerDetailsState(
         }
         ocrError = null
         deepReadError = null
+        aiOcrError = null
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
@@ -198,6 +205,32 @@ class ViewerDetailsState(
             deepReadError = err.message ?: "Deep Read failed."
         }
         deepReadBusy = false
+    }
+
+    suspend fun runAiOcrEnrichment(sourceText: String = ocrText) {
+        if (item.isVideo || aiOcrBusy || ocrBusy || deepReadBusy || sourceText.isBlank()) return
+        aiOcrBusy = true
+        aiOcrError = null
+        val outcome = withContext(Dispatchers.IO) {
+            runCatching {
+                val mediaUri = Uri.parse(item.uri)
+                val enrichment = com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.enrichText(
+                    context = context,
+                    rawOcrText = sourceText
+                )
+                val result = com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.toOcrLanguageResult(enrichment)
+                if (result.status != OcrResultStatus.FAILED) {
+                    TesseractOcr.saveCachedResults(context, mediaUri, listOf(result))
+                }
+                result to TesseractOcr.readCachedResults(context, mediaUri)
+            }
+        }
+        outcome.onSuccess { (_, cached) ->
+            ocrResults = cached
+        }.onFailure { err ->
+            aiOcrError = err.message ?: "AI OCR enrichment failed."
+        }
+        aiOcrBusy = false
     }
 
     fun copyOcrText(result: OcrLanguageResult? = selectedOcrResult) {

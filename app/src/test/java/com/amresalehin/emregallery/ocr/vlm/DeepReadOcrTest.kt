@@ -54,6 +54,19 @@ class DeepReadOcrTest {
 
         DeepReadModelManager.setSelectedModel(context, DeepReadModel.PADDLE_OCR_VL_1_6)
         assertEquals(DeepReadModel.PADDLE_OCR_VL_1_6, DeepReadModelManager.getSelectedModel(context))
+
+        // General VLMs are excluded from Deep Read OCR and fall back to GLM-OCR.
+        assertEquals(listOf(DeepReadModel.GLM_OCR_0_9B, DeepReadModel.PADDLE_OCR_VL_1_6), DeepReadModel.OCR_ONLY_MODELS)
+        DeepReadModelManager.setSelectedModel(context, DeepReadModel.LFM2_5_VL_450M)
+        assertEquals(DeepReadModel.GLM_OCR_0_9B, DeepReadModelManager.getSelectedModel(context))
+    }
+
+    @Test
+    fun rejectsGeneralVisionLlmsInDeepReadOcrEngine() {
+        val uri = Uri.parse("content://media/external/images/media/deep-read-general-llm")
+        val result = DeepReadOcrEngine.recognizeDocument(context, uri, DeepReadModel.LFM2_5_VL_450M)
+        assertEquals(OcrResultStatus.FAILED, result.status)
+        assertTrue(result.errorMessage.orEmpty().contains("AI OCR", ignoreCase = true))
     }
 
     @Test

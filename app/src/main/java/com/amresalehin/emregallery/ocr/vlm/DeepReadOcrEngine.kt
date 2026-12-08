@@ -37,6 +37,16 @@ object DeepReadOcrEngine {
         model: DeepReadModel = DeepReadModelManager.getSelectedModel(context),
         backend: DeepReadBackend = LlamaCppBridge
     ): OcrLanguageResult {
+        if (model.supportsGeneralVision) {
+            return OcrLanguageResult(
+                languageCode = LANGUAGE_CODE,
+                languageName = "Deep Read (${model.shortName})",
+                engine = ENGINE_ID,
+                status = OcrResultStatus.FAILED,
+                errorMessage = "${model.shortName} is a general LLM. Use GLM-OCR or PaddleOCR-VL for Deep Read, or AI OCR to enrich existing text.",
+                modelId = model.id
+            )
+        }
         if (!DeepReadModelManager.isModelInstalled(context, model)) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,

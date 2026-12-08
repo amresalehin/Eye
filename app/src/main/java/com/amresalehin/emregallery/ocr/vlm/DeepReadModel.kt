@@ -77,6 +77,10 @@ enum class DeepReadModel(
 
     companion object {
         val DEFAULT: DeepReadModel = GLM_OCR_0_9B
+        val OCR_ONLY_MODELS: List<DeepReadModel> = listOf(
+            GLM_OCR_0_9B,
+            PADDLE_OCR_VL_1_6
+        )
         val GENERAL_VISION_PRIORITY: List<DeepReadModel> = listOf(
             LFM2_5_VL_450M,
             QWEN3_VL_2B,

@@ -90,7 +90,7 @@ fun OcrSettingsScreen(
             val bestBytes = TesseractOcr.getModelStorageBytes(context, TesseractModel.BEST)
             val ppBytes = PpOcrV5ModelManager.getTotalStorageBytes(context)
             val ppInstalled = PpOcrV5ModelManager.installedPackCodes(context)
-            val deepInstalled = DeepReadModel.entries
+            val deepInstalled = DeepReadModel.OCR_ONLY_MODELS
                 .filter { DeepReadModelManager.isModelInstalled(context, it) }
                 .mapTo(mutableSetOf()) { it.id }
             withContext(Dispatchers.Main) {
@@ -1000,7 +1000,7 @@ fun OcrSettingsScreen(
                 }
             }
 
-            items(DeepReadModel.entries, key = { "deep_read_${it.id}" }) { model ->
+            items(DeepReadModel.OCR_ONLY_MODELS, key = { "deep_read_${it.id}" }) { model ->
                 val isInstalled = model.id in installedDeepReadModels
                 val isSelected = selectedDeepReadModel == model
                 val isDownloading = downloadingDeepReadModel == model.id

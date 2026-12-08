@@ -47,12 +47,14 @@ object DeepReadModelManager {
 
     fun getSelectedModel(context: Context): DeepReadModel {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return DeepReadModel.fromId(prefs.getString(KEY_SELECTED_MODEL, DeepReadModel.DEFAULT.id))
+        val saved = DeepReadModel.fromId(prefs.getString(KEY_SELECTED_MODEL, DeepReadModel.DEFAULT.id))
+        return if (saved.supportsGeneralVision) DeepReadModel.DEFAULT else saved
     }
 
     fun setSelectedModel(context: Context, model: DeepReadModel) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_SELECTED_MODEL, model.id).apply()
+        val safeModel = if (model.supportsGeneralVision) DeepReadModel.DEFAULT else model
+        prefs.edit().putString(KEY_SELECTED_MODEL, safeModel.id).apply()
     }
 
     fun getCustomOcrPrompt(context: Context): String {

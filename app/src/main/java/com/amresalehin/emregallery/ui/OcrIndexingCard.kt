@@ -126,7 +126,7 @@ fun OcrIndexingCard(
             }.mapTo(mutableSetOf()) { it.code }
         }
         readyDeepReadModels = withContext(Dispatchers.IO) {
-            DeepReadModel.entries.filter { DeepReadModelManager.isModelInstalled(context, it) }
+            DeepReadModel.OCR_ONLY_MODELS.filter { DeepReadModelManager.isModelInstalled(context, it) }
                 .mapTo(mutableSetOf()) { it.id }
         }
     }
@@ -602,7 +602,7 @@ fun OcrIndexingCard(
                                 .testTag("ocr_models_deep_read_row"),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                         ) {
-                        DeepReadModel.entries.forEach { model ->
+                        DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
                             val isSelected = selectedDeepReadModel == model
                             val isReady = readyDeepReadModels?.contains(model.id) == true
                             val availability = when {

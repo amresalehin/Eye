@@ -892,7 +892,7 @@ private fun PersonalizeOcrCard(
                                     .testTag("welcome_deep_read_models_row"),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                             ) {
-                            DeepReadModel.entries.forEach { model ->
+                            DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
                                 val isSelected = selectedDeepReadModel == model
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),

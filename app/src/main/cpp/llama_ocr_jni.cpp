@@ -204,6 +204,70 @@ struct OcrRuntimeState {
         mmproj_path = new_mmproj_path;
         threads = clamped_threads;
     }
+
+    void ensure_text_loaded_locked(
+        const std::string & new_model_path,
+        int32_t new_threads
+    ) {
+        if (!backend_initialized) {
+            llama_log_set(android_llama_log_callback, nullptr);
+            mtmd_helper_log_set(android_llama_log_callback, nullptr);
+            llama_backend_init();
+            backend_initialized = true;
+        }
+
+        const int32_t clamped_threads = std::clamp(new_threads, 1, 8);
+        if (model != nullptr && ctx != nullptr &&
+            model_path == new_model_path &&
+            threads == clamped_threads) {
+            return;
+        }
+
+        release_locked();
+
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            kLogTag,
+            "Loading AI OCR text model: model=%s threads=%d",
+            new_model_path.c_str(),
+            clamped_threads
+        );
+
+        llama_model_params mparams = llama_model_default_params();
+        mparams.n_gpu_layers = 0;
+
+        model = llama_model_load_from_file(new_model_path.c_str(), mparams);
+        if (model == nullptr) {
+            throw std::runtime_error("Failed to load GGUF language model from " + new_model_path);
+        }
+
+        const int32_t train_ctx = llama_model_n_ctx_train(model);
+        int32_t target_ctx = (train_ctx > 0) ? train_ctx : 4096;
+
+        llama_context_params cparams = llama_context_default_params();
+        cparams.n_batch = kBatchSize;
+        cparams.n_ubatch = kBatchSize;
+        cparams.n_threads = clamped_threads;
+        cparams.n_threads_batch = clamped_threads;
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+
+        while (ctx == nullptr) {
+            cparams.n_ctx = static_cast<uint32_t>(target_ctx);
+            ctx = llama_init_from_model(model, cparams);
+            if (ctx != nullptr || target_ctx <= 2048) {
+                break;
+            }
+            target_ctx /= 2;
+        }
+        if (ctx == nullptr) {
+            release_locked();
+            throw std::runtime_error("Failed to initialize llama_context for AI OCR.");
+        }
+
+        model_path = new_model_path;
+        mmproj_path.clear();
+        threads = clamped_threads;
+    }
 };
 
 OcrRuntimeState g_runtime;
@@ -596,6 +660,193 @@ std::string run_inference_locked(
     return output;
 }
 
+std::string apply_text_chat_template(const llama_model * model, const std::string & user_prompt) {
+    const char * tmpl = llama_model_chat_template(model, nullptr);
+    if (tmpl != nullptr && tmpl[0] != '\0') {
+        llama_chat_message msg{};
+        msg.role = "user";
+        msg.content = user_prompt.c_str();
+
+        std::vector<char> buf(user_prompt.size() + 512, '\0');
+        int32_t res = llama_chat_apply_template(
+            tmpl,
+            &msg,
+            1,
+            /*add_ass=*/true,
+            buf.data(),
+            static_cast<int32_t>(buf.size())
+        );
+        if (res > static_cast<int32_t>(buf.size())) {
+            buf.resize(static_cast<size_t>(res) + 1, '\0');
+            res = llama_chat_apply_template(
+                tmpl,
+                &msg,
+                1,
+                /*add_ass=*/true,
+                buf.data(),
+                static_cast<int32_t>(buf.size())
+            );
+        }
+        if (res > 0) {
+            return std::string(buf.data(), static_cast<size_t>(res));
+        }
+        if (std::strstr(tmpl, "[gMASK]<sop>") != nullptr) {
+            return "[gMASK]<sop><|user|>\n" + user_prompt + "<|assistant|>\n";
+        }
+        if (std::strstr(tmpl, "<|begin_of_sentence|>") != nullptr) {
+            return "<|begin_of_sentence|>User: " + user_prompt + "\nAssistant:\n";
+        }
+        return "<|im_start|>user\n" + user_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+    }
+    return "User: " + user_prompt + "\nAssistant:\n";
+}
+
+std::string run_text_inference_locked(
+    const std::string & prompt,
+    const std::string & grammar,
+    int32_t max_tokens
+) {
+    const llama_vocab * vocab = llama_model_get_vocab(g_runtime.model);
+    const std::string formatted = apply_text_chat_template(g_runtime.model, prompt);
+    const bool add_bos = should_add_special(g_runtime.model, formatted);
+
+    const int32_t n_prompt = -llama_tokenize(
+        vocab,
+        formatted.c_str(),
+        static_cast<int32_t>(formatted.size()),
+        nullptr,
+        0,
+        add_bos,
+        /*parse_special=*/true
+    );
+    if (n_prompt <= 0) {
+        throw std::runtime_error("Failed to tokenize AI OCR prompt.");
+    }
+
+    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt));
+    if (llama_tokenize(
+            vocab,
+            formatted.c_str(),
+            static_cast<int32_t>(formatted.size()),
+            tokens.data(),
+            n_prompt,
+            add_bos,
+            /*parse_special=*/true
+        ) < 0) {
+        throw std::runtime_error("AI OCR prompt tokenization failed.");
+    }
+
+    const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(g_runtime.ctx));
+    if (n_prompt >= n_ctx - 64) {
+        throw std::runtime_error("OCR text exceeds model context window.");
+    }
+
+    llama_memory_clear(llama_get_memory(g_runtime.ctx), true);
+    for (int32_t i = 0; i < n_prompt; i += kBatchSize) {
+        const int32_t chunk = std::min<int32_t>(kBatchSize, n_prompt - i);
+        llama_batch batch = llama_batch_get_one(tokens.data() + i, chunk);
+        if (llama_decode(g_runtime.ctx, batch) != 0) {
+            throw std::runtime_error("llama_decode failed during AI OCR prompt prefill.");
+        }
+    }
+
+    llama_pos n_past = n_prompt;
+    const auto sparams = llama_sampler_chain_default_params();
+    std::unique_ptr<llama_sampler, LlamaSamplerDeleter> sampler(llama_sampler_chain_init(sparams));
+    if (!sampler) {
+        throw std::runtime_error("Failed to create llama sampler chain for AI OCR.");
+    }
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(40));
+    auto make_penalties = [&](auto fn) -> llama_sampler * {
+        using Fn = decltype(fn);
+        if constexpr (std::is_invocable_v<Fn, int32_t, int32_t, float, float, float>) {
+            return fn(llama_vocab_n_tokens(vocab), /*penalty_last_n=*/128, /*penalty_repeat=*/1.15f, /*penalty_freq=*/0.05f, /*penalty_present=*/0.0f);
+        } else {
+            return fn(/*penalty_last_n=*/128, /*penalty_repeat=*/1.15f, /*penalty_freq=*/0.05f, /*penalty_present=*/0.0f);
+        }
+    };
+    llama_sampler_chain_add(sampler.get(), make_penalties(&llama_sampler_init_penalties));
+    if (!grammar.empty()) {
+        llama_sampler * g = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
+        if (g == nullptr) {
+            throw std::runtime_error("Failed to compile GBNF grammar for AI OCR.");
+        }
+        llama_sampler_chain_add(sampler.get(), g);
+    }
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+
+    const int32_t remaining_ctx = std::max<int32_t>(1, n_ctx - n_past - 1);
+    const int32_t token_budget = (max_tokens > 0) ? std::min<int32_t>(max_tokens, remaining_ctx) : remaining_ctx;
+    std::string output;
+    output.reserve(static_cast<size_t>(std::min<int32_t>(token_budget, 8192)) * 4);
+
+    auto trim_repeating_tail_if_looping = [](std::string & text) -> bool {
+        const size_t n = text.size();
+        if (n < 48) return false;
+        const size_t max_period = std::min<size_t>(400, n / 3);
+        for (size_t period = 16; period <= max_period; ++period) {
+            const size_t base = n - 3 * period;
+            if (std::memcmp(text.data() + base, text.data() + base + period, period) == 0 &&
+                std::memcmp(text.data() + base, text.data() + base + 2 * period, period) == 0) {
+                text.resize(base + period);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<char> piece_buf(256);
+    for (int32_t i = 0; i < token_budget && n_past < n_ctx - 1; ++i) {
+        llama_token token = llama_sampler_sample(sampler.get(), g_runtime.ctx, -1);
+        llama_sampler_accept(sampler.get(), token);
+
+        if (llama_vocab_is_eog(vocab, token)) {
+            break;
+        }
+
+        int32_t piece_len = llama_token_to_piece(
+            vocab,
+            token,
+            piece_buf.data(),
+            static_cast<int32_t>(piece_buf.size()),
+            /*lstrip=*/0,
+            /*special=*/false
+        );
+        if (piece_len < 0) {
+            piece_buf.resize(static_cast<size_t>(-piece_len) + 1);
+            piece_len = llama_token_to_piece(
+                vocab,
+                token,
+                piece_buf.data(),
+                static_cast<int32_t>(piece_buf.size()),
+                /*lstrip=*/0,
+                /*special=*/false
+            );
+        }
+        if (piece_len > 0) {
+            output.append(piece_buf.data(), static_cast<size_t>(piece_len));
+            if ((i & 7) == 7 && trim_repeating_tail_if_looping(output)) {
+                __android_log_print(
+                    ANDROID_LOG_WARN,
+                    kLogTag,
+                    "Stopped AI OCR decoding early after detecting a 3x repetition loop at token %d.",
+                    i
+                );
+                break;
+            }
+        }
+
+        llama_batch batch = llama_batch_get_one(&token, 1);
+        if (llama_decode(g_runtime.ctx, batch) != 0) {
+            break;
+        }
+        ++n_past;
+    }
+
+    trim_repeating_tail_if_looping(output);
+    return output;
+}
+
 }  // namespace
 
 extern "C" {
@@ -659,6 +910,40 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb
     } catch (...) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Deep Read native unknown error");
         throw_illegal_state(env, "Unexpected native error during Deep Read inference.");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateText(
+    JNIEnv * env,
+    jclass /*clazz*/,
+    jstring jModelPath,
+    jstring jPrompt,
+    jstring jGrammar,
+    jint maxTokens,
+    jint threads
+) {
+    try {
+        const std::string model_path = jstring_to_utf8(env, jModelPath);
+        const std::string prompt = jstring_to_utf8(env, jPrompt);
+        const std::string grammar = jstring_to_utf8(env, jGrammar);
+
+        if (model_path.empty()) {
+            throw std::runtime_error("Model path must be non-empty.");
+        }
+
+        std::lock_guard<std::mutex> lock(g_runtime.mutex);
+        g_runtime.ensure_text_loaded_locked(model_path, threads);
+        const std::string text = run_text_inference_locked(prompt, grammar, maxTokens);
+        return utf8_to_jstring(env, text);
+    } catch (const std::exception & ex) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "AI OCR native error: %s", ex.what());
+        throw_illegal_state(env, ex.what());
+        return nullptr;
+    } catch (...) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "AI OCR native unknown error");
+        throw_illegal_state(env, "Unexpected native error during AI OCR inference.");
         return nullptr;
     }
 }

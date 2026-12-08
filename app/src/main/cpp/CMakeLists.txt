@@ -87,6 +87,7 @@ target_compile_options(emre_llama_ocr PRIVATE
 target_link_options(emre_llama_ocr PRIVATE
     -Wl,--gc-sections
     -Wl,--strip-debug
+    -Wl,-z,max-page-size=16384
 )
 
 target_link_libraries(emre_llama_ocr PRIVATE

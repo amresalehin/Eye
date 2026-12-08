@@ -1198,16 +1198,9 @@ fun DownloaderResultsPage(
 
     val extractorState by dualExtractor.state.collectAsState()
 
-    var selectedFilter by remember { mutableStateOf<String?>(null) }
-    var selectedItemIds by remember { mutableStateOf(setOf<String>()) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var downloadStatusText by remember { mutableStateOf("") }
-    var sortDropdownExpanded by remember { mutableStateOf(false) }
-    var sortOption by remember { mutableStateOf("Default") }
-
     // Active URL & Editing State
     var activeUrl by remember(targetUrl) { mutableStateOf(targetUrl) }
+    var resetKey by remember(targetUrl) { mutableIntStateOf(0) }
     var isEditingUrl by remember { mutableStateOf(false) }
     val cleanDisplayUrl = remember(activeUrl) {
         activeUrl.trim()
@@ -1226,21 +1219,6 @@ fun DownloaderResultsPage(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-
-    // Download & Checkbox dynamic states
-    var isDownloaded by remember { mutableStateOf(false) }
-    var downloadedItemIds by remember { mutableStateOf(setOf<String>()) }
-
-    val finishedActivityKeys by remember {
-        DownloadActivityManager.activities
-            .map { list ->
-                val finished = list.filter { it.status == DownloadActivityStatus.FINISHED }
-                finished.map { it.mediaUrl }.toSet() to finished.map { it.id }.toSet()
-            }
-            .distinctUntilChanged()
-    }.collectAsState(initial = emptySet<String>() to emptySet<String>())
-    val finishedMediaUrls = finishedActivityKeys.first
-    val finishedIds = finishedActivityKeys.second
 
     LaunchedEffect(isEditingUrl) {
         if (isEditingUrl) {
@@ -1262,36 +1240,16 @@ fun DownloaderResultsPage(
         )
     }
     val resultsSettings by downloaderPrefs.resultsSettings.collectAsState(initial = initialResultsSettings)
-    val persistedMinKb = resultsSettings.minKbFilter
-    val persistedMinWidth = resultsSettings.minWidthFilter
-    val persistedMinHeight = resultsSettings.minHeightFilter
-    val persistedShowSvg = resultsSettings.showSvg
-    val videoQualityCap = resultsSettings.videoQualityCap
-    val audioOnlyMode = resultsSettings.audioOnlyMode
     val searchEnginePref = resultsSettings.searchEngine
 
-    // Dimension & SVG Filters (synchronized with persistent DownloaderPreferencesManager)
-    var showDimensionFilter by remember { mutableStateOf(false) }
-    var minWidthFilter by remember(persistedMinWidth) { mutableFloatStateOf(persistedMinWidth.toFloat()) }
-    var minHeightFilter by remember(persistedMinHeight) { mutableFloatStateOf(persistedMinHeight.toFloat()) }
-    var showSvg by remember(persistedShowSvg) { mutableStateOf(persistedShowSvg) }
-    var minKbInput by remember(persistedMinKb) { mutableStateOf(persistedMinKb.toString()) }
-    var qualityMenuExpanded by remember { mutableStateOf(false) }
     var browserMenuExpanded by remember { mutableStateOf(false) }
     var showDownloaderSettings by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
 
-    val dynamicDimensions = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
-    val dynamicDurations = remember { mutableStateMapOf<String, Long>() }
-
     // Trigger extraction on mount or URL change
     LaunchedEffect(activeUrl) {
         if (activeUrl.isNotBlank()) {
-            selectedItemIds = emptySet()
-            downloadedItemIds = emptySet()
-            isDownloaded = false
-            dynamicDimensions.clear()
-            dynamicDurations.clear()
+            resetKey++
             DownloaderSession.startSession(activeUrl)
             dualExtractor.extract(activeUrl, scope)
         }
@@ -1304,11 +1262,7 @@ fun DownloaderResultsPage(
             if (sanitized != activeUrl) {
                 activeUrl = sanitized
             } else {
-                selectedItemIds = emptySet()
-                downloadedItemIds = emptySet()
-                isDownloaded = false
-                dynamicDimensions.clear()
-                dynamicDurations.clear()
+                resetKey++
                 DownloaderSession.startSession(sanitized)
                 dualExtractor.extract(sanitized, scope)
             }
@@ -1373,221 +1327,15 @@ fun DownloaderResultsPage(
         MediaClassifier.deduplicateScrapedItems(extractorState.items + sessionItems)
     }
 
-    // Auto-select newly discovered items
-    LaunchedEffect(allScrapedItems.size) {
-        if (allScrapedItems.isNotEmpty() && selectedItemIds.isEmpty() && !extractorState.isRunning) {
-            selectedItemIds = allScrapedItems.map { it.id }.toSet()
-        }
-    }
-
-    // Throttled & batched dimension prober in background (Semaphore(4) + 250ms/5-item batch flush)
-    LaunchedEffect(allScrapedItems) {
-        val itemsToProbe = allScrapedItems.filter { item ->
-            item.mediaKind == MediaKind.IMAGE &&
-                    dynamicDimensions[item.id] == null &&
-                    parseScrapedMediaDimensions(item).let { (w, h) -> w == null && h == null }
-        }.take(50)
-        if (itemsToProbe.isEmpty()) return@LaunchedEffect
-
-        // Immediately populate any dimensions already cached in ImageDimensionProber
-        val cachedBatch = mutableMapOf<String, Pair<Int, Int>>()
-        val remainingToProbe = mutableListOf<ScrapedMediaItem>()
-        for (item in itemsToProbe) {
-            val cached = ImageDimensionProber.getCached(item.url)
-            if (cached != null) {
-                cachedBatch[item.id] = cached
-            } else {
-                remainingToProbe.add(item)
-            }
-        }
-        if (cachedBatch.isNotEmpty()) {
-            dynamicDimensions.putAll(cachedBatch)
-        }
-        if (remainingToProbe.isEmpty()) return@LaunchedEffect
-
-        val probeSemaphore = kotlinx.coroutines.sync.Semaphore(4)
-        val stagedUpdates = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
-        val flushMutex = kotlinx.coroutines.sync.Mutex()
-        var lastFlushTime = System.currentTimeMillis()
-
-        suspend fun flushStaged(force: Boolean = false) {
-            flushMutex.lock()
-            try {
-                val now = System.currentTimeMillis()
-                if (stagedUpdates.isNotEmpty() && (force || stagedUpdates.size >= 5 || now - lastFlushTime >= 250L)) {
-                    val snapshot = HashMap(stagedUpdates)
-                    stagedUpdates.clear()
-                    lastFlushTime = now
-                    kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-                        dynamicDimensions.putAll(snapshot)
-                    }
-                }
-            } finally {
-                flushMutex.unlock()
-            }
-        }
-
-        kotlinx.coroutines.coroutineScope {
-            for (item in remainingToProbe) {
-                launch(Dispatchers.IO) {
-                    probeSemaphore.acquire()
-                    try {
-                        val probed = ImageDimensionProber.probe(item.url, referer = activeUrl)
-                        if (probed != null) {
-                            stagedUpdates[item.id] = probed
-                            flushStaged(force = false)
-                        }
-                    } finally {
-                        probeSemaphore.release()
-                    }
-                }
-            }
-        }
-        flushStaged(force = true)
-    }
-
-    // Throttled & batched duration prober for direct video/audio URLs missing page metadata
-    LaunchedEffect(allScrapedItems) {
-        val itemsToProbe = allScrapedItems.filter { item ->
-            resolveScrapedDurationMillis(item, dynamicDurations) == null &&
-                    VideoDurationProber.isDirectlyProbable(item) &&
-                    !VideoDurationProber.hasAttempted(item.url)
-        }.take(25)
-        if (itemsToProbe.isEmpty()) return@LaunchedEffect
-
-        val cachedBatch = mutableMapOf<String, Long>()
-        val remainingToProbe = mutableListOf<ScrapedMediaItem>()
-        for (item in itemsToProbe) {
-            val cached = VideoDurationProber.getCached(item.url)
-            if (cached != null && cached > 0L) {
-                cachedBatch[item.id] = cached
-            } else {
-                remainingToProbe.add(item)
-            }
-        }
-        if (cachedBatch.isNotEmpty()) {
-            dynamicDurations.putAll(cachedBatch)
-        }
-        if (remainingToProbe.isEmpty()) return@LaunchedEffect
-
-        val probeSemaphore = kotlinx.coroutines.sync.Semaphore(2)
-        val stagedUpdates = java.util.concurrent.ConcurrentHashMap<String, Long>()
-        val flushMutex = kotlinx.coroutines.sync.Mutex()
-        var lastFlushTime = System.currentTimeMillis()
-
-        suspend fun flushDurations(force: Boolean = false) {
-            flushMutex.lock()
-            try {
-                val now = System.currentTimeMillis()
-                if (stagedUpdates.isNotEmpty() && (force || stagedUpdates.size >= 3 || now - lastFlushTime >= 250L)) {
-                    val snapshot = HashMap(stagedUpdates)
-                    stagedUpdates.clear()
-                    lastFlushTime = now
-                    kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-                        dynamicDurations.putAll(snapshot)
-                    }
-                }
-            } finally {
-                flushMutex.unlock()
-            }
-        }
-
-        kotlinx.coroutines.coroutineScope {
-            for (item in remainingToProbe) {
-                launch(Dispatchers.IO) {
-                    probeSemaphore.acquire()
-                    try {
-                        val probed = VideoDurationProber.probe(item.url, referer = activeUrl, requestHeaders = item.downloadHeaders)
-                        if (probed != null && probed > 0L) {
-                            stagedUpdates[item.id] = probed
-                            flushDurations(force = false)
-                        }
-                    } finally {
-                        probeSemaphore.release()
-                    }
-                }
-            }
-        }
-        flushDurations(force = true)
-    }
-
-    val minKbVal = minKbInput.toFloatOrNull() ?: 0f
-    val minBytesThreshold = (minKbVal * 1024L).toLong()
-
-    val dimensionFiltered = remember(
-        allScrapedItems,
-        minWidthFilter,
-        minHeightFilter,
-        showSvg,
-        minBytesThreshold,
-        dynamicDimensions.size
-    ) {
-        val targetMinWidth = minWidthFilter.toInt()
-        val targetMinHeight = minHeightFilter.toInt()
-
-        allScrapedItems.filter { item ->
-            if (!showSvg && MediaClassifier.isSvg(item.url, item.mimeType, item.format)) {
-                return@filter false
-            }
-            if (minBytesThreshold > 0L) {
-                val knownSize = item.sizeBytes ?: ImageDimensionProber.getCachedSize(item.url)
-                if (knownSize != null && knownSize < minBytesThreshold) {
-                    return@filter false
-                }
-            }
-            if (targetMinWidth > 0 || targetMinHeight > 0) {
-                if (!passesDimensionFilter(item, targetMinWidth, targetMinHeight, dynamicDimensions)) {
-                    return@filter false
-                }
-            }
-            true
-        }
-    }
-
-    val mediaKinds = MediaKind.values().toList()
-    val filteredItems = remember(selectedFilter, dimensionFiltered, sortOption) {
-        val kind = mediaKinds.firstOrNull { it.label == selectedFilter }
-        val kindFiltered = if (kind == null) dimensionFiltered else dimensionFiltered.filter { it.mediaKind == kind }
-        when (sortOption) {
-            "Title (A-Z)" -> kindFiltered.sortedBy { it.title.lowercase() }
-            "Videos First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.VIDEO }
-            "Images First" -> kindFiltered.sortedBy { it.mediaKind != MediaKind.IMAGE }
-            "Audio First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.AUDIO }
-            "Documents First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.DOCUMENT }
-            else -> kindFiltered
-        }
-    }
-
-    val isAllSelected = filteredItems.isNotEmpty() && selectedItemIds.containsAll(filteredItems.map { it.id })
-    val filterOptions = mediaKinds.map { it.label }
-
     BackHandler {
         if (isEditingUrl) {
             isEditingUrl = false
             urlTextFieldValue = TextFieldValue(cleanDisplayUrl, selection = TextRange(cleanDisplayUrl.length))
             focusManager.clearFocus()
             keyboardController?.hide()
-        } else if (showDimensionFilter) {
-            showDimensionFilter = false
         } else {
             onBack()
         }
-    }
-
-    val categories = mediaKinds.map { kind ->
-        val icon = when (kind) {
-            MediaKind.IMAGE -> Icons.Default.Image
-            MediaKind.VIDEO -> Icons.Default.Videocam
-            MediaKind.AUDIO -> Icons.Default.MusicNote
-            MediaKind.DOCUMENT -> Icons.Default.Description
-            MediaKind.ARCHIVE -> Icons.Default.Archive
-            MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
-            MediaKind.PLAYLIST -> Icons.Default.QueueMusic
-            MediaKind.FONT -> Icons.Default.FontDownload
-            MediaKind.MODEL_3D -> Icons.Default.ViewInAr
-            MediaKind.OTHER -> Icons.Default.PermMedia
-        }
-        Triple(kind.label, icon, dimensionFiltered.count { it.mediaKind == kind })
     }
 
     Surface(
@@ -1783,8 +1531,7 @@ fun DownloaderResultsPage(
                                 } else {
                                     IconButton(
                                         onClick = {
-                                            selectedItemIds = emptySet()
-                                            dynamicDimensions.clear()
+                                            resetKey++
                                             dualExtractor.extract(activeUrl, scope)
                                         },
                                         modifier = Modifier.size(36.dp).testTag("downloader_refresh_btn")
@@ -1906,9 +1653,7 @@ fun DownloaderResultsPage(
                                             },
                                             onClick = {
                                                 browserMenuExpanded = false
-                                                selectedItemIds = emptySet()
-                                                dynamicDimensions.clear()
-                                                dynamicDurations.clear()
+                                                resetKey++
                                                 dualExtractor.extract(activeUrl, scope)
                                             },
                                             modifier = Modifier.testTag("downloader_menu_reload")
@@ -1953,143 +1698,431 @@ fun DownloaderResultsPage(
                 }
             }
 
-            // 2. Media Category Toolbar
-            Row(
+            DownloaderResultsContent(
+                items = allScrapedItems,
+                sourceUrl = activeUrl,
+                pageTitle = extractorState.pageTitle,
+                sourceDomain = extractorState.domain,
+                isExtracting = extractorState.isRunning,
+                statusMessage = extractorState.statusMessage,
+                errorMessage = extractorState.errorMessage,
+                resetKey = resetKey,
+                showDownloaderSettings = showDownloaderSettings,
+                onShowDownloaderSettingsChange = { showDownloaderSettings = it },
+                onOpenBrowser = onOpenBrowser,
+                onDownloadComplete = onDownloadComplete,
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Shared data-driven media results UI used by both [DownloaderResultsPage] (share sheet /
+ * downloader tab) and [FullScreenBrowserView]'s discovered-media bottom sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DownloaderResultsContent(
+    items: List<ScrapedMediaItem>,
+    sourceUrl: String,
+    pageTitle: String,
+    sourceDomain: String,
+    isExtracting: Boolean = false,
+    statusMessage: String = "",
+    errorMessage: String? = null,
+    resetKey: Int = 0,
+    showDownloaderSettings: Boolean? = null,
+    onShowDownloaderSettingsChange: ((Boolean) -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
+    onDownloadComplete: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var selectedFilter by remember(sourceUrl, resetKey) { mutableStateOf<String?>(null) }
+    var selectedItemIds by remember(sourceUrl, resetKey) { mutableStateOf(setOf<String>()) }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadStatusText by remember { mutableStateOf("") }
+    var sortDropdownExpanded by remember { mutableStateOf(false) }
+    var sortOption by remember { mutableStateOf("Default") }
+
+    // Download & Checkbox dynamic states
+    var isDownloaded by remember(sourceUrl, resetKey) { mutableStateOf(false) }
+
+    val finishedActivityKeys by remember {
+        DownloadActivityManager.activities
+            .map { list ->
+                val finished = list.filter { it.status == DownloadActivityStatus.FINISHED }
+                finished.map { it.mediaUrl }.toSet() to finished.map { it.id }.toSet()
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptySet<String>() to emptySet<String>())
+    val finishedMediaUrls = finishedActivityKeys.first
+    val finishedIds = finishedActivityKeys.second
+
+    val downloaderPrefs = remember { DownloaderPreferencesManager(context) }
+    val initialResultsSettings = remember(context) {
+        DownloaderResultsSettingsSnapshot(
+            videoQualityCap = DownloaderPreferencesManager.getVideoQualityCapSync(context),
+            audioOnlyMode = DownloaderPreferencesManager.isAudioOnlySync(context),
+            searchEngine = DownloaderPreferencesManager.getSearchEngineSync(context)
+        )
+    }
+    val resultsSettings by downloaderPrefs.resultsSettings.collectAsState(initial = initialResultsSettings)
+    val persistedMinKb = resultsSettings.minKbFilter
+    val persistedMinWidth = resultsSettings.minWidthFilter
+    val persistedMinHeight = resultsSettings.minHeightFilter
+    val persistedShowSvg = resultsSettings.showSvg
+    val videoQualityCap = resultsSettings.videoQualityCap
+    val audioOnlyMode = resultsSettings.audioOnlyMode
+
+    // Dimension & SVG Filters (synchronized with persistent DownloaderPreferencesManager)
+    var showDimensionFilter by remember { mutableStateOf(false) }
+    var minWidthFilter by remember(persistedMinWidth) { mutableFloatStateOf(persistedMinWidth.toFloat()) }
+    var minHeightFilter by remember(persistedMinHeight) { mutableFloatStateOf(persistedMinHeight.toFloat()) }
+    var showSvg by remember(persistedShowSvg) { mutableStateOf(persistedShowSvg) }
+    var minKbInput by remember(persistedMinKb) { mutableStateOf(persistedMinKb.toString()) }
+    var qualityMenuExpanded by remember { mutableStateOf(false) }
+    var internalShowDownloaderSettings by remember { mutableStateOf(false) }
+    val resolvedShowDownloaderSettings = showDownloaderSettings ?: internalShowDownloaderSettings
+    fun setShowDownloaderSettings(visible: Boolean) {
+        if (onShowDownloaderSettingsChange != null) {
+            onShowDownloaderSettingsChange(visible)
+        } else {
+            internalShowDownloaderSettings = visible
+        }
+    }
+
+    val dynamicDimensions = remember(sourceUrl, resetKey) { mutableStateMapOf<String, Pair<Int, Int>>() }
+    val dynamicDurations = remember(sourceUrl, resetKey) { mutableStateMapOf<String, Long>() }
+
+    // Auto-select newly discovered items
+    LaunchedEffect(items.size, isExtracting) {
+        if (items.isNotEmpty() && selectedItemIds.isEmpty() && !isExtracting) {
+            selectedItemIds = items.map { it.id }.toSet()
+        }
+    }
+
+    // Throttled & batched dimension prober in background (Semaphore(4) + 250ms/5-item batch flush)
+    LaunchedEffect(items) {
+        val itemsToProbe = items.filter { item ->
+            item.mediaKind == MediaKind.IMAGE &&
+                    dynamicDimensions[item.id] == null &&
+                    parseScrapedMediaDimensions(item).let { (w, h) -> w == null && h == null }
+        }.take(50)
+        if (itemsToProbe.isEmpty()) return@LaunchedEffect
+
+        // Immediately populate any dimensions already cached in ImageDimensionProber
+        val cachedBatch = mutableMapOf<String, Pair<Int, Int>>()
+        val remainingToProbe = mutableListOf<ScrapedMediaItem>()
+        for (item in itemsToProbe) {
+            val cached = ImageDimensionProber.getCached(item.url)
+            if (cached != null) {
+                cachedBatch[item.id] = cached
+            } else {
+                remainingToProbe.add(item)
+            }
+        }
+        if (cachedBatch.isNotEmpty()) {
+            dynamicDimensions.putAll(cachedBatch)
+        }
+        if (remainingToProbe.isEmpty()) return@LaunchedEffect
+
+        val probeSemaphore = kotlinx.coroutines.sync.Semaphore(4)
+        val stagedUpdates = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+        val flushMutex = kotlinx.coroutines.sync.Mutex()
+        var lastFlushTime = System.currentTimeMillis()
+
+        suspend fun flushStaged(force: Boolean = false) {
+            flushMutex.lock()
+            try {
+                val now = System.currentTimeMillis()
+                if (stagedUpdates.isNotEmpty() && (force || stagedUpdates.size >= 5 || now - lastFlushTime >= 250L)) {
+                    val snapshot = HashMap(stagedUpdates)
+                    stagedUpdates.clear()
+                    lastFlushTime = now
+                    kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                        dynamicDimensions.putAll(snapshot)
+                    }
+                }
+            } finally {
+                flushMutex.unlock()
+            }
+        }
+
+        kotlinx.coroutines.coroutineScope {
+            for (item in remainingToProbe) {
+                launch(Dispatchers.IO) {
+                    probeSemaphore.acquire()
+                    try {
+                        val probed = ImageDimensionProber.probe(item.url, referer = sourceUrl)
+                        if (probed != null) {
+                            stagedUpdates[item.id] = probed
+                            flushStaged(force = false)
+                        }
+                    } finally {
+                        probeSemaphore.release()
+                    }
+                }
+            }
+        }
+        flushStaged(force = true)
+    }
+
+    // Throttled & batched duration prober for direct video/audio URLs missing page metadata
+    LaunchedEffect(items) {
+        val itemsToProbe = items.filter { item ->
+            resolveScrapedDurationMillis(item, dynamicDurations) == null &&
+                    VideoDurationProber.isDirectlyProbable(item) &&
+                    !VideoDurationProber.hasAttempted(item.url)
+        }.take(25)
+        if (itemsToProbe.isEmpty()) return@LaunchedEffect
+
+        val cachedBatch = mutableMapOf<String, Long>()
+        val remainingToProbe = mutableListOf<ScrapedMediaItem>()
+        for (item in itemsToProbe) {
+            val cached = VideoDurationProber.getCached(item.url)
+            if (cached != null && cached > 0L) {
+                cachedBatch[item.id] = cached
+            } else {
+                remainingToProbe.add(item)
+            }
+        }
+        if (cachedBatch.isNotEmpty()) {
+            dynamicDurations.putAll(cachedBatch)
+        }
+        if (remainingToProbe.isEmpty()) return@LaunchedEffect
+
+        val probeSemaphore = kotlinx.coroutines.sync.Semaphore(2)
+        val stagedUpdates = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val flushMutex = kotlinx.coroutines.sync.Mutex()
+        var lastFlushTime = System.currentTimeMillis()
+
+        suspend fun flushDurations(force: Boolean = false) {
+            flushMutex.lock()
+            try {
+                val now = System.currentTimeMillis()
+                if (stagedUpdates.isNotEmpty() && (force || stagedUpdates.size >= 3 || now - lastFlushTime >= 250L)) {
+                    val snapshot = HashMap(stagedUpdates)
+                    stagedUpdates.clear()
+                    lastFlushTime = now
+                    kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                        dynamicDurations.putAll(snapshot)
+                    }
+                }
+            } finally {
+                flushMutex.unlock()
+            }
+        }
+
+        kotlinx.coroutines.coroutineScope {
+            for (item in remainingToProbe) {
+                launch(Dispatchers.IO) {
+                    probeSemaphore.acquire()
+                    try {
+                        val probed = VideoDurationProber.probe(item.url, referer = sourceUrl, requestHeaders = item.downloadHeaders)
+                        if (probed != null && probed > 0L) {
+                            stagedUpdates[item.id] = probed
+                            flushDurations(force = false)
+                        }
+                    } finally {
+                        probeSemaphore.release()
+                    }
+                }
+            }
+        }
+        flushDurations(force = true)
+    }
+
+    val minKbVal = minKbInput.toFloatOrNull() ?: 0f
+    val minBytesThreshold = (minKbVal * 1024L).toLong()
+
+    val dimensionFiltered = remember(
+        items,
+        minWidthFilter,
+        minHeightFilter,
+        showSvg,
+        minBytesThreshold,
+        dynamicDimensions.size
+    ) {
+        val targetMinWidth = minWidthFilter.toInt()
+        val targetMinHeight = minHeightFilter.toInt()
+
+        items.filter { item ->
+            if (!showSvg && MediaClassifier.isSvg(item.url, item.mimeType, item.format)) {
+                return@filter false
+            }
+            if (minBytesThreshold > 0L) {
+                val knownSize = item.sizeBytes ?: ImageDimensionProber.getCachedSize(item.url)
+                if (knownSize != null && knownSize < minBytesThreshold) {
+                    return@filter false
+                }
+            }
+            if (targetMinWidth > 0 || targetMinHeight > 0) {
+                if (!passesDimensionFilter(item, targetMinWidth, targetMinHeight, dynamicDimensions)) {
+                    return@filter false
+                }
+            }
+            true
+        }
+    }
+
+    val mediaKinds = MediaKind.values().toList()
+    val filteredItems = remember(selectedFilter, dimensionFiltered, sortOption) {
+        val kind = mediaKinds.firstOrNull { it.label == selectedFilter }
+        val kindFiltered = if (kind == null) dimensionFiltered else dimensionFiltered.filter { it.mediaKind == kind }
+        when (sortOption) {
+            "Title (A-Z)" -> kindFiltered.sortedBy { it.title.lowercase() }
+            "Videos First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.VIDEO }
+            "Images First" -> kindFiltered.sortedBy { it.mediaKind != MediaKind.IMAGE }
+            "Audio First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.AUDIO }
+            "Documents First" -> kindFiltered.sortedByDescending { it.mediaKind == MediaKind.DOCUMENT }
+            else -> kindFiltered
+        }
+    }
+
+    val isAllSelected = filteredItems.isNotEmpty() && selectedItemIds.containsAll(filteredItems.map { it.id })
+    val filterOptions = mediaKinds.map { it.label }
+
+    BackHandler(enabled = showDimensionFilter) {
+        showDimensionFilter = false
+    }
+
+    val categories = mediaKinds.map { kind ->
+        val icon = when (kind) {
+            MediaKind.IMAGE -> Icons.Default.Image
+            MediaKind.VIDEO -> Icons.Default.Videocam
+            MediaKind.AUDIO -> Icons.Default.MusicNote
+            MediaKind.DOCUMENT -> Icons.Default.Description
+            MediaKind.ARCHIVE -> Icons.Default.Archive
+            MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+            MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+            MediaKind.FONT -> Icons.Default.FontDownload
+            MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+            MediaKind.OTHER -> Icons.Default.PermMedia
+        }
+        Triple(kind.label, icon, dimensionFiltered.count { it.mediaKind == kind })
+    }
+
+    Column(modifier = modifier) {
+        // 2. Media Category Toolbar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Category Pills (Images, Videos, Audio, Streams)
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Category Pills (Images, Videos, Audio, Streams)
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(categories) { (categoryName, icon, count) ->
-                        val isSelected = selectedFilter == categoryName
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clickable {
-                                    selectedFilter = if (isSelected) null else categoryName
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = categoryName,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "$count",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
-                                )
+                items(categories) { (categoryName, icon, count) ->
+                    val isSelected = selectedFilter == categoryName
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .clickable {
+                                selectedFilter = if (isSelected) null else categoryName
                             }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = categoryName,
+                                tint = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "$count",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
+            }
 
-                Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(8.dp))
 
-                // Vertical Divider between categories and utilities
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant)
-                )
+            // Vertical Divider between categories and utilities
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(20.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
 
-                Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(8.dp))
 
-                // Grouped Controls: Quality/Audio Picker, Sort, Filter, Select All, Settings
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Quality / Audio-Only Picker Pill
-                    Box {
-                        val activeQualityLabel = if (audioOnlyMode) "Audio" else when (videoQualityCap) {
-                            DownloaderVideoQuality.BEST -> "Best"
-                            DownloaderVideoQuality.Q8K -> "8K"
-                            DownloaderVideoQuality.Q4K -> "4K"
-                            DownloaderVideoQuality.Q2K -> "2K"
-                            DownloaderVideoQuality.Q1080P -> "1080p"
-                            DownloaderVideoQuality.Q720P -> "720p"
-                            DownloaderVideoQuality.Q480P -> "480p"
-                            DownloaderVideoQuality.Q360P -> "360p"
-                        }
-                        val isCustomQuality = audioOnlyMode || videoQualityCap != DownloaderVideoQuality.BEST
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isCustomQuality) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clickable { qualityMenuExpanded = true }
-                                .testTag("downloader_quality_picker_btn")
+            // Grouped Controls: Quality/Audio Picker, Sort, Filter, Select All, Settings
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Quality / Audio-Only Picker Pill
+                Box {
+                    val activeQualityLabel = if (audioOnlyMode) "Audio" else when (videoQualityCap) {
+                        DownloaderVideoQuality.BEST -> "Best"
+                        DownloaderVideoQuality.Q8K -> "8K"
+                        DownloaderVideoQuality.Q4K -> "4K"
+                        DownloaderVideoQuality.Q2K -> "2K"
+                        DownloaderVideoQuality.Q1080P -> "1080p"
+                        DownloaderVideoQuality.Q720P -> "720p"
+                        DownloaderVideoQuality.Q480P -> "480p"
+                        DownloaderVideoQuality.Q360P -> "360p"
+                    }
+                    val isCustomQuality = audioOnlyMode || videoQualityCap != DownloaderVideoQuality.BEST
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isCustomQuality) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clickable { qualityMenuExpanded = true }
+                            .testTag("downloader_quality_picker_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (audioOnlyMode) Icons.Default.Audiotrack else Icons.Default.HighQuality,
-                                    contentDescription = "Quality & Audio mode",
-                                    tint = if (isCustomQuality) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = activeQualityLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCustomQuality) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            Icon(
+                                imageVector = if (audioOnlyMode) Icons.Default.Audiotrack else Icons.Default.HighQuality,
+                                contentDescription = "Quality & Audio mode",
+                                tint = if (isCustomQuality) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = activeQualityLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCustomQuality) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                        DropdownMenu(
-                            expanded = qualityMenuExpanded,
-                            onDismissRequest = { qualityMenuExpanded = false }
-                        ) {
-                            DownloaderVideoQuality.entries.forEach { q ->
-                                val selected = !audioOnlyMode && videoQualityCap == q
-                                DropdownMenuItem(
-                                    text = { Text(q.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (selected) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        qualityMenuExpanded = false
-                                        scope.launch {
-                                            downloaderPrefs.setAudioOnlyMode(false)
-                                            downloaderPrefs.setVideoQualityCap(q)
-                                        }
-                                    }
-                                )
-                            }
-                            HorizontalDivider()
+                    }
+                    DropdownMenu(
+                        expanded = qualityMenuExpanded,
+                        onDismissRequest = { qualityMenuExpanded = false }
+                    ) {
+                        DownloaderVideoQuality.entries.forEach { q ->
+                            val selected = !audioOnlyMode && videoQualityCap == q
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "Audio Only (M4A/MP3)",
-                                        fontWeight = if (audioOnlyMode) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
+                                text = { Text(q.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (audioOnlyMode) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                        imageVector = if (selected) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2097,361 +2130,382 @@ fun DownloaderResultsPage(
                                 onClick = {
                                     qualityMenuExpanded = false
                                     scope.launch {
-                                        downloaderPrefs.setAudioOnlyMode(!audioOnlyMode)
+                                        downloaderPrefs.setAudioOnlyMode(false)
+                                        downloaderPrefs.setVideoQualityCap(q)
                                     }
                                 }
                             )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Downloader Settings…") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    qualityMenuExpanded = false
-                                    showDownloaderSettings = true
-                                }
-                            )
                         }
-                    }
-
-                    // Sort Control
-                    Box {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable { sortDropdownExpanded = true }
-                                .testTag("downloader_sort_btn")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Audio Only (M4A/MP3)",
+                                    fontWeight = if (audioOnlyMode) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Default.SwapVert,
-                                    contentDescription = "Sort",
-                                    tint = if (sortOption != "Default") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    imageVector = if (audioOnlyMode) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                    contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
+                            },
+                            onClick = {
+                                qualityMenuExpanded = false
+                                scope.launch {
+                                    downloaderPrefs.setAudioOnlyMode(!audioOnlyMode)
+                                }
                             }
-                        }
-                        DropdownMenu(
-                            expanded = sortDropdownExpanded,
-                            onDismissRequest = { sortDropdownExpanded = false }
-                        ) {
-                            listOf("Default", "Title (A-Z)", "Videos First", "Images First", "Audio First", "Documents First").forEach { opt ->
-                                DropdownMenuItem(
-                                    text = { Text(opt, fontWeight = if (sortOption == opt) FontWeight.Bold else FontWeight.Normal) },
-                                    onClick = {
-                                        sortOption = opt
-                                        sortDropdownExpanded = false
-                                    }
-                                )
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Downloader Settings…") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                qualityMenuExpanded = false
+                                setShowDownloaderSettings(true)
                             }
-                        }
+                        )
                     }
+                }
 
-                    // Dimension / Filter Control
-                    val hasActiveDimensionFilter = minWidthFilter > 0 || minHeightFilter > 0 || showSvg || (minKbInput.toIntOrNull() ?: 1) > 1
-                    Surface(
-                        shape = CircleShape,
-                        color = if (hasActiveDimensionFilter) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clickable { showDimensionFilter = !showDimensionFilter }
-                            .testTag("downloader_filter_tune_btn")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Filter dimensions & size",
-                                tint = if (hasActiveDimensionFilter) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    // Selection Checkbox Control
+                // Sort Control
+                Box {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .size(34.dp)
-                            .clickable {
-                                isDownloaded = false
-                                val ids = filteredItems.map { it.id }.toSet()
-                                selectedItemIds = if (isAllSelected) selectedItemIds - ids else selectedItemIds + ids
-                            }
-                            .testTag("downloader_select_all_btn")
+                            .clickable { sortDropdownExpanded = true }
+                            .testTag("downloader_sort_btn")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (isAllSelected) Icons.Default.Check else Icons.Default.CheckBoxOutlineBlank,
-                                contentDescription = "Select All",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                imageVector = Icons.Default.SwapVert,
+                                contentDescription = "Sort",
+                                tint = if (sortOption != "Default") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    DropdownMenu(
+                        expanded = sortDropdownExpanded,
+                        onDismissRequest = { sortDropdownExpanded = false }
+                    ) {
+                        listOf("Default", "Title (A-Z)", "Videos First", "Images First", "Audio First", "Documents First").forEach { opt ->
+                            DropdownMenuItem(
+                                text = { Text(opt, fontWeight = if (sortOption == opt) FontWeight.Bold else FontWeight.Normal) },
+                                onClick = {
+                                    sortOption = opt
+                                    sortDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Dimension / Filter Control
+                val hasActiveDimensionFilter = minWidthFilter > 0 || minHeightFilter > 0 || showSvg || (minKbInput.toIntOrNull() ?: 1) > 1
+                Surface(
+                    shape = CircleShape,
+                    color = if (hasActiveDimensionFilter) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clickable { showDimensionFilter = !showDimensionFilter }
+                        .testTag("downloader_filter_tune_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Filter dimensions & size",
+                            tint = if (hasActiveDimensionFilter) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Selection Checkbox Control
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clickable {
+                            isDownloaded = false
+                            val ids = filteredItems.map { it.id }.toSet()
+                            selectedItemIds = if (isAllSelected) selectedItemIds - ids else selectedItemIds + ids
+                        }
+                        .testTag("downloader_select_all_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isAllSelected) Icons.Default.Check else Icons.Default.CheckBoxOutlineBlank,
+                            contentDescription = "Select All",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
+        }
 
-            // Dimension & Size Filter Drawer (Animated, Dark-Mode Native, Persisted)
-            AnimatedVisibility(visible = showDimensionFilter) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        // Dimension & Size Filter Drawer (Animated, Dark-Mode Native, Persisted)
+        AnimatedVisibility(visible = showDimensionFilter) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Dimension & Size Filter",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { setShowDownloaderSettings(true) }) {
+                                Text("Settings", color = MaterialTheme.colorScheme.primary)
+                            }
+                            TextButton(onClick = {
+                                minWidthFilter = 0f
+                                minHeightFilter = 0f
+                                showSvg = false
+                                minKbInput = "1"
+                                scope.launch {
+                                    downloaderPrefs.setMinWidthFilter(0)
+                                    downloaderPrefs.setMinHeightFilter(0)
+                                    downloaderPrefs.setShowSvg(false)
+                                    downloaderPrefs.setMinKbFilter(1)
+                                }
+                            }) {
+                                Text("Reset", color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+
+                    // Min File Size (KB) Filter Control
+                    val currentMinKb = minKbInput.toFloatOrNull()?.coerceIn(0f, 1024f) ?: 1f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Hide media smaller than: ${if (currentMinKb <= 0f) "0 KB (All)" else "${currentMinKb.toInt()} KB"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = currentMinKb,
+                        onValueChange = {
+                            val rounded = it.toInt()
+                            minKbInput = rounded.toString()
+                        },
+                        onValueChangeFinished = {
+                            scope.launch {
+                                downloaderPrefs.setMinKbFilter(minKbInput.toIntOrNull() ?: 1)
+                            }
+                        },
+                        valueRange = 0f..512f,
+                        modifier = Modifier.fillMaxWidth().testTag("downloader_min_kb_slider")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Min Width: ${if (minWidthFilter <= 0f) "Any" else "${minWidthFilter.toInt()}px"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = minWidthFilter,
+                        onValueChange = { minWidthFilter = it },
+                        onValueChangeFinished = {
+                            scope.launch { downloaderPrefs.setMinWidthFilter(minWidthFilter.toInt()) }
+                        },
+                        valueRange = 0f..3840f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Min Height: ${if (minHeightFilter <= 0f) "Any" else "${minHeightFilter.toInt()}px"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = minHeightFilter,
+                        onValueChange = { minHeightFilter = it },
+                        onValueChangeFinished = {
+                            scope.launch { downloaderPrefs.setMinHeightFilter(minHeightFilter.toInt()) }
+                        },
+                        valueRange = 0f..2160f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Show SVG images", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Switch(
+                            checked = showSvg,
+                            onCheckedChange = {
+                                showSvg = it
+                                scope.launch { downloaderPrefs.setShowSvg(it) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (resolvedShowDownloaderSettings) {
+            DownloaderSettingsBottomSheet(
+                downloaderPrefs = downloaderPrefs,
+                onDismiss = { setShowDownloaderSettings(false) }
+            )
+        }
+
+        // 3. Media Grid Area with Floating Centered Download Pill
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (filteredItems.isNotEmpty()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp)
+                        .testTag("downloader_results_grid"),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredItems, key = { it.id }) { item ->
+                        DownloaderMediaCard(
+                            item = item,
+                            isSelected = item.id in selectedItemIds,
+                            isDownloaded = item.id in finishedIds || item.url in finishedMediaUrls,
+                            dynamicDimensions = dynamicDimensions,
+                            dynamicDurations = dynamicDurations,
+                            onToggle = {
+                                isDownloaded = false
+                                selectedItemIds = if (item.id in selectedItemIds) {
+                                    selectedItemIds - item.id
+                                } else {
+                                    selectedItemIds + item.id
+                                }
+                            }
+                        )
+                    }
+                }
+            } else if (isExtracting) {
+                // Keep the result area settled while extraction continues; the top-bar
+                // activity indicator already communicates that the scan is in progress.
+                Spacer(modifier = Modifier.fillMaxSize())
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.widthIn(max = 420.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Dimension & Size Filter",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { showDownloaderSettings = true }) {
-                                    Text("Settings", color = MaterialTheme.colorScheme.primary)
-                                }
-                                TextButton(onClick = {
-                                    minWidthFilter = 0f
-                                    minHeightFilter = 0f
-                                    showSvg = false
-                                    minKbInput = "1"
-                                    scope.launch {
-                                        downloaderPrefs.setMinWidthFilter(0)
-                                        downloaderPrefs.setMinHeightFilter(0)
-                                        downloaderPrefs.setShowSvg(false)
-                                        downloaderPrefs.setMinKbFilter(1)
-                                    }
-                                }) {
-                                    Text("Reset", color = MaterialTheme.colorScheme.onSurface)
-                                }
-                            }
-                        }
-
-                        // Min File Size (KB) Filter Control
-                        val currentMinKb = minKbInput.toFloatOrNull()?.coerceIn(0f, 1024f) ?: 1f
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Hide media smaller than: ${if (currentMinKb <= 0f) "0 KB (All)" else "${currentMinKb.toInt()} KB"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Slider(
-                            value = currentMinKb,
-                            onValueChange = {
-                                val rounded = it.toInt()
-                                minKbInput = rounded.toString()
-                            },
-                            onValueChangeFinished = {
-                                scope.launch {
-                                    downloaderPrefs.setMinKbFilter(minKbInput.toIntOrNull() ?: 1)
-                                }
-                            },
-                            valueRange = 0f..512f,
-                            modifier = Modifier.fillMaxWidth().testTag("downloader_min_kb_slider")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Min Width: ${if (minWidthFilter <= 0f) "Any" else "${minWidthFilter.toInt()}px"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Slider(
-                            value = minWidthFilter,
-                            onValueChange = { minWidthFilter = it },
-                            onValueChangeFinished = {
-                                scope.launch { downloaderPrefs.setMinWidthFilter(minWidthFilter.toInt()) }
-                            },
-                            valueRange = 0f..3840f,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Min Height: ${if (minHeightFilter <= 0f) "Any" else "${minHeightFilter.toInt()}px"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Slider(
-                            value = minHeightFilter,
-                            onValueChange = { minHeightFilter = it },
-                            onValueChangeFinished = {
-                                scope.launch { downloaderPrefs.setMinHeightFilter(minHeightFilter.toInt()) }
-                            },
-                            valueRange = 0f..2160f,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Show SVG images", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Switch(
-                                checked = showSvg,
-                                onCheckedChange = {
-                                    showSvg = it
-                                    scope.launch { downloaderPrefs.setShowSvg(it) }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (showDownloaderSettings) {
-                DownloaderSettingsBottomSheet(
-                    downloaderPrefs = downloaderPrefs,
-                    onDismiss = { showDownloaderSettings = false }
-                )
-            }
-
-            // 3. Media Grid Area with Floating Centered Download Pill
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                if (filteredItems.isNotEmpty()) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp)
-                            .testTag("downloader_results_grid"),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(filteredItems, key = { it.id }) { item ->
-                            DownloaderMediaCard(
-                                item = item,
-                                isSelected = item.id in selectedItemIds,
-                                isDownloaded = item.id in finishedIds || item.url in finishedMediaUrls,
-                                dynamicDimensions = dynamicDimensions,
-                                dynamicDurations = dynamicDurations,
-                                onToggle = {
-                                    isDownloaded = false
-                                    selectedItemIds = if (item.id in selectedItemIds) {
-                                        selectedItemIds - item.id
-                                    } else {
-                                        selectedItemIds + item.id
-                                    }
-                                }
-                            )
-                        }
-                    }
-                } else if (extractorState.isRunning) {
-                    // Keep the result area settled while extraction continues; the top-bar
-                    // activity indicator already communicates that the scan is in progress.
-                    Spacer(modifier = Modifier.fillMaxSize())
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.widthIn(max = 420.dp)
-                        ) {
-                            val failureReason = extractorState.errorMessage?.ifBlank { null }
-                                ?: extractorState.statusMessage.takeIf {
-                                    it.contains("protect", true) || it.contains("challenge", true) ||
-                                    it.contains("waf", true) || it.contains("restricted", true) ||
-                                    it.contains("timeout", true) || it.contains("failed", true)
-                                }
-                            val isChallenge = failureReason?.let {
+                        val failureReason = errorMessage?.ifBlank { null }
+                            ?: statusMessage.takeIf {
                                 it.contains("protect", true) || it.contains("challenge", true) ||
-                                it.contains("waf", true) || it.contains("bot", true) ||
-                                it.contains("turnstile", true) || it.contains("captcha", true)
-                            } == true
+                                it.contains("waf", true) || it.contains("restricted", true) ||
+                                it.contains("timeout", true) || it.contains("failed", true)
+                            }
+                        val isChallenge = failureReason?.let {
+                            it.contains("protect", true) || it.contains("challenge", true) ||
+                            it.contains("waf", true) || it.contains("bot", true) ||
+                            it.contains("turnstile", true) || it.contains("captcha", true)
+                        } == true
 
-                            Icon(
-                                imageVector = if (isChallenge) Icons.Default.Shield else Icons.Default.SearchOff,
-                                contentDescription = null,
-                                tint = if (isChallenge) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Text(
-                                text = if (isChallenge) "Verification Required" else "No media discovered",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (failureReason != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isChallenge) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                        Icon(
+                            imageVector = if (isChallenge) Icons.Default.Shield else Icons.Default.SearchOff,
+                            contentDescription = null,
+                            tint = if (isChallenge) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = if (isChallenge) "Verification Required" else "No media discovered",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (failureReason != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isChallenge) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
+                                    Text(
+                                        text = failureReason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isChallenge) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (isChallenge) {
+                                        Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = failureReason,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (isChallenge) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = "Open Live Browser once to resolve the challenge. Media will automatically appear here.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                                             textAlign = TextAlign.Center
                                         )
-                                        if (isChallenge) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = "Open Live Browser once to resolve the challenge. Media will automatically appear here.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
                                     }
                                 }
-                            } else {
-                                Text(
-                                    text = "The webpage might be dynamically protected, require login, or filter settings are excluding items.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
                             }
+                        } else {
+                            Text(
+                                text = "The webpage might be dynamically protected, require login, or filter settings are excluding items.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (onOpenBrowser != null) {
                             Spacer(Modifier.height(4.dp))
                             Button(
-                                onClick = {
-                                    if (onOpenBrowser != null) {
-                                        onOpenBrowser(activeUrl)
-                                    }
-                                },
+                                onClick = { onOpenBrowser(sourceUrl) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.onSurface,
                                     contentColor = MaterialTheme.colorScheme.surface
@@ -2464,95 +2518,95 @@ fun DownloaderResultsPage(
                         }
                     }
                 }
+            }
 
-                // 6. Centered Floating Download Action Pill (Theme-aware black/white contrast)
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 16.dp)
-                        .clickable(enabled = !isDownloading) {
-                            if (selectedItemIds.isEmpty() || isDownloading) return@clickable
-                            isDownloading = true
-                            downloadProgress = 0.2f
-                            downloadStatusText = "Preparing download batch..."
-                            scope.launch {
-                                val selectedItems = filteredItems
-                                    .filter { it.id in selectedItemIds }
-                                    .map { item ->
-                                        val refinedKind = VideoDurationProber.getCachedMediaKind(item.url) ?: item.mediaKind
-                                        item.copy(
-                                            durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-                                                ?: item.durationMillis,
-                                            mediaKind = refinedKind,
-                                            category = refinedKind.toLegacyCategory(),
-                                            isVideo = refinedKind == MediaKind.VIDEO,
-                                            isAudio = refinedKind == MediaKind.AUDIO,
-                                            isStream = item.deliveryProtocol == DeliveryProtocol.HLS ||
-                                                item.deliveryProtocol == DeliveryProtocol.DASH,
-                                            liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
-                                                .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
-                                        )
-                                    }
-                                val deduplicated = MediaClassifier.deduplicateScrapedItems(selectedItems)
-                                val stackId = "stack_${System.currentTimeMillis()}"
-                                val stackTitle = extractorState.pageTitle.ifBlank { extractorState.domain.ifBlank { "Media Download" } }
+            // 6. Centered Floating Download Action Pill (Theme-aware black/white contrast)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+                    .clickable(enabled = !isDownloading) {
+                        if (selectedItemIds.isEmpty() || isDownloading) return@clickable
+                        isDownloading = true
+                        downloadProgress = 0.2f
+                        downloadStatusText = "Preparing download batch..."
+                        scope.launch {
+                            val selectedItems = filteredItems
+                                .filter { it.id in selectedItemIds }
+                                .map { item ->
+                                    val refinedKind = VideoDurationProber.getCachedMediaKind(item.url) ?: item.mediaKind
+                                    item.copy(
+                                        durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
+                                            ?: item.durationMillis,
+                                        mediaKind = refinedKind,
+                                        category = refinedKind.toLegacyCategory(),
+                                        isVideo = refinedKind == MediaKind.VIDEO,
+                                        isAudio = refinedKind == MediaKind.AUDIO,
+                                        isStream = item.deliveryProtocol == DeliveryProtocol.HLS ||
+                                            item.deliveryProtocol == DeliveryProtocol.DASH,
+                                        liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
+                                            .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
+                                    )
+                                }
+                            val deduplicated = MediaClassifier.deduplicateScrapedItems(selectedItems)
+                            val stackId = "stack_${System.currentTimeMillis()}"
+                            val stackTitle = pageTitle.ifBlank { sourceDomain.ifBlank { "Media Download" } }
 
-                                DownloadQueueManager.enqueueBatch(
-                                    context = context,
-                                    items = deduplicated,
-                                    referer = activeUrl,
-                                    stackId = stackId,
-                                    stackTitle = stackTitle,
-                                    sourceDomain = extractorState.domain,
-                                    sourceUrl = activeUrl
-                                )
+                            DownloadQueueManager.enqueueBatch(
+                                context = context,
+                                items = deduplicated,
+                                referer = sourceUrl,
+                                stackId = stackId,
+                                stackTitle = stackTitle,
+                                sourceDomain = sourceDomain,
+                                sourceUrl = sourceUrl
+                            )
 
-                                downloadProgress = 1.0f
-                                downloadStatusText = "Queued ${deduplicated.size} item(s)"
-                                delay(300)
-                                isDownloading = false
-                                onDownloadComplete(deduplicated.size)
-                            }
+                            downloadProgress = 1.0f
+                            downloadStatusText = "Queued ${deduplicated.size} item(s)"
+                            delay(300)
+                            isDownloading = false
+                            onDownloadComplete(deduplicated.size)
                         }
-                        .testTag("downloader_download_selected_btn")
+                    }
+                    .testTag("downloader_download_selected_btn")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isDownloading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.surface
-                            )
-                        } else if (isDownloaded) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Downloaded",
-                                tint = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.ArrowDownward,
-                                contentDescription = "Download selected",
-                                tint = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Text(
-                            text = "(${selectedItemIds.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.surface
                         )
+                    } else if (isDownloaded) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Downloaded",
+                            tint = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDownward,
+                            contentDescription = "Download selected",
+                            tint = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
+                    Text(
+                        text = "(${selectedItemIds.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.surface
+                    )
                 }
             }
         }

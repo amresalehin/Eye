@@ -2086,68 +2086,18 @@ fun FullScreenBrowserView(
     onOpenSidePanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val inboxRepo = remember { MediaInboxRepository.getInstance(context) }
-    val scope = rememberCoroutineScope()
-
     var currentUrl by remember(initialUrl, navigationRequestId) { mutableStateOf(initialUrl) }
     var pageTitle by remember { mutableStateOf("") }
     var isAddressBarFocused by remember { mutableStateOf(false) }
     var discoveredItems by remember { mutableStateOf<List<ScrapedMediaItem>>(emptyList()) }
     var showDiscoveredMediaSheet by remember { mutableStateOf(false) }
 
-    var selectedItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedFilter by remember { mutableStateOf<String?>(null) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    val dynamicDurations = remember { mutableStateMapOf<String, Long>() }
-
     // A new browser request can reuse this composable with a new initial URL.
     // Reset page-local discoveries even when currentUrl is initialized to that same URL.
     LaunchedEffect(initialUrl, navigationRequestId) {
         pageTitle = ""
         discoveredItems = emptyList()
-        selectedItemIds = emptySet()
-        selectedFilter = null
         showDiscoveredMediaSheet = false
-        dynamicDurations.clear()
-    }
-
-    LaunchedEffect(currentUrl) {
-        dynamicDurations.clear()
-    }
-
-    // Probe durations for direct video/audio URLs when the discovered media sheet opens
-    LaunchedEffect(showDiscoveredMediaSheet, discoveredItems) {
-        if (!showDiscoveredMediaSheet) return@LaunchedEffect
-        val toProbe = discoveredItems.filter { item ->
-            resolveScrapedDurationMillis(item, dynamicDurations) == null &&
-                    VideoDurationProber.isDirectlyProbable(item) &&
-                    !VideoDurationProber.hasAttempted(item.url)
-        }.take(20)
-        if (toProbe.isEmpty()) return@LaunchedEffect
-
-        val cached = mutableMapOf<String, Long>()
-        val remaining = mutableListOf<ScrapedMediaItem>()
-        for (item in toProbe) {
-            val c = VideoDurationProber.getCached(item.url)
-            if (c != null && c > 0L) cached[item.id] = c else remaining.add(item)
-        }
-        if (cached.isNotEmpty()) dynamicDurations.putAll(cached)
-        if (remaining.isEmpty()) return@LaunchedEffect
-
-        coroutineScope {
-            for (item in remaining) {
-                launch(Dispatchers.IO) {
-                    val probed = VideoDurationProber.probe(item.url, referer = currentUrl, requestHeaders = item.downloadHeaders)
-                    if (probed != null && probed > 0L) {
-                        withContext(Dispatchers.Main.immediate) {
-                            dynamicDurations[item.id] = probed
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // Intercept back button when modal sheet is open or to close browser
@@ -2157,20 +2107,6 @@ fun FullScreenBrowserView(
         } else {
             onClose()
         }
-    }
-
-    // Auto-select newly discovered items if none explicitly selected
-    LaunchedEffect(discoveredItems.size) {
-        if (discoveredItems.isNotEmpty() && selectedItemIds.isEmpty()) {
-            selectedItemIds = discoveredItems.map { it.id }.toSet()
-        }
-    }
-
-    val mediaKinds = MediaKind.values().toList()
-    val filterOptions = mediaKinds.map { it.label }
-    val filteredItems = remember(discoveredItems, selectedFilter) {
-        val kind = mediaKinds.firstOrNull { it.label == selectedFilter }
-        if (kind == null) discoveredItems else discoveredItems.filter { it.mediaKind == kind }
     }
 
     Surface(
@@ -2189,9 +2125,6 @@ fun FullScreenBrowserView(
                         currentUrl = newUrl
                         pageTitle = ""
                         discoveredItems = emptyList()
-                        selectedItemIds = emptySet()
-                        selectedFilter = null
-                        dynamicDurations.clear()
                     }
                 },
                 onPageTitleChanged = { pageTitle = it },
@@ -2236,310 +2169,30 @@ fun FullScreenBrowserView(
             )
         }
 
-        // Modal Sheet for Discovered Media in Full Screen Browser
+        // Unified Downloader Results Sheet for Discovered Media in Full Screen Browser
         if (showDiscoveredMediaSheet) {
+            val currentDomain = remember(currentUrl) {
+                runCatching { URL(currentUrl).host }.getOrDefault("Web")
+            }
             ModalBottomSheet(
                 onDismissRequest = { showDiscoveredMediaSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ) {
-                Column(
+                DownloaderResultsContent(
+                    items = discoveredItems,
+                    sourceUrl = currentUrl,
+                    pageTitle = pageTitle,
+                    sourceDomain = currentDomain,
+                    isExtracting = false,
+                    onOpenBrowser = null,
+                    onDownloadComplete = { count ->
+                        showDiscoveredMediaSheet = false
+                        onDownloadComplete(count)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    val isAllSelected = filteredItems.isNotEmpty() &&
-                            selectedItemIds.containsAll(filteredItems.map { it.id }.toSet())
-
-                    // Pinned Filter & Action Row: Category Chips with Icons + Pinned Select All
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                            .testTag("discovered_media_filters_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Category filter chips using icons instead of texts to save space
-                        LazyRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            items(filterOptions) { filter ->
-                                val isSelected = selectedFilter == filter
-                                val kind = mediaKinds.first { it.label == filter }
-                                val count = discoveredItems.count { it.mediaKind == kind }
-                                val icon = when (kind) {
-                                    MediaKind.IMAGE -> Icons.Default.Image
-                                    MediaKind.VIDEO -> Icons.Default.Videocam
-                                    MediaKind.AUDIO -> Icons.Default.Audiotrack
-                                    MediaKind.DOCUMENT -> Icons.Default.Description
-                                    MediaKind.ARCHIVE -> Icons.Default.Archive
-                                    MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
-                                    MediaKind.PLAYLIST -> Icons.Default.QueueMusic
-                                    MediaKind.FONT -> Icons.Default.FontDownload
-                                    MediaKind.MODEL_3D -> Icons.Default.ViewInAr
-                                    MediaKind.OTHER -> Icons.Default.PermMedia
-                                }
-
-                                Surface(
-                                    onClick = {
-                                        selectedFilter = if (selectedFilter == filter) null else filter
-                                    },
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                    ),
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .testTag("discovered_filter_chip_$filter")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = "$filter ($count)",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = "$count",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        // Pinned Select All / Deselect Pill matching scraper drawer
-                        Surface(
-                            onClick = {
-                                val currentFilteredIds = filteredItems.map { it.id }.toSet()
-                                selectedItemIds = if (isAllSelected) {
-                                    selectedItemIds - currentFilteredIds
-                                } else {
-                                    selectedItemIds + currentFilteredIds
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("discovered_select_all_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(3.dp),
-                                    color = if (isAllSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    border = BorderStroke(
-                                        1.2.dp,
-                                        if (isAllSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.size(14.dp)
-                                ) {
-                                    if (isAllSelected) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isAllSelected) "Deselect" else "Select All",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-
-                    // Media items list
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 380.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filteredItems) { item ->
-                            val isSelected = item.id in selectedItemIds
-                            Surface(
-                                onClick = {
-                                    selectedItemIds = if (isSelected) selectedItemIds - item.id else selectedItemIds + item.id
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    // Thumbnail / Icon preview
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        if (item.mediaKind == MediaKind.IMAGE) {
-                                            AsyncImage(
-                                                model = item.thumbnailUrl ?: item.url,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                                Icon(
-                                                    imageVector = when (item.mediaKind) {
-                                                        MediaKind.IMAGE -> Icons.Default.Image
-                                                        MediaKind.VIDEO -> Icons.Default.Videocam
-                                                        MediaKind.AUDIO -> Icons.Default.Audiotrack
-                                                        MediaKind.DOCUMENT -> Icons.Default.Description
-                                                        MediaKind.ARCHIVE -> Icons.Default.Archive
-                                                        MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
-                                                        MediaKind.PLAYLIST -> Icons.Default.QueueMusic
-                                                        MediaKind.FONT -> Icons.Default.FontDownload
-                                                        MediaKind.MODEL_3D -> Icons.Default.ViewInAr
-                                                        MediaKind.OTHER -> Icons.Default.PermMedia
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    val durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-                                    val subtitleParts = buildList {
-                                        add(item.mediaKind.singularLabel)
-                                        if (item.deliveryProtocol == DeliveryProtocol.HLS ||
-                                            item.deliveryProtocol == DeliveryProtocol.DASH
-                                        ) add(item.deliveryProtocol.label)
-                                        if (item.liveStatus != LiveStatus.UNKNOWN) add(item.liveStatus.label)
-                                        durationMillis?.takeIf { it > 0L }?.let { add(formatDuration(it)) }
-                                        add(item.format)
-                                    }
-                                    val subtitleText = subtitleParts.joinToString(" • ")
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = subtitleText,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.testTag("discovered_media_subtitle_${item.id}")
-                                        )
-                                    }
-
-                                    Checkbox(
-                                        checked = isSelected,
-                                        onCheckedChange = { checked ->
-                                            selectedItemIds = if (checked) selectedItemIds + item.id else selectedItemIds - item.id
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // Download Button
-                    Button(
-                        onClick = {
-                            if (selectedItemIds.isEmpty() || isDownloading) return@Button
-                            isDownloading = true
-                            downloadProgress = 0.2f
-                            scope.launch {
-                                val toDownload = filteredItems
-                                    .filter { it.id in selectedItemIds }
-                                    .map { item ->
-                                        val refinedKind = VideoDurationProber.getCachedMediaKind(item.url) ?: item.mediaKind
-                                        item.copy(
-                                            durationMillis = resolveScrapedDurationMillis(item, dynamicDurations)
-                                                ?: item.durationMillis,
-                                            mediaKind = refinedKind,
-                                            category = refinedKind.toLegacyCategory(),
-                                            isVideo = refinedKind == MediaKind.VIDEO,
-                                            isAudio = refinedKind == MediaKind.AUDIO,
-                                            isStream = item.deliveryProtocol == DeliveryProtocol.HLS ||
-                                                item.deliveryProtocol == DeliveryProtocol.DASH,
-                                            liveStatus = VideoDurationProber.getCachedLiveStatus(item.url)
-                                                .takeUnless { it == LiveStatus.UNKNOWN } ?: item.liveStatus
-                                        )
-                                    }
-                                val domain = runCatching { URL(currentUrl).host }.getOrDefault("Web")
-                                val stackId = "stack_${System.currentTimeMillis()}"
-                                val stackTitle = pageTitle.ifBlank { domain.ifBlank { "Browser Download" } }
-
-                                // Persistently download using WorkManager
-                                com.amresalehin.emregallery.data.DownloadQueueManager.enqueueBatch(
-                                    context = context,
-                                    items = toDownload,
-                                    referer = currentUrl,
-                                    stackId = stackId,
-                                    stackTitle = stackTitle,
-                                    sourceDomain = domain,
-                                    sourceUrl = currentUrl
-                                )
-
-                                downloadProgress = 1.0f
-                                kotlinx.coroutines.delay(300)
-                                isDownloading = false
-                                showDiscoveredMediaSheet = false
-                                onDownloadComplete(toDownload.size)
-                            }
-                        },
-                        enabled = selectedItemIds.isNotEmpty() && !isDownloading,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        if (isDownloading) {
-                            CircularProgressIndicator(
-                                progress = { downloadProgress },
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Downloading (${(downloadProgress * 100).toInt()}%)...")
-                        } else {
-                            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Download (${selectedItemIds.size}) to Inbox")
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                }
+                        .fillMaxHeight(0.85f)
+                )
             }
         }
     }

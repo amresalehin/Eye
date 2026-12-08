@@ -69,7 +69,7 @@ enum class SearchOperatorKey(
 
     companion object {
         private val aliasLookup: Map<String, SearchOperatorKey> = buildMap {
-            for (op in entries) {
+            for (op in SearchOperatorKey.entries) {
                 for (alias in op.aliases) {
                     put(alias, op)
                 }

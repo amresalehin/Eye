@@ -100,3 +100,14 @@
 -keep class com.amresalehin.emregallery.ocr.OcrBackgroundWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+# Room, App Startup, and WorkManager under AGP 9+ strictFullModeForKeepRules
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class * implements androidx.startup.Initializer {
+    <init>();
+}
+-keep class * extends androidx.work.InputMerger {
+    <init>();
+}

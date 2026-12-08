@@ -19,6 +19,7 @@ object DeepReadModelManager {
     const val STORAGE_SUBPATH = "models/ocr_vlm"
     private const val PREFS_NAME = "deep_read_ocr_prefs"
     private const val KEY_SELECTED_MODEL = "selected_model_id"
+    private const val KEY_CUSTOM_OCR_PROMPT = "custom_ocr_prompt"
     private const val MIN_GGUF_BYTES = 1024L * 1024L // 1 MB sanity floor
     private val GGUF_MAGIC = byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte())
 
@@ -52,6 +53,26 @@ object DeepReadModelManager {
     fun setSelectedModel(context: Context, model: DeepReadModel) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_SELECTED_MODEL, model.id).apply()
+    }
+
+    fun getCustomOcrPrompt(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_CUSTOM_OCR_PROMPT, "").orEmpty()
+    }
+
+    fun setCustomOcrPrompt(context: Context, prompt: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_CUSTOM_OCR_PROMPT).apply()
+        } else {
+            prefs.edit().putString(KEY_CUSTOM_OCR_PROMPT, trimmed).apply()
+        }
+    }
+
+    fun resolveOcrPrompt(context: Context, model: DeepReadModel): String {
+        val custom = getCustomOcrPrompt(context).trim()
+        return custom.ifBlank { model.defaultPrompt }
     }
 
     fun isValidGgufFile(file: File): Boolean {

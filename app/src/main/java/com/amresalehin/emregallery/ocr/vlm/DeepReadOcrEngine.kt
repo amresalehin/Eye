@@ -60,7 +60,7 @@ object DeepReadOcrEngine {
 
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
-        val prompt = model.defaultPrompt
+        val prompt = DeepReadModelManager.resolveOcrPrompt(context, model)
         var tempImage: File? = null
 
         try {

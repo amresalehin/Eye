@@ -1488,6 +1488,95 @@ fun AiSettingsScreen(
                 }
             }
 
+            val selectedDeepReadModel = remember {
+                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context)
+            }
+            var ocrPromptInput by remember {
+                mutableStateOf(
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.resolveOcrPrompt(
+                        context,
+                        selectedDeepReadModel
+                    )
+                )
+            }
+            var ocrPromptSaveMessage by remember { mutableStateOf<String?>(null) }
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBackground),
+                border = cardBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_ocr_prompt_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "OCR prompt",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = ocrPromptInput,
+                        onValueChange = {
+                            ocrPromptInput = it
+                            ocrPromptSaveMessage = null
+                        },
+                        label = { Text("Editable Deep Read OCR prompt") },
+                        minLines = 4,
+                        maxLines = 10,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_ocr_prompt_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.setCustomOcrPrompt(context, "")
+                                ocrPromptInput = selectedDeepReadModel.defaultPrompt
+                                ocrPromptSaveMessage = "Default OCR prompt restored"
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_ocr_prompt_reset_button")
+                        ) {
+                            Text("Reset to Default")
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.setCustomOcrPrompt(context, ocrPromptInput)
+                                ocrPromptSaveMessage = if (ocrPromptInput.isBlank()) {
+                                    "Using each model's default OCR prompt"
+                                } else {
+                                    "OCR prompt saved"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_ocr_prompt_save_button")
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                    ocrPromptSaveMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("ai_ocr_prompt_save_feedback")
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.navigationBarsPadding())
             Spacer(Modifier.height(16.dp))
         }

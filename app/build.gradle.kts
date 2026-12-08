@@ -100,10 +100,8 @@ android {
 
     packaging {
         jniLibs {
-            // Compress and extract .so libraries on install (extractNativeLibs=true) so
-            // third-party prebuilt libraries (Chaquopy Python, LibVLC, Tesseract) never trigger
-            // INSTALL_FAILED_INVALID_APK / package parse errors on Android 14-16 devices.
-            useLegacyPackaging = true
+            // Use modern APK native-library packaging; avoid a second compressed/extracted copy.
+            useLegacyPackaging = false
             pickFirsts += "**/libc++_shared.so"
         }
         resources {

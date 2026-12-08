@@ -247,8 +247,7 @@ jobs:
             exit 1
           fi
 
-          # Compressed native library packaging (useLegacyPackaging = true) avoids
-          # install-time package/alignment errors with prebuilt AAR .so libraries.
+          # Verify modern native-library packaging (useLegacyPackaging = false).
           MAX_APK_BYTES=$((180 * 1024 * 1024))
           DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
           echo "Debug APK: $DEBUG_BYTES bytes"

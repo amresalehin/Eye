@@ -632,8 +632,9 @@ std::string run_inference_locked(
 
     std::vector<char> piece_buf(256);
     for (int32_t i = 0; i < token_budget && n_past < n_ctx - 1; ++i) {
+        // llama_sampler_sample() already calls llama_sampler_accept() internally;
+        // accepting a second time advances grammar/penalty state twice per token.
         llama_token token = llama_sampler_sample(sampler.get(), g_runtime.ctx, -1);
-        llama_sampler_accept(sampler.get(), token);
 
         if (llama_vocab_is_eog(vocab, token)) {
             break;
@@ -778,6 +779,15 @@ std::string run_text_inference_locked(
     if (!sampler) {
         throw std::runtime_error("Failed to create llama sampler chain for AI OCR.");
     }
+    // Apply grammar BEFORE top_k/penalties so valid tokens are never pruned
+    // before grammar masking (otherwise greedy() can pick a -inf invalid token).
+    if (!grammar.empty()) {
+        llama_sampler * g = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
+        if (g == nullptr) {
+            throw std::runtime_error("Failed to compile GBNF grammar for AI OCR.");
+        }
+        llama_sampler_chain_add(sampler.get(), g);
+    }
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(40));
     auto make_penalties = [&](auto fn) -> llama_sampler * {
         using Fn = decltype(fn);
@@ -788,13 +798,6 @@ std::string run_text_inference_locked(
         }
     };
     llama_sampler_chain_add(sampler.get(), make_penalties(&llama_sampler_init_penalties));
-    if (!grammar.empty()) {
-        llama_sampler * g = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
-        if (g == nullptr) {
-            throw std::runtime_error("Failed to compile GBNF grammar for AI OCR.");
-        }
-        llama_sampler_chain_add(sampler.get(), g);
-    }
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
 
     const int32_t remaining_ctx = std::max<int32_t>(1, n_ctx - n_past - 1);
@@ -819,8 +822,9 @@ std::string run_text_inference_locked(
 
     std::vector<char> piece_buf(256);
     for (int32_t i = 0; i < token_budget && n_past < n_ctx - 1; ++i) {
+        // llama_sampler_sample() already calls llama_sampler_accept() internally;
+        // accepting a second time advances grammar/penalty state twice per token.
         llama_token token = llama_sampler_sample(sampler.get(), g_runtime.ctx, -1);
-        llama_sampler_accept(sampler.get(), token);
 
         if (llama_vocab_is_eog(vocab, token)) {
             break;

@@ -40,7 +40,7 @@ object AiOcrEnricher {
      * {"has_meaningful_text":bool,"document_type":string,"summary":string,"clean_text":string,"tags":[string,...]}
      */
     internal val ENRICHMENT_GBNF_GRAMMAR: String = """
-        root    ::= "{" ws "\"has_meaningful_text\":" ws boolean "," ws "\"document_type\":" ws string "," ws "\"summary\":" ws string "," ws "\"clean_text\":" ws string "," ws "\"tags\":" ws strarr ws "}"
+        root    ::= "{" ws "\"has_meaningful_text\":" ws boolean "," ws "\"document_type\":" ws string "," ws "\"summary\":" ws string "," ws "\"clean_text\":" ws string "," ws "\"tags\":" ws strarr ws "}" ws
         boolean ::= "true" | "false"
         strarr  ::= "[" ws (string ("," ws string)*)? ws "]"
         string  ::= "\"" ([^"\\\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""

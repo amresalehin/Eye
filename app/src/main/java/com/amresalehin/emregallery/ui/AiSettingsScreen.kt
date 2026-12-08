@@ -375,11 +375,6 @@ fun AiSettingsScreen(
                             }
                         }
 
-                        Text(
-                            text = "Local Models",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
                         var installedLocalVlmIds by remember {
                             mutableStateOf<Set<String>>(
                                 localVlmModels

@@ -412,23 +412,21 @@ fun AiSettingsScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${localVlmModel.shortName} (On-Device)",
+                                            text = localVlmModel.shortName,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = when {
-                                                isDownloadingThis -> "Downloading · ${(localVlmDownloadProgress * 100f).roundToInt()}%"
-                                                isInstalled -> "${localVlmModel.id} · On-Device (llama.cpp)"
-                                                else -> "${localVlmModel.approxSizeLabel} · Offline Vision (No API key)"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        if (!isInstalled && !isDownloadingThis) {
+                                            Text(
+                                                text = localVlmModel.approxSizeLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         rowError?.let { err ->
                                             Text(
                                                 text = err,
@@ -441,12 +439,21 @@ fun AiSettingsScreen(
                                     }
                                     when {
                                         isDownloadingThis -> {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier
-                                                    .padding(end = 8.dp)
-                                                    .size(20.dp),
-                                                strokeWidth = 2.dp
-                                            )
+                                            val downloadPercent = (localVlmDownloadProgress * 100f).roundToInt()
+                                            FilledTonalButton(
+                                                onClick = {},
+                                                enabled = false,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("ai_download_progress_${localVlmModel.id}_pill")
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    progress = { localVlmDownloadProgress.coerceIn(0f, 1f) },
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("${downloadPercent}%")
+                                            }
                                         }
                                         isInstalled -> {
                                             IconButton(

@@ -471,6 +471,34 @@ class FaceClusterStore(context: Context) :
         return result
     }
 
+    fun getFaceCountsByMediaUri(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Map<String, Int> {
+        val counts = HashMap<String, Int>()
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT media_uri, face_count FROM indexed_media WHERE engine_id=? AND status='done' AND face_count >= 0",
+                arrayOf(engineId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    counts[cursor.getString(0)] = cursor.getInt(1)
+                }
+            }
+            readableDatabase.rawQuery(
+                "SELECT media_uri, COUNT(*) FROM faces WHERE engine_id=? GROUP BY media_uri",
+                arrayOf(engineId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = cursor.getString(0)
+                    val detected = cursor.getInt(1)
+                    val existing = counts[uri] ?: 0
+                    if (detected > existing) {
+                        counts[uri] = detected
+                    }
+                }
+            }
+        }
+        return counts
+    }
+
     fun failedMediaCount(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Int =
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM indexed_media WHERE engine_id=? AND status='failed'",

@@ -1211,12 +1211,19 @@ fun SearchAdvancedFilterSheet(
                             "year:2026",
                             "month:mar",
                             "tag:",
+                            "time:golden",
+                            "ratio:16:9",
+                            "camera:",
+                            "lens:",
+                            "iso:>800",
+                            "faces:group",
+                            "source:whatsapp",
                             "type:video",
-                            "type:screenshot",
                             "is:favorite",
+                            "is:edited",
                             "has:text",
-                            "folder:",
-                            "size:>5mb",
+                            "sort:largest",
+                            "limit:20",
                             "-type:video"
                         )
                     }

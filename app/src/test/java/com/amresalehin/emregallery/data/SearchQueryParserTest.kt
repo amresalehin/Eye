@@ -114,4 +114,31 @@ class SearchQueryParserTest {
 
         assertNull(SearchQueryParser.inspectCompletion("Mount"))
     }
+
+    @Test
+    fun parsesExifAspectRatioTimeAgeSortAndLimit() {
+        val parsed = SearchQueryParser.parse(
+            "camera:pixel, ratio:16:9, aperture:<=2.0, shutter:<1/500, focal:>=50mm, sort:largest, limit:10"
+        )
+        assertTrue(parsed.requiresExif)
+        assertEquals("largest", parsed.sortOverride)
+        assertEquals(10, parsed.limitOverride)
+        assertEquals(5, parsed.filterClauses.size)
+
+        assertEquals(1.8, SearchQueryParser.parseAperture("f/1.8")!!, 0.001)
+        assertEquals(50.0, SearchQueryParser.parseFocalLengthMm("50mm")!!, 0.001)
+        assertEquals(0.002, SearchQueryParser.parseShutterSeconds("1/500")!!, 0.0001)
+        assertEquals(16.0 / 9.0, SearchQueryParser.parseAspectRatio("16:9")!!, 0.001)
+        assertEquals(7L * 86_400_000L, SearchQueryParser.parseAgeMillis("7d"))
+        assertEquals(1, SearchQueryParser.parseQuarter("q1"))
+        assertTrue(SearchQueryParser.matchesTimeOfDay(18, "golden"))
+        assertTrue(SearchQueryParser.matchesTimeOfDay(23, "night"))
+        assertTrue(SearchQueryParser.matchesSeason(7, "monsoon"))
+
+        // Completion should preserve `ratio:` even when value contains `:` (`ratio:16:9`)
+        val ratioCtx = SearchQueryParser.inspectCompletion("year:2026, ratio:16:9")
+        assertNotNull(ratioCtx)
+        assertEquals(SearchOperatorKey.RATIO, ratioCtx!!.canonicalKey)
+        assertEquals("16:9", ratioCtx.partialValue)
+    }
 }

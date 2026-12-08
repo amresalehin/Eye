@@ -114,6 +114,7 @@ class SearchEngineTest {
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
         context.deleteDatabase("photo_map_locations.db")
+        context.deleteDatabase(ExifMetadataCache.DB_NAME)
         context.getSharedPreferences("photo_map_location_permission_state", Context.MODE_PRIVATE)
             .edit()
             .clear()
@@ -887,5 +888,93 @@ class SearchEngineTest {
             customPeopleMap = emptyMap()
         )
         assertTrue(monthSuggestions.any { it.type == SuggestionType.OPERATOR && it.targetQuery == "year:2026, month:mar" })
+    }
+
+    @Test
+    fun testPowerSearch_exifRatioTimeSourceRegexSortAndLimit() = runBlocking {
+        val goldenSony = sampleMedia[0].copy(
+            id = 201L,
+            uri = "content://media/external/images/media/201",
+            name = "DSC01234_EDIT.jpg",
+            relativePath = "DCIM/Camera",
+            dateTakenMillis = Calendar.getInstance().apply {
+                set(2026, Calendar.MARCH, 15, 18, 15, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis,
+            sizeBytes = 8L * 1024L * 1024L,
+            width = 3840,
+            height = 2160
+        )
+        val nightWhatsApp = sampleMedia[1].copy(
+            id = 202L,
+            uri = "content://media/external/images/media/202",
+            name = "IMG-20260710-WA0001.jpg",
+            relativePath = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images",
+            dateTakenMillis = Calendar.getInstance().apply {
+                set(2026, Calendar.JULY, 10, 23, 30, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis,
+            sizeBytes = 2L * 1024L * 1024L,
+            width = 1080,
+            height = 1920,
+            isVideo = false
+        )
+        val library = listOf(goldenSony, nightWhatsApp)
+
+        val exifCache = ExifMetadataCache.getInstance(context)
+        exifCache.saveEntry(
+            ExifMetadataCache.CachedExif(
+                mediaUri = goldenSony.uri,
+                make = "Sony",
+                model = "ILCE-7M4",
+                lens = "FE 50mm F1.4 GM",
+                iso = 100,
+                aperture = 1.4,
+                shutterSeconds = 1.0 / 1000.0,
+                focalLengthMm = 50.0,
+                focalLength35mm = 50,
+                flashFired = false,
+                software = "Adobe Lightroom",
+                hasExif = true
+            ),
+            sizeBytes = goldenSony.sizeBytes,
+            dateModifiedSeconds = goldenSony.dateModifiedSeconds
+        )
+
+        val exifMatch = searchEngine.searchMedia(
+            query = "camera:sony, lens:50mm, iso:low, aperture:<=2.0, shutter:fast, focal:50mm, flash:off, software:lightroom, ratio:16:9, time:golden, quarter:q1, is:edited",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(goldenSony.uri), exifMatch.items.map { it.uri })
+
+        val waNightMatch = searchEngine.searchMedia(
+            query = "source:whatsapp, season:monsoon, time:night, ratio:9:16, regex:WA\\d+",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(nightWhatsApp.uri), waNightMatch.items.map { it.uri })
+
+        val sortedLimited = searchEngine.searchMedia(
+            query = "year:2026 sort:largest limit:1",
+            media = library,
+            filter = SearchFilterState(),
+            sortMode = SearchSortMode.RELEVANCE,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet()
+        )
+        assertEquals(listOf(goldenSony.uri), sortedLimited.items.map { it.uri })
     }
 }

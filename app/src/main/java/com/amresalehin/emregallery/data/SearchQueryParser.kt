@@ -40,7 +40,32 @@ enum class SearchOperatorKey(
     HEIGHT("height", "Height", setOf("height", "h")),
     ORIENTATION("orientation", "Orientation", setOf("orientation", "orient")),
     RESOLUTION("resolution", "Resolution", setOf("resolution", "res")),
-    MP("mp", "Megapixels", setOf("mp", "megapixels"));
+    MP("mp", "Megapixels", setOf("mp", "megapixels")),
+    RATIO("ratio", "Aspect Ratio", setOf("ratio", "aspect", "ar")),
+    TIME("time", "Time", setOf("time", "hour", "tod")),
+    SEASON("season", "Season", setOf("season")),
+    QUARTER("quarter", "Quarter", setOf("quarter", "q")),
+    ADDED("added", "Added", setOf("added")),
+    MODIFIED("modified", "Modified", setOf("modified", "mod")),
+    AGE("age", "Age", setOf("age")),
+    FACES("faces", "Faces", setOf("faces", "facecount")),
+    SOURCE("source", "Source", setOf("source", "from")),
+    TITLE("title", "Title", setOf("title"), supportsUnquotedMultiWordInCommaSegment = true),
+    DESC("desc", "Description", setOf("desc", "description"), supportsUnquotedMultiWordInCommaSegment = true),
+    AIMODEL("aimodel", "AI Model", setOf("aimodel"), supportsUnquotedMultiWordInCommaSegment = true),
+    REGEX("regex", "Regex", setOf("regex", "re")),
+    CAMERA("camera", "Camera", setOf("camera", "cam"), supportsUnquotedMultiWordInCommaSegment = true),
+    MAKE("make", "Make", setOf("make", "brand"), supportsUnquotedMultiWordInCommaSegment = true),
+    MODEL("model", "Model", setOf("model"), supportsUnquotedMultiWordInCommaSegment = true),
+    LENS("lens", "Lens", setOf("lens"), supportsUnquotedMultiWordInCommaSegment = true),
+    ISO("iso", "ISO", setOf("iso")),
+    APERTURE("aperture", "Aperture", setOf("aperture", "f", "fstop")),
+    SHUTTER("shutter", "Shutter", setOf("shutter", "exposure")),
+    FOCAL("focal", "Focal", setOf("focal", "fl")),
+    FLASH("flash", "Flash", setOf("flash")),
+    SOFTWARE("software", "Software", setOf("software", "editor", "app"), supportsUnquotedMultiWordInCommaSegment = true),
+    SORT("sort", "Sort", setOf("sort", "order")),
+    LIMIT("limit", "Limit", setOf("limit", "top"));
 
     companion object {
         private val aliasLookup: Map<String, SearchOperatorKey> = buildMap {
@@ -75,6 +100,45 @@ data class ParsedSearchQuery(
 
     val freeTextQuery: String
         get() = freeTextTerms.joinToString(" ").trim()
+
+    val filterClauses: List<SearchOperatorClause>
+        get() = clauses.filter { it.key != SearchOperatorKey.SORT && it.key != SearchOperatorKey.LIMIT }
+
+    val sortOverride: String?
+        get() = clauses.lastOrNull { it.key == SearchOperatorKey.SORT && !it.negated }?.rawValue
+
+    val limitOverride: Int?
+        get() = clauses.lastOrNull { it.key == SearchOperatorKey.LIMIT && !it.negated }
+            ?.rawValue
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+
+    val requiresExif: Boolean
+        get() = clauses.any { clause ->
+            clause.key in EXIF_OPERATOR_KEYS ||
+                (clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                    val v = it.lowercase(Locale.ROOT)
+                    v == "exif" || v == "flash" || v == "camera" || v == "lens"
+                }) ||
+                (clause.key == SearchOperatorKey.IS && clause.alternatives.any {
+                    it.equals("edited", ignoreCase = true)
+                })
+        }
+
+    companion object {
+        private val EXIF_OPERATOR_KEYS = setOf(
+            SearchOperatorKey.CAMERA,
+            SearchOperatorKey.MAKE,
+            SearchOperatorKey.MODEL,
+            SearchOperatorKey.LENS,
+            SearchOperatorKey.ISO,
+            SearchOperatorKey.APERTURE,
+            SearchOperatorKey.SHUTTER,
+            SearchOperatorKey.FOCAL,
+            SearchOperatorKey.FLASH,
+            SearchOperatorKey.SOFTWARE
+        )
+    }
 
     fun formatSummary(): String {
         if (!hasStructuredOperators) return ""
@@ -115,6 +179,25 @@ data class NumericRange(
     val maxInclusive: Boolean = true
 ) {
     fun matches(value: Long): Boolean {
+        if (min != null) {
+            if (minInclusive && value < min) return false
+            if (!minInclusive && value <= min) return false
+        }
+        if (max != null) {
+            if (maxInclusive && value > max) return false
+            if (!maxInclusive && value >= max) return false
+        }
+        return true
+    }
+}
+
+data class DoubleRange(
+    val min: Double? = null,
+    val max: Double? = null,
+    val minInclusive: Boolean = true,
+    val maxInclusive: Boolean = true
+) {
+    fun matches(value: Double): Boolean {
         if (min != null) {
             if (minInclusive && value < min) return false
             if (!minInclusive && value <= min) return false
@@ -448,10 +531,11 @@ object SearchQueryParser {
 
         if (activeSegment.isEmpty()) return null
 
-        // Case 1: Active segment contains a colon -> check if it's `<op>: <partialValue>`
-        val colonIdx = activeSegment.lastIndexOf(':')
-        if (colonIdx > 0) {
-            // Find the token immediately preceding the colon
+        // Case 1: Active segment contains an operator colon (scan right-to-left so `ratio:16:9` resolves `ratio`)
+        var searchPos = activeSegment.length - 1
+        while (searchPos > 0) {
+            val colonIdx = activeSegment.lastIndexOf(':', searchPos)
+            if (colonIdx <= 0) break
             val beforeColon = activeSegment.substring(0, colonIdx)
             val keyTokenStart = beforeColon.lastIndexOfAny(charArrayOf(' ', '\t')).let { if (it < 0) 0 else it + 1 }
             val rawPrefixInSegment = activeSegment.substring(0, keyTokenStart)
@@ -476,6 +560,7 @@ object SearchQueryParser {
                     hasColon = true
                 )
             }
+            searchPos = colonIdx - 1
         }
 
         // Case 2: No colon on the last word -> check if the last word is a prefix of an operator key (min 2 chars).
@@ -852,5 +937,194 @@ object SearchQueryParser {
             mime.contains("dng") -> "dng"
             else -> mime.substringAfter('/', "")
         }
+    }
+
+    fun parseDoubleRange(
+        rawValue: String,
+        toleranceFraction: Double = 0.0,
+        parseNumber: (String) -> Double?
+    ): DoubleRange? {
+        val v = rawValue.trim()
+        if (v.isEmpty()) return null
+
+        return when {
+            v.startsWith(">=") -> parseNumber(v.substring(2).trim())?.let { DoubleRange(min = it, minInclusive = true) }
+            v.startsWith("<=") -> parseNumber(v.substring(2).trim())?.let { DoubleRange(max = it, maxInclusive = true) }
+            v.startsWith(">") -> parseNumber(v.substring(1).trim())?.let { DoubleRange(min = it, minInclusive = false) }
+            v.startsWith("<") -> parseNumber(v.substring(1).trim())?.let { DoubleRange(max = it, maxInclusive = false) }
+            v.contains("..") -> {
+                val parts = v.split("..", limit = 2)
+                val left = parts[0].trim().takeIf { it.isNotEmpty() }?.let(parseNumber)
+                val right = parts[1].trim().takeIf { it.isNotEmpty() }?.let(parseNumber)
+                if (left == null && right == null) null else DoubleRange(min = left, max = right)
+            }
+            else -> parseNumber(v)?.let { exact ->
+                val delta = if (toleranceFraction > 0.0) exact * toleranceFraction else 0.0001
+                DoubleRange(min = exact - delta, max = exact + delta)
+            }
+        }
+    }
+
+    fun parseAperture(raw: String): Double? {
+        val cleaned = raw.trim().lowercase(Locale.ROOT)
+            .removePrefix("f/")
+            .removePrefix("f")
+            .trim()
+        return cleaned.toDoubleOrNull()?.takeIf { it > 0.0 }
+    }
+
+    fun parseFocalLengthMm(raw: String): Double? {
+        val cleaned = raw.trim().lowercase(Locale.ROOT)
+            .removeSuffix("mm")
+            .trim()
+        return cleaned.toDoubleOrNull()?.takeIf { it > 0.0 }
+    }
+
+    fun parseShutterSeconds(raw: String): Double? {
+        val s = raw.trim().lowercase(Locale.ROOT)
+        if (s.isEmpty()) return null
+        if (s.contains('/')) {
+            val parts = s.removeSuffix("s").split('/', limit = 2)
+            val num = parts[0].trim().toDoubleOrNull() ?: return null
+            val den = parts[1].trim().toDoubleOrNull() ?: return null
+            if (den <= 0.0) return null
+            return num / den
+        }
+        return when {
+            s.endsWith("ms") -> s.removeSuffix("ms").trim().toDoubleOrNull()?.let { it / 1000.0 }
+            s.endsWith("s") -> s.removeSuffix("s").trim().toDoubleOrNull()
+            else -> s.toDoubleOrNull()
+        }?.takeIf { it > 0.0 }
+    }
+
+    fun parseAspectRatio(raw: String): Double? {
+        val s = raw.trim().lowercase(Locale.ROOT)
+        if (s.isEmpty()) return null
+        val sep = when {
+            s.contains(':') -> ':'
+            s.contains('/') -> '/'
+            s.contains('x') -> 'x'
+            else -> null
+        }
+        if (sep != null) {
+            val parts = s.split(sep, limit = 2)
+            val w = parts[0].trim().toDoubleOrNull() ?: return null
+            val h = parts[1].trim().toDoubleOrNull() ?: return null
+            if (w <= 0.0 || h <= 0.0) return null
+            return w / h
+        }
+        return s.toDoubleOrNull()?.takeIf { it > 0.0 }
+    }
+
+    fun parseAgeMillis(raw: String): Long? {
+        val s = raw.trim().lowercase(Locale.ROOT)
+        val match = Regex("""^(\d+(?:\.\d+)?)\s*(h|hr|hrs|d|day|days|w|wk|wks|week|weeks|m|mo|mos|month|months|y|yr|yrs|year|years)$""")
+            .matchEntire(s) ?: return null
+        val num = match.groupValues[1].toDoubleOrNull() ?: return null
+        val unitMillis = when (match.groupValues[2]) {
+            "h", "hr", "hrs" -> 3_600_000.0
+            "d", "day", "days" -> 86_400_000.0
+            "w", "wk", "wks", "week", "weeks" -> 7.0 * 86_400_000.0
+            "m", "mo", "mos", "month", "months" -> 30.0 * 86_400_000.0
+            "y", "yr", "yrs", "year", "years" -> 365.0 * 86_400_000.0
+            else -> return null
+        }
+        return (num * unitMillis).toLong()
+    }
+
+    fun parseQuarter(raw: String): Int? = when (raw.trim().lowercase(Locale.ROOT)) {
+        "1", "q1" -> 1
+        "2", "q2" -> 2
+        "3", "q3" -> 3
+        "4", "q4" -> 4
+        else -> null
+    }
+
+    fun matchesTimeOfDay(hour0To23: Int, raw: String): Boolean {
+        val s = raw.trim().lowercase(Locale.ROOT)
+        return when (s) {
+            "dawn" -> hour0To23 in 5..6
+            "morning", "am" -> hour0To23 in 5..11
+            "noon", "midday" -> hour0To23 in 11..14
+            "afternoon" -> hour0To23 in 12..17
+            "golden", "goldenhour" -> hour0To23 in 5..7 || hour0To23 in 17..19
+            "dusk", "sunset" -> hour0To23 in 17..19
+            "evening" -> hour0To23 in 17..21
+            "night" -> hour0To23 >= 21 || hour0To23 <= 4
+            "midnight" -> hour0To23 >= 23 || hour0To23 <= 1
+            "pm" -> hour0To23 in 12..23
+            else -> {
+                val range = parseNumericRange(s, allowHyphenRange = true) { tok ->
+                    tok.removeSuffix("h").removeSuffix(":00").toLongOrNull()
+                } ?: return false
+                range.matches(hour0To23.toLong())
+            }
+        }
+    }
+
+    fun matchesSeason(month1Based: Int, raw: String): Boolean = when (raw.trim().lowercase(Locale.ROOT)) {
+        "spring" -> month1Based in 3..5
+        "summer" -> month1Based in 6..8
+        "monsoon", "rainy" -> month1Based in 6..9
+        "autumn", "fall" -> month1Based in 9..11
+        "winter" -> month1Based == 12 || month1Based == 1 || month1Based == 2
+        else -> false
+    }
+
+    fun matchesSource(item: MediaItem, raw: String): Boolean {
+        val path = item.relativePath.lowercase(Locale.ROOT)
+        val name = item.name.lowercase(Locale.ROOT)
+        return when (raw.trim().lowercase(Locale.ROOT)) {
+            "camera", "cam" -> path.contains("dcim/camera") || path.endsWith("camera") ||
+                name.startsWith("img_") || name.startsWith("pxl_") || name.startsWith("dsc")
+            "whatsapp", "wa" -> path.contains("whatsapp") || name.contains("-wa")
+            "telegram", "tg" -> path.contains("telegram")
+            "instagram", "ig", "insta" -> path.contains("instagram")
+            "screenshots", "screenshot", "ss" -> isScreenshot(item)
+            "downloads", "download" -> path.contains("download")
+            "reddit" -> path.contains("reddit") || name.startsWith("rdt_")
+            "twitter", "x" -> path.contains("twitter") || path.contains("/x")
+            "snapchat", "snap" -> path.contains("snapchat")
+            "messenger" -> path.contains("messenger")
+            "discord" -> path.contains("discord")
+            "facebook", "fb" -> path.contains("facebook") || name.startsWith("fb_img_")
+            "pinterest" -> path.contains("pinterest")
+            "tiktok" -> path.contains("tiktok")
+            "snapseed" -> path.contains("snapseed") || name.contains("snapseed")
+            "lightroom", "lr" -> path.contains("lightroom") || name.contains("lightroom")
+            else -> path.contains(raw, ignoreCase = true) || name.contains(raw, ignoreCase = true)
+        }
+    }
+
+    fun isEdited(item: MediaItem, exifSoftware: String = ""): Boolean {
+        val sw = exifSoftware.lowercase(Locale.ROOT)
+        val editorKeywords = listOf(
+            "lightroom", "snapseed", "photoshop", "vsco", "picsart",
+            "canva", "gimp", "darktable", "capture one", "pixelmator", "polarr"
+        )
+        if (sw.isNotBlank() && editorKeywords.any { sw.contains(it) }) return true
+        val name = item.name.lowercase(Locale.ROOT)
+        val path = item.relativePath.lowercase(Locale.ROOT)
+        return name.contains("_edit") || name.contains("-edit") || name.contains("edited") ||
+            editorKeywords.any { path.contains(it) || name.contains(it) }
+    }
+
+    fun isBurst(item: MediaItem): Boolean {
+        val name = item.name.uppercase(Locale.ROOT)
+        return name.contains("BURST") || name.contains("_COVER")
+    }
+
+    fun isMotionPhoto(item: MediaItem): Boolean {
+        val name = item.name.uppercase(Locale.ROOT)
+        return name.startsWith("MVIMG_") || name.endsWith(".MP.JPG") || name.contains("MOTION")
+    }
+
+    fun isHdr(item: MediaItem): Boolean {
+        val name = item.name.uppercase(Locale.ROOT)
+        return name.contains("_HDR") || name.contains("HDR_") || name.contains("HDR+")
+    }
+
+    fun isRawFormat(item: MediaItem): Boolean {
+        return extractExtension(item) in setOf("dng", "raw", "arw", "cr2", "cr3", "nef", "orf", "rw2", "raf")
     }
 }

@@ -252,6 +252,7 @@ class SearchEngine(private val context: Context) {
     private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
     private val locationCache = PhotoMapLocationCache.getInstance(context.applicationContext)
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
+    private val exifCache = ExifMetadataCache.getInstance(context.applicationContext)
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!
@@ -1239,9 +1240,37 @@ class SearchEngine(private val context: Context) {
             scoredItems.sortedByDescending { it.second }.map { it.first }
         }
 
-        // Apply the same sort key and direction used by Home's View options sheet.
-        // Legacy enum-based callers remain supported for existing tests and integrations.
-        val sortedList = if (sortMode != null) {
+        // Apply inline `sort:` modifier if specified, otherwise fall back to sortMode / sortOrder.
+        val inlineSort = parsedQuery.sortOverride?.lowercase(Locale.ROOT)
+        val sortedList = if (inlineSort != null) {
+            when (inlineSort) {
+                "oldest", "date_asc", "date_taken_asc" ->
+                    matchedList.sortedWith(compareBy<MediaItem>({ getItemTimestamp(it) }, { it.id }))
+                "newest", "date_desc", "date_taken_desc" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { getItemTimestamp(it) }.thenBy { it.id })
+                "largest", "biggest", "size_desc" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+                "smallest", "size_asc" ->
+                    matchedList.sortedWith(compareBy<MediaItem>({ it.sizeBytes }, { it.id }))
+                "longest", "duration_desc" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { it.durationMillis }.thenBy { it.id })
+                "shortest", "duration_asc" ->
+                    matchedList.sortedWith(compareBy<MediaItem>({ if (it.durationMillis > 0L) it.durationMillis else Long.MAX_VALUE }, { it.id }))
+                "name", "name_asc", "az" ->
+                    matchedList.sortedWith(compareBy<MediaItem>({ it.name.lowercase(Locale.getDefault()) }, { it.id }))
+                "name_desc", "za" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
+                "pixels", "resolution", "mp" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { it.width.toLong() * it.height.toLong() }.thenBy { it.id })
+                "added", "added_desc" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
+                "added_asc" ->
+                    matchedList.sortedWith(compareBy<MediaItem>({ it.dateAddedSeconds }, { it.id }))
+                "modified", "modified_desc" ->
+                    matchedList.sortedWith(compareByDescending<MediaItem> { it.dateModifiedSeconds }.thenBy { it.id })
+                else -> matchedList
+            }
+        } else if (sortMode != null) {
             when (sortMode) {
                 SearchSortMode.RELEVANCE -> matchedList
                 SearchSortMode.NEWEST_FIRST -> matchedList.sortedByDescending { getItemTimestamp(it) }
@@ -1269,15 +1298,17 @@ class SearchEngine(private val context: Context) {
             }
         }
 
+        val finalList = parsedQuery.limitOverride?.let { sortedList.take(it) } ?: sortedList
+
         // Extract dynamic entity chips strictly present in the CURRENT result set!
-        val dynamicChips = extractDynamicChips(sortedList, customAlbums, customTagsMap, customPeopleMap)
+        val dynamicChips = extractDynamicChips(finalList, customAlbums, customTagsMap, customPeopleMap)
 
         SearchResultData(
             query = q,
-            items = sortedList,
+            items = finalList,
             dynamicChips = dynamicChips,
-            totalPhotosCount = sortedList.count { !it.isVideo },
-            totalVideosCount = sortedList.count { it.isVideo },
+            totalPhotosCount = finalList.count { !it.isVideo },
+            totalVideosCount = finalList.count { it.isVideo },
             parsedSummary = parsedQuery.formatSummary().takeIf { it.isNotBlank() }
         )
     }
@@ -1457,16 +1488,20 @@ class SearchEngine(private val context: Context) {
         faceEngineId: String
     ): List<MediaItem> {
         if (candidates.isEmpty()) return emptyList()
-        val clauses = parsed.clauses
+        val clauses = parsed.filterClauses
         val excludedTerms = parsed.excludedTerms
+        if (clauses.isEmpty() && excludedTerms.isEmpty()) return candidates
 
         // Lazily load only the auxiliary stores actually referenced by the query clauses.
         val needsAllAi = clauses.any { clause ->
             clause.key == SearchOperatorKey.TAG ||
                 clause.key == SearchOperatorKey.COLLECTION ||
+                clause.key == SearchOperatorKey.TITLE ||
+                clause.key == SearchOperatorKey.DESC ||
+                clause.key == SearchOperatorKey.AIMODEL ||
                 (clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
                     val v = it.lowercase(Locale.ROOT)
-                    v == "ai" || v == "analyzed" || v == "analysed"
+                    v == "ai" || v == "analyzed" || v == "analysed" || v == "title"
                 })
         }
         val allAiAnalyses: Map<String, AiMediaAnalysis> = if (needsAllAi) {
@@ -1495,6 +1530,21 @@ class SearchEngine(private val context: Context) {
             emptySet()
         }
 
+        val needsFaceCounts = clauses.any { clause ->
+            clause.key == SearchOperatorKey.FACES ||
+                (clause.key == SearchOperatorKey.IS && clause.alternatives.any {
+                    val v = it.lowercase(Locale.ROOT)
+                    v == "solo" || v == "selfie" || v == "couple" || v == "group" || v == "crowd"
+                })
+        }
+        val faceCountsByUri: Map<String, Int> = if (needsFaceCounts) {
+            withContext(Dispatchers.IO) {
+                runCatching { faceStore.getFaceCountsByMediaUri(faceEngineId) }.getOrDefault(emptyMap())
+            }
+        } else {
+            emptyMap()
+        }
+
         val needsFacePresence = clauses.any { clause ->
             clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
                 val v = it.lowercase(Locale.ROOT)
@@ -1502,8 +1552,12 @@ class SearchEngine(private val context: Context) {
             }
         }
         val mediaUrisWithFaces: Set<String> = if (needsFacePresence) {
-            withContext(Dispatchers.IO) {
-                runCatching { faceStore.getMediaUrisWithFaces(faceEngineId) }.getOrDefault(emptySet())
+            if (faceCountsByUri.isNotEmpty()) {
+                faceCountsByUri.filterValues { it > 0 }.keys
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatching { faceStore.getMediaUrisWithFaces(faceEngineId) }.getOrDefault(emptySet())
+                }
             }
         } else {
             emptySet()
@@ -1521,6 +1575,17 @@ class SearchEngine(private val context: Context) {
                 locationCache.prepareForMediaLocationPermission(context)
                 locationCache.scanMediaBatch(context, candidates)
                 locationCache.loadAll()
+            }
+        } else {
+            emptyMap()
+        }
+
+        val exifByUri: Map<String, ExifMetadataCache.CachedExif> = if (parsed.requiresExif) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    exifCache.scanMissing(context, candidates)
+                    exifCache.loadAll()
+                }.getOrDefault(emptyMap())
             }
         } else {
             emptyMap()
@@ -1576,6 +1641,16 @@ class SearchEngine(private val context: Context) {
             }
         }
 
+        // Pre-compile any `regex:` clauses safely once.
+        val compiledRegexMap = HashMap<String, Regex?>()
+        clauses.filter { it.key == SearchOperatorKey.REGEX }.forEach { clause ->
+            clause.alternatives.forEach { pattern ->
+                if (pattern !in compiledRegexMap) {
+                    compiledRegexMap[pattern] = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+                }
+            }
+        }
+
         // Precompute album membership lookup for `has:album`.
         val albumMemberUris: Set<String> = if (
             clauses.any { clause ->
@@ -1601,6 +1676,7 @@ class SearchEngine(private val context: Context) {
             val itemMonth = if (hasTimestamp) cal.get(Calendar.MONTH) + 1 else -1
             val itemDay = if (hasTimestamp) cal.get(Calendar.DAY_OF_MONTH) else -1
             val itemDayOfWeek = if (hasTimestamp) cal.get(Calendar.DAY_OF_WEEK) else -1
+            val itemHour = if (hasTimestamp) cal.get(Calendar.HOUR_OF_DAY) else -1
 
             // 1. Evaluate all structured clauses (AND across clauses, OR across `|` alternatives)
             for (clause in clauses) {
@@ -1615,6 +1691,7 @@ class SearchEngine(private val context: Context) {
                         itemMonth = itemMonth,
                         itemDay = itemDay,
                         itemDayOfWeek = itemDayOfWeek,
+                        itemHour = itemHour,
                         nowMillis = nowMillis,
                         customAlbums = customAlbums,
                         customTagsMap = customTagsMap,
@@ -1623,11 +1700,14 @@ class SearchEngine(private val context: Context) {
                         allAiAnalyses = allAiAnalyses,
                         ocrCachedUris = ocrCachedUris,
                         mediaUrisWithFaces = mediaUrisWithFaces,
+                        faceCountsByUri = faceCountsByUri,
                         cachedLocations = cachedLocations,
                         hasLocationPermission = hasLocationPermission,
+                        exifByUri = exifByUri,
                         personClusterUrisByName = personClusterUrisByName,
                         ocrQueryHitMap = ocrQueryHitMap,
                         aiQueryHitMap = aiQueryHitMap,
+                        compiledRegexMap = compiledRegexMap,
                         albumMemberUris = albumMemberUris
                     )
                 }
@@ -1667,6 +1747,7 @@ class SearchEngine(private val context: Context) {
         itemMonth: Int,
         itemDay: Int,
         itemDayOfWeek: Int,
+        itemHour: Int,
         nowMillis: Long,
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
@@ -1675,16 +1756,25 @@ class SearchEngine(private val context: Context) {
         allAiAnalyses: Map<String, AiMediaAnalysis>,
         ocrCachedUris: Set<String>,
         mediaUrisWithFaces: Set<String>,
+        faceCountsByUri: Map<String, Int>,
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
         hasLocationPermission: Boolean,
+        exifByUri: Map<String, ExifMetadataCache.CachedExif>,
         personClusterUrisByName: List<Pair<String, Set<String>>>,
         ocrQueryHitMap: Map<String, Set<String>>,
         aiQueryHitMap: Map<String, Set<String>>,
+        compiledRegexMap: Map<String, Regex?>,
         albumMemberUris: Set<String>
     ): Boolean {
         val v = alt.trim()
         if (v.isEmpty()) return true
         val lower = v.lowercase(Locale.ROOT)
+
+        fun effectiveFaceCount(): Int {
+            val detected = faceCountsByUri[item.uri] ?: 0
+            val manual = customPeopleMap[item.uri]?.size ?: 0
+            return maxOf(detected, manual)
+        }
 
         return when (key) {
             SearchOperatorKey.YEAR -> {
@@ -1732,6 +1822,45 @@ class SearchEngine(private val context: Context) {
                 timestamp > cutoff
             }
 
+            SearchOperatorKey.TIME -> {
+                if (!hasTimestamp || itemHour !in 0..23) return false
+                SearchQueryParser.matchesTimeOfDay(itemHour, v)
+            }
+
+            SearchOperatorKey.SEASON -> {
+                if (!hasTimestamp || itemMonth !in 1..12) return false
+                SearchQueryParser.matchesSeason(itemMonth, v)
+            }
+
+            SearchOperatorKey.QUARTER -> {
+                if (!hasTimestamp || itemMonth !in 1..12) return false
+                val q = SearchQueryParser.parseQuarter(v) ?: return false
+                val itemQuarter = ((itemMonth - 1) / 3) + 1
+                itemQuarter == q
+            }
+
+            SearchOperatorKey.ADDED -> {
+                val addedMillis = item.dateAddedSeconds * 1000L
+                if (addedMillis <= 0L) return false
+                val range = SearchQueryParser.parseDateRangeMillis(v, nowMillis) ?: return false
+                addedMillis in range
+            }
+
+            SearchOperatorKey.MODIFIED -> {
+                val modMillis = item.dateModifiedSeconds * 1000L
+                if (modMillis <= 0L) return false
+                val range = SearchQueryParser.parseDateRangeMillis(v, nowMillis) ?: return false
+                modMillis in range
+            }
+
+            SearchOperatorKey.AGE -> {
+                if (!hasTimestamp) return false
+                val ageMillis = (nowMillis - timestamp).coerceAtLeast(0L)
+                val range = SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseAgeMillis(it) }
+                    ?: return false
+                range.matches(ageMillis)
+            }
+
             SearchOperatorKey.TAG -> {
                 val userTags = customTagsMap[item.uri].orEmpty()
                 val aiTags = allAiAnalyses[item.uri]?.tags.orEmpty()
@@ -1747,7 +1876,7 @@ class SearchEngine(private val context: Context) {
                 val mime = item.mimeType?.lowercase(Locale.ROOT).orEmpty()
                 when (cleanExt) {
                     "jpg", "jpeg" -> itemExt == "jpg" || itemExt == "jpeg" || mime == "image/jpeg"
-                    "raw" -> itemExt in setOf("dng", "raw", "arw", "cr2", "cr3", "nef", "orf", "rw2")
+                    "raw" -> SearchQueryParser.isRawFormat(item)
                     else -> itemExt == cleanExt || mime.contains(cleanExt)
                 }
             }
@@ -1776,6 +1905,22 @@ class SearchEngine(private val context: Context) {
                 }
             }
 
+            SearchOperatorKey.FACES -> {
+                val count = effectiveFaceCount()
+                when (lower) {
+                    "none", "no" -> count == 0
+                    "solo", "selfie", "one" -> count == 1
+                    "couple", "pair", "two" -> count == 2
+                    "group" -> count >= 3
+                    "crowd" -> count >= 5
+                    else -> {
+                        val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
+                            ?: return false
+                        range.matches(count.toLong())
+                    }
+                }
+            }
+
             SearchOperatorKey.PLACE -> {
                 val place = PlaceLocationResolver.getCachedPlace(item.uri) ?: return false
                 FuzzySearchMatcher.matches(place, v)
@@ -1785,6 +1930,21 @@ class SearchEngine(private val context: Context) {
                 allAiAnalyses[item.uri]?.suggestedCollections?.any {
                     FuzzySearchMatcher.matches(it, v)
                 } == true
+            }
+
+            SearchOperatorKey.TITLE -> {
+                val aiTitle = allAiAnalyses[item.uri]?.title.orEmpty()
+                aiTitle.isNotBlank() && FuzzySearchMatcher.matches(aiTitle, v)
+            }
+
+            SearchOperatorKey.DESC -> {
+                val aiDesc = allAiAnalyses[item.uri]?.description.orEmpty()
+                aiDesc.isNotBlank() && FuzzySearchMatcher.matches(aiDesc, v)
+            }
+
+            SearchOperatorKey.AIMODEL -> {
+                val model = allAiAnalyses[item.uri]?.modelUsed.orEmpty()
+                model.isNotBlank() && (model.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(model, v))
             }
 
             SearchOperatorKey.TEXT -> {
@@ -1799,8 +1959,26 @@ class SearchEngine(private val context: Context) {
                 item.name.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(item.name, v)
             }
 
+            SearchOperatorKey.REGEX -> {
+                val regex = compiledRegexMap[v] ?: return false
+                regex.containsMatchIn(item.name) || regex.containsMatchIn(item.relativePath)
+            }
+
+            SearchOperatorKey.SOURCE -> SearchQueryParser.matchesSource(item, v)
+
             SearchOperatorKey.IS -> when (lower) {
                 "fav", "favorite", "favorites", "favourite", "favourites", "starred" -> item.uri in favourites
+                "solo", "selfie" -> effectiveFaceCount() == 1
+                "couple" -> effectiveFaceCount() == 2
+                "group" -> effectiveFaceCount() >= 3
+                "crowd" -> effectiveFaceCount() >= 5
+                "edited" -> SearchQueryParser.isEdited(item, exifByUri[item.uri]?.software.orEmpty())
+                "burst" -> SearchQueryParser.isBurst(item)
+                "motion", "live" -> SearchQueryParser.isMotionPhoto(item)
+                "hdr" -> SearchQueryParser.isHdr(item)
+                "raw" -> SearchQueryParser.isRawFormat(item)
+                "rotated" -> ((item.orientationDegrees % 360) + 360) % 360 != 0
+                "whatsapp", "camera", "downloaded", "downloads" -> SearchQueryParser.matchesSource(item, lower)
                 else -> matchesMediaTypeValue(item, lower)
             }
 
@@ -1808,16 +1986,23 @@ class SearchEngine(private val context: Context) {
                 "gps", "location", "loc" -> {
                     if (!hasLocationPermission) true else cachedLocations[item.uri]?.point != null
                 }
+                "place" -> !PlaceLocationResolver.getCachedPlace(item.uri).isNullOrBlank()
                 "text", "ocr" -> !item.isVideo && item.uri in ocrCachedUris
                 "face", "faces", "person", "people" -> {
                     item.uri in mediaUrisWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
                 }
                 "ai", "analyzed", "analysed" -> item.uri in allAiAnalyses
+                "title" -> !allAiAnalyses[item.uri]?.title.isNullOrBlank()
                 "tag", "tags" -> {
                     customTagsMap[item.uri]?.isNotEmpty() == true ||
                         allAiAnalyses[item.uri]?.tags?.isNotEmpty() == true
                 }
                 "album", "albums" -> item.uri in albumMemberUris
+                "exif" -> exifByUri[item.uri]?.hasExif == true
+                "camera" -> !exifByUri[item.uri]?.cameraDisplayName.isNullOrBlank()
+                "lens" -> !exifByUri[item.uri]?.lens.isNullOrBlank()
+                "flash" -> exifByUri[item.uri]?.flashFired == true
+                "duration", "audio" -> item.isVideo && item.durationMillis > 0L
                 else -> false
             }
 
@@ -1870,6 +2055,25 @@ class SearchEngine(private val context: Context) {
                 else -> false
             }
 
+            SearchOperatorKey.RATIO -> {
+                val (w, h) = SearchQueryParser.effectiveDimensions(item)
+                if (w <= 0 || h <= 0) return false
+                val actual = w.toDouble() / h.toDouble()
+                when (lower) {
+                    "square" -> actual in 0.96..1.04
+                    "widescreen", "wide" -> actual in 1.70..1.85
+                    "story", "reel", "reels" -> actual in 0.53..0.59
+                    "cinema", "cinematic", "ultrawide" -> actual >= 2.0
+                    "tall" -> actual <= 0.65
+                    else -> {
+                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.04) {
+                            SearchQueryParser.parseAspectRatio(it)
+                        } ?: return false
+                        range.matches(actual)
+                    }
+                }
+            }
+
             SearchOperatorKey.RESOLUTION -> {
                 val (w, h) = SearchQueryParser.effectiveDimensions(item)
                 if (w <= 0 || h <= 0) return false
@@ -1888,13 +2092,113 @@ class SearchEngine(private val context: Context) {
             SearchOperatorKey.MP -> {
                 val (w, h) = SearchQueryParser.effectiveDimensions(item)
                 if (w <= 0 || h <= 0) return false
-                // Compare in tenths of a megapixel to preserve decimals like `mp:>=12.5`
                 val itemDeciMp = (w.toLong() * h.toLong()) / 100_000L
                 val range = SearchQueryParser.parseNumericRange(v) { rawNum ->
                     rawNum.toDoubleOrNull()?.let { (it * 10.0).toLong() }
                 } ?: return false
                 range.matches(itemDeciMp)
             }
+
+            SearchOperatorKey.CAMERA -> {
+                val exif = exifByUri[item.uri] ?: return false
+                val display = exif.cameraDisplayName
+                display.isNotBlank() && (
+                    display.contains(v, ignoreCase = true) ||
+                        FuzzySearchMatcher.matches(display, v) ||
+                        FuzzySearchMatcher.matches(exif.make, v) ||
+                        FuzzySearchMatcher.matches(exif.model, v)
+                    )
+            }
+
+            SearchOperatorKey.MAKE -> {
+                val make = exifByUri[item.uri]?.make.orEmpty()
+                make.isNotBlank() && (make.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(make, v))
+            }
+
+            SearchOperatorKey.MODEL -> {
+                val model = exifByUri[item.uri]?.model.orEmpty()
+                model.isNotBlank() && (model.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(model, v))
+            }
+
+            SearchOperatorKey.LENS -> {
+                val lens = exifByUri[item.uri]?.lens.orEmpty()
+                lens.isNotBlank() && (lens.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(lens, v))
+            }
+
+            SearchOperatorKey.ISO -> {
+                val iso = exifByUri[item.uri]?.iso ?: return false
+                when (lower) {
+                    "low" -> iso <= 200
+                    "medium" -> iso in 201..1599
+                    "high" -> iso >= 1600
+                    else -> {
+                        val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
+                            ?: return false
+                        range.matches(iso.toLong())
+                    }
+                }
+            }
+
+            SearchOperatorKey.APERTURE -> {
+                val ap = exifByUri[item.uri]?.aperture ?: return false
+                when (lower) {
+                    "wide", "fast", "bokeh" -> ap <= 2.2
+                    "narrow", "sharp" -> ap >= 8.0
+                    else -> {
+                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.03) {
+                            SearchQueryParser.parseAperture(it)
+                        } ?: return false
+                        range.matches(ap)
+                    }
+                }
+            }
+
+            SearchOperatorKey.SHUTTER -> {
+                val sec = exifByUri[item.uri]?.shutterSeconds ?: return false
+                when (lower) {
+                    "fast" -> sec <= 1.0 / 500.0
+                    "slow", "long" -> sec >= 0.5
+                    else -> {
+                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.05) {
+                            SearchQueryParser.parseShutterSeconds(it)
+                        } ?: return false
+                        range.matches(sec)
+                    }
+                }
+            }
+
+            SearchOperatorKey.FOCAL -> {
+                val exif = exifByUri[item.uri] ?: return false
+                val fl = exif.focalLength35mm?.toDouble() ?: exif.focalLengthMm ?: return false
+                when (lower) {
+                    "ultrawide" -> fl <= 18.0
+                    "wide" -> fl <= 28.0
+                    "normal", "standard" -> fl in 35.0..60.0
+                    "tele", "telephoto", "zoom" -> fl >= 70.0
+                    else -> {
+                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.05) {
+                            SearchQueryParser.parseFocalLengthMm(it)
+                        } ?: return false
+                        range.matches(fl)
+                    }
+                }
+            }
+
+            SearchOperatorKey.FLASH -> {
+                val fired = exifByUri[item.uri]?.flashFired ?: return false
+                when (lower) {
+                    "on", "yes", "true", "fired", "1" -> fired
+                    "off", "no", "false", "0" -> !fired
+                    else -> false
+                }
+            }
+
+            SearchOperatorKey.SOFTWARE -> {
+                val sw = exifByUri[item.uri]?.software.orEmpty()
+                sw.isNotBlank() && (sw.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(sw, v))
+            }
+
+            SearchOperatorKey.SORT, SearchOperatorKey.LIMIT -> true
         }
     }
 
@@ -1922,18 +2226,42 @@ class SearchEngine(private val context: Context) {
             Triple(SearchOperatorKey.TAG, "tag:", "Filter by tag (e.g. tag:book)"),
             Triple(SearchOperatorKey.TYPE, "type:", "photo, video, gif, screenshot, portrait"),
             Triple(SearchOperatorKey.DATE, "date:", "today, last30d, 2026-03, 2026-03-15"),
+            Triple(SearchOperatorKey.TIME, "time:", "morning, evening, night, golden, 9..17"),
+            Triple(SearchOperatorKey.SEASON, "season:", "spring, summer, monsoon, autumn, winter"),
+            Triple(SearchOperatorKey.QUARTER, "quarter:", "q1, q2, q3, q4"),
             Triple(SearchOperatorKey.BEFORE, "before:", "Items before a date (e.g. before:2026-06)"),
             Triple(SearchOperatorKey.AFTER, "after:", "Items after a date (e.g. after:2026-01)"),
-            Triple(SearchOperatorKey.FOLDER, "folder:", "Filter by device folder (e.g. folder:Camera)"),
+            Triple(SearchOperatorKey.ADDED, "added:", "When added to device (e.g. added:last7d)"),
+            Triple(SearchOperatorKey.MODIFIED, "modified:", "When last modified (e.g. modified:today)"),
+            Triple(SearchOperatorKey.AGE, "age:", "How old (e.g. age:<7d, age:>1y)"),
+            Triple(SearchOperatorKey.FOLDER, "folder:", "Device folder (e.g. folder:Camera)"),
+            Triple(SearchOperatorKey.SOURCE, "source:", "camera, whatsapp, instagram, screenshots"),
             Triple(SearchOperatorKey.ALBUM, "album:", "Filter by custom album"),
             Triple(SearchOperatorKey.PERSON, "person:", "Filter by person name"),
+            Triple(SearchOperatorKey.FACES, "faces:", "Face count (0, 1, >=2, solo, group)"),
             Triple(SearchOperatorKey.PLACE, "place:", "Filter by location / city"),
-            Triple(SearchOperatorKey.EXT, "ext:", "File format (jpg, png, mp4, gif, webp)"),
-            Triple(SearchOperatorKey.IS, "is:", "favorite, screenshot, portrait, landscape"),
-            Triple(SearchOperatorKey.HAS, "has:", "text, face, location, ai, tag"),
+            Triple(SearchOperatorKey.EXT, "ext:", "File format (jpg, png, mp4, gif, raw)"),
+            Triple(SearchOperatorKey.RATIO, "ratio:", "Aspect ratio (16:9, 4:3, 9:16, 1:1, cinema)"),
+            Triple(SearchOperatorKey.CAMERA, "camera:", "EXIF camera make/model (e.g. camera:pixel)"),
+            Triple(SearchOperatorKey.MAKE, "make:", "Camera brand (e.g. make:sony)"),
+            Triple(SearchOperatorKey.MODEL, "model:", "Camera model"),
+            Triple(SearchOperatorKey.LENS, "lens:", "EXIF lens model (e.g. lens:50mm)"),
+            Triple(SearchOperatorKey.ISO, "iso:", "EXIF ISO (e.g. iso:>800, iso:low)"),
+            Triple(SearchOperatorKey.APERTURE, "aperture:", "EXIF f-stop (e.g. aperture:<=2.0)"),
+            Triple(SearchOperatorKey.SHUTTER, "shutter:", "EXIF shutter speed (e.g. shutter:<1/500)"),
+            Triple(SearchOperatorKey.FOCAL, "focal:", "EXIF focal length (e.g. focal:>=50mm)"),
+            Triple(SearchOperatorKey.FLASH, "flash:", "Flash fired (flash:on or flash:off)"),
+            Triple(SearchOperatorKey.SOFTWARE, "software:", "Editing app (lightroom, snapseed)"),
+            Triple(SearchOperatorKey.IS, "is:", "favorite, screenshot, edited, hdr, solo, group"),
+            Triple(SearchOperatorKey.HAS, "has:", "text, face, location, ai, exif, flash"),
             Triple(SearchOperatorKey.TEXT, "text:", "Search text inside images (OCR)"),
+            Triple(SearchOperatorKey.TITLE, "title:", "Search AI-generated titles"),
+            Triple(SearchOperatorKey.DESC, "desc:", "Search AI-generated descriptions"),
+            Triple(SearchOperatorKey.REGEX, "regex:", "Regex match on filename/path"),
             Triple(SearchOperatorKey.SIZE, "size:", "File size (e.g. size:>5mb, size:<500kb)"),
             Triple(SearchOperatorKey.DURATION, "duration:", "Video length (e.g. duration:>30s)"),
+            Triple(SearchOperatorKey.SORT, "sort:", "newest, oldest, largest, longest, pixels"),
+            Triple(SearchOperatorKey.LIMIT, "limit:", "Cap result count (e.g. limit:20)"),
             Triple(SearchOperatorKey.DAY, "day:", "Day of month or weekday (e.g. day:weekend)")
         )
         return hints.filter { (op, _, _) ->
@@ -1966,11 +2294,27 @@ class SearchEngine(private val context: Context) {
         val nonTrash = media.filterNot { it.isTrashed }
 
         fun makeQuery(value: String): String {
-            val formattedVal = if (value.contains(' ') || value.contains(',')) ""$value"" else value
+            val formattedVal = if (value.contains(' ') || value.contains(',')) "\"$value\"" else value
             return "${completion.prefixBeforeClause}$keyPrefix$formattedVal"
         }
 
         val results = mutableListOf<SearchSuggestion>()
+
+        fun addStaticOptions(prefixId: String, options: List<Pair<String, String>>) {
+            options.filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
+                .take(6)
+                .forEach { (v, desc) ->
+                    results.add(
+                        SearchSuggestion(
+                            id = "${prefixId}_$v",
+                            type = SuggestionType.OPERATOR,
+                            title = "$keyPrefix$v",
+                            subtitle = desc,
+                            targetQuery = makeQuery(v)
+                        )
+                    )
+                }
+        }
 
         when (op) {
             SearchOperatorKey.YEAR -> {
@@ -2147,7 +2491,40 @@ class SearchEngine(private val context: Context) {
                     }
             }
 
-            SearchOperatorKey.TYPE -> {
+            SearchOperatorKey.CAMERA, SearchOperatorKey.MAKE, SearchOperatorKey.MODEL,
+            SearchOperatorKey.LENS, SearchOperatorKey.SOFTWARE -> {
+                val cached = runCatching { exifCache.loadAll() }.getOrDefault(emptyMap())
+                val counts = mutableMapOf<String, Int>()
+                for (entry in cached.values) {
+                    val value = when (op) {
+                        SearchOperatorKey.CAMERA -> entry.cameraDisplayName
+                        SearchOperatorKey.MAKE -> entry.make
+                        SearchOperatorKey.MODEL -> entry.model
+                        SearchOperatorKey.LENS -> entry.lens
+                        SearchOperatorKey.SOFTWARE -> entry.software
+                        else -> ""
+                    }
+                    if (value.isNotBlank()) counts[value] = (counts[value] ?: 0) + 1
+                }
+                counts.entries
+                    .filter { (v, _) -> partialLower.isEmpty() || v.contains(partial, ignoreCase = true) || FuzzySearchMatcher.matches(v, partial) }
+                    .sortedByDescending { it.value }
+                    .take(6)
+                    .forEach { (v, count) ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_${op.primaryName}_$v",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix$v",
+                                subtitle = "$count cached photos",
+                                targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.TYPE -> addStaticOptions(
+                "op_type",
                 listOf(
                     "photo" to "Photos only",
                     "video" to "Videos only",
@@ -2155,165 +2532,233 @@ class SearchEngine(private val context: Context) {
                     "screenshot" to "Screenshots",
                     "portrait" to "Vertical / portrait items",
                     "landscape" to "Horizontal / landscape items"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .take(6)
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_type_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                )
+            )
 
-            SearchOperatorKey.IS -> {
+            SearchOperatorKey.IS -> addStaticOptions(
+                "op_is",
                 listOf(
                     "favorite" to "Starred / favorite items",
                     "screenshot" to "Screenshots",
-                    "video" to "Videos",
-                    "gif" to "Animated GIFs",
-                    "portrait" to "Portrait orientation",
-                    "landscape" to "Landscape orientation"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .take(6)
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_is_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                    "edited" to "Edited photos (Lightroom, Snapseed, etc.)",
+                    "solo" to "Single-person photos",
+                    "group" to "Group photos (3+ faces)",
+                    "hdr" to "HDR photos"
+                )
+            )
 
-            SearchOperatorKey.HAS -> {
+            SearchOperatorKey.HAS -> addStaticOptions(
+                "op_has",
                 listOf(
                     "text" to "Images with extracted OCR text",
                     "face" to "Photos containing detected faces",
                     "location" to "Items with GPS coordinates",
                     "ai" to "AI Vision analyzed items",
-                    "tag" to "Items with tags",
-                    "album" to "Items inside custom albums"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .take(6)
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_has_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                    "exif" to "Photos with camera EXIF data",
+                    "flash" to "Photos taken with flash"
+                )
+            )
 
-            SearchOperatorKey.DATE -> {
+            SearchOperatorKey.DATE, SearchOperatorKey.ADDED, SearchOperatorKey.MODIFIED -> addStaticOptions(
+                "op_${op.primaryName}",
                 listOf(
-                    "today" to "Captured today",
-                    "yesterday" to "Captured yesterday",
+                    "today" to "Today",
+                    "yesterday" to "Yesterday",
                     "thisweek" to "This week",
                     "thismonth" to "This month",
                     "last30d" to "Last 30 days",
                     "thisyear" to "This year"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .take(6)
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_date_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                )
+            )
 
-            SearchOperatorKey.SIZE -> {
+            SearchOperatorKey.TIME -> addStaticOptions(
+                "op_time",
+                listOf(
+                    "morning" to "5:00 AM – 11:59 AM",
+                    "afternoon" to "12:00 PM – 5:59 PM",
+                    "golden" to "Golden hour (sunrise & sunset)",
+                    "evening" to "5:00 PM – 9:59 PM",
+                    "night" to "9:00 PM – 4:59 AM",
+                    "noon" to "11:00 AM – 2:59 PM"
+                )
+            )
+
+            SearchOperatorKey.SEASON -> addStaticOptions(
+                "op_season",
+                listOf(
+                    "spring" to "March – May",
+                    "summer" to "June – August",
+                    "monsoon" to "June – September",
+                    "autumn" to "September – November",
+                    "winter" to "December – February"
+                )
+            )
+
+            SearchOperatorKey.QUARTER -> addStaticOptions(
+                "op_quarter",
+                listOf(
+                    "q1" to "Jan – Mar",
+                    "q2" to "Apr – Jun",
+                    "q3" to "Jul – Sep",
+                    "q4" to "Oct – Dec"
+                )
+            )
+
+            SearchOperatorKey.RATIO -> addStaticOptions(
+                "op_ratio",
+                listOf(
+                    "16:9" to "Widescreen (16:9)",
+                    "9:16" to "Vertical story / reel (9:16)",
+                    "4:3" to "Classic camera (4:3)",
+                    "3:4" to "Vertical camera (3:4)",
+                    "1:1" to "Square (1:1)",
+                    "cinema" to "Ultrawide / cinematic (2:1+)"
+                )
+            )
+
+            SearchOperatorKey.SOURCE -> addStaticOptions(
+                "op_source",
+                listOf(
+                    "camera" to "Camera photos & videos",
+                    "whatsapp" to "WhatsApp media",
+                    "screenshots" to "Screenshots",
+                    "downloads" to "Downloaded files",
+                    "instagram" to "Instagram media",
+                    "telegram" to "Telegram media"
+                )
+            )
+
+            SearchOperatorKey.FACES -> addStaticOptions(
+                "op_faces",
+                listOf(
+                    "solo" to "Exactly 1 face",
+                    "couple" to "Exactly 2 faces",
+                    "group" to "3 or more faces",
+                    "crowd" to "5 or more faces",
+                    "0" to "No faces detected",
+                    ">=2" to "2 or more faces"
+                )
+            )
+
+            SearchOperatorKey.ISO -> addStaticOptions(
+                "op_iso",
+                listOf(
+                    "low" to "Low ISO (<= 200)",
+                    "high" to "High ISO (>= 1600)",
+                    ">800" to "ISO above 800",
+                    "<=200" to "ISO 200 or lower"
+                )
+            )
+
+            SearchOperatorKey.APERTURE -> addStaticOptions(
+                "op_aperture",
+                listOf(
+                    "wide" to "Wide aperture (f/2.2 or wider)",
+                    "<=2.0" to "f/2.0 or wider",
+                    "<=2.8" to "f/2.8 or wider",
+                    ">=8" to "f/8 or narrower"
+                )
+            )
+
+            SearchOperatorKey.SHUTTER -> addStaticOptions(
+                "op_shutter",
+                listOf(
+                    "fast" to "Fast shutter (<= 1/500s)",
+                    "long" to "Long exposure (>= 0.5s)",
+                    "<1/500" to "Faster than 1/500s",
+                    ">1s" to "Longer than 1 second"
+                )
+            )
+
+            SearchOperatorKey.FOCAL -> addStaticOptions(
+                "op_focal",
+                listOf(
+                    "wide" to "Wide angle (<= 28mm)",
+                    "normal" to "Standard (35–60mm)",
+                    "tele" to "Telephoto (>= 70mm)",
+                    ">=50mm" to "50mm or longer"
+                )
+            )
+
+            SearchOperatorKey.FLASH -> addStaticOptions(
+                "op_flash",
+                listOf(
+                    "on" to "Flash fired",
+                    "off" to "No flash"
+                )
+            )
+
+            SearchOperatorKey.SIZE -> addStaticOptions(
+                "op_size",
                 listOf(
                     ">5mb" to "Larger than 5 MB",
                     ">10mb" to "Larger than 10 MB",
                     "<500kb" to "Smaller than 500 KB",
                     "large" to "Large files (5 MB+)"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_size_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                )
+            )
 
-            SearchOperatorKey.DURATION -> {
+            SearchOperatorKey.DURATION -> addStaticOptions(
+                "op_dur",
                 listOf(
                     "short" to "Short clips (<= 15s)",
                     ">30s" to "Longer than 30 seconds",
                     ">1m" to "Longer than 1 minute",
                     "<10s" to "Under 10 seconds"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_dur_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                )
+            )
 
-            SearchOperatorKey.ORIENTATION -> {
-                listOf("portrait", "landscape", "square", "panorama")
-                    .filter { partialLower.isEmpty() || it.startsWith(partialLower) }
-                    .forEach { v ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_orient_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = "Orientation",
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+            SearchOperatorKey.AGE -> addStaticOptions(
+                "op_age",
+                listOf(
+                    "<7d" to "Under 7 days old",
+                    "<30d" to "Under 30 days old",
+                    ">1y" to "Over 1 year old",
+                    ">2y" to "Over 2 years old"
+                )
+            )
 
-            SearchOperatorKey.RESOLUTION -> {
+            SearchOperatorKey.SORT -> addStaticOptions(
+                "op_sort",
+                listOf(
+                    "largest" to "Largest file size first",
+                    "smallest" to "Smallest file size first",
+                    "longest" to "Longest videos first",
+                    "oldest" to "Oldest items first",
+                    "newest" to "Newest items first",
+                    "pixels" to "Highest resolution first"
+                )
+            )
+
+            SearchOperatorKey.LIMIT -> addStaticOptions(
+                "op_limit",
+                listOf(
+                    "10" to "Top 10 results",
+                    "20" to "Top 20 results",
+                    "50" to "Top 50 results",
+                    "100" to "Top 100 results"
+                )
+            )
+
+            SearchOperatorKey.ORIENTATION -> addStaticOptions(
+                "op_orient",
+                listOf(
+                    "portrait" to "Vertical / portrait",
+                    "landscape" to "Horizontal / landscape",
+                    "square" to "Square",
+                    "panorama" to "Wide panorama"
+                )
+            )
+
+            SearchOperatorKey.RESOLUTION -> addStaticOptions(
+                "op_res",
                 listOf(
                     "4k" to "3840x2160 or higher",
                     "1080p" to "Full HD (1920x1080+)",
                     "720p" to "HD (1280x720+)",
                     "sd" to "Standard definition"
-                ).filter { (v, _) -> partialLower.isEmpty() || v.startsWith(partialLower) }
-                    .forEach { (v, desc) ->
-                        results.add(
-                            SearchSuggestion(
-                                id = "op_res_$v",
-                                type = SuggestionType.OPERATOR,
-                                title = "$keyPrefix$v",
-                                subtitle = desc,
-                                targetQuery = makeQuery(v)
-                            )
-                        )
-                    }
-            }
+                )
+            )
 
             else -> Unit
         }

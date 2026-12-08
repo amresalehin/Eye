@@ -230,6 +230,41 @@ fun IndexingStatusScreen(
                 }
             )
 
+            // 1c. On-Device Semantic Search (CLIP ViT-B/32) Card
+            SemanticIndexingCard(
+                totalPhotos = uiState.totalPhotos,
+                semanticState = uiState.semantic,
+                countsReady = uiState.countsReady,
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat,
+                onDownloadModel = viewModel::downloadSemanticModel,
+                onToggleSemantic = viewModel::toggleSemanticIndexing,
+                onStopSemantic = viewModel::stopSemanticIndexing,
+                onReindexSemantic = viewModel::clearAndReindexSemantic,
+                onClearEmbeddings = viewModel::clearSemanticEmbeddings,
+                onDeleteModel = viewModel::deleteSemanticModel,
+                availableFolders = availableFolders,
+                onToggleFolder = { folderPath ->
+                    val isAll = uiState.semantic.isAllFolders
+                    val currentSelected = uiState.semantic.selectedFolders
+                    if (isAll) {
+                        viewModel.setSemanticIndexingFolders(allFolders = false, folders = setOf(folderPath))
+                    } else {
+                        val next = if (folderPath in currentSelected) currentSelected - folderPath
+                            else currentSelected + folderPath
+                        if (next.isEmpty() || next.size >= availableFolders.size) {
+                            viewModel.setSemanticIndexingFolders(allFolders = true, folders = emptySet())
+                        } else {
+                            viewModel.setSemanticIndexingFolders(allFolders = false, folders = next)
+                        }
+                    }
+                },
+                onSelectAllFolders = {
+                    viewModel.setSemanticIndexingFolders(allFolders = true, folders = emptySet())
+                }
+            )
+
             // 2. Face Recognition (Finding & Clustering) Card
             FaceRecognitionCard(
                 totalPhotos = uiState.totalPhotos,

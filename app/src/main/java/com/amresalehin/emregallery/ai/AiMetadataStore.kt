@@ -440,6 +440,50 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
         }
         if (results.isNotEmpty() || trimmed.length < 4) return results
 
+        // Relaxed multi-token natural-language fallback: when strict AND finds nothing
+        // for a multi-word phrase, score records matching at least half of the content tokens.
+        val contentTokens = tokens.filter { it.length >= 3 }
+        if (contentTokens.size >= 2) {
+            val minHits = (contentTokens.size + 1) / 2
+            val partialMatches = ArrayList<Pair<AiMediaAnalysis, Int>>()
+            db.rawQuery(
+                """
+                SELECT media_uri, title, description, tags_json, suggested_collection,
+                       suggested_collections_json, model_used, analyzed_at_millis, status, error_message
+                FROM $TABLE_ANALYSIS
+                WHERE status = ?
+                ORDER BY analyzed_at_millis DESC
+                """.trimIndent(),
+                arrayOf(AiMediaAnalysis.STATUS_COMPLETED)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val analysis = readCursorRow(cursor)
+                    val combined = buildString {
+                        append(analysis.title).append(' ')
+                        append(analysis.description).append(' ')
+                        append(analysis.tags.joinToString(" ")).append(' ')
+                        append(analysis.suggestedCollections.joinToString(" "))
+                    }.lowercase(java.util.Locale.ROOT)
+                    var hits = 0
+                    for (tok in contentTokens) {
+                        if (combined.contains(tok)) hits++
+                    }
+                    if (hits >= minHits) {
+                        partialMatches.add(analysis to (hits * 100 / contentTokens.size))
+                    }
+                }
+            }
+            if (partialMatches.isNotEmpty()) {
+                partialMatches.sortByDescending { it.second }
+                val maxResults = if (limit != null && limit > 0) limit else partialMatches.size
+                for (i in 0 until minOf(maxResults, partialMatches.size)) {
+                    val analysis = partialMatches[i].first
+                    results[analysis.mediaUri] = analysis
+                }
+                return results
+            }
+        }
+
         // Typo-tolerant fuzzy fallback when exact FTS/LIKE finds no AI metadata matches.
         val fuzzyMatches = ArrayList<Pair<AiMediaAnalysis, Int>>()
         db.rawQuery(

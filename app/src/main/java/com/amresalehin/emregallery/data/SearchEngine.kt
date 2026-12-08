@@ -14,6 +14,9 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.semantic.ClipOnnxEngine
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.semantic.SemanticModelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -220,6 +223,8 @@ object PlaceLocationResolver {
 
     fun getCachedPlace(uri: String): String? = uriToPlaceCache[uri]
 
+    fun getAllCachedPlaceNames(): Set<String> = placeToUrisCache.keys.toSet()
+
     fun searchCachedPlaces(query: String): Map<String, List<String>> {
         val q = query.trim()
         if (q.isEmpty()) return emptyMap()
@@ -253,6 +258,7 @@ class SearchEngine(private val context: Context) {
     private val locationCache = PhotoMapLocationCache.getInstance(context.applicationContext)
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
     private val exifCache = ExifMetadataCache.getInstance(context.applicationContext)
+    private val semanticStore = SemanticEmbeddingStore.getInstance(context.applicationContext)
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!
@@ -981,33 +987,108 @@ class SearchEngine(private val context: Context) {
         faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): SearchResultData = withContext(Dispatchers.Default) {
         val q = query.trim()
-        val parsedQuery = SearchQueryParser.parse(q)
+        val now = System.currentTimeMillis()
+        val rawParsedQuery = SearchQueryParser.parse(q)
+
+        // Layer 1 (On-device Natural Language Query Parser): extract structured intents,
+        // dates, traits, negations, sorting, and known library entities from free text.
+        val nlResult = if (rawParsedQuery.freeTextQuery.isNotBlank()) {
+            val knownPeople = buildSet {
+                customPeopleMap.values.forEach { addAll(it) }
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                            .filter { it.isNamed && it.displayName.isNotBlank() }
+                            .forEach { add(it.displayName) }
+                    }
+                }
+            }
+            val knownPlaces = PlaceLocationResolver.getAllCachedPlaceNames()
+            val knownAlbums = customAlbums.mapTo(HashSet()) { it.name }
+            val knownFolders = media.asSequence()
+                .map { it.relativePath.trim().trim('/').substringAfterLast('/') }
+                .filter { it.length >= 2 }
+                .toSet()
+            val knownTags = customTagsMap.values.asSequence().flatten().filter { it.length >= 2 }.toSet()
+
+            NaturalLanguageQueryParser.parse(
+                freeText = rawParsedQuery.freeTextQuery,
+                nowMillis = now,
+                knownEntities = NaturalLanguageKnownEntities(
+                    peopleNames = knownPeople,
+                    placeNames = knownPlaces,
+                    albumNames = knownAlbums,
+                    folderNames = knownFolders,
+                    tagNames = knownTags
+                )
+            )
+        } else {
+            NaturalLanguageParseResult(emptyList(), emptyList(), emptyList(), "")
+        }
+
+        val parsedQuery = if (nlResult.hasExtractions) {
+            ParsedSearchQuery(
+                rawQuery = rawParsedQuery.rawQuery,
+                clauses = rawParsedQuery.clauses + nlResult.extractedClauses,
+                freeTextTerms = nlResult.remainingKeywords,
+                excludedTerms = rawParsedQuery.excludedTerms + nlResult.excludedTerms
+            )
+        } else {
+            rawParsedQuery
+        }
         val freeText = parsedQuery.freeTextQuery
+        val semanticQuery = nlResult.semanticQuery.ifBlank { freeText }
         val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
 
         // MediaStore supplies core metadata; Kotlin evaluates filename, folder, and
-        // user-defined labels against the loaded snapshot. AI and OCR retain their own
-        // enrichment stores because they contain derived text, not media rows.
-        data class QueryIndexHits(val ai: Map<String, AiMediaAnalysis>, val ocr: Set<String>)
-        val indexHits = if (freeText.isBlank()) {
-            QueryIndexHits(ai = emptyMap(), ocr = emptySet())
+        // user-defined labels against the loaded snapshot. AI, OCR, and CLIP semantic
+        // embeddings retain their own enrichment stores.
+        data class QueryIndexHits(
+            val ai: Map<String, AiMediaAnalysis>,
+            val ocr: Set<String>,
+            val semantic: Map<String, Float>
+        )
+        val indexHits = if (freeText.isBlank() && semanticQuery.isBlank()) {
+            QueryIndexHits(ai = emptyMap(), ocr = emptySet(), semantic = emptyMap())
         } else {
             coroutineScope {
                 val ai = async(Dispatchers.IO) {
-                    try { aiStore.searchCompleted(freeText) }
+                    if (freeText.isBlank()) emptyMap()
+                    else try { aiStore.searchCompleted(freeText) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptyMap() }
                 }
                 val ocr = async(Dispatchers.IO) {
-                    try { TesseractOcr.searchCachedResults(context, freeText) }
+                    if (freeText.isBlank()) emptySet()
+                    else try { TesseractOcr.searchCachedResults(context, freeText) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { emptySet() }
                 }
-                QueryIndexHits(ai = ai.await(), ocr = ocr.await())
+                val semantic = async(Dispatchers.IO) {
+                    if (semanticQuery.isBlank() || !SemanticModelManager.isInstalled(context)) {
+                        emptyMap()
+                    } else {
+                        try {
+                            val textVec = ClipOnnxEngine.encodeText(context, semanticQuery)
+                            if (textVec != null) {
+                                semanticStore.searchSimilar(textVec)
+                                    .associate { it.mediaUri to it.similarity }
+                            } else {
+                                emptyMap()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            emptyMap()
+                        }
+                    }
+                }
+                QueryIndexHits(ai = ai.await(), ocr = ocr.await(), semantic = semantic.await())
             }
         }
         val aiQueryMatches = indexHits.ai
         val ocrMatchUris = indexHits.ocr
+        val semanticScoresByUri = indexHits.semantic
         val coreMatchScores = if (freeText.isBlank()) emptyMap() else {
             media.asSequence().mapNotNull { item ->
                 val score = computeCoreMatchScore(item, freeText)
@@ -1028,6 +1109,7 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
             matchingUris.addAll(customMetadataMatchUris)
+            matchingUris.addAll(semanticScoresByUri.keys)
             customAlbums.asSequence()
                 .filter { FuzzySearchMatcher.matches(it.name, freeText) }
                 .forEach { matchingUris.addAll(it.mediaUris) }
@@ -1050,7 +1132,6 @@ class SearchEngine(private val context: Context) {
         }
 
         // Filter by time range
-        val now = System.currentTimeMillis()
         candidateList = when (val time = filter.timeRange) {
             is TimeRangeFilter.AllTime -> candidateList
             is TimeRangeFilter.Last30Days -> {
@@ -1234,7 +1315,11 @@ class SearchEngine(private val context: Context) {
                     aiAnalysis = aiQueryMatches[item.uri],
                     ocrMatched = item.uri in ocrMatchUris
                 )
-                val score = coreScore + enrichmentScore
+                val semanticSim = semanticScoresByUri[item.uri]
+                val semanticScore = if (semanticSim != null) {
+                    ((semanticSim - 0.18f).coerceAtLeast(0.01f) * 320f).toInt().coerceAtLeast(15)
+                } else 0
+                val score = coreScore + enrichmentScore + semanticScore
                 if (score > 0) item to score else null
             }
             scoredItems.sortedByDescending { it.second }.map { it.first }
@@ -1298,10 +1383,32 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        val finalList = parsedQuery.limitOverride?.let { sortedList.take(it) } ?: sortedList
+        // When visual semantic search produced matches and no explicit sort override was set,
+        // preserve relevance ranking so the best visual matches surface at the top.
+        val effectiveSortedList = if (
+            inlineSort == null &&
+            sortMode == null &&
+            semanticScoresByUri.isNotEmpty() &&
+            freeText.isNotBlank()
+        ) {
+            matchedList
+        } else {
+            sortedList
+        }
+
+        val finalList = parsedQuery.limitOverride?.let { effectiveSortedList.take(it) } ?: effectiveSortedList
 
         // Extract dynamic entity chips strictly present in the CURRENT result set!
         val dynamicChips = extractDynamicChips(finalList, customAlbums, customTagsMap, customPeopleMap)
+
+        val summaryText = buildString {
+            val structured = parsedQuery.formatSummary()
+            if (structured.isNotBlank()) append(structured)
+            if (semanticScoresByUri.isNotEmpty() && semanticQuery.isNotBlank()) {
+                if (isNotEmpty()) append(" · ")
+                append("Semantic")
+            }
+        }.takeIf { it.isNotBlank() }
 
         SearchResultData(
             query = q,
@@ -1309,7 +1416,7 @@ class SearchEngine(private val context: Context) {
             dynamicChips = dynamicChips,
             totalPhotosCount = finalList.count { !it.isVideo },
             totalVideosCount = finalList.count { it.isVideo },
-            parsedSummary = parsedQuery.formatSummary().takeIf { it.isNotBlank() }
+            parsedSummary = summaryText
         )
     }
 

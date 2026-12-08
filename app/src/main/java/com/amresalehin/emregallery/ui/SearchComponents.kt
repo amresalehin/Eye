@@ -95,7 +95,7 @@ fun SearchBarCapsule(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     isDark: Boolean = false,
-    placeholder: String = "Search photos, year:2026, tag:…"
+    placeholder: String = "Search naturally, e.g. beach last summer…"
 ) {
     val barColor = searchBarSurfaceColor(isDark)
     val textColor = searchPrimaryTextColor(isDark)

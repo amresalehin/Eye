@@ -29,6 +29,10 @@ import com.amresalehin.emregallery.ai.AiIndexingSettings
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.semantic.ClipOnnxEngine
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.SemanticModelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -146,7 +150,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI).forEach { t ->
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL).forEach { t ->
                     updateState(task = t, running = false, paused = false)
                 }
                 stopSelf()
@@ -162,6 +166,8 @@ class IndexingForegroundService : Service() {
             ACTION_START_LOCATION -> TASK_LOCATION
             ACTION_DOWNLOAD_MODEL -> TASK_MODEL
             ACTION_START_AI -> TASK_AI
+            ACTION_START_SEMANTIC -> TASK_SEMANTIC
+            ACTION_DOWNLOAD_SEMANTIC_MODEL -> TASK_SEMANTIC_MODEL
             else -> return START_NOT_STICKY
         }
         val title = taskDisplayName(taskKey)
@@ -202,6 +208,12 @@ class IndexingForegroundService : Service() {
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                         retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
                     )
+                    ACTION_START_SEMANTIC -> runSemantic(
+                        rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
+                    )
+                    ACTION_DOWNLOAD_SEMANTIC_MODEL -> downloadSemanticModel(
+                        force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
+                    )
                 }
                 updateState(task = taskKey, running = false, paused = false, error = null)
             } catch (cancelled: CancellationException) {
@@ -225,6 +237,8 @@ class IndexingForegroundService : Service() {
         TASK_LOCATION -> "Map"
         TASK_MODEL -> "Model"
         TASK_AI -> "AI Vision"
+        TASK_SEMANTIC -> "Semantic Search"
+        TASK_SEMANTIC_MODEL -> "CLIP Model"
         else -> "Indexing"
     }
 
@@ -836,6 +850,8 @@ class IndexingForegroundService : Service() {
             TASK_LOCATION -> "Map location indexing"
             TASK_MODEL -> "Downloading face model"
             TASK_AI -> "AI vision indexing"
+            TASK_SEMANTIC -> "Semantic search indexing"
+            TASK_SEMANTIC_MODEL -> "Downloading CLIP model"
             else -> "Media indexing"
         }
         val p = prefs.getInt(KEY_PROCESSED, 0)
@@ -860,6 +876,105 @@ class IndexingForegroundService : Service() {
         if (progress >= 0 && max > 0) b.setProgress(max, progress.coerceIn(0, max), false)
         else b.setProgress(0, 0, true)
         return b.build()
+    }
+
+    private suspend fun downloadSemanticModel(force: Boolean) {
+        updateState(task = TASK_SEMANTIC_MODEL, running = true, paused = false, stage = "connecting", error = null)
+        SemanticModelManager.downloadModel(
+            context = applicationContext,
+            force = force,
+            onProgress = { done, total ->
+                updateState(
+                    task = TASK_SEMANTIC_MODEL,
+                    running = true,
+                    paused = pauseSignalFor(TASK_SEMANTIC_MODEL).value,
+                    bytes = done,
+                    bytesTotal = total
+                )
+            },
+            onStage = { stg ->
+                updateState(task = TASK_SEMANTIC_MODEL, running = true, stage = stg)
+            },
+            awaitIfResumed = {
+                val signal = pauseSignalFor(TASK_SEMANTIC_MODEL)
+                if (signal.value) signal.first { !it }
+            },
+            onDetailedProgress = { prog ->
+                updateState(
+                    task = TASK_SEMANTIC_MODEL,
+                    running = true,
+                    paused = pauseSignalFor(TASK_SEMANTIC_MODEL).value,
+                    stage = prog.stage,
+                    bytes = prog.bytesReceived,
+                    bytesTotal = prog.totalBytes,
+                    speed = prog.speedBytesPerSec,
+                    eta = prog.etaSeconds
+                )
+            }
+        )
+    }
+
+    private suspend fun runSemantic(rescanAll: Boolean) {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+        check(SemanticModelManager.isInstalled(applicationContext)) {
+            "CLIP semantic search model is not downloaded yet."
+        }
+        val store = SemanticEmbeddingStore.getInstance(applicationContext)
+        if (rescanAll) {
+            store.clearAll()
+        }
+        val photos = SemanticIndexingSettings.filterMediaForSemanticIndexing(
+            context = applicationContext,
+            media = loadPhotos()
+        ) { it.relativePath }
+        val total = photos.size
+        if (total == 0) {
+            updateState(task = TASK_SEMANTIC, running = false, processed = 0, total = 0)
+            return
+        }
+
+        val alreadyIndexed = if (rescanAll) emptySet() else store.getIndexedUris()
+        var processed = photos.count { it.uri in alreadyIndexed }
+        updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = null)
+
+        try {
+            for (item in photos) {
+                currentCoroutineContext().ensureActive()
+                val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
+                if (pauseSignal.value) {
+                    updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total)
+                    pauseSignal.first { !it }
+                    updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total)
+                }
+                if (!rescanAll && item.uri in alreadyIndexed) continue
+
+                updateState(
+                    task = TASK_SEMANTIC,
+                    running = true,
+                    paused = false,
+                    processed = processed,
+                    total = total,
+                    currentItemName = item.name
+                )
+                val vec = runCatching {
+                    ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri))
+                }.getOrNull()
+                if (vec != null) {
+                    store.saveEmbedding(item.uri, vec)
+                }
+                processed++
+                updateState(
+                    task = TASK_SEMANTIC,
+                    running = true,
+                    paused = false,
+                    processed = processed,
+                    total = total,
+                    currentItemName = item.name
+                )
+            }
+        } finally {
+            ClipOnnxEngine.closeVisionSession()
+        }
     }
 
     override fun onDestroy() {
@@ -907,6 +1022,8 @@ class IndexingForegroundService : Service() {
         const val TASK_OCR = "ocr"
         const val TASK_FACE = "face"
         const val TASK_MODEL = "model"
+        const val TASK_SEMANTIC = "semantic"
+        const val TASK_SEMANTIC_MODEL = "semantic_model"
         private const val CHANNEL_ID = "media_indexing"
         private const val NOTIFICATION_ID = 4107
         private const val ACTION_START_OCR = "com.amresalehin.emregallery.indexing.START_OCR"
@@ -914,6 +1031,8 @@ class IndexingForegroundService : Service() {
         private const val ACTION_START_LOCATION = "com.amresalehin.emregallery.indexing.START_LOCATION"
         private const val ACTION_DOWNLOAD_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_MODEL"
         private const val ACTION_START_AI = "com.amresalehin.emregallery.indexing.START_AI"
+        private const val ACTION_START_SEMANTIC = "com.amresalehin.emregallery.indexing.START_SEMANTIC"
+        private const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_SEMANTIC_MODEL"
         private const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
         private const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
         private const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
@@ -1002,6 +1121,22 @@ class IndexingForegroundService : Service() {
             command(context, ACTION_START_AI) {
                 putExtra(EXTRA_RESCAN_ALL, rescanAll)
                 putExtra(EXTRA_RETRY_FAILED_ONLY, retryFailedOnly)
+            }
+
+        fun startSemantic(
+            context: Context,
+            rescanAll: Boolean = false
+        ) =
+            command(context, ACTION_START_SEMANTIC) {
+                putExtra(EXTRA_RESCAN_ALL, rescanAll)
+            }
+
+        fun downloadSemanticModel(
+            context: Context,
+            force: Boolean = false
+        ) =
+            command(context, ACTION_DOWNLOAD_SEMANTIC_MODEL) {
+                putExtra(EXTRA_FORCE, force)
             }
 
         fun pause(context: Context, task: String? = null) = command(context, ACTION_PAUSE) {

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.*
 import com.amresalehin.emregallery.ai.AiStoreEvents
+import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.FaceStoreEvents
 import androidx.compose.runtime.*
@@ -235,6 +236,9 @@ fun SearchScreen(
         completedSearchRequestKey !== searchRequestKey
     LaunchedEffect(Unit) {
         AiStoreEvents.updates.collect { aiUpdateTick++ }
+    }
+    LaunchedEffect(Unit) {
+        SemanticStoreEvents.updates.collect { aiUpdateTick++ }
     }
     // Mirror AlbumsScreen's face-card refresh triggers. Face indexing can update
     // media rows before the aggregate person list emits its people-level event.

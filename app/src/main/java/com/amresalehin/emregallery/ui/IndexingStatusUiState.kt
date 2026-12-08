@@ -103,11 +103,27 @@ data class AiIndexingState(
     val scopedTotalPhotos: Int = 0
 )
 
+data class SemanticSearchIndexingState(
+    val processed: Int = 0,
+    val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
+    val isModelInstalled: Boolean = false,
+    val isDownloadingModel: Boolean = false,
+    val downloadBytes: Long = 0L,
+    val downloadTotalBytes: Long = 0L,
+    val currentItemName: String = "",
+    val error: String? = null,
+    val isAllFolders: Boolean = true,
+    val selectedFolders: Set<String> = emptySet(),
+    val scopedTotalPhotos: Int = 0
+)
+
 data class IndexingStatusUiState(
     val totalPhotos: Int = 0,
     val countsReady: Boolean = false,
     val ocr: OcrState = OcrState(),
     val ai: AiIndexingState = AiIndexingState(),
+    val semantic: SemanticSearchIndexingState = SemanticSearchIndexingState(),
     val faceFinding: FaceFindingState = FaceFindingState(),
     val location: LocationIndexingState = LocationIndexingState(),
     val modelDownload: ModelDownloadState = ModelDownloadState(),

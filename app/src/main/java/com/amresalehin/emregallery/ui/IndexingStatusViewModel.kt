@@ -27,6 +27,9 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.OcrIndexingSettings
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.SemanticModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -49,6 +52,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private val context: Context get() = getApplication()
     private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
+    private val semanticStore = SemanticEmbeddingStore.getInstance(context.applicationContext)
     private val aiPrefs = AiPreferencesManager(context.applicationContext)
 
     private val _uiState = MutableStateFlow(
@@ -278,6 +282,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val aiPhotos = AiIndexingSettings.filterMediaForAiIndexing(context, photos) { it.relativePath }
             val aiPhotoUris = aiPhotos.map { it.uri }
 
+            val semanticIsAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
+            val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
+            val semanticPhotos = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, photos) { it.relativePath }
+            val semanticPhotoUris = semanticPhotos.map { it.uri }
+
             val result = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val ocrDeferred = async {
@@ -304,12 +313,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                             aiPrefs.currentConfig()
                         )
                     }
+                    val semanticDeferred = async {
+                        semanticStore.getIndexedCount(semanticPhotoUris) to SemanticModelManager.isInstalled(context)
+                    }
 
                     val (oCount, oFiles) = ocrDeferred.await()
                     val (buffaloSnap, bSummaries) = buffaloDeferred.await()
                     val (enteSnap, eSummaries) = enteDeferred.await()
                     val (lProcessed, lLocated) = locDeferred.await()
                     val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
+                    val (semanticProcessed, semanticInstalled) = semanticDeferred.await()
 
                     FullCountsResult(
                         oCount, oFiles,
@@ -319,7 +332,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         enteSnap.failedCount, eSummaries, enteSnap.failedMedia,
                         lProcessed, lLocated,
                         aiProcessed, aiFailedItems.size, aiFailedItems,
-                        aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost
+                        aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
+                        semanticProcessed, semanticInstalled
                     )
                 }
             }
@@ -347,6 +361,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         isAllFolders = aiIsAllFolders,
                         selectedFolders = aiSelectedFolders,
                         scopedTotalPhotos = aiPhotos.size
+                    ),
+                    semantic = state.semantic.copy(
+                        processed = result.semanticProcessed.coerceIn(0, semanticPhotos.size),
+                        isModelInstalled = result.semanticInstalled,
+                        isAllFolders = semanticIsAllFolders,
+                        selectedFolders = semanticSelectedFolders,
+                        scopedTotalPhotos = semanticPhotos.size
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
@@ -405,7 +426,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val aiFailedItems: List<Pair<String, String>>,
         val aiConfigured: Boolean,
         val aiModelId: String,
-        val aiEndpointLabel: String
+        val aiEndpointLabel: String,
+        val semanticProcessed: Int,
+        val semanticInstalled: Boolean
     )
 
     fun retryFailedFaces(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
@@ -434,6 +457,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 _uiState.update { state ->
                     var newOcr = state.ocr
                     var newAi = state.ai
+                    var newSemantic = state.semantic
                     var newFace = state.faceFinding
                     var newEnteFace = state.enteFaceFinding
                     var newLocation = state.location
@@ -569,9 +593,39 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         prevRunningByTask[IndexingForegroundService.TASK_LOCATION] = snap.running
                     }
 
+                    snapshots[IndexingForegroundService.TASK_SEMANTIC]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] ?: 0L)
+                        if (snap.running || !guarded) {
+                            newSemantic = newSemantic.copy(
+                                isRunning = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                processed = if (snap.total > 0) snap.processed else newSemantic.processed,
+                                currentItemName = if (snap.running) snap.currentItemName else "",
+                                error = snap.error
+                            )
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC] = snap.running
+                    }
+
+                    snapshots[IndexingForegroundService.TASK_SEMANTIC_MODEL]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] ?: 0L)
+                        if (snap.running || !guarded) {
+                            newSemantic = newSemantic.copy(
+                                isDownloadingModel = snap.running,
+                                downloadBytes = snap.bytes,
+                                downloadTotalBytes = snap.bytesTotal,
+                                error = snap.error
+                            )
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] = snap.running
+                    }
+
                     state.copy(
                         ocr = newOcr,
                         ai = newAi,
+                        semantic = newSemantic,
                         faceFinding = newFace,
                         enteFaceFinding = newEnteFace,
                         location = newLocation,
@@ -1197,6 +1251,71 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun clearAiCache() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { aiStore.clearSearchIndexCache() }
+            refreshCounts()
+        }
+    }
+
+    // --- Semantic Search (CLIP ViT-B/32) Actions ---
+
+    fun setSemanticIndexingFolders(allFolders: Boolean, folders: Set<String>) {
+        if (_uiState.value.semantic.isRunning) return
+        SemanticIndexingSettings.setIndexAllFolders(context, allFolders)
+        SemanticIndexingSettings.setSelectedFolders(context, folders)
+        refreshCounts()
+    }
+
+    fun downloadSemanticModel(force: Boolean = false) {
+        if (_uiState.value.semantic.isDownloadingModel) return
+        _uiState.update {
+            it.copy(semantic = it.semantic.copy(isDownloadingModel = true, error = null))
+        }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] = System.currentTimeMillis() + 1_500L
+        IndexingForegroundService.downloadSemanticModel(context, force = force)
+    }
+
+    fun toggleSemanticIndexing() {
+        val state = _uiState.value.semantic
+        if (!state.isModelInstalled || state.scopedTotalPhotos <= 0) return
+        if (state.isRunning) {
+            val paused = !state.isPaused
+            _uiState.update { it.copy(semantic = it.semantic.copy(isPaused = paused)) }
+            if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_SEMANTIC)
+            else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_SEMANTIC)
+            return
+        }
+        if (state.processed >= state.scopedTotalPhotos) return
+        _uiState.update { it.copy(semantic = it.semantic.copy(isRunning = true, isPaused = false, error = null)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] = System.currentTimeMillis() + 1_500L
+        IndexingForegroundService.startSemantic(context, rescanAll = false)
+    }
+
+    fun stopSemanticIndexing() {
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SEMANTIC)
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SEMANTIC_MODEL)
+        _uiState.update {
+            it.copy(semantic = it.semantic.copy(isRunning = false, isPaused = false, isDownloadingModel = false, currentItemName = ""))
+        }
+    }
+
+    fun clearAndReindexSemantic() {
+        val state = _uiState.value.semantic
+        if (!state.isModelInstalled || state.scopedTotalPhotos <= 0) return
+        _uiState.update { it.copy(semantic = it.semantic.copy(isRunning = true, isPaused = false, processed = 0, error = null)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] = System.currentTimeMillis() + 1_500L
+        IndexingForegroundService.startSemantic(context, rescanAll = true)
+    }
+
+    fun clearSemanticEmbeddings() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { semanticStore.clearAll() }
+            refreshCounts()
+        }
+    }
+
+    fun deleteSemanticModel() {
+        stopSemanticIndexing()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { SemanticModelManager.deleteModel(context) }
             refreshCounts()
         }
     }

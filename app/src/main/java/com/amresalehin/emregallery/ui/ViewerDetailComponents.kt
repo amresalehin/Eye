@@ -2216,9 +2216,10 @@ fun ActionsTabContent(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(8.dp))
+                            val aiModel = installedAiOcrModel
                             Text(
-                                if (installedAiOcrModel != null) {
-                                    "AI OCR · Enrich Text (${installedAiOcrModel.shortName})"
+                                if (aiModel != null) {
+                                    "AI OCR · Enrich Text (${aiModel.shortName})"
                                 } else {
                                     "AI OCR · Install LFM2.5-VL or Qwen3-VL in AI Settings"
                                 }

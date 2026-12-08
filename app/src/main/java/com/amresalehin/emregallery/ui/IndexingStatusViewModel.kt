@@ -121,18 +121,17 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             aiPrefs.providers.collect { providers ->
-                val localInstalled = withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(
-                        context,
-                        com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
-                    )
+                val installedIds = withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
+                        .filter { com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(context, it) }
+                        .mapTo(HashSet()) { it.id }
                 }
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
                             configuredProviders = providers.filter { it.isConfigured },
                             providersLoaded = true,
-                            isLocalVlmInstalled = localInstalled
+                            installedLocalVlmIds = installedIds
                         )
                     )
                 }
@@ -1243,15 +1242,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    // Download LFM2.5-VL 450M directly from the Vision Card Model Pill and select it once ready.
-    fun downloadLocalVlmForVision() {
+    // Download a general-vision GGUF model directly from the Vision Card Model Pill and select it once ready.
+    fun downloadLocalVlmForVision(
+        model: com.amresalehin.emregallery.ocr.vlm.DeepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+    ) {
         val ai = _uiState.value.ai
-        if (ai.isDownloadingLocalVlm || ai.isLocalVlmInstalled) return
-        val model = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+        if (ai.downloadingLocalVlmId != null || model.id in ai.installedLocalVlmIds) return
         _uiState.update { state ->
             state.copy(
                 ai = state.ai.copy(
-                    isDownloadingLocalVlm = true,
+                    downloadingLocalVlmId = model.id,
                     localVlmDownloadProgress = 0f,
                     error = null
                 )
@@ -1276,8 +1276,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
-                            isLocalVlmInstalled = true,
-                            isDownloadingLocalVlm = false,
+                            installedLocalVlmIds = state.ai.installedLocalVlmIds + model.id,
+                            downloadingLocalVlmId = null,
                             localVlmDownloadProgress = 1f,
                             error = null
                         )
@@ -1288,7 +1288,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
-                            isDownloadingLocalVlm = false,
+                            downloadingLocalVlmId = null,
                             localVlmDownloadProgress = 0f,
                             error = err.localizedMessage ?: err.message ?: "Failed to download ${model.shortName}."
                         )

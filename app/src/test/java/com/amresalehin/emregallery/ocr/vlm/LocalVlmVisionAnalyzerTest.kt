@@ -20,6 +20,19 @@ class LocalVlmVisionAnalyzerTest {
             DeepReadModel.LFM2_5_VL_450M,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/lfm2_5_vl_450m_q4_0", "")
         )
+        assertEquals(
+            DeepReadModel.QWEN3_VL_2B,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_vl_2b_instruct_q4_k_m", "")
+        )
+        assertEquals(
+            DeepReadModel.SMOLVLM2_2_2B,
+            LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_2_2b_instruct_q4_k_m", "")
+        )
+        assertTrue(DeepReadModel.GENERAL_VISION_PRIORITY.containsAll(listOf(
+            DeepReadModel.LFM2_5_VL_450M,
+            DeepReadModel.QWEN3_VL_2B,
+            DeepReadModel.SMOLVLM2_2_2B
+        )))
     }
 
     @Test

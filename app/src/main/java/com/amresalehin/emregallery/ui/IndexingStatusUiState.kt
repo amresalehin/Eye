@@ -103,8 +103,8 @@ data class AiIndexingState(
     val isAllFolders: Boolean = true,
     val selectedFolders: Set<String> = emptySet(),
     val scopedTotalPhotos: Int = 0,
-    val isLocalVlmInstalled: Boolean = false,
-    val isDownloadingLocalVlm: Boolean = false,
+    val installedLocalVlmIds: Set<String> = emptySet(),
+    val downloadingLocalVlmId: String? = null,
     val localVlmDownloadProgress: Float = 0f
 )
 

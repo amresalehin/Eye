@@ -88,7 +88,7 @@ fun AiIndexingCard(
     onRetryFailedAi: () -> Unit,
     onClearCache: () -> Unit,
     onSelectProvider: (String) -> Unit = {},
-    onDownloadLocalVlm: () -> Unit = {},
+    onDownloadLocalVlm: (com.amresalehin.emregallery.ocr.vlm.DeepReadModel) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
@@ -407,7 +407,9 @@ fun AiIndexingCard(
                     }
                 }
 
-                if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || !aiState.isLocalVlmInstalled) {
+                val unconfiguredLocalVlms = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
+                    .filter { it.id !in aiState.installedLocalVlmIds }
+                if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || unconfiguredLocalVlms.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Model",
@@ -503,8 +505,8 @@ fun AiIndexingCard(
                                                 }
                                             }
                                         }
-                                        if (!aiState.isLocalVlmInstalled) {
-                                            if (aiState.configuredProviders.isNotEmpty()) {
+                                        unconfiguredLocalVlms.forEachIndexed { localIdx, localModel ->
+                                            if (aiState.configuredProviders.isNotEmpty() || localIdx > 0) {
                                                 VerticalDivider(
                                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                                     modifier = Modifier
@@ -512,15 +514,16 @@ fun AiIndexingCard(
                                                         .width(1.dp)
                                                 )
                                             }
+                                            val isThisDownloading = aiState.downloadingLocalVlmId == localModel.id
                                             Surface(
-                                                onClick = onDownloadLocalVlm,
-                                                enabled = !aiState.isRunning && !aiState.isDownloadingLocalVlm,
+                                                onClick = { onDownloadLocalVlm(localModel) },
+                                                enabled = !aiState.isRunning && aiState.downloadingLocalVlmId == null,
                                                 shape = RoundedCornerShape(20.dp),
                                                 color = Color.Transparent,
                                                 modifier = Modifier
                                                     .height(38.dp)
-                                                    .widthIn(min = 104.dp, max = 180.dp)
-                                                    .testTag("ai_vision_download_local_vlm")
+                                                    .widthIn(min = 104.dp, max = 190.dp)
+                                                    .testTag("ai_vision_download_${localModel.id}")
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -529,7 +532,7 @@ fun AiIndexingCard(
                                                         .fillMaxHeight()
                                                         .padding(horizontal = 12.dp)
                                                 ) {
-                                                    if (aiState.isDownloadingLocalVlm) {
+                                                    if (isThisDownloading) {
                                                         CircularProgressIndicator(
                                                             modifier = Modifier.size(13.dp),
                                                             strokeWidth = 2.dp,
@@ -538,7 +541,7 @@ fun AiIndexingCard(
                                                         Spacer(Modifier.width(6.dp))
                                                         val dlPct = (aiState.localVlmDownloadProgress * 100f).roundToInt()
                                                         Text(
-                                                            text = "LFM2.5 · $dlPct%",
+                                                            text = "${localModel.shortName} · $dlPct%",
                                                             style = MaterialTheme.typography.bodySmall.copy(
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.Medium,
@@ -556,7 +559,7 @@ fun AiIndexingCard(
                                                         )
                                                         Spacer(Modifier.width(5.dp))
                                                         Text(
-                                                            text = "LFM2.5 (~320 MB)",
+                                                            text = "${localModel.shortName} (${localModel.approxSizeLabel})",
                                                             style = MaterialTheme.typography.bodySmall.copy(
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.Normal,

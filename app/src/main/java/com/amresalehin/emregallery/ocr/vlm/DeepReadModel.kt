@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ocr.vlm
 
 /**
  * Optional Tier-2 on-device Vision-Language Models (GGUF) for high-accuracy
- * document, table, formula, and cursive handwriting extraction via llama.cpp (`libmtmd`).
+ * document OCR, scene description, tagging, and album suggestion via llama.cpp (`libmtmd`).
  */
 enum class DeepReadModel(
     val id: String,
@@ -26,6 +26,30 @@ enum class DeepReadModel(
         defaultBaseUrl = "https://huggingface.co/LiquidAI/LFM2.5-VL-450M-GGUF/resolve/main",
         defaultPrompt = "Extract all visible text from this image verbatim as clean Markdown. Preserve reading order and layout without adding commentary.",
         description = "Ultra-lightweight 450M edge VLM (~320 MB total) for fast on-device document, screenshot, and note transcription on any Android phone.",
+        supportsGeneralVision = true
+    ),
+    QWEN3_VL_2B(
+        id = "qwen3_vl_2b_instruct_q4_k_m",
+        title = "Qwen3-VL 2B Instruct (Q4_K_M)",
+        shortName = "Qwen3-VL 2B",
+        approxSizeLabel = "~1.55 GB",
+        ggufFileName = "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+        mmprojFileName = "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+        defaultBaseUrl = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main",
+        defaultPrompt = "Extract all visible text from this image verbatim as clean Markdown. Preserve reading order, tables, and layout without adding commentary.",
+        description = "Flagship compact 2B multimodal VLM (~1.55 GB) with superior scene understanding, strict JSON tagging/albums, and 32-language OCR.",
+        supportsGeneralVision = true
+    ),
+    SMOLVLM2_2_2B(
+        id = "smolvlm2_2_2b_instruct_q4_k_m",
+        title = "SmolVLM2 2.2B Instruct (Q4_K_M)",
+        shortName = "SmolVLM2 2.2B",
+        approxSizeLabel = "~1.45 GB",
+        ggufFileName = "SmolVLM2-2.2B-Instruct-Q4_K_M.gguf",
+        mmprojFileName = "mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf",
+        defaultBaseUrl = "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main",
+        defaultPrompt = "Extract all visible text from this image verbatim as clean Markdown without adding commentary.",
+        description = "Fast HuggingFace 2.2B VLM (~1.45 GB) tuned for efficient on-device image description, tagging, and general visual Q&A.",
         supportsGeneralVision = true
     ),
     GLM_OCR_0_9B(
@@ -53,7 +77,11 @@ enum class DeepReadModel(
 
     companion object {
         val DEFAULT: DeepReadModel = GLM_OCR_0_9B
-        val GENERAL_VISION_PRIORITY: List<DeepReadModel> = listOf(LFM2_5_VL_450M)
+        val GENERAL_VISION_PRIORITY: List<DeepReadModel> = listOf(
+            LFM2_5_VL_450M,
+            QWEN3_VL_2B,
+            SMOLVLM2_2_2B
+        )
 
         fun fromId(id: String?): DeepReadModel =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEFAULT

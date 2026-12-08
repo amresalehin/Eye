@@ -375,138 +375,148 @@ fun AiSettingsScreen(
                             }
                         }
 
-                        val localVlmModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
-                        var isLocalVlmInstalled by remember {
+                        val localVlmModels = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
+                        var installedLocalVlmIds by remember {
                             mutableStateOf(
-                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(context, localVlmModel)
+                                localVlmModels
+                                    .filter { com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(context, it) }
+                                    .mapTo(HashSet()) { it.id }
                             )
                         }
-                        var isDownloadingLocalVlm by remember { mutableStateOf(false) }
+                        var downloadingLocalVlmId by remember { mutableStateOf<String?>(null) }
                         var localVlmDownloadProgress by remember { mutableFloatStateOf(0f) }
-                        var localVlmError by remember { mutableStateOf<String?>(null) }
+                        var localVlmError by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ai_ondevice_local_vlm_row")
-                        ) {
-                            Row(
+                        localVlmModels.forEach { localVlmModel ->
+                            val isInstalled = localVlmModel.id in installedLocalVlmIds
+                            val isDownloadingThis = downloadingLocalVlmId == localVlmModel.id
+                            val rowError = localVlmError?.takeIf { it.first == localVlmModel.id }?.second
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .testTag("ai_ondevice_${localVlmModel.id}_row")
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${localVlmModel.shortName} (On-Device)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = when {
-                                            isDownloadingLocalVlm -> "Downloading · ${(localVlmDownloadProgress * 100f).roundToInt()}%"
-                                            isLocalVlmInstalled -> "${localVlmModel.id} · On-Device (llama.cpp)"
-                                            else -> "${localVlmModel.approxSizeLabel} · Offline Vision (No API key)"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    localVlmError?.let { err ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = err,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
+                                            text = "${localVlmModel.shortName} (On-Device)",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-                                }
-                                when {
-                                    isDownloadingLocalVlm -> {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier
-                                                .padding(end = 8.dp)
-                                                .size(20.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                    }
-                                    isLocalVlmInstalled -> {
-                                        IconButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    withContext(Dispatchers.IO) {
-                                                        com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.deleteModel(context, localVlmModel)
-                                                    }
-                                                    isLocalVlmInstalled = false
-                                                    localVlmError = null
-                                                    val remainingCloud = configuredProviders.firstOrNull {
-                                                        !com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
-                                                    }
-                                                    if (remainingCloud != null &&
-                                                        config.providerId == com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(localVlmModel)
-                                                    ) {
-                                                        runCatching { prefs.selectAiProvider(remainingCloud.id) }
-                                                    }
-                                                }
+                                        Text(
+                                            text = when {
+                                                isDownloadingThis -> "Downloading · ${(localVlmDownloadProgress * 100f).roundToInt()}%"
+                                                isInstalled -> "${localVlmModel.id} · On-Device (llama.cpp)"
+                                                else -> "${localVlmModel.approxSizeLabel} · Offline Vision (No API key)"
                                             },
-                                            modifier = Modifier.testTag("ai_delete_local_vlm_button")
-                                        ) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete ${localVlmModel.shortName}")
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        rowError?.let { err ->
+                                            Text(
+                                                text = err,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
-                                    else -> {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                if (isDownloadingLocalVlm) return@FilledTonalButton
-                                                isDownloadingLocalVlm = true
-                                                localVlmDownloadProgress = 0f
-                                                localVlmError = null
-                                                scope.launch {
-                                                    runCatching {
+                                    when {
+                                        isDownloadingThis -> {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier
+                                                    .padding(end = 8.dp)
+                                                    .size(20.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        }
+                                        isInstalled -> {
+                                            IconButton(
+                                                onClick = {
+                                                    scope.launch {
                                                         withContext(Dispatchers.IO) {
-                                                            com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.downloadModel(
-                                                                context = context,
-                                                                model = localVlmModel
-                                                            ) { downloaded, total, _ ->
-                                                                if (total > 0L) {
-                                                                    localVlmDownloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                                                }
+                                                            com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.deleteModel(context, localVlmModel)
+                                                        }
+                                                        val updatedIds = installedLocalVlmIds - localVlmModel.id
+                                                        installedLocalVlmIds = updatedIds
+                                                        localVlmError = null
+                                                        if (config.providerId == com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(localVlmModel)) {
+                                                            val nextProvider = configuredProviders.firstOrNull {
+                                                                it.id != config.providerId
+                                                            }
+                                                            if (nextProvider != null) {
+                                                                runCatching { prefs.selectAiProvider(nextProvider.id) }
                                                             }
                                                         }
-                                                        prefs.selectAiProvider(
-                                                            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(localVlmModel)
-                                                        )
-                                                    }.onSuccess {
-                                                        isLocalVlmInstalled = true
-                                                        isDownloadingLocalVlm = false
-                                                        localVlmDownloadProgress = 1f
-                                                    }.onFailure { err ->
-                                                        isDownloadingLocalVlm = false
-                                                        localVlmError = err.localizedMessage ?: err.message ?: "Download failed"
                                                     }
-                                                }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier.testTag("ai_download_local_vlm_button")
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Download,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Download")
+                                                },
+                                                modifier = Modifier.testTag("ai_delete_${localVlmModel.id}_button")
+                                            ) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete ${localVlmModel.shortName}")
+                                            }
+                                        }
+                                        else -> {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    if (downloadingLocalVlmId != null) return@FilledTonalButton
+                                                    downloadingLocalVlmId = localVlmModel.id
+                                                    localVlmDownloadProgress = 0f
+                                                    localVlmError = null
+                                                    scope.launch {
+                                                        runCatching {
+                                                            withContext(Dispatchers.IO) {
+                                                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.downloadModel(
+                                                                    context = context,
+                                                                    model = localVlmModel
+                                                                ) { downloaded, total, _ ->
+                                                                    if (total > 0L) {
+                                                                        localVlmDownloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                                    }
+                                                                }
+                                                            }
+                                                            prefs.selectAiProvider(
+                                                                com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(localVlmModel)
+                                                            )
+                                                        }.onSuccess {
+                                                            installedLocalVlmIds = installedLocalVlmIds + localVlmModel.id
+                                                            downloadingLocalVlmId = null
+                                                            localVlmDownloadProgress = 1f
+                                                        }.onFailure { err ->
+                                                            downloadingLocalVlmId = null
+                                                            localVlmError = localVlmModel.id to (err.localizedMessage ?: err.message ?: "Download failed")
+                                                        }
+                                                    }
+                                                },
+                                                enabled = downloadingLocalVlmId == null,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("ai_download_${localVlmModel.id}_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Download,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Download")
+                                            }
                                         }
                                     }
                                 }
@@ -516,7 +526,7 @@ fun AiSettingsScreen(
                         val cloudProviders = configuredProviders.filterNot {
                             com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
                         }
-                        if (cloudProviders.isEmpty() && !isLocalVlmInstalled) {
+                        if (cloudProviders.isEmpty() && installedLocalVlmIds.isEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,

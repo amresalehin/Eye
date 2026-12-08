@@ -18,7 +18,8 @@ data class OcrLanguageResult(
     val text: String = "",
     val errorMessage: String? = null,
     val modelId: String = "",
-    val boxes: List<OcrTextBox> = emptyList()
+    val boxes: List<OcrTextBox> = emptyList(),
+    val structuredDataJson: String? = null
 ) {
     val id: String
         get() = "${engine.lowercase(Locale.ROOT)}:${modelId.lowercase(Locale.ROOT)}:${languageCode.lowercase(Locale.ROOT)}"

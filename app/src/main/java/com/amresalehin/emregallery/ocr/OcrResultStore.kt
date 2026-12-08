@@ -41,6 +41,7 @@ internal class OcrResultStore(
                 error_message TEXT,
                 updated_at INTEGER NOT NULL,
                 boxes_json TEXT,
+                structured_data_json TEXT,
                 PRIMARY KEY(media_uri, engine_id, model_id, language_code)
             )
             """.trimIndent()
@@ -56,6 +57,9 @@ internal class OcrResultStore(
             if (!hasColumn(db, "ocr_results", "boxes_json")) {
                 db.execSQL("ALTER TABLE ocr_results ADD COLUMN boxes_json TEXT")
             }
+        }
+        if (oldVersion < 3 && !hasColumn(db, "ocr_results", "structured_data_json")) {
+            db.execSQL("ALTER TABLE ocr_results ADD COLUMN structured_data_json TEXT")
         }
     }
 
@@ -75,7 +79,7 @@ internal class OcrResultStore(
         readableDatabase.rawQuery(
             """
             SELECT language_code, language_name, engine_id, model_id,
-                   status, recognized_text, error_message, boxes_json
+                   status, recognized_text, error_message, boxes_json, structured_data_json
             FROM ocr_results
             WHERE media_uri = ?
             ORDER BY updated_at ASC, rowid ASC
@@ -95,7 +99,8 @@ internal class OcrResultStore(
                     status = status,
                     text = cursor.getString(5).orEmpty(),
                     errorMessage = if (cursor.isNull(6)) null else cursor.getString(6),
-                    boxes = OcrTextBoxCodec.decode(boxesJson)
+                    boxes = OcrTextBoxCodec.decode(boxesJson),
+                    structuredDataJson = if (cursor.isNull(8)) null else cursor.getString(8)
                 )
             }
         }
@@ -231,6 +236,8 @@ internal class OcrResultStore(
                 put("updated_at", baseTimestamp + index)
                 if (encodedBoxes == null) putNull("boxes_json")
                 else put("boxes_json", encodedBoxes)
+                if (result.structuredDataJson == null) putNull("structured_data_json")
+                else put("structured_data_json", result.structuredDataJson)
             }
             db.insertWithOnConflict("ocr_results", null, values, conflict)
         }
@@ -240,7 +247,7 @@ internal class OcrResultStore(
 
     companion object {
         private const val DATABASE_NAME = "ocr_results.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private val DATABASE_LOCK = Any()
 
         @Volatile

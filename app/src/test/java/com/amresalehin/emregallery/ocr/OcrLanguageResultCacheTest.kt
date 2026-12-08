@@ -195,7 +195,7 @@ class OcrLanguageResultCacheTest {
     }
 
     @Test
-    fun upgradesV1OcrResultsDatabaseToV2WithoutLosingExistingRows() {
+    fun upgradesV1OcrResultsDatabaseToV3WithoutLosingExistingRows() {
         val dbName = "ocr_results_v1_upgrade_test.db"
         context.deleteDatabase(dbName)
         val dbFile = context.getDatabasePath(dbName)
@@ -238,6 +238,7 @@ class OcrLanguageResultCacheTest {
             assertEquals(1, legacyRows.size)
             assertEquals("Legacy v1 invoice", legacyRows[0].text)
             assertFalse(legacyRows[0].hasBoxes)
+            assertTrue(legacyRows[0].structuredDataJson == null)
 
             val newBox = OcrTextBox(
                 text = "Upgraded box",

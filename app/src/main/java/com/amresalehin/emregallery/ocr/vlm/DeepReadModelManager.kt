@@ -70,10 +70,8 @@ object DeepReadModelManager {
         }
     }
 
-    fun resolveOcrPrompt(context: Context, model: DeepReadModel): String {
-        val custom = getCustomOcrPrompt(context).trim()
-        return custom.ifBlank { model.defaultPrompt }
-    }
+    fun resolveOcrPrompt(context: Context): String =
+        DeepReadOcrResponseParser.buildPrompt(getCustomOcrPrompt(context))
 
     fun isValidGgufFile(file: File): Boolean {
         if (!file.isFile || file.length() < MIN_GGUF_BYTES) return false

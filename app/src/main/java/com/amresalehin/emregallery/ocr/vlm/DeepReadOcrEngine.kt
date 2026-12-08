@@ -17,9 +17,9 @@ import kotlin.math.roundToInt
  * Tier-2 on-demand "Deep Read / Copy All" OCR engine.
  *
  * Reconstructs complex multi-column documents, tables, formulas, and messy handwriting
- * into clean Markdown using an optional downloaded GGUF VLM (GLM-OCR 0.9B, PaddleOCR-VL 1.6,
+ * into structured JSON using an optional downloaded GGUF VLM (GLM-OCR 0.9B, PaddleOCR-VL 1.6,
  * or LFM2.5-VL 450M). Results are stored under `engine_id = "deep_read_vlm"` so they coexist
- * cleanly with Tier-1 (PP-OCRv5 / ML Kit / Tesseract) results and are automatically indexed into FTS5.
+ * cleanly with Tier-1 (PP-OCRv5 / ML Kit / Tesseract) results. A plain-text projection is indexed into FTS5.
  */
 object DeepReadOcrEngine {
 
@@ -29,7 +29,6 @@ object DeepReadOcrEngine {
     private const val DEFAULT_MAX_TOKENS = 0 // 0 = use full remaining model context
     private const val DEFAULT_THREADS = 4
 
-    const val DEFAULT_PROMPT = "Text Recognition:"
 
     fun recognizeDocument(
         context: Context,
@@ -60,14 +59,14 @@ object DeepReadOcrEngine {
 
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
-        val prompt = DeepReadModelManager.resolveOcrPrompt(context, model)
+        val prompt = DeepReadModelManager.resolveOcrPrompt(context)
         var tempImage: File? = null
 
         try {
             val bitmap = decodeSharpDocumentBitmap(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
                 ?: error("Could not decode image for Deep Read.")
 
-            val markdown = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
+            val rawResponse = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
                 val width = bitmap.width
                 val height = bitmap.height
                 val rgbBytes = try {
@@ -105,13 +104,15 @@ object DeepReadOcrEngine {
                 ).trim()
             }
 
+            val parsedResponse = DeepReadOcrResponseParser.parse(rawResponse)
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
                 languageName = "Deep Read (${model.shortName})",
                 engine = ENGINE_ID,
-                status = if (markdown.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
-                text = markdown,
-                modelId = model.id
+                status = if (parsedResponse.searchableText.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                text = parsedResponse.searchableText,
+                modelId = model.id,
+                structuredDataJson = parsedResponse.structuredJson
             )
         } catch (error: Exception) {
             return OcrLanguageResult(

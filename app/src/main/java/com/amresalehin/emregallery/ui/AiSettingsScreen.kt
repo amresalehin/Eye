@@ -375,6 +375,7 @@ fun AiSettingsScreen(
                             }
                         }
 
+                        val localVlmModels = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
                         Text(
                             text = "Local Models",
                             style = MaterialTheme.typography.titleSmall,
@@ -1499,16 +1500,8 @@ fun AiSettingsScreen(
                 }
             }
 
-            val selectedDeepReadModel = remember {
-                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context)
-            }
             var ocrPromptInput by remember {
-                mutableStateOf(
-                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.resolveOcrPrompt(
-                        context,
-                        selectedDeepReadModel
-                    )
-                )
+                mutableStateOf(com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getCustomOcrPrompt(context))
             }
             var ocrPromptSaveMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1535,7 +1528,7 @@ fun AiSettingsScreen(
                             ocrPromptInput = it
                             ocrPromptSaveMessage = null
                         },
-                        label = { Text("Editable Deep Read OCR prompt") },
+                        label = { Text("Additional OCR Instructions") },
                         minLines = 4,
                         maxLines = 10,
                         shape = RoundedCornerShape(14.dp),
@@ -1551,8 +1544,8 @@ fun AiSettingsScreen(
                             onClick = {
                                 keyboardController?.hide()
                                 com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.setCustomOcrPrompt(context, "")
-                                ocrPromptInput = selectedDeepReadModel.defaultPrompt
-                                ocrPromptSaveMessage = "Default OCR prompt restored"
+                                ocrPromptInput = ""
+                                ocrPromptSaveMessage = "Standard JSON OCR format restored"
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -1565,9 +1558,9 @@ fun AiSettingsScreen(
                                 keyboardController?.hide()
                                 com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.setCustomOcrPrompt(context, ocrPromptInput)
                                 ocrPromptSaveMessage = if (ocrPromptInput.isBlank()) {
-                                    "Using each model's default OCR prompt"
+                                    "Using the standard JSON OCR format"
                                 } else {
-                                    "OCR prompt saved"
+                                    "Additional OCR instructions saved"
                                 }
                             },
                             modifier = Modifier

@@ -31,6 +31,7 @@ class DeepReadOcrTest {
         TesseractOcr.clearCachedResults(context)
         LlamaCppBridge.customBackend = null
         DeepReadModel.entries.forEach { DeepReadModelManager.deleteModel(context, it) }
+        DeepReadModelManager.setCustomOcrPrompt(context, "")
     }
 
     @Test
@@ -45,12 +46,10 @@ class DeepReadOcrTest {
 
         assertEquals("GLM-OCR-Q8_0.gguf", DeepReadModel.GLM_OCR_0_9B.ggufFileName)
         assertEquals("mmproj-GLM-OCR-Q8_0.gguf", DeepReadModel.GLM_OCR_0_9B.mmprojFileName)
-        assertEquals("Text Recognition:", DeepReadModel.GLM_OCR_0_9B.defaultPrompt)
 
         assertEquals("PaddleOCR-VL-1.6-GGUF.gguf", DeepReadModel.PADDLE_OCR_VL_1_6.ggufFileName)
         assertEquals("PaddleOCR-VL-1.6-GGUF-mmproj.gguf", DeepReadModel.PADDLE_OCR_VL_1_6.mmprojFileName)
         assertEquals("https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/resolve/main", DeepReadModel.PADDLE_OCR_VL_1_6.defaultBaseUrl)
-        assertEquals("OCR:", DeepReadModel.PADDLE_OCR_VL_1_6.defaultPrompt)
 
         DeepReadModelManager.setSelectedModel(context, DeepReadModel.PADDLE_OCR_VL_1_6)
         assertEquals(DeepReadModel.PADDLE_OCR_VL_1_6, DeepReadModelManager.getSelectedModel(context))
@@ -88,7 +87,7 @@ class DeepReadOcrTest {
     }
 
     @Test
-    fun recognizesDocumentUsingModelNativePromptWhenBackendIsAvailable() {
+    fun recognizesDocumentUsingSharedJsonPromptAndReturnsStructuredData() {
         val model = DeepReadModel.PADDLE_OCR_VL_1_6
         val dir = DeepReadModelManager.getModelDir(context, model)
         dir.mkdirs()
@@ -112,7 +111,7 @@ class DeepReadOcrTest {
                 threads: Int
             ): String {
                 capturedPrompt = prompt
-                return "# Verified Markdown"
+                return """{"document_type":"receipt","title":"Test Receipt","languages":["English"],"full_text":"Verified OCR text","blocks":[{"type":"paragraph","text":"Verified OCR text"}]}"""
             }
         }
 
@@ -125,12 +124,40 @@ class DeepReadOcrTest {
         imageFile.delete()
 
         assertEquals(OcrResultStatus.SUCCESS, result.status)
-        assertEquals("# Verified Markdown", result.text)
-        assertEquals("OCR:", capturedPrompt)
+        assertEquals("Verified OCR text", result.text)
+        assertTrue(result.structuredDataJson.orEmpty().contains("document_type"))
+        assertTrue(capturedPrompt.contains("Return ONLY valid JSON"))
+        assertTrue(capturedPrompt.contains("full_text"))
+        assertTrue(capturedPrompt.contains("blocks"))
     }
 
     @Test
-    fun tier2MarkdownResultCoexistsWithTier1ResultsAndIsSearchable() {
+    fun usesOneSharedOcrJsonContractAndAppendsCustomInstructions() {
+        val defaultPrompt = DeepReadModelManager.resolveOcrPrompt(context)
+        assertTrue(defaultPrompt.contains("Return ONLY valid JSON"))
+        assertTrue(defaultPrompt.contains("document_type"))
+        assertTrue(defaultPrompt.contains("full_text"))
+        assertTrue(defaultPrompt.contains("blocks"))
+
+        DeepReadModelManager.setCustomOcrPrompt(context, "Prioritize preserving mathematical notation.")
+        val customizedPrompt = DeepReadModelManager.resolveOcrPrompt(context)
+        assertTrue(customizedPrompt.contains("Prioritize preserving mathematical notation."))
+        assertTrue(customizedPrompt.contains("must not change the required JSON schema"))
+    }
+
+    @Test
+    fun rejectsNonJsonOcrResponses() {
+        var rejected = false
+        try {
+            DeepReadOcrResponseParser.parse("Plain OCR text without JSON")
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
+    }
+
+    @Test
+    fun tier2StructuredJsonCoexistsWithTier1ResultsAndIndexesPlainText() {
         val uri = Uri.parse("content://media/external/images/media/deep-read-coexist")
         val tier1 = OcrLanguageResult(
             languageCode = "latin",
@@ -140,13 +167,17 @@ class DeepReadOcrTest {
             status = OcrResultStatus.SUCCESS,
             text = "Receipt subtotal 120"
         )
+        val parsed = DeepReadOcrResponseParser.parse(
+            """{"document_type":"receipt","title":"Tea Receipt","languages":["English"],"full_text":"Darjeeling Tea ₹120","blocks":[{"type":"table","headers":["Item","Price"],"rows":[["Darjeeling Tea","₹120"]]}]}"""
+        )
         val tier2 = OcrLanguageResult(
             languageCode = DeepReadOcrEngine.LANGUAGE_CODE,
             languageName = "Deep Read (GLM-OCR 0.9B)",
             engine = DeepReadOcrEngine.ENGINE_ID,
             modelId = DeepReadModel.GLM_OCR_0_9B.id,
             status = OcrResultStatus.SUCCESS,
-            text = "| Item | Price |\n| --- | --- |\n| Darjeeling Tea | ₹120 |"
+            text = parsed.searchableText,
+            structuredDataJson = parsed.structuredJson
         )
 
         TesseractOcr.saveCachedResults(context, uri, listOf(tier1, tier2))
@@ -154,7 +185,8 @@ class DeepReadOcrTest {
         val stored = TesseractOcr.readCachedResults(context, uri)
         assertEquals(2, stored.size)
         assertTrue(stored.any { it.engine == "pp_ocrv5" })
-        assertTrue(stored.any { it.engine == DeepReadOcrEngine.ENGINE_ID })
+        val storedDeepRead = stored.single { it.engine == DeepReadOcrEngine.ENGINE_ID }
+        assertTrue(storedDeepRead.structuredDataJson == parsed.structuredJson)
         assertTrue(TesseractOcr.searchCachedResults(context, "Darjeeling").contains(uri.toString()))
     }
 

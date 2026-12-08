@@ -188,6 +188,7 @@ class IndexingForegroundService : Service() {
         }
         val job = serviceScope.launch {
             try {
+                var finalError: String? = null
                 when (action) {
                     ACTION_START_OCR -> runOcr(
                         languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
@@ -214,14 +215,16 @@ class IndexingForegroundService : Service() {
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                         retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
                     )
-                    ACTION_START_SEMANTIC -> runSemantic(
-                        rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
-                    )
+                    ACTION_START_SEMANTIC -> {
+                        finalError = runSemantic(
+                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
+                        )
+                    }
                     ACTION_DOWNLOAD_SEMANTIC_MODEL -> downloadSemanticModel(
                         force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
                     )
                 }
-                updateState(task = taskKey, running = false, paused = false, error = null)
+                updateState(task = taskKey, running = false, paused = false, error = finalError)
             } catch (cancelled: CancellationException) {
                 updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
                 throw cancelled
@@ -931,28 +934,48 @@ class IndexingForegroundService : Service() {
         )
     }
 
-    private suspend fun runSemantic(rescanAll: Boolean) {
+    private suspend fun runSemantic(rescanAll: Boolean): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         updateState(task = TASK_SEMANTIC, running = true, paused = false, error = null)
         val hasClip = SemanticModelManager.isInstalled(applicationContext)
         val hasKnowledge = SemanticModelManager.isKnowledgeModelInstalled(applicationContext)
-        check(hasClip || hasKnowledge) {
+        check(hasClip) {
             "Semantic search models are not downloaded yet."
         }
         val clipStore = SemanticEmbeddingStore.getInstance(applicationContext)
         val knowledgeStore = MediaKnowledgeStore.getInstance(applicationContext)
-        if (rescanAll) {
-            clipStore.clearAll()
-            knowledgeStore.clearAll()
+        val visibleMedia = loadAllVisibleMedia()
+        val visibleUriSet = visibleMedia.mapTo(HashSet(visibleMedia.size)) { it.uri }
+
+        // Prune stale embeddings for media that have been deleted, trashed, or hidden.
+        val staleClipUris = clipStore.getIndexedUris().filter { it !in visibleUriSet }
+        if (staleClipUris.isNotEmpty()) {
+            clipStore.deleteBatch(staleClipUris)
         }
+        val staleKnowledgeUris = knowledgeStore.getIndexedHashes().keys.filter { it !in visibleUriSet }
+        if (staleKnowledgeUris.isNotEmpty()) {
+            knowledgeStore.deleteBatch(staleKnowledgeUris)
+        }
+
         val allMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(
             context = applicationContext,
-            media = loadAllVisibleMedia()
+            media = visibleMedia
         ) { it.relativePath }
         val total = allMedia.size
         if (total == 0) {
-            updateState(task = TASK_SEMANTIC, running = false, processed = 0, total = 0)
-            return
+            updateState(task = TASK_SEMANTIC, running = false, processed = 0, total = 0, error = null)
+            return null
+        }
+
+        if (rescanAll) {
+            if (SemanticIndexingSettings.isIndexAllFolders(applicationContext)) {
+                clipStore.clearAll()
+                knowledgeStore.clearAll()
+            } else {
+                val scopedUris = allMedia.map { it.uri }
+                clipStore.deleteBatch(scopedUris)
+                knowledgeStore.deleteBatch(scopedUris)
+            }
         }
 
         // Snapshot auxiliary metadata across the full MediaStore once per indexing run.
@@ -987,6 +1010,7 @@ class IndexingForegroundService : Service() {
         val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris()
         val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes()
         var processed = 0
+        var visited = 0
         var firstError: String? = null
         updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = 0, total = total, error = null)
 
@@ -995,12 +1019,13 @@ class IndexingForegroundService : Service() {
                 currentCoroutineContext().ensureActive()
                 val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
                 if (pauseSignal.value) {
-                    updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total)
+                    updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
                     pauseSignal.first { !it }
-                    updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total)
+                    updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = firstError)
                 }
 
                 // 1. Build & embed unified MediaKnowledgeDocument (all-MiniLM-L6-v2) if new or metadata changed.
+                var knowledgeOk = !hasKnowledge
                 if (hasKnowledge) {
                     val ocrText = if (item.isVideo) null else runCatching {
                         TesseractOcr.readCachedResult(applicationContext, Uri.parse(item.uri))
@@ -1032,12 +1057,16 @@ class IndexingForegroundService : Service() {
                         }
                         if (chunkVecs.size == doc.chunks.size) {
                             knowledgeStore.saveDocumentWithEmbeddings(doc, chunkVecs)
+                            knowledgeOk = true
                         }
+                    } else {
+                        knowledgeOk = true
                     }
                 }
 
                 // 2. Encode raw photo pixels with CLIP ViT-B/32 for visual similarity.
-                if (hasClip && !item.isVideo && (rescanAll || item.uri !in alreadyClip)) {
+                var clipOk = item.isVideo || (!rescanAll && item.uri in alreadyClip)
+                if (!item.isVideo && (rescanAll || item.uri !in alreadyClip)) {
                     val vec = runCatching {
                         ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri))
                     }.onFailure { err ->
@@ -1046,11 +1075,17 @@ class IndexingForegroundService : Service() {
                     }.getOrNull()
                     if (vec != null) {
                         clipStore.saveEmbedding(item.uri, vec)
+                        clipOk = true
+                    } else if (firstError == null) {
+                        firstError = "CLIP encoder: failed to decode ${item.name}"
                     }
                 }
 
-                processed++
-                if (processed <= 5 || processed % 4 == 0 || processed == total) {
+                if (knowledgeOk && clipOk) {
+                    processed++
+                }
+                visited++
+                if (visited <= 5 || visited % 4 == 0 || visited == total) {
                     updateState(
                         task = TASK_SEMANTIC,
                         running = true,
@@ -1065,6 +1100,7 @@ class IndexingForegroundService : Service() {
         } finally {
             ClipOnnxEngine.closeVisionSession()
         }
+        return firstError
     }
 
     override fun onDestroy() {

@@ -306,7 +306,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val semanticIsAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
             val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
             val semanticMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, currentAllMedia.ifEmpty { photos }) { it.relativePath }
-            val semanticPhotoUris = semanticMedia.map { it.uri }
 
             val result = withContext(Dispatchers.IO) {
                 coroutineScope {
@@ -335,11 +334,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     }
                     val semanticDeferred = async {
-                        val count = maxOf(
-                            knowledgeStore.getIndexedCount(semanticPhotoUris),
-                            semanticStore.getIndexedCount(semanticPhotoUris)
-                        )
-                        count to (SemanticModelManager.isInstalled(context) || SemanticModelManager.isKnowledgeModelInstalled(context))
+                        val isInstalled = SemanticModelManager.isInstalled(context)
+                        val knowledgeUris = knowledgeStore.getIndexedHashes().keys
+                        val clipUris = semanticStore.getIndexedUris()
+                        val count = semanticMedia.count { item ->
+                            val hasKnowledge = item.uri in knowledgeUris
+                            val hasVisual = item.isVideo || item.uri in clipUris
+                            hasKnowledge && hasVisual
+                        }
+                        count to isInstalled
                     }
 
                     val (oCount, oFiles) = ocrDeferred.await()

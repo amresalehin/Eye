@@ -146,7 +146,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // Only core Material icons are pulled from Maven; the 125 used extended icons live locally under androidx/compose/material/icons/.
+    implementation("androidx.compose.material:material-icons-core")
     // Media3 is the first-choice player for supported containers and streaming formats.
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")

@@ -1482,11 +1482,9 @@ class SearchEngine(private val context: Context) {
                             val headerLine = baseText.lineSequence().firstOrNull().orEmpty()
                             val rest = baseText.removePrefix(headerLine).trim()
                             buildString {
-                                if (headerLine.isNotBlank()) append(headerLine).append('
-')
+                                if (headerLine.isNotBlank()) append(headerLine).append('\n')
                                 append("Matched excerpt: ").append(matchedChunk)
-                                if (rest.isNotBlank()) append('
-').append(rest)
+                                if (rest.isNotBlank()) append('\n').append(rest)
                             }
                         } else {
                             baseText

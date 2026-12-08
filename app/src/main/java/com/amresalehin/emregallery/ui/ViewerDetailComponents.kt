@@ -402,126 +402,99 @@ fun ViewerFaceContainer(
 
     when (faceUiState.state) {
         ViewerFaceState.NOT_INDEXED -> {
+            // Compact empty-state pill matching "Add to album" / "Add tag" / "Add location"
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = modifier.fillMaxWidth()
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                modifier = modifier
+                    .clickable(enabled = !isBusy, onClick = onScanThisPhoto)
+                    .alpha(if (!isBusy) 1f else 0.5f)
+                    .testTag("scan_this_photo_button")
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Info,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Face indexing has not been run for this item.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Button(
-                        onClick = onScanThisPhoto,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("scan_this_photo_button")
-                    ) {
-                        Icon(Icons.Default.Face, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Scan This Photo")
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Face,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Scan this photo",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
         ViewerFaceState.IN_PROGRESS -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            DetailCard(modifier = modifier) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = faceUiState.progressPhase ?: "Scanning photo...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    OutlinedButton(
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = faceUiState.progressPhase ?: "Scanning photo...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
                         onClick = onCancelScan,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("cancel_scan_button")
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("cancel_scan_button")
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Cancel Scan")
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
         }
         ViewerFaceState.WAITING_FOR_GROUPING -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = modifier.fillMaxWidth()
-            ) {
+            DetailCard(modifier = modifier) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     Text(
                         text = faceUiState.progressPhase ?: "Faces found · waiting to be grouped",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
         ViewerFaceState.GROUPING_INCOMPLETE -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = modifier.fillMaxWidth()
-            ) {
+            DetailCard(modifier = modifier) {
                 Text(
-                    text = faceUiState.progressPhase ?: "Faces found, but no person group is available yet.",
+                    text = faceUiState.progressPhase ?: "Faces found, waiting for a person group.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(14.dp)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
         ViewerFaceState.COMPLETED_FACES_FOUND -> {
             Column(
                 modifier = modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -538,153 +511,83 @@ fun ViewerFaceContainer(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = onRescanPhoto,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("rescan_photo_button")
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Re-scan Photo", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onEditTagOrPerson,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("edit_tag_add_person_button")
-                    ) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Edit Tag / Add Person", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                if (!faceUiState.progressPhase.isNullOrBlank()) {
+                    Text(
+                        text = faceUiState.progressPhase,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
         ViewerFaceState.COMPLETED_NO_FACES -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Face,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "No faces detected in this media item.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
+            DetailCard(modifier = modifier) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "No faces detected in this item.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
                             onClick = onRescanLowThreshold,
                             enabled = !isBusy,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("rescan_low_threshold_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("rescan_low_threshold_button")
                         ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Re-scan with Low Threshold", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Low-threshold scan", style = MaterialTheme.typography.labelMedium)
                         }
-                        OutlinedButton(
+                        TextButton(
                             onClick = onRescanPhoto,
                             enabled = !isBusy,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("rescan_photo_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("rescan_photo_button")
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Force Re-scan")
+                            Text("Re-scan", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
         }
         ViewerFaceState.MODEL_MISSING -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                modifier = modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            DetailCard(modifier = modifier) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Warning,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            text = "Face model files missing for ${faceUiState.engineName.ifBlank { "active engine" }}.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Button(
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Model not installed for ${faceUiState.engineName.ifBlank { "active engine" }}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
                         onClick = onInstallModel,
                         enabled = !isBusy,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("install_model_button")
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("install_model_button")
                     ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Install Model")
+                        Text("Install", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
         }
         ViewerFaceState.FAILED -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                modifier = modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            DetailCard(modifier = modifier) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            Icons.Default.ErrorOutline,
+                            imageVector = Icons.Default.ErrorOutline,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.error
@@ -692,38 +595,30 @@ fun ViewerFaceContainer(
                         Text(
                             text = faceUiState.errorMessage ?: "Face indexing failed for this photo.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
                             onClick = onRetryScan,
                             enabled = !isBusy,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("retry_scan_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("retry_scan_button")
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (faceUiState.groupingFailure) "Retry Grouping" else "Retry Scan")
+                            Text(
+                                text = if (faceUiState.groupingFailure) "Retry grouping" else "Retry",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                        OutlinedButton(
+                        TextButton(
                             onClick = onViewErrorDetails,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("view_error_details_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("view_error_details_button")
                         ) {
-                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("View Error Details")
+                            Text("Details", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -1091,7 +986,7 @@ fun OverviewTabContent(
 
         // Hide the entire People section when indexing completed without detecting faces.
         if (faceUiState.state != ViewerFaceState.COMPLETED_NO_FACES) {
-            // 3. People Section: 6 deterministic states with actionable controls
+            // 3. People Section: streamlined header controls + consistent DetailCard/pill body
             item(key = "overview_people") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -1105,69 +1000,106 @@ fun OverviewTabContent(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        val context = LocalContext.current
                         val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
                         val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
                         var modelMenuExpanded by remember { mutableStateOf(false) }
-                        Box {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .clickable(enabled = !isBusy) { modelMenuExpanded = true }
-                                    .alpha(if (!isBusy) 1.0f else 0.5f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (faceUiState.state == ViewerFaceState.COMPLETED_FACES_FOUND) {
+                                IconButton(
+                                    onClick = onRescanPhoto,
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("rescan_photo_button")
                                 ) {
-                                    val currentEngineName = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) "Buffalo-L" else "YOLO5Face + MobileFaceNet"
-                                    Text(
-                                        text = currentEngineName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
                                     Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = "Switch face model",
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Re-scan photo",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onEditTagOrPerson,
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("edit_tag_add_person_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PersonAdd,
+                                        contentDescription = "Edit tag or add person",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            DropdownMenu(
-                                expanded = modelMenuExpanded && !isBusy,
-                                onDismissRequest = { modelMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Buffalo-L") },
-                                    enabled = !isBusy,
-                                    trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                    } else null,
-                                    onClick = {
-                                        modelMenuExpanded = false
-                                        if (!FaceProcessingCoordinator.isBusy(context)) {
-                                            onSelectEngine(BuffaloLFaceEngine.ENGINE_ID)
-                                        }
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .clickable(enabled = !isBusy) { modelMenuExpanded = true }
+                                        .alpha(if (!isBusy) 1.0f else 0.5f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val currentEngineName = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) "Buffalo-L" else "YOLO5Face + MobileFaceNet"
+                                        Text(
+                                            text = currentEngineName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 132.dp)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDropDown,
+                                            contentDescription = "Switch face model",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("YOLO5Face + MobileFaceNet") },
-                                    enabled = !isBusy,
-                                    trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                    } else null,
-                                    onClick = {
-                                        modelMenuExpanded = false
-                                        if (!FaceProcessingCoordinator.isBusy(context)) {
-                                            onSelectEngine(EnteFaceConstants.ENGINE_ID)
+                                }
+                                DropdownMenu(
+                                    expanded = modelMenuExpanded && !isBusy,
+                                    onDismissRequest = { modelMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Buffalo-L") },
+                                        enabled = !isBusy,
+                                        trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                        } else null,
+                                        onClick = {
+                                            modelMenuExpanded = false
+                                            if (!FaceProcessingCoordinator.isBusy(context)) {
+                                                onSelectEngine(BuffaloLFaceEngine.ENGINE_ID)
+                                            }
                                         }
-                                    }
-                                )
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("YOLO5Face + MobileFaceNet") },
+                                        enabled = !isBusy,
+                                        trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                        } else null,
+                                        onClick = {
+                                            modelMenuExpanded = false
+                                            if (!FaceProcessingCoordinator.isBusy(context)) {
+                                                onSelectEngine(EnteFaceConstants.ENGINE_ID)
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1186,7 +1118,6 @@ fun OverviewTabContent(
                     )
                 }
             }
-
         }
 
         // 4. Location Section

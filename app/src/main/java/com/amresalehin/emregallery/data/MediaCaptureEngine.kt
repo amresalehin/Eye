@@ -60,7 +60,7 @@ object MediaCaptureEngine {
                 }
 
                 function isNonMediaUrl(url) {
-                    return /\.(?:html?|xhtml|php|aspx?|jsp|cgi|js|mjs|cjs|css|map|json|xml|txt|md|vtt|srt|ass|ssa|woff2?|ttf|otf|eot)(?:[?#]|$)/i.test(url);
+                    return /\.(?:html?|xhtml|php|aspx?|jsp|cgi|js|mjs|cjs|css|map)(?:[?#]|$)/i.test(url);
                 }
 
                 function mimeFromHint(hint) {
@@ -82,8 +82,8 @@ object MediaCaptureEngine {
                 }
 
                 function mediaUrlPattern(url) {
-                    return /\.(?:jpe?g|png|webp|gif|avif|bmp|svg|mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|m4s|ts)(?:[?#]|$)/i.test(url) ||
-                        /[?&](?:format|fmt|ext|mime|type|response-content-type)=(?:jpe?g|png|webp|gif|mp4|webm|mp3|m4a|m3u8|mpd|hls|dash|video)/i.test(url);
+                    return /\.(?:jpe?g|png|webp|gif|avif|bmp|svg|heic|heif|ico|tiff?|mp4|m4v|mov|webm|mkv|avi|flv|3gp|mpeg|mpg|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac|wma|aiff?|alac|amr|midi?|m3u8|mpd|m4s|ts|m3u|pls|pdf|docx?|odt|rtf|csv|xlsx?|ods|pptx?|odp|epub|mobi|azw3?|zip|rar|7z|tar|gz|bz2|xz|zst|tgz|iso|srt|vtt|ass|ssa|ttml|dfxp|sub|ttf|otf|woff2?|obj|fbx|stl|gltf|glb|usdz|dae|3ds|blend|ply)(?:[?#]|$)/i.test(url) ||
+                        /[?&](?:format|fmt|ext|mime|type|response-content-type)=(?:jpe?g|png|webp|gif|mp4|webm|mp3|m4a|m3u8|mpd|hls|dash|video|pdf|zip|epub|vtt|srt)/i.test(url);
                 }
 
                 function cleanApiUrlToken(raw) {
@@ -849,8 +849,30 @@ object MediaCaptureEngine {
                 var iframes = document.querySelectorAll('iframe');
                 for (var f = 0; f < iframes.length; f++) {
                     var ifr = resolveAbs(iframes[f].src);
-                    if (ifr && /\.(?:mp4|webm|mkv|mov|mp3|m4a|wav|jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(ifr)) {
+                    if (ifr && /\.(?:mp4|webm|mkv|mov|mp3|m4a|wav|jpe?g|png|webp|gif|avif|pdf)(?:[?#]|$)/i.test(ifr)) {
                         pushCandidate({u: ifr, s: 'IFRAME', r: 'iframe'});
+                    }
+                }
+
+                // 7. Subtitle / Caption <track> elements
+                var tracks = document.querySelectorAll('track[src]');
+                for (var tr = 0; tr < tracks.length; tr++) {
+                    var trackUrl = resolveAbs(tracks[tr].src);
+                    if (trackUrl) {
+                        pushCandidate({u: trackUrl, s: 'DOM', r: 'track', m: tracks[tr].getAttribute('type') || 'text/vtt'});
+                    }
+                }
+
+                // 8. Direct downloadable file links (documents, archives, subtitles, playlists, fonts, 3D models, media)
+                var downloadableLinkRe = /\.(?:pdf|docx?|odt|rtf|txt|md|csv|xlsx?|ods|pptx?|odp|epub|mobi|azw3?|json|xml|ya?ml|zip|rar|7z|tar|gz|bz2|xz|zst|tgz|iso|srt|vtt|ass|ssa|ttml|dfxp|sub|m3u|pls|ttf|otf|woff2?|obj|fbx|stl|gltf|glb|usdz|dae|3ds|blend|ply|mp4|m4v|webm|mov|mkv|avi|flv|3gp|mp3|m4a|aac|wav|ogg|oga|opus|flac|wma|aiff?|alac|amr|midi?|jpe?g|png|webp|gif|avif|bmp|svg|heic|heif|tiff?)(?:[?#]|$)/i;
+                var anchors = document.querySelectorAll('a[href]');
+                var maxAnchors = Math.min(anchors.length, 500);
+                for (var an = 0; an < maxAnchors; an++) {
+                    var anchorHref = anchors[an].getAttribute('href') || '';
+                    if (!anchorHref || anchorHref.indexOf('#') === 0 || anchorHref.indexOf('javascript:') === 0) continue;
+                    var resolvedAnchor = resolveAbs(anchorHref, '', anchors[an].getAttribute('download') || anchors[an].getAttribute('title') || '');
+                    if (resolvedAnchor && downloadableLinkRe.test(resolvedAnchor)) {
+                        pushCandidate({u: resolvedAnchor, s: 'DOM', r: 'link'});
                     }
                 }
 
@@ -1355,8 +1377,7 @@ object MediaCaptureEngine {
         // metadata explicitly identifies a media manifest or a native video resource.
         if ((cleanReqPath.endsWith(".html") || cleanReqPath.endsWith(".htm") ||
             cleanReqPath.endsWith(".php") || cleanReqPath.endsWith(".js") || cleanReqPath.endsWith(".css") ||
-            cleanReqPath.endsWith(".do") || cleanReqPath.endsWith(".asp") || cleanReqPath.endsWith(".aspx") ||
-            cleanReqPath.endsWith(".woff2") || cleanReqPath.endsWith(".woff") || cleanReqPath.endsWith(".ttf")) &&
+            cleanReqPath.endsWith(".do") || cleanReqPath.endsWith(".asp") || cleanReqPath.endsWith(".aspx")) &&
             !looksLikeManifest && !videoRequestHint && !audioRequestHint
         ) {
             return null

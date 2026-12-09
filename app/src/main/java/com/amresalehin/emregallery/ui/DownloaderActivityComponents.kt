@@ -50,6 +50,8 @@ import java.io.File
 import com.amresalehin.emregallery.data.DownloadActivityItem
 import com.amresalehin.emregallery.data.DownloadActivityManager
 import com.amresalehin.emregallery.data.DownloadActivityStatus
+import com.amresalehin.emregallery.data.MediaClassifier
+import com.amresalehin.emregallery.data.MediaKind
 import kotlinx.coroutines.delay
 
 /**
@@ -67,21 +69,27 @@ fun getDisplayFormatBadge(item: DownloadActivityItem): String {
         return "4K"
     }
 
-    val lowerUrl = item.mediaUrl.lowercase()
-    val lowerTitle = item.title.lowercase()
-    return when {
-        lowerUrl.contains(".jpg") || lowerUrl.contains(".jpeg") || lowerTitle.endsWith(".jpg") || lowerTitle.endsWith(".jpeg") -> "JPG"
-        lowerUrl.contains(".png") || lowerTitle.endsWith(".png") -> "PNG"
-        lowerUrl.contains(".webp") || lowerTitle.endsWith(".webp") -> "WEBP"
-        lowerUrl.contains(".gif") || lowerTitle.endsWith(".gif") -> "GIF"
-        lowerUrl.contains(".svg") || lowerTitle.endsWith(".svg") -> "SVG"
-        lowerUrl.contains(".mp4") || lowerTitle.endsWith(".mp4") -> "MP4"
-        lowerUrl.contains(".webm") || lowerTitle.endsWith(".webm") -> "WEBM"
-        lowerUrl.contains(".m3u8") -> "HLS"
-        lowerUrl.contains(".mp3") || lowerTitle.endsWith(".mp3") -> "MP3"
-        item.isVideo -> "MP4"
-        item.isAudio -> "MP3"
-        else -> "JPG"
+    val classified = MediaClassifier.classify(item.mediaUrl).takeIf { it.mediaKind != MediaKind.OTHER }
+        ?: MediaClassifier.classify(item.title).takeIf { it.mediaKind != MediaKind.OTHER }
+    if (classified != null && classified.format.isNotBlank()) {
+        return when {
+            classified.format.equals("JPEG", ignoreCase = true) -> "JPG"
+            classified.format.startsWith("HLS", ignoreCase = true) -> "HLS"
+            classified.format.startsWith("DASH", ignoreCase = true) -> "DASH"
+            else -> classified.format.uppercase().take(4)
+        }
+    }
+    return when (item.mediaKind) {
+        MediaKind.IMAGE -> "JPG"
+        MediaKind.VIDEO -> "MP4"
+        MediaKind.AUDIO -> "MP3"
+        MediaKind.DOCUMENT -> "DOC"
+        MediaKind.ARCHIVE -> "ZIP"
+        MediaKind.SUBTITLE -> "SUB"
+        MediaKind.PLAYLIST -> "M3U"
+        MediaKind.FONT -> "FONT"
+        MediaKind.MODEL_3D -> "3D"
+        MediaKind.OTHER -> "FILE"
     }
 }
 
@@ -689,7 +697,7 @@ private fun DownloadActivityPreview(
             if (item.isVideo && youtubeId != null) {
                 add("https://i.ytimg.com/vi/$youtubeId/hqdefault.jpg")
             }
-            if (!item.isVideo && !item.isAudio && !item.isStream) {
+            if (item.mediaKind == MediaKind.IMAGE) {
                 item.localUri?.takeIf { it.isNotBlank() }?.let(::add)
                 item.mediaUrl.takeIf { it.isNotBlank() }?.let(::add)
             }
@@ -789,10 +797,17 @@ private fun DownloadActivityPreviewPlaceholder(item: DownloadActivityItem) {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = when {
-                item.isAudio -> Icons.Default.Audiotrack
-                item.isVideo || item.isStream -> Icons.Default.VideoLibrary
-                else -> Icons.Default.Image
+            imageVector = when (item.mediaKind) {
+                MediaKind.IMAGE -> Icons.Default.Image
+                MediaKind.VIDEO -> Icons.Default.VideoLibrary
+                MediaKind.AUDIO -> Icons.Default.Audiotrack
+                MediaKind.DOCUMENT -> Icons.Default.Description
+                MediaKind.ARCHIVE -> Icons.Default.Archive
+                MediaKind.SUBTITLE -> Icons.Default.ClosedCaption
+                MediaKind.PLAYLIST -> Icons.Default.QueueMusic
+                MediaKind.FONT -> Icons.Default.FontDownload
+                MediaKind.MODEL_3D -> Icons.Default.ViewInAr
+                MediaKind.OTHER -> Icons.Default.InsertDriveFile
             },
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),

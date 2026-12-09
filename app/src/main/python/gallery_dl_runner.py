@@ -528,7 +528,15 @@ def extract_gallery_dl(url, options_json="{}"):
                         or reddit_metadata_video_hint
                     )
                     is_stream = lower_ext in ["m3u8", "mpd"] or lower_url.endswith(".m3u8") or ".m3u8?" in lower_url or lower_url.endswith(".mpd")
-                    is_audio = lower_ext in ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"] or path_ext in ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"]
+                    audio_extensions = {"mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "wma", "aiff", "aif", "alac", "amr", "mid", "midi"}
+                    document_extensions = {"pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "mobi", "azw", "azw3", "json", "xml", "yaml", "yml"}
+                    archive_extensions = {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso"}
+                    subtitle_extensions = {"srt", "vtt", "ass", "ssa", "ttml", "dfxp", "sub"}
+                    playlist_extensions = {"m3u", "pls"}
+                    font_extensions = {"ttf", "otf", "woff", "woff2"}
+                    model_3d_extensions = {"obj", "fbx", "stl", "gltf", "glb", "usdz", "dae", "3ds", "blend", "ply"}
+                    resolved_ext = lower_ext or path_ext
+                    is_audio = lower_ext in audio_extensions or path_ext in audio_extensions
 
                     if is_stream:
                         category = "STREAMS"
@@ -549,13 +557,41 @@ def extract_gallery_dl(url, options_json="{}"):
                         mime_type = f"video/{video_ext}"
                     elif is_audio:
                         category = "AUDIO"
-                        format_label = lower_ext.upper() if lower_ext else (path_ext.upper() if path_ext else "MP3")
-                        mime_type = f"audio/{lower_ext or path_ext or 'mpeg'}"
-                    else:
+                        format_label = resolved_ext.upper() if resolved_ext else "MP3"
+                        mime_type = f"audio/{resolved_ext or 'mpeg'}"
+                    elif resolved_ext in document_extensions:
+                        category = "DOCUMENTS"
+                        format_label = resolved_ext.upper()
+                        mime_type = "application/pdf" if resolved_ext == "pdf" else "application/octet-stream"
+                    elif resolved_ext in archive_extensions:
+                        category = "ARCHIVES"
+                        format_label = resolved_ext.upper()
+                        mime_type = "application/zip" if resolved_ext == "zip" else "application/octet-stream"
+                    elif resolved_ext in subtitle_extensions:
+                        category = "SUBTITLES"
+                        format_label = resolved_ext.upper()
+                        mime_type = "text/vtt" if resolved_ext == "vtt" else "application/x-subrip"
+                    elif resolved_ext in playlist_extensions:
+                        category = "PLAYLISTS"
+                        format_label = resolved_ext.upper()
+                        mime_type = "application/x-playlist"
+                    elif resolved_ext in font_extensions:
+                        category = "FONTS"
+                        format_label = resolved_ext.upper()
+                        mime_type = f"font/{resolved_ext}"
+                    elif resolved_ext in model_3d_extensions:
+                        category = "MODELS_3D"
+                        format_label = resolved_ext.upper()
+                        mime_type = "model/gltf-binary" if resolved_ext == "glb" else "application/octet-stream"
+                    elif not resolved_ext or resolved_ext in image_extensions:
                         category = "IMAGES"
-                        format_label = lower_ext.upper() if lower_ext else (path_ext.upper() if path_ext else "IMAGE")
+                        format_label = resolved_ext.upper() if resolved_ext else "IMAGE"
                         image_ext = lower_ext if lower_ext in image_extensions else path_ext
                         mime_type = f"image/{image_ext}" if image_ext in image_extensions else "image/jpeg"
+                    else:
+                        category = "OTHER"
+                        format_label = resolved_ext.upper()
+                        mime_type = "application/octet-stream"
 
                     width = kwdict.get("width")
                     height = kwdict.get("height")

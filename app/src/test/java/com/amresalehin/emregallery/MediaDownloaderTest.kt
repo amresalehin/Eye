@@ -2755,4 +2755,14 @@ class MediaDownloaderTest {
         assertFalse(dynamicScript.contains("(audio|music|sound|track)"))
         assertTrue(dynamicScript.contains("isNonMediaUrl"))
     }
+
+    @Test
+    fun deriveFileNamePreservesNonAvExtensionsInsteadOfFallingBackToJpg() {
+        assertTrue(com.amresalehin.emregallery.data.MediaClassifier.deriveFileName("https://cdn.example.test/download/report", "PDF", 0).endsWith(".pdf"))
+        assertTrue(com.amresalehin.emregallery.data.MediaClassifier.deriveFileName("https://cdn.example.test/download/bundle", "ZIP", 1).endsWith(".zip"))
+        assertTrue(com.amresalehin.emregallery.data.MediaClassifier.deriveFileName("https://cdn.example.test/download/captions", "VTT", 2).endsWith(".vtt"))
+        assertTrue(com.amresalehin.emregallery.data.MediaClassifier.deriveFileName("https://cdn.example.test/download/mesh", "GLB", 3).endsWith(".glb"))
+        assertTrue(com.amresalehin.emregallery.data.MediaClassifier.deriveFileName("https://cdn.example.test/download/typeface", "WOFF2", 4).endsWith(".woff2"))
+        assertTrue(com.amresalehin.emregallery.data.MediaClassifier.deriveFileName("https://cdn.example.test/download/raw", "FILE", 5).endsWith(".bin"))
+    }
 }

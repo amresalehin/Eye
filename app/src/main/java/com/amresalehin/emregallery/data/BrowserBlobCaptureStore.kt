@@ -63,6 +63,7 @@ class BrowserBlobCaptureStore(context: Context) {
             if (temporaryFile.exists() && !temporaryFile.delete()) return false
             val output = BufferedOutputStream(FileOutputStream(temporaryFile), IO_BUFFER_BYTES)
             val finalName = if (suppliedExtension !in MEDIA_EXTENSIONS) "${safeName}.${extension}" else safeName
+            activeTempFilePaths.add(runCatching { temporaryFile.canonicalPath }.getOrDefault(temporaryFile.absolutePath))
             sessions[id] = CaptureSession(temporaryFile, output, normalizedMime, finalName, expectedBytes)
             true
         } catch (_: Exception) {
@@ -95,6 +96,7 @@ class BrowserBlobCaptureStore(context: Context) {
     fun finishCapture(captureId: String?, pageUrl: String?): ScrapedMediaItem? {
         val id = captureId ?: return null
         val session = sessions.remove(id) ?: return null
+        activeTempFilePaths.remove(runCatching { session.temporaryFile.canonicalPath }.getOrDefault(session.temporaryFile.absolutePath))
         return try {
             session.output.flush()
             session.output.close()
@@ -197,6 +199,7 @@ class BrowserBlobCaptureStore(context: Context) {
 
     private fun abortCaptureInternal(id: String) {
         val session = sessions.remove(id) ?: return
+        activeTempFilePaths.remove(runCatching { session.temporaryFile.canonicalPath }.getOrDefault(session.temporaryFile.absolutePath))
         runCatching { session.output.close() }
         runCatching { session.temporaryFile.delete() }
     }
@@ -214,9 +217,12 @@ class BrowserBlobCaptureStore(context: Context) {
          * Prunes staged browser blob captures that are not referenced by any pending or active
          * download. Safe to call on app close and cold startup to reclaim internal storage.
          */
-        fun pruneUnusedCaptures(context: Context) {
+        private val activeTempFilePaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        fun pruneUnusedCaptures(context: Context, minAgeMillis: Long = 0L) {
             val dir = File(context.applicationContext.filesDir, "browser_blob_captures")
             val files = dir.listFiles() ?: return
+            val now = System.currentTimeMillis()
             val protectedPaths = runCatching {
                 DownloadActivityManager.activities.value
                     .asSequence()
@@ -237,9 +243,9 @@ class BrowserBlobCaptureStore(context: Context) {
             for (file in files) {
                 if (!file.isFile) continue
                 val canonical = runCatching { file.canonicalPath }.getOrNull() ?: file.absolutePath
-                if (canonical !in protectedPaths) {
-                    runCatching { file.delete() }
-                }
+                if (canonical in protectedPaths || canonical in activeTempFilePaths) continue
+                if (minAgeMillis > 0L && (now - file.lastModified()) < minAgeMillis) continue
+                runCatching { file.delete() }
             }
         }
 

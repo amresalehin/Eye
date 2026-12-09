@@ -409,7 +409,10 @@ class MainActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             val appCtx = applicationContext
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(appCtx)
+                com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(
+                    context = appCtx,
+                    minAgeMillis = 60_000L
+                )
             }
         }
         super.onDestroy()

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -166,7 +167,7 @@ fun BackupRestoreScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, enabled = !isBusy) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back to settings")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to settings")
             }
             Column(Modifier.weight(1f)) {
                 Text(

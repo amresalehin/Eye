@@ -1067,7 +1067,8 @@ fun ViewerScreen(
                     onOpenTag = onOpenTag,
                     onOpenAlbum = onOpenAlbum,
                     onOpenRelatedMedia = { targetUri ->
-                        val targetIdx = currentMediaList.indexOfFirst { it.uri == targetUri }
+                        val activeList = if (isStoryMode) currentStoryItems else items
+                        val targetIdx = activeList.indexOfFirst { it.uri == targetUri }
                         if (targetIdx >= 0) {
                             if (showDetails) onToggleDetails()
                             coroutineScope.launch { pagerState.scrollToPage(targetIdx) }

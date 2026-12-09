@@ -594,7 +594,7 @@ fun HomeViewOptionsBottomSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Reset to Default",
+                            text = if (showListHiddenFoldersAction) "Reset" else "Reset to Default",
                             fontWeight = FontWeight.SemiBold,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,

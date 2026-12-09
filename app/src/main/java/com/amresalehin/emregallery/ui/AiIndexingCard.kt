@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
@@ -129,7 +130,7 @@ fun AiIndexingCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                    .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -289,24 +290,73 @@ fun AiIndexingCard(
                         }
                     }
 
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                Box {
+                    IconButton(
+                        onClick = { showActionMenu = true },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("ai_more_actions_button")
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More Vision options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     DropdownMenu(
                         expanded = showActionMenu,
                         onDismissRequest = { showActionMenu = false }
                     ) {
+                        if (aiState.isRunning) {
+                            DropdownMenuItem(
+                                text = { Text("Stop Indexing") },
+                                onClick = {
+                                    showActionMenu = false
+                                    onStopAi()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(if (aiState.isAllFolders) "Re-analyze All Photos" else "Re-analyze Selected Folders") },
+                            enabled = aiState.hasApiKey && aiTotalPhotos > 0,
                             onClick = {
                                 showActionMenu = false
                                 onReindexAi()
                             }
                         )
+                        if (aiState.failedCount > 0) {
+                            DropdownMenuItem(
+                                text = { Text("Retry Failed (${aiState.failedCount})") },
+                                enabled = !aiState.isRunning,
+                                onClick = {
+                                    showActionMenu = false
+                                    onRetryFailedAi()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Clear AI Cache") },
+                            enabled = !aiState.isRunning,
                             onClick = {
                                 showActionMenu = false
                                 onClearCache()
                             }
                         )
+                        if (onOpenAiSettings != null) {
+                            DropdownMenuItem(
+                                text = { Text("AI & Model Settings") },
+                                onClick = {
+                                    showActionMenu = false
+                                    onOpenAiSettings()
+                                }
+                            )
+                        }
                     }
                 }
             }

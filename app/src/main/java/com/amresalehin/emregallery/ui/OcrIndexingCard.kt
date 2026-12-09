@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -205,7 +206,7 @@ fun OcrIndexingCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                    .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Circle with OCR Icon matching WelcomeScreen
@@ -353,13 +354,41 @@ fun OcrIndexingCard(
                         }
                     }
 
-                    // Dropdown menu for additional actions (Re-index, Clear Cache)
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                Box {
+                    IconButton(
+                        onClick = { showActionMenu = true },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("ocr_more_actions_button")
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More OCR options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     DropdownMenu(
                         expanded = showActionMenu,
                         onDismissRequest = { showActionMenu = false }
                     ) {
+                        if (ocrState.isRunning) {
+                            DropdownMenuItem(
+                                text = { Text("Stop Indexing") },
+                                onClick = {
+                                    showActionMenu = false
+                                    onStopOcr()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
-                            text = { Text("Re-index All Photos") },
+                            text = { Text(if (ocrState.isAllFolders) "Re-index All Photos" else "Re-index Selected Folders") },
+                            enabled = indexingPhotoCount > 0,
                             onClick = {
                                 showActionMenu = false
                                 onReindexOcr()
@@ -367,6 +396,7 @@ fun OcrIndexingCard(
                         )
                         DropdownMenuItem(
                             text = { Text("Clear OCR Cache") },
+                            enabled = !ocrState.isRunning,
                             onClick = {
                                 showActionMenu = false
                                 onClearCache()

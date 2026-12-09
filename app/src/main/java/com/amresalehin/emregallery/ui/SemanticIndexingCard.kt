@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -135,7 +136,7 @@ fun SemanticIndexingCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                    .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -314,31 +315,66 @@ fun SemanticIndexingCard(
                         }
                     }
 
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                Box {
+                    IconButton(
+                        onClick = { showActionMenu = true },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("semantic_more_actions_button")
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More Search options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     DropdownMenu(
                         expanded = showActionMenu,
                         onDismissRequest = { showActionMenu = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(if (semanticState.isAllFolders) "Re-index All Media" else "Re-index Selected Folders") },
-                            onClick = {
-                                showActionMenu = false
-                                onReindexSemantic()
-                            }
-                        )
+                        if (semanticState.isRunning || isDownloading) {
+                            DropdownMenuItem(
+                                text = { Text(if (isDownloading) "Cancel Download" else "Stop Indexing") },
+                                onClick = {
+                                    showActionMenu = false
+                                    onStopSemantic()
+                                }
+                            )
+                        }
+                        if (semanticState.isModelInstalled) {
+                            DropdownMenuItem(
+                                text = { Text(if (semanticState.isAllFolders) "Re-index All Media" else "Re-index Selected Folders") },
+                                enabled = scopedTotal > 0 && !isDownloading,
+                                onClick = {
+                                    showActionMenu = false
+                                    onReindexSemantic()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Clear Embeddings") },
+                            enabled = !semanticState.isRunning && !isDownloading,
                             onClick = {
                                 showActionMenu = false
                                 onClearEmbeddings()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("Delete Models") },
-                            onClick = {
-                                showActionMenu = false
-                                onDeleteModel()
-                            }
-                        )
+                        if (semanticState.isModelInstalled) {
+                            DropdownMenuItem(
+                                text = { Text("Delete Models") },
+                                enabled = !semanticState.isRunning && !isDownloading,
+                                onClick = {
+                                    showActionMenu = false
+                                    onDeleteModel()
+                                }
+                            )
+                        }
                     }
                 }
             }

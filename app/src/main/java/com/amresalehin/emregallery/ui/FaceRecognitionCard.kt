@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.*
@@ -123,6 +124,7 @@ fun FaceRecognitionCard(
     val isCompleted = isModelInstalled && !currentFindingState.isRunning && !isClusteringActive && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos
 
     var showActionMenu by remember { mutableStateOf(false) }
+    var showTuningDialog by remember { mutableStateOf(false) }
 
     fun selectOption(option: String) {
         when (option) {
@@ -174,7 +176,7 @@ fun FaceRecognitionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                    .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Circular Halo with FaceRecognitionIcon
@@ -384,20 +386,68 @@ fun FaceRecognitionCard(
                         }
                     }
 
-                    // Dropdown menu for additional actions (Rescan, Recluster, Compare)
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                Box {
+                    IconButton(
+                        onClick = { showActionMenu = true },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("face_more_actions_button")
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More Face Recognition options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     DropdownMenu(
                         expanded = showActionMenu,
                         onDismissRequest = { showActionMenu = false }
                     ) {
+                        if (isDownloading) {
+                            DropdownMenuItem(
+                                text = { Text("Cancel Download") },
+                                onClick = {
+                                    showActionMenu = false
+                                    onCancelDownload(selectedEngineId)
+                                }
+                            )
+                        }
+                        if (currentFindingState.isRunning) {
+                            DropdownMenuItem(
+                                text = { Text("Stop Face Scan") },
+                                onClick = {
+                                    showActionMenu = false
+                                    onStopFaceFinding(selectedEngineId)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
-                            text = { Text("Rescan All Photos") },
+                            text = { Text("Rescan Photos…") },
+                            enabled = isModelInstalled && !isDownloading,
                             onClick = {
                                 showActionMenu = false
                                 onRescanRequested(selectedEngineId)
                             }
                         )
+                        if (currentFindingState.failedCount > 0) {
+                            DropdownMenuItem(
+                                text = { Text("Retry Failed (${currentFindingState.failedCount})") },
+                                enabled = !currentFindingState.isRunning && !isDownloading,
+                                onClick = {
+                                    showActionMenu = false
+                                    onRetryFailedFaces(selectedEngineId)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Re-cluster Faces") },
+                            enabled = isModelInstalled && !isClusteringActive && !currentFindingState.isRunning,
                             onClick = {
                                 showActionMenu = false
                                 onClusterFaces(FaceRecognitionSettings.recognitionDistance(context, selectedEngineId), selectedEngineId)
@@ -405,6 +455,7 @@ fun FaceRecognitionCard(
                         )
                         DropdownMenuItem(
                             text = { Text("Reset Clusters") },
+                            enabled = !isClusteringActive && !currentFindingState.isRunning,
                             onClick = {
                                 showActionMenu = false
                                 onResetClusters(selectedEngineId)
@@ -419,6 +470,13 @@ fun FaceRecognitionCard(
                                 }
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Detection & Clustering Tuning…") },
+                            onClick = {
+                                showActionMenu = false
+                                showTuningDialog = true
+                            }
+                        )
                     }
                 }
             }
@@ -587,6 +645,79 @@ fun FaceRecognitionCard(
             }
         }
     }
+    if (showTuningDialog) {
+        var confDraft by remember(selectedEngineId, currentFindingState.detectionConfidence) {
+            mutableFloatStateOf(currentFindingState.detectionConfidence.coerceIn(0.35f, 0.95f))
+        }
+        var minGroupDraft by remember(selectedEngineId, currentClusteringState.minGroupFaces) {
+            mutableIntStateOf(currentClusteringState.minGroupFaces.coerceIn(1, 10))
+        }
+        var distanceDraft by remember(selectedEngineId, currentClusteringState.clusterDistance) {
+            mutableFloatStateOf(currentClusteringState.clusterDistance.coerceIn(0.30f, 0.90f))
+        }
+        AlertDialog(
+            onDismissRequest = { showTuningDialog = false },
+            title = { Text("Face Tuning") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column {
+                        Text(
+                            text = "Detection confidence: ${"%.2f".format(confDraft)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = confDraft,
+                            onValueChange = { confDraft = it },
+                            valueRange = 0.35f..0.95f
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Minimum faces per person: $minGroupDraft",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = minGroupDraft.toFloat(),
+                            onValueChange = { minGroupDraft = it.roundToInt().coerceIn(1, 10) },
+                            valueRange = 1f..10f,
+                            steps = 8
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Cluster distance threshold: ${"%.2f".format(distanceDraft)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = distanceDraft,
+                            onValueChange = { distanceDraft = it },
+                            valueRange = 0.30f..0.90f
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onConfidenceChange(confDraft, selectedEngineId)
+                        onMinGroupFacesChange(minGroupDraft, selectedEngineId)
+                        onClusterDistanceChange(distanceDraft, selectedEngineId)
+                        showTuningDialog = false
+                    }
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTuningDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -598,10 +729,10 @@ private fun FolderChip(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             1.dp,
-            if (isSelected) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .height(38.dp)
@@ -618,7 +749,7 @@ private fun FolderChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -374,22 +375,75 @@ fun IndexingStatusScreen(
                 }
             }
 
-            Surface(
-                onClick = viewModel::refreshCounts,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.size(44.dp)
+            val anyPipelineActive = uiState.ocr.isRunning ||
+                uiState.ai.isRunning ||
+                uiState.semantic.isRunning ||
+                uiState.semantic.isDownloadingModel ||
+                uiState.faceFinding.isRunning ||
+                uiState.enteFaceFinding.isRunning ||
+                uiState.modelDownload.isDownloading ||
+                uiState.enteModelDownload.isDownloading
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = "Refresh status",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (anyPipelineActive) {
+                    Surface(
+                        onClick = {
+                            if (uiState.ocr.isRunning) viewModel.stopOcr()
+                            if (uiState.ai.isRunning) viewModel.stopAiIndexing()
+                            if (uiState.semantic.isRunning || uiState.semantic.isDownloadingModel) viewModel.stopSemanticIndexing()
+                            if (uiState.faceFinding.isRunning) viewModel.stopFaceFinding(BuffaloLFaceEngine.ENGINE_ID)
+                            if (uiState.enteFaceFinding.isRunning) viewModel.stopFaceFinding(com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID)
+                            if (uiState.modelDownload.isDownloading) viewModel.cancelModelDownload(BuffaloLFaceEngine.ENGINE_ID)
+                            if (uiState.enteModelDownload.isDownloading) viewModel.cancelModelDownload(com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID)
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Stop,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Stop all",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = viewModel::refreshCounts,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Refresh status",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

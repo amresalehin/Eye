@@ -681,7 +681,7 @@ private fun DownloadActivityPreview(
         com.amresalehin.emregallery.data.MediaClassifier.extractYouTubeVideoId(item.mediaUrl)
             ?: com.amresalehin.emregallery.data.MediaClassifier.extractYouTubeVideoId(item.sourceUrl)
     }
-    val previewCandidates = remember(item.thumbnailUrl, item.localUri, item.mediaUrl, item.sourceUrl, item.isVideo, item.isAudio, item.isStream, youtubeId) {
+    val previewCandidates = remember(item.thumbnailUrl, item.localUri, item.mediaUrl, item.sourceUrl, item.isVideo, item.isAudio, item.isStream, item.mediaKind, youtubeId) {
         buildList {
             item.thumbnailUrl?.trim()?.takeIf { poster ->
                 poster.isNotEmpty() &&

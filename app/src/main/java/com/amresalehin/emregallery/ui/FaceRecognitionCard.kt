@@ -435,13 +435,13 @@ fun FaceRecognitionCard(
                                 onRescanRequested(selectedEngineId)
                             }
                         )
-                        if (currentFindingState.failedCount > 0) {
+                        if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null) {
                             DropdownMenuItem(
                                 text = { Text("Retry Failed (${currentFindingState.failedCount})") },
                                 enabled = !currentFindingState.isRunning && !isDownloading,
                                 onClick = {
                                     showActionMenu = false
-                                    onRetryFailedFaces(selectedEngineId)
+                                    onRetryFailedFaces.invoke(selectedEngineId)
                                 }
                             )
                         }

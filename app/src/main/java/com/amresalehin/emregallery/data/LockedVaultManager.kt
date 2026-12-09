@@ -152,7 +152,7 @@ class LockedVaultManager(private val context: Context) {
         VaultCrypto.encryptToFile(ByteArrayInputStream(jsonBytes), metaFile)
     }
 
-    private fun generateEncryptedThumbnail(srcUri: Uri, isVideo: Boolean, destThumbFile: File) {
+    private suspend fun generateEncryptedThumbnail(srcUri: Uri, isVideo: Boolean, destThumbFile: File) {
         try {
             val bitmap: Bitmap? = if (isVideo) {
                 VideoThumbnailExtractor.extract(

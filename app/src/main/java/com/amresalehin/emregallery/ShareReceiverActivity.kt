@@ -46,8 +46,8 @@ import kotlinx.coroutines.withContext
  * Translucent share-sheet target that opens directly over the sharing app
  * (e.g. Chrome, Twitter, Instagram, YouTube) without switching applications.
  *
- * - For shared links (`text/*`): opens the translucent downloader bottom sheet.
- * - For shared images/videos (`image/*`, `video/*`): imports the shared media into the gallery.
+ * - For shared text links: opens the translucent downloader bottom sheet.
+ * - For shared images or videos: imports the shared media into the gallery.
  */
 class ShareReceiverActivity : ComponentActivity() {
 

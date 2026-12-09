@@ -52,6 +52,8 @@ class GalleryApplication : Application() {
         super.onCreate()
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.
         LaunchState.warm(this)
+        // Clear any stale KEY_RUNNING=true persisted before a prior process death.
+        IndexingForegroundService.clearStaleRunningState(this)
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isLowRam = activityManager?.isLowRamDevice ?: false
 
@@ -79,7 +81,9 @@ class GalleryApplication : Application() {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "image_cache"))
-                    .maxSizeBytes(1073741824L) // 1GB disk cache
+                    .maxSizePercent(0.02)
+                    .minimumMaxSizeBytes(10L * 1024 * 1024)
+                    .maximumMaxSizeBytes(if (isLowRam) 128L * 1024 * 1024 else 256L * 1024 * 1024)
                     .build()
             }
             .components {

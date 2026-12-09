@@ -2,11 +2,14 @@ package com.amresalehin.emregallery.backup
 
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.SecureRandom
@@ -27,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec
  * derived via PBKDF2WithHmacSHA256 from a user-supplied passphrase and random per-archive salt.
  *
  * Binary envelope layout:
- * - 8 bytes : ASCII magic "EMREBAK1"
+ * - 8 bytes : ASCII magic "EMREBAK2" (header authenticated via GCM AAD) or legacy "EMREBAK1"
  * - 1 byte  : flags (0x01 = AES-256-GCM encrypted)
  * - 4 bytes : big-endian PBKDF2 iteration count
  * - 16 bytes: random salt
@@ -36,11 +39,12 @@ import javax.crypto.spec.SecretKeySpec
  */
 object IntelligenceBackupCrypto {
 
-    private val MAGIC_HEADER = "EMREBAK1".toByteArray(Charsets.US_ASCII)
+    private val MAGIC_HEADER_V1 = "EMREBAK1".toByteArray(Charsets.US_ASCII)
+    private val MAGIC_HEADER_V2 = "EMREBAK2".toByteArray(Charsets.US_ASCII)
     private const val FLAG_ENCRYPTED: Byte = 0x01
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val DEFAULT_ITERATIONS = 120_000
+    private const val DEFAULT_ITERATIONS = 600_000
     private const val MIN_ITERATIONS = 10_000
     private const val MAX_ITERATIONS = 2_000_000
     private const val KEY_LENGTH_BITS = 256
@@ -50,16 +54,35 @@ object IntelligenceBackupCrypto {
     private const val BUFFER_BYTES = 64 * 1024
 
     fun isEncryptedFile(file: File): Boolean {
-        if (!file.isFile || file.length() < MAGIC_HEADER.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES) {
+        if (!file.isFile || file.length() < MAGIC_HEADER_V2.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES) {
             return false
         }
         return runCatching {
             FileInputStream(file).use { input ->
-                val header = ByteArray(MAGIC_HEADER.size)
+                val header = ByteArray(MAGIC_HEADER_V2.size)
                 val read = readFully(input, header)
-                read == MAGIC_HEADER.size && header.contentEquals(MAGIC_HEADER)
+                read == MAGIC_HEADER_V2.size &&
+                    (header.contentEquals(MAGIC_HEADER_V2) || header.contentEquals(MAGIC_HEADER_V1))
             }
         }.getOrDefault(false)
+    }
+
+    private fun buildHeaderBytes(
+        magic: ByteArray,
+        flags: Byte,
+        iterations: Int,
+        salt: ByteArray,
+        iv: ByteArray
+    ): ByteArray {
+        val baos = ByteArrayOutputStream(magic.size + 1 + 4 + salt.size + iv.size)
+        DataOutputStream(baos).use { out ->
+            out.write(magic)
+            out.writeByte(flags.toInt())
+            out.writeInt(iterations)
+            out.write(salt)
+            out.write(iv)
+        }
+        return baos.toByteArray()
     }
 
     fun encryptFileToStream(
@@ -74,17 +97,14 @@ object IntelligenceBackupCrypto {
         val iv = ByteArray(GCM_IV_BYTES).also { random.nextBytes(it) }
         val key = deriveKey(passphrase, salt, iterations)
 
+        val headerBytes = buildHeaderBytes(MAGIC_HEADER_V2, FLAG_ENCRYPTED, iterations, salt, iv)
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.updateAAD(headerBytes)
 
         val bufferedOut = BufferedOutputStream(outputStream, BUFFER_BYTES)
-        val dataOut = DataOutputStream(bufferedOut)
-        dataOut.write(MAGIC_HEADER)
-        dataOut.writeByte(FLAG_ENCRYPTED.toInt())
-        dataOut.writeInt(iterations)
-        dataOut.write(salt)
-        dataOut.write(iv)
-        dataOut.flush()
+        bufferedOut.write(headerBytes)
+        bufferedOut.flush()
 
         CipherOutputStream(bufferedOut, cipher).use { cipherOut ->
             BufferedInputStream(FileInputStream(plainZipFile), BUFFER_BYTES).use { plainIn ->
@@ -103,10 +123,12 @@ object IntelligenceBackupCrypto {
         try {
             BufferedInputStream(FileInputStream(encryptedFile), BUFFER_BYTES).use { bufferedIn ->
                 val dataIn = DataInputStream(bufferedIn)
-                val header = ByteArray(MAGIC_HEADER.size)
-                dataIn.readFully(header)
-                if (!header.contentEquals(MAGIC_HEADER)) {
-                    throw InvalidBackupArchiveException("Not an encrypted Emre Gallery backup file.")
+                val magic = ByteArray(MAGIC_HEADER_V2.size)
+                dataIn.readFully(magic)
+                val authenticateHeader = when {
+                    magic.contentEquals(MAGIC_HEADER_V2) -> true
+                    magic.contentEquals(MAGIC_HEADER_V1) -> false
+                    else -> throw InvalidBackupArchiveException("Not an encrypted Emre Gallery backup file.")
                 }
                 val flags = dataIn.readByte()
                 if (flags != FLAG_ENCRYPTED) {
@@ -124,6 +146,9 @@ object IntelligenceBackupCrypto {
                 val key = deriveKey(passphrase, salt, iterations)
                 val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                if (authenticateHeader) {
+                    cipher.updateAAD(buildHeaderBytes(magic, flags, iterations, salt, iv))
+                }
 
                 BufferedOutputStream(FileOutputStream(destPlainZipFile), BUFFER_BYTES).use { out ->
                     CipherInputStream(bufferedIn, cipher).use { cipherIn ->
@@ -142,7 +167,13 @@ object IntelligenceBackupCrypto {
             if (isAuthenticationFailure(t)) {
                 throw InvalidBackupPassphraseException(t)
             }
-            throw InvalidBackupPassphraseException(t)
+            if (t is EOFException) {
+                throw InvalidBackupArchiveException("Backup archive is truncated or corrupted.", t)
+            }
+            if (t is IOException) {
+                throw InvalidBackupArchiveException("I/O error while decrypting backup archive: ${t.localizedMessage ?: "storage error"}", t)
+            }
+            throw InvalidBackupArchiveException("Failed to decrypt backup archive: ${t.localizedMessage ?: t.javaClass.simpleName}", t)
         }
     }
 

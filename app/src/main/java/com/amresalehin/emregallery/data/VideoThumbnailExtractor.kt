@@ -85,7 +85,9 @@ internal object VideoThumbnailExtractor {
             scaleToFit(firstFrame, targetWidth, targetHeight)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("VideoThumbnailExtractor", "Suppressed exception: ${e.message}", e) }
             null
         } finally {
             runCatching { retriever.release() }

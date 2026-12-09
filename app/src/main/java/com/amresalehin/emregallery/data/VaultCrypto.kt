@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.annotation.VisibleForTesting
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -35,13 +37,24 @@ object VaultCrypto {
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_BYTES = 12
     private const val BUFFER_BYTES = 64 * 1024
+    const val MAX_IN_MEMORY_BYTES = 32 * 1024 * 1024
     private val MAGIC_HEADER = "EMREV1".toByteArray(Charsets.US_ASCII)
+
+    /**
+     * Explicit opt-in for JVM unit tests where AndroidKeyStore does not exist.
+     * Must remain false in production so a transient Keystore error never silently
+     * encrypts vault media with an ephemeral in-memory key.
+     */
+    @VisibleForTesting
+    @Volatile
+    internal var allowInMemoryFallbackForTests: Boolean = false
 
     @Volatile
     private var cachedFallbackKey: SecretKey? = null
 
     private fun getOrCreateSecretKey(): SecretKey {
-        runCatching {
+        var keystoreError: Throwable? = null
+        try {
             val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
             val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
             if (existing != null) return existing
@@ -59,12 +72,21 @@ object VaultCrypto {
                 generator.init(spec)
                 return generator.generateKey()
             }
+        } catch (t: Throwable) {
+            keystoreError = t
         }
-        // Fallback only for JVM unit tests where AndroidKeyStore is unavailable.
-        return cachedFallbackKey ?: synchronized(this) {
-            cachedFallbackKey ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-                .also { cachedFallbackKey = it }
+
+        if (allowInMemoryFallbackForTests) {
+            return cachedFallbackKey ?: synchronized(this) {
+                cachedFallbackKey ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                    .also { cachedFallbackKey = it }
+            }
         }
+
+        throw IllegalStateException(
+            "AndroidKeyStore is unavailable; aborting vault crypto operation to prevent data loss.",
+            keystoreError
+        )
     }
 
     fun isVaultFile(context: Context, file: File): Boolean {
@@ -149,6 +171,26 @@ object VaultCrypto {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
         return CipherInputStream(raw, cipher)
+    }
+
+    /**
+     * Reads a decrypted vault file into memory up to [maxBytes], returning null if the file
+     * exceeds the cap so callers can fall back safely without triggering an OutOfMemoryError.
+     */
+    fun readDecryptedBytesBounded(file: File, maxBytes: Int = MAX_IN_MEMORY_BYTES): ByteArray? {
+        openDecryptedStream(file).use { input ->
+            val out = ByteArrayOutputStream(minOf(file.length().coerceAtLeast(1024L), maxBytes.toLong()).toInt())
+            val chunk = ByteArray(32 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(chunk)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(chunk, 0, read)
+            }
+            return out.toByteArray()
+        }
     }
 
     fun decryptToTempFile(context: Context, srcFile: File, suffix: String = ".tmp"): File {

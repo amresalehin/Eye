@@ -364,7 +364,9 @@ object PpOcrV5ModelManager {
                 destination.outputStream().use { output -> input.copyTo(output) }
             }
             destination.length() >= minBytes
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("PpOcrV5ModelManager", "Suppressed exception: ${e.message}", e) }
             destination.delete()
             false
         }

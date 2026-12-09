@@ -354,7 +354,7 @@ class MediaInboxRepository(private val context: Context) {
                     val thumbnailFile = File(thumbnail.removePrefix("file://"))
                     if (thumbnailFile.exists()) thumbnailFile.delete()
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("MediaInboxRepository", "Suppressed exception: ${e.message}", e) } }
         }
         _stacks.value = _stacks.value.filter { it.id != stackId }
         persist()
@@ -372,7 +372,7 @@ class MediaInboxRepository(private val context: Context) {
                         val thumbnailFile = File(thumbnail.removePrefix("file://"))
                         if (thumbnailFile.exists()) thumbnailFile.delete()
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("MediaInboxRepository", "Suppressed exception: ${e.message}", e) } }
             }
         }
         _stacks.value = emptyList()

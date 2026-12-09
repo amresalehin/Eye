@@ -381,7 +381,9 @@ object PreparedThumbnailCache {
             throw cancelled
         } catch (cancelled: OperationCanceledException) {
             throw CancellationException("Thumbnail fetch cancelled", cancelled)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("PreparedThumbnailCache", "Suppressed exception: ${e.message}", e) }
             null
         }
     }
@@ -499,7 +501,9 @@ object ThumbnailPrewarmManager {
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    runCatching { android.util.Log.w("PreparedThumbnailCache", "Suppressed exception: ${e.message}", e) }
                     // A failed speculative thumbnail is retried naturally on a visible request.
                 }
                 yield()

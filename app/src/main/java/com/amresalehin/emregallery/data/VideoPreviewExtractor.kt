@@ -71,7 +71,9 @@ object VideoPreviewExtractor {
                     else runCatching { temporary.delete() }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("VideoPreviewExtractor", "Suppressed exception: ${e.message}", e) }
             // The download remains valid even when the device codec cannot decode a preview.
         } finally {
             runCatching { retriever?.release() }

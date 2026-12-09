@@ -70,6 +70,21 @@ class IntelligenceBackupTest {
             } catch (_: BackupPassphraseRequiredException) {
                 // expected
             }
+
+            // Truncated archive must throw InvalidBackupArchiveException, NOT InvalidBackupPassphraseException
+            val truncated = File(tempDir, "truncated.emrebak").apply {
+                writeBytes(encrypted.readBytes().copyOf(20))
+            }
+            try {
+                IntelligenceBackupCrypto.decryptFileToFile(
+                    encryptedFile = truncated,
+                    destPlainZipFile = badDecrypted,
+                    passphrase = "correct-horse-battery".toCharArray()
+                )
+                fail("Expected InvalidBackupArchiveException")
+            } catch (_: InvalidBackupArchiveException) {
+                assertFalse(badDecrypted.exists())
+            }
         } finally {
             tempDir.deleteRecursively()
         }

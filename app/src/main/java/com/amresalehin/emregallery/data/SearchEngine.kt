@@ -1099,13 +1099,13 @@ class SearchEngine(private val context: Context) {
                     if (freeText.isBlank()) emptyMap()
                     else try { aiStore.searchCompleted(freeText) }
                     catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { emptyMap() }
+                    catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("SearchEngine", "Suppressed exception: ${e.message}", e) }; emptyMap() }
                 }
                 val ocr = async(Dispatchers.IO) {
                     if (freeText.isBlank()) emptySet()
                     else try { TesseractOcr.searchCachedResults(context, freeText) }
                     catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { emptySet() }
+                    catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("SearchEngine", "Suppressed exception: ${e.message}", e) }; emptySet() }
                 }
                 val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
                 val semantic = async(Dispatchers.IO) {

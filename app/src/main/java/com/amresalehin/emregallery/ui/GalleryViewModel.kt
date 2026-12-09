@@ -481,11 +481,20 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefs.clearRecentSearches() }
     }
 
+    val lockedFolderLockoutUntilMillis = prefs.lockedFolderLockoutUntilMillis
+    val needsLegacyPinMigration = prefs.needsLegacyPinMigration
+
     fun setLockedFolderPin(pin: String) {
         viewModelScope.launch { prefs.setLockedFolderPin(pin) }
     }
 
     suspend fun verifyLockedFolderPin(pin: String): Boolean = prefs.verifyLockedFolderPin(pin)
+
+    suspend fun getPinLockoutRemainingMillis(): Long = prefs.getPinLockoutRemainingMillis()
+
+    fun resetPinLockout() {
+        viewModelScope.launch { prefs.resetPinLockout() }
+    }
 
     fun setOcrModel(model: String) {
         viewModelScope.launch { prefs.setOcrModel(model) }

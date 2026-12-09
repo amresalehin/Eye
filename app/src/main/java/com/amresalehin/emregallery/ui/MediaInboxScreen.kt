@@ -1130,7 +1130,7 @@ fun ImageStackCard(
                             val raw = stack.sourceDomain.ifBlank {
                                 try {
                                     Uri.parse(stack.sourceUrl).host.orEmpty()
-                                } catch (_: Exception) { "" }
+                                } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("MediaInboxScreen", "Suppressed exception: ${e.message}", e) }; "" }
                             }
                             raw.removePrefix("www.").lowercase().trim()
                         }

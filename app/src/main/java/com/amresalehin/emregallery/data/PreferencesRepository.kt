@@ -179,8 +179,12 @@ class PreferencesRepository(context: Context) {
     // --- Vault & Security ---
     val lockedFolderPinHash: Flow<String?> get() = vaultPrefs.lockedFolderPinHash
     val lockedFolderBiometricEnabled: Flow<Boolean> get() = vaultPrefs.lockedFolderBiometricEnabled
+    val lockedFolderLockoutUntilMillis: Flow<Long> get() = vaultPrefs.lockedFolderLockoutUntilMillis
+    val needsLegacyPinMigration: Flow<Boolean> get() = vaultPrefs.needsLegacyPinMigration
     suspend fun setLockedFolderPin(pin: String) = vaultPrefs.setLockedFolderPin(pin)
     suspend fun verifyLockedFolderPin(pin: String): Boolean = vaultPrefs.verifyLockedFolderPin(pin)
+    suspend fun getPinLockoutRemainingMillis(): Long = vaultPrefs.getPinLockoutRemainingMillis()
+    suspend fun resetPinLockout() = vaultPrefs.resetPinLockout()
     suspend fun clearLockedFolderPin() = vaultPrefs.clearLockedFolderPin()
     suspend fun setLockedFolderBiometricEnabled(enabled: Boolean) = vaultPrefs.setLockedFolderBiometricEnabled(enabled)
 

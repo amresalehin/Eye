@@ -66,7 +66,9 @@ class BrowserBlobCaptureStore(context: Context) {
             activeTempFilePaths.add(runCatching { temporaryFile.canonicalPath }.getOrDefault(temporaryFile.absolutePath))
             sessions[id] = CaptureSession(temporaryFile, output, normalizedMime, finalName, expectedBytes)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("BrowserBlobCaptureStore", "Suppressed exception: ${e.message}", e) }
             false
         }
     }
@@ -86,7 +88,9 @@ class BrowserBlobCaptureStore(context: Context) {
             session.output.write(decoded)
             session.writtenBytes += decoded.size
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("BrowserBlobCaptureStore", "Suppressed exception: ${e.message}", e) }
             abortCaptureInternal(id)
             false
         }
@@ -147,7 +151,9 @@ class BrowserBlobCaptureStore(context: Context) {
                     "captured_mime_type" to session.mimeType
                 )
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("BrowserBlobCaptureStore", "Suppressed exception: ${e.message}", e) }
             runCatching { session.output.close() }
             runCatching { session.temporaryFile.delete() }
             null

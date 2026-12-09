@@ -497,7 +497,7 @@ object ImageDimensionProber {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; runCatching { android.util.Log.w("MediaScraperDrawer", "Suppressed exception: ${e.message}", e) } }
             null
         }
     }
@@ -710,7 +710,9 @@ object VideoDurationProber {
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
                 ?.takeIf { it > 0L }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaScraperDrawer", "Suppressed exception: ${e.message}", e) }
             null
         } finally {
             runCatching { retriever.release() }

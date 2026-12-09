@@ -117,7 +117,9 @@ class OcrBackgroundWorker(
                 TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
                 // Skip individual unreadable images; already-saved items remain checkpointed.
             }
             yield()

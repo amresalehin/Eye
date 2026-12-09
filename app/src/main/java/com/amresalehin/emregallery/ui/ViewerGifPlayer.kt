@@ -184,8 +184,8 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
                     if (com.amresalehin.emregallery.data.VaultCrypto.isVaultFile(appContext, file) &&
                         com.amresalehin.emregallery.data.VaultCrypto.isEncrypted(file)
                     ) {
-                        val bytes = com.amresalehin.emregallery.data.VaultCrypto.openDecryptedStream(file).use { it.readBytes() }
-                        ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                        val bytes = com.amresalehin.emregallery.data.VaultCrypto.readDecryptedBytesBounded(file)
+                        bytes?.let { ImageDecoder.createSource(java.nio.ByteBuffer.wrap(it)) }
                     } else {
                         ImageDecoder.createSource(file)
                     }

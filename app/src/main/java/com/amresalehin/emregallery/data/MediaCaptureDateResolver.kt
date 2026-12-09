@@ -349,7 +349,9 @@ object MediaCaptureDateResolver {
             parseMetadataDateTimeMillis(
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaCaptureDateResolver", "Suppressed exception: ${e.message}", e) }
             null
         } finally {
             runCatching { retriever.release() }

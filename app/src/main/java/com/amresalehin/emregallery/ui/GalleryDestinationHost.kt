@@ -4,8 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -44,6 +51,41 @@ fun GalleryDestinationHost(
 ) {
     val baseDestination = navState.baseDestination
     val media = mediaState.media
+    val hostContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Re-lock the vault whenever the app moves to the background (Home / app switch / screen off).
+    DisposableEffect(lifecycleOwner, navState.isLockedFolderUnlocked, navState.destination, baseDestination) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && navState.isLockedFolderUnlocked) {
+                viewModel.navigation.setLockedFolderUnlocked(false)
+                if (navState.destination == Destination.VIEWER && baseDestination == Destination.LOCKED_FOLDER) {
+                    onBack()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Prevent screenshots and Recents thumbnails while viewing Locked Folder or unlocked vault media.
+    val isVaultSurfaceActive =
+        baseDestination == Destination.LOCKED_FOLDER ||
+            navState.destination == Destination.LOCKED_FOLDER ||
+            navState.isLockedFolderUnlocked
+    DisposableEffect(hostContext, isVaultSurfaceActive) {
+        val window = (hostContext as? Activity)?.window
+        if (isVaultSurfaceActive) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (isVaultSurfaceActive) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
 
     // Retain AlbumsScreen off-screen once visited to preserve scroll and remembered UI state.
     if (navState.hasOpenedAlbumsScreen || baseDestination == Destination.ALBUMS) {
@@ -244,6 +286,8 @@ fun GalleryDestinationHost(
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val lockedPresentation by viewModel.prefsSlices.lockedFolder.collectAsStateWithLifecycle()
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
+            val needsLegacyPinMigration by viewModel.needsLegacyPinMigration.collectAsStateWithLifecycle(initialValue = false)
+            val lockoutUntilMillis by viewModel.lockedFolderLockoutUntilMillis.collectAsStateWithLifecycle(initialValue = 0L)
             val legacyLocked by produceState(initialValue = emptyList(), media, collections.hidden, collections.inBin) {
                 value = if (media.size <= 150) {
                     GalleryMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
@@ -283,6 +327,10 @@ fun GalleryDestinationHost(
                 onVerifyPin = { pin -> viewModel.verifyLockedFolderPin(pin) },
                 onUnlockSuccess = { viewModel.navigation.setLockedFolderUnlocked(true) },
                 onLockAgain = { viewModel.navigation.setLockedFolderUnlocked(false) },
+                needsLegacyPinMigration = needsLegacyPinMigration,
+                lockoutUntilMillis = lockoutUntilMillis,
+                onGetLockoutRemainingMillis = { viewModel.getPinLockoutRemainingMillis() },
+                onResetPinLockout = { viewModel.resetPinLockout() },
                 sortOrder = lockedPresentation.sortOrder,
                 groupBy = lockedPresentation.groupBy,
                 gridColumns = lockedPresentation.gridColumns,

@@ -51,7 +51,9 @@ fun requestAllFilesAccess(context: Context) {
                 android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                 Uri.parse("package:${context.packageName}")
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaFormatUtils", "Suppressed exception: ${e.message}", e) }
             android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
         }
         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)

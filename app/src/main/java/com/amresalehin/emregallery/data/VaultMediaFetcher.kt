@@ -1,8 +1,10 @@
 package com.amresalehin.emregallery.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.util.Log
 import android.webkit.MimeTypeMap
 import coil.ImageLoader
 import coil.decode.DataSource
@@ -14,13 +16,15 @@ import coil.fetch.SourceResult
 import coil.request.Options
 import coil.size.Dimension
 import okio.Buffer
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 
 /**
  * Coil fetcher for encrypted Locked Vault media files.
- * Decrypts images/GIFs into an in-memory buffer for Coil decoding and temporarily extracts
- * video thumbnails without leaving decrypted copies on disk.
+ * Prefers compact encrypted thumbnails generated at lock time for grid previews and video
+ * thumbnails, falling back to bounded in-memory decryption for full-resolution images.
  */
 class VaultMediaFetcher(
     private val context: Context,
@@ -29,13 +33,46 @@ class VaultMediaFetcher(
     private val options: Options
 ) : Fetcher {
 
+    companion object {
+        private const val TAG = "VaultMediaFetcher"
+        private const val THUMB_MAX_BYTES = 2 * 1024 * 1024
+        private const val THUMB_REQUEST_LIMIT_PX = 512
+    }
+
+    private fun decodeEncryptedThumb(thumbFile: File): SourceResult? {
+        if (!thumbFile.isFile || thumbFile.length() <= 0L) return null
+        return try {
+            val bytes = VaultCrypto.readDecryptedBytesBounded(thumbFile, THUMB_MAX_BYTES) ?: return null
+            val buffer = Buffer().apply { write(bytes) }
+            SourceResult(
+                source = ImageSource(buffer, context),
+                mimeType = "image/jpeg",
+                dataSource = DataSource.DISK
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to decode encrypted vault thumbnail ${thumbFile.name}", e)
+            null
+        }
+    }
+
     override suspend fun fetch(): FetchResult? {
         if (!file.isFile) return null
-        val isVideo = VideoThumbnailExtractor.looksLikeVideoUri(uri)
+        val existingThumb = LockedVaultManager.findThumbnailFileFor(file)
+        val reqWidth = (options.size.width as? Dimension.Pixels)?.px
+        val reqHeight = (options.size.height as? Dimension.Pixels)?.px
+        val isThumbnailRequest =
+            (reqWidth != null && reqWidth <= THUMB_REQUEST_LIMIT_PX) ||
+                (reqHeight != null && reqHeight <= THUMB_REQUEST_LIMIT_PX)
+
+        val isVideo = LockedVaultManager.isVideoThumbFile(existingThumb) || VideoThumbnailExtractor.looksLikeVideoUri(uri)
         if (isVideo) {
-            val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(96, 512) ?: 360
-            val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(96, 512) ?: 360
-            val ext = file.extension.ifBlank { "mp4" }
+            // Fast path: use the compact encrypted thumbnail generated at lock time without decrypting the video.
+            existingThumb?.let { decodeEncryptedThumb(it) }?.let { return it }
+
+            // Legacy fallback: extract once from a temporary decrypted copy, then cache the encrypted thumbnail.
+            val widthPx = reqWidth?.coerceIn(96, 512) ?: 360
+            val heightPx = reqHeight?.coerceIn(96, 512) ?: 360
+            val ext = file.extension.takeIf { it.isNotBlank() && !it.equals("enc", ignoreCase = true) } ?: "mp4"
             val tempFile = VaultCrypto.decryptToTempFile(context, file, ".$ext")
             return try {
                 val bitmap = VideoThumbnailExtractor.extract(
@@ -44,6 +81,14 @@ class VaultMediaFetcher(
                     widthPx = widthPx,
                     heightPx = heightPx
                 ) ?: return null
+                // Lazily persist encrypted thumbnail so subsequent grid loads never decrypt the whole video again.
+                val targetThumb = LockedVaultManager.thumbnailFileFor(file, isVideo = true)
+                runCatching {
+                    val baos = ByteArrayOutputStream()
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)) {
+                        VaultCrypto.encryptToFile(ByteArrayInputStream(baos.toByteArray()), targetThumb)
+                    }
+                }
                 DrawableResult(
                     drawable = BitmapDrawable(context.resources, bitmap),
                     isSampled = true,
@@ -54,17 +99,22 @@ class VaultMediaFetcher(
             }
         }
 
-        val buffer = Buffer()
-        VaultCrypto.openDecryptedStream(file).use { input ->
-            val chunk = ByteArray(32 * 1024)
-            while (true) {
-                val read = input.read(chunk)
-                if (read <= 0) break
-                buffer.write(chunk, 0, read)
-            }
+        // For grid thumbnails of images/GIFs (or oversized files), prefer the compact encrypted thumbnail.
+        if (isThumbnailRequest || file.length() > VaultCrypto.MAX_IN_MEMORY_BYTES) {
+            existingThumb?.let { decodeEncryptedThumb(it) }?.let { return it }
         }
-        val mimeType = MimeTypeMap.getSingleton()
-            .getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
+
+        val decryptedBytes = VaultCrypto.readDecryptedBytesBounded(file, VaultCrypto.MAX_IN_MEMORY_BYTES)
+        if (decryptedBytes == null) {
+            Log.w(TAG, "Vault image ${file.name} exceeds in-memory cap (${VaultCrypto.MAX_IN_MEMORY_BYTES} bytes); falling back to thumbnail")
+            return existingThumb?.let { decodeEncryptedThumb(it) }
+        }
+
+        val buffer = Buffer().apply { write(decryptedBytes) }
+        val mimeType = file.extension
+            .takeIf { it.isNotBlank() && !it.equals("enc", ignoreCase = true) }
+            ?.lowercase(Locale.ROOT)
+            ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
         return SourceResult(
             source = ImageSource(buffer, context),
             mimeType = mimeType,

@@ -164,6 +164,10 @@ fun LockedFolderScreen(
     onVerifyPin: suspend (String) -> Boolean,
     onUnlockSuccess: () -> Unit,
     onLockAgain: () -> Unit,
+    needsLegacyPinMigration: Boolean = false,
+    lockoutUntilMillis: Long = 0L,
+    onGetLockoutRemainingMillis: suspend () -> Long = { 0L },
+    onResetPinLockout: () -> Unit = {},
     sortOrder: String = "date_taken_desc",
     groupBy: String = "none",
     gridColumns: Int = 2,
@@ -250,6 +254,10 @@ fun LockedFolderScreen(
     if (!isUnlocked) {
         LockedFolderAuthView(
             hasPinSet = hasPinSet,
+            needsLegacyPinMigration = needsLegacyPinMigration,
+            lockoutUntilMillis = lockoutUntilMillis,
+            onGetLockoutRemainingMillis = onGetLockoutRemainingMillis,
+            onResetPinLockout = onResetPinLockout,
             onBack = onBack,
             onSetPin = onSetPin,
             onVerifyPin = onVerifyPin,
@@ -835,6 +843,10 @@ private fun LockedMediaDetails(
 @Composable
 private fun LockedFolderAuthView(
     hasPinSet: Boolean,
+    needsLegacyPinMigration: Boolean = false,
+    lockoutUntilMillis: Long = 0L,
+    onGetLockoutRemainingMillis: suspend () -> Long = { 0L },
+    onResetPinLockout: () -> Unit = {},
     onBack: () -> Unit,
     onSetPin: (String) -> Unit,
     onVerifyPin: suspend (String) -> Boolean,
@@ -848,26 +860,53 @@ private fun LockedFolderAuthView(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     var hasAutoPromptedBiometric by remember { mutableStateOf(false) }
+    var lockoutRemainingSeconds by remember { mutableStateOf(0L) }
 
     val biometricAvailable = remember(context) { BiometricAuthHelper.isBiometricAvailable(context) }
+
+    LaunchedEffect(lockoutUntilMillis) {
+        while (true) {
+            val remainingMs = (lockoutUntilMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+            val remainingSec = (remainingMs + 999L) / 1000L
+            lockoutRemainingSeconds = remainingSec
+            if (remainingSec > 0L) {
+                errorMessage = "Too many attempts. Try again in ${remainingSec}s."
+                delay(1000L)
+            } else {
+                if (errorMessage?.startsWith("Too many attempts.") == true) {
+                    errorMessage = null
+                }
+                break
+            }
+        }
+    }
+
+    LaunchedEffect(needsLegacyPinMigration) {
+        if (needsLegacyPinMigration && errorMessage == null) {
+            errorMessage = "Enter your PIN once to upgrade vault security."
+        }
+    }
 
     // Trigger biometric authentication safely
     val launchBiometricAuth = {
         val activity = context as? FragmentActivity
-        if (activity != null) {
+        if (activity != null && !needsLegacyPinMigration && lockoutRemainingSeconds <= 0L) {
             BiometricAuthHelper.authenticate(
                 activity = activity,
                 title = "Unlock Locked Folder",
                 subtitle = "Authenticate to access private media",
-                onSuccess = { onUnlockSuccess() },
+                onSuccess = {
+                    onResetPinLockout()
+                    onUnlockSuccess()
+                },
                 onError = { err -> errorMessage = err }
             )
         }
     }
 
     // Auto-launch biometric prompt ONLY ONCE when initially opening the Locked Folder with an existing PIN
-    LaunchedEffect(Unit) {
-        if (hasPinSet && biometricAvailable && !hasAutoPromptedBiometric) {
+    LaunchedEffect(needsLegacyPinMigration, lockoutRemainingSeconds) {
+        if (hasPinSet && biometricAvailable && !hasAutoPromptedBiometric && !needsLegacyPinMigration && lockoutRemainingSeconds <= 0L) {
             hasAutoPromptedBiometric = true
             delay(300)
             launchBiometricAuth()
@@ -875,7 +914,7 @@ private fun LockedFolderAuthView(
     }
 
     val onDigitClick: (String) -> Unit = { digit ->
-        if (enteredPin.length < 6 && !isVerifying) {
+        if (enteredPin.length < 6 && !isVerifying && lockoutRemainingSeconds <= 0L) {
             val newPin = enteredPin + digit
             enteredPin = newPin
 
@@ -888,7 +927,14 @@ private fun LockedFolderAuthView(
                     if (verified) {
                         onUnlockSuccess()
                     } else {
-                        errorMessage = "Incorrect PIN. Try again."
+                        val remMs = onGetLockoutRemainingMillis()
+                        if (remMs > 0L) {
+                            val remSec = (remMs + 999L) / 1000L
+                            lockoutRemainingSeconds = remSec
+                            errorMessage = "Too many attempts. Try again in ${remSec}s."
+                        } else {
+                            errorMessage = "Incorrect PIN. Try again."
+                        }
                         enteredPin = ""
                     }
                 }

@@ -1,18 +1,19 @@
 package com.amresalehin.emregallery
 
+import android.content.ContentValues
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,33 +24,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.BrowserTabIntent
+import androidx.lifecycle.lifecycleScope
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.ui.DownloaderResultsPage
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.withContext
 
 /**
  * Translucent share-sheet target that opens directly over the sharing app
  * (e.g. Chrome, Twitter, Instagram, YouTube) without switching applications.
  *
- * It immediately extracts media from the shared link and displays a bottom
- * drawer for selecting and downloading media in the background.
+ * - For shared links (`text/*`): opens the translucent downloader bottom sheet.
+ * - For shared images/videos (`image/*`, `video/*`): imports the shared media into the gallery.
  */
 class ShareReceiverActivity : ComponentActivity() {
 
@@ -59,9 +57,15 @@ class ShareReceiverActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val sharedMediaUri = extractSharedMediaUri(intent)
+        if (sharedMediaUri != null) {
+            importSharedMedia(sharedMediaUri, intent?.type)
+            return
+        }
+
         val extracted = extractUrlFromIntent(intent)
         if (extracted == null) {
-            Toast.makeText(this, "No valid link found in shared content", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No valid link or media found in shared content", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -77,39 +81,130 @@ class ShareReceiverActivity : ComponentActivity() {
                 val currentUrl by sharedUrlState
 
                 EmreGalleryTheme(theme = theme, surfaceColor = Color.Transparent) {
-                if (currentUrl != null) {
-                    ShareReceiverScreen(
-                        url = currentUrl!!,
-                        onDismiss = {
-                            finishWithFade()
-                        },
-                        onDownloadComplete = {
-                            Toast.makeText(
-                                applicationContext,
-                                "Download queued in background",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            finishWithFade()
-                        }
-                    )
+                    if (currentUrl != null) {
+                        ShareReceiverScreen(
+                            url = currentUrl!!,
+                            onDismiss = {
+                                finishWithFade()
+                            },
+                            onDownloadComplete = {
+                                Toast.makeText(
+                                    applicationContext,
+                                    "Download queued in background",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                finishWithFade()
+                            }
+                        )
+                    }
                 }
             }
-        }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val sharedMediaUri = extractSharedMediaUri(intent)
+        if (sharedMediaUri != null) {
+            importSharedMedia(sharedMediaUri, intent.type)
+            return
+        }
         val extracted = extractUrlFromIntent(intent)
         if (extracted != null) {
             sharedUrlState.value = extracted
         }
     }
 
+    private fun extractSharedMediaUri(intent: Intent?): Uri? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val mime = intent.type?.lowercase() ?: return null
+        if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    }
+
+    private fun importSharedMedia(sourceUri: Uri, intentMimeType: String?) {
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                var insertedUri: Uri? = null
+                try {
+                    val resolvedMime = contentResolver.getType(sourceUri)
+                        ?: intentMimeType
+                        ?: "image/jpeg"
+                    val isVideo = resolvedMime.startsWith("video/", ignoreCase = true)
+                    val displayName = resolveDisplayName(sourceUri, isVideo)
+                    val collection = if (isVideo) {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    } else {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    val targetDir = if (isVideo) {
+                        "${Environment.DIRECTORY_MOVIES}/EmreGallery"
+                    } else {
+                        "${Environment.DIRECTORY_PICTURES}/EmreGallery"
+                    }
+                    val cv = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, targetDir)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    insertedUri = contentResolver.insert(collection, cv) ?: return@withContext false
+                    var copied = 0L
+                    contentResolver.openInputStream(sourceUri)?.use { input ->
+                        contentResolver.openOutputStream(insertedUri)?.use { output ->
+                            copied = input.copyTo(output, 64 * 1024)
+                        }
+                    }
+                    if (copied <= 0L) {
+                        runCatching { contentResolver.delete(insertedUri, null, null) }
+                        return@withContext false
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cv.clear()
+                        cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        contentResolver.update(insertedUri, cv, null, null)
+                    }
+                    true
+                } catch (e: Exception) {
+                    runCatching { insertedUri?.let { contentResolver.delete(it, null, null) } }
+                    Log.e(TAG, "Failed to import shared media from $sourceUri", e)
+                    false
+                }
+            }
+            Toast.makeText(
+                applicationContext,
+                if (saved) "Saved shared media to Emre Gallery" else "Could not save shared media",
+                Toast.LENGTH_SHORT
+            ).show()
+            finish()
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri, isVideo: Boolean): String {
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        val ext = if (isVideo) "mp4" else "jpg"
+        return "Shared_${System.currentTimeMillis()}.$ext"
+    }
+
     private fun extractUrlFromIntent(intent: Intent?): String? {
-        if (intent == null) return null
-        val action = intent.action
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_VIEW) return null
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
 
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             ?: intent.dataString
@@ -122,12 +217,16 @@ class ShareReceiverActivity : ComponentActivity() {
 
     private fun finishWithFade() {
         finish()
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, android.R.anim.fade_out)
         } else {
             @Suppress("DEPRECATION")
             overridePendingTransition(0, android.R.anim.fade_out)
         }
+    }
+
+    companion object {
+        private const val TAG = "ShareReceiverActivity"
     }
 }
 
@@ -219,6 +318,5 @@ private fun ShareReceiverScreen(
                 )
             }
         }
-
     }
 }

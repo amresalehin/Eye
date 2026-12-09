@@ -239,7 +239,9 @@ object MediaClassifier {
                 !STREAMING_SLICE_PARAMS.contains(key)
             }
             if (remainingParams.isEmpty()) base else "$base?${remainingParams.joinToString("&")}"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
             url
         }
     }
@@ -347,13 +349,17 @@ object MediaClassifier {
             } else {
                 null
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
             // Fallback with java.net.URL
             try {
                 val base = URL(if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) "https://$baseUrl" else baseUrl)
                 val resolved = URL(base, trimmed).toString()
                 if (resolved.startsWith("http://") || resolved.startsWith("https://")) resolved else null
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
                 null
             }
         }
@@ -389,7 +395,9 @@ object MediaClassifier {
             val isAlphabeticTld = tld.length >= 2 && tld.all { it.isLetter() }
             val isIp = parts.size == 4 && parts.all { it.toIntOrNull()?.let { n -> n in 0..255 } == true }
             isAlphabeticTld || isIp
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
             false
         }
     }
@@ -418,7 +426,9 @@ object MediaClassifier {
             }
             val uri = URI(normalized)
             uri.host?.removePrefix("www.") ?: ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
             ""
         }
     }
@@ -478,7 +488,9 @@ object MediaClassifier {
                 null
             )
             cleanUri.toString()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
             cleaned
         }
     }
@@ -962,7 +974,9 @@ object MediaClassifier {
 
             val normalizedPath = try {
                 java.net.URLDecoder.decode(basePart, "UTF-8").lowercase(Locale.ROOT)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
                 basePart.lowercase(Locale.ROOT)
             }
 
@@ -1055,7 +1069,9 @@ object MediaClassifier {
             } else ""
 
             if (filteredQuery.isEmpty()) normalizedFormatPath else "$normalizedFormatPath?$filteredQuery"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaClassifier", "Suppressed exception: ${e.message}", e) }
             url.lowercase(Locale.ROOT)
         }
     }

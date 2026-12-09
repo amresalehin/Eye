@@ -102,7 +102,9 @@ class MediaStoreThumbnailFetcher(
             throw cancelled
         } catch (cancelled: OperationCanceledException) {
             throw CancellationException("MediaStore thumbnail request cancelled", cancelled)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaStoreThumbnailFetcher", "Suppressed exception: ${e.message}", e) }
             null
         } finally {
             cancellationHandle?.dispose()

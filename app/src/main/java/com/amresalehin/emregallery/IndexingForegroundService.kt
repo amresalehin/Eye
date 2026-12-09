@@ -94,6 +94,7 @@ class IndexingForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.backgroundIndexingDispatcher)
     private val taskJobs = ConcurrentHashMap<String, Job>()
     private val pauseSignals = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
+    private val timedOutTasks = ConcurrentHashMap.newKeySet<String>()
     private val prefs by lazy { getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE) }
 
     private fun pauseSignalFor(task: String): MutableStateFlow<Boolean> =
@@ -134,8 +135,13 @@ class IndexingForegroundService : Service() {
             return START_NOT_STICKY
         }
         if (action == ACTION_PAUSE) {
-            val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
-            for (t in targets) {
+            val activeTargets = (if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList())
+                .filter { taskJobs[it]?.isActive == true }
+            if (activeTargets.isEmpty()) {
+                stopServiceIfIdle()
+                return START_NOT_STICKY
+            }
+            for (t in activeTargets) {
                 pauseSignalFor(t).value = true
                 updateState(task = t, paused = true)
             }
@@ -143,8 +149,13 @@ class IndexingForegroundService : Service() {
             return START_NOT_STICKY
         }
         if (action == ACTION_RESUME) {
-            val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
-            for (t in targets) {
+            val activeTargets = (if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList())
+                .filter { taskJobs[it]?.isActive == true }
+            if (activeTargets.isEmpty()) {
+                stopServiceIfIdle()
+                return START_NOT_STICKY
+            }
+            for (t in activeTargets) {
                 pauseSignalFor(t).value = false
                 updateState(task = t, paused = false)
             }
@@ -227,7 +238,9 @@ class IndexingForegroundService : Service() {
                 }
                 updateState(task = taskKey, running = false, paused = false, error = finalError)
             } catch (cancelled: CancellationException) {
-                updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
+                if (!timedOutTasks.remove(taskKey) && cancelled.message != TIMEOUT_CANCEL_REASON) {
+                    updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
+                }
                 throw cancelled
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
@@ -341,7 +354,9 @@ class IndexingForegroundService : Service() {
                 TesseractOcr.saveCachedResults(this, mediaUri, results)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                runCatching { android.util.Log.w("IndexingForegroundService", "Suppressed exception: ${e.message}", e) }
                 // Failed images are attempted once per run; successful results remain checkpointed.
             }
             completed++
@@ -1166,11 +1181,19 @@ class IndexingForegroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         android.util.Log.w("IndexingService", "Foreground service timeout reached (type=$fgsType); stopping gracefully")
+        val resumableTasks = mutableListOf<String>()
         for ((taskKey, job) in taskJobs.entries.toList()) {
+            timedOutTasks.add(taskKey)
             taskJobs.remove(taskKey, job)
-            job.cancel(CancellationException("Foreground service time limit reached"))
+            job.cancel(CancellationException(TIMEOUT_CANCEL_REASON))
             pauseSignalFor(taskKey).value = false
             updateState(task = taskKey, running = false, paused = false, error = "Paused by Android background time limit")
+            if (taskKey in RESUMABLE_TASKS) {
+                resumableTasks.add(taskKey)
+            }
+        }
+        if (resumableTasks.isNotEmpty()) {
+            IndexingResumeWorker.enqueue(applicationContext, resumableTasks)
         }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
@@ -1351,6 +1374,23 @@ class IndexingForegroundService : Service() {
         fun cancel(context: Context, task: String? = null) = command(context, ACTION_CANCEL) {
             if (task != null) putExtra(EXTRA_TASK, task)
         }
+        private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
+        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC)
+
+        fun isTaskActiveInProcess(task: String): Boolean =
+            _taskStates.value[task]?.running == true
+
+        fun clearStaleRunningState(context: Context) {
+            if (_taskStates.value.values.any { it.running }) return
+            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            if (sp.getBoolean(KEY_RUNNING, false) || sp.getBoolean(KEY_PAUSED, false)) {
+                sp.edit()
+                    .putBoolean(KEY_RUNNING, false)
+                    .putBoolean(KEY_PAUSED, false)
+                    .apply()
+            }
+        }
+
         fun status(context: Context) = command(context, ACTION_STATUS)
     }
 }

@@ -938,10 +938,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
         // The foreground service owns the shared face DB. Reject a stale UI action even if
         // its StateFlow hasn't yet reflected a newly started indexing job.
-        val prefs = context.getSharedPreferences(IndexingForegroundService.STATE_PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false) &&
-            prefs.getString(IndexingForegroundService.KEY_TASK, "") == "face"
-        ) return
+        if (IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_FACE)) return
 
         val modelVersion = if (engineId == EnteFaceConstants.ENGINE_ID) {
             EnteFaceConstants.MODEL_VERSION

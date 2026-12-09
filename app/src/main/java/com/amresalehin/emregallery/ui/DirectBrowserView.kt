@@ -1410,7 +1410,9 @@ fun DirectBrowserView(
                                     onMediaFound = { rawUrl, mimeHint ->
                                         if (seenRawUrls.size < 2500 && seenRawUrls.add(rawUrl)) {
                                             val base = activeBaseUrlRef.get()
-                                            if (base.isNotBlank()) {
+                                            if (base.startsWith("https://", ignoreCase = true) ||
+                                                base.startsWith("http://", ignoreCase = true)
+                                            ) {
                                                 pendingCandidateChannel.trySend(
                                                     PendingBrowserMediaCandidate(
                                                         rawUrl = rawUrl,

@@ -1,0 +1,97 @@
+package com.amresalehin.emregallery
+
+import android.content.Context
+import android.util.Log
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
+
+/**
+ * Resumes interrupted background indexing tasks after Android 15+ enforces the
+ * foreground-service dataSync time limit via [IndexingForegroundService.onTimeout].
+ */
+class IndexingResumeWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val tasks = inputData.getStringArray(KEY_TASKS)?.toList().orEmpty()
+        if (tasks.isEmpty()) return Result.success()
+
+        return try {
+            val prefs = PreferencesRepository.getInstance(applicationContext)
+            for (task in tasks) {
+                when (task) {
+                    IndexingForegroundService.TASK_OCR -> {
+                        val languages = runCatching { prefs.ocrLanguages.first().toList() }.getOrDefault(listOf("eng"))
+                        val mlKit = runCatching { prefs.mlKitLanguages.first().toList() }.getOrDefault(listOf("en"))
+                        val ppOcr = runCatching { prefs.ppOcrScriptPacks.first().toList() }.getOrDefault(listOf("en"))
+                        val model = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
+                        val engine = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
+                        IndexingForegroundService.startOcr(
+                            context = applicationContext,
+                            languages = languages,
+                            rescanAll = false,
+                            modelId = model,
+                            engineId = engine,
+                            mlKitLanguages = mlKit,
+                            ppOcrPacks = ppOcr
+                        )
+                    }
+                    IndexingForegroundService.TASK_FACE -> {
+                        val engineId = FaceRecognitionSettings.getActiveEngine(applicationContext)
+                        IndexingForegroundService.startFace(
+                            context = applicationContext,
+                            rescanAll = false,
+                            engineId = engineId
+                        )
+                    }
+                    IndexingForegroundService.TASK_LOCATION -> {
+                        IndexingForegroundService.startLocation(applicationContext, rescanAll = false)
+                    }
+                    IndexingForegroundService.TASK_AI -> {
+                        IndexingForegroundService.startAi(applicationContext, rescanAll = false)
+                    }
+                    IndexingForegroundService.TASK_SEMANTIC -> {
+                        IndexingForegroundService.startSemantic(applicationContext, rescanAll = false)
+                    }
+                }
+            }
+            Result.success()
+        } catch (e: Exception) {
+            Log.w(TAG, "Deferred indexing resume failed; will retry", e)
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val TAG = "IndexingResumeWorker"
+        private const val UNIQUE_WORK_NAME = "indexing_timeout_resume"
+        private const val KEY_TASKS = "tasks"
+
+        fun enqueue(context: Context, tasks: List<String>) {
+            if (tasks.isEmpty()) return
+            val data = Data.Builder()
+                .putStringArray(KEY_TASKS, tasks.distinct().toTypedArray())
+                .build()
+            val request = OneTimeWorkRequestBuilder<IndexingResumeWorker>()
+                .setInputData(data)
+                .setInitialDelay(10L, TimeUnit.SECONDS)
+                .build()
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to enqueue indexing resume work", err)
+            }
+        }
+    }
+}

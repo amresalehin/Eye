@@ -196,8 +196,10 @@ chaquopy {
     defaultConfig {
         version = "3.10"
         pip {
-            install("gallery-dl")
-            install("yt-dlp")
+            // Pin extractor versions for reproducible builds.
+            // Note: yt-dlp >= 2026.10.26 requires Python 3.11+; bump chaquopy.defaultConfig.version when upgrading yt-dlp.
+            install("gallery-dl==1.32.22")
+            install("yt-dlp==2026.10.21")
         }
     }
 }

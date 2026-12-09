@@ -2,17 +2,24 @@ package com.amresalehin.emregallery.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 
 data class VaultLockResult(
     val lockedItems: List<MediaItem>,
@@ -28,54 +35,101 @@ class LockedVaultManager(private val context: Context) {
     private val vaultMutex = Mutex()
     private val metaIoLock = Any()
 
+    private data class VaultRecord(
+        val item: MediaItem,
+        val originalRelativePath: String? = null
+    )
+
     companion object {
-        private val SAFE_NAME_REGEX = "[^a-zA-Z0-9._-]".toRegex()
+        private const val TAG = "LockedVaultManager"
         private const val COPY_BUFFER_BYTES = 64 * 1024
+        private const val THUMB_MAX_DIM = 420
+        private const val THUMB_JPEG_QUALITY = 82
+        private val VALID_RESTORE_ROOTS = setOf(
+            Environment.DIRECTORY_DCIM,
+            Environment.DIRECTORY_PICTURES,
+            Environment.DIRECTORY_MOVIES,
+            Environment.DIRECTORY_DOWNLOADS,
+            Environment.DIRECTORY_DOCUMENTS
+        )
+
+        fun thumbnailFileFor(vaultFile: File, isVideo: Boolean = false): File =
+            File(vaultFile.parentFile, if (isVideo) "${vaultFile.name}.vthumb.enc" else "${vaultFile.name}.thumb.enc")
+
+        fun findThumbnailFileFor(vaultFile: File): File? =
+            listOf(
+                File(vaultFile.parentFile, "${vaultFile.name}.vthumb.enc"),
+                File(vaultFile.parentFile, "${vaultFile.name}.thumb.enc")
+            ).firstOrNull { it.isFile && it.length() > 0L }
+
+        fun isVideoThumbFile(thumbFile: File?): Boolean =
+            thumbFile?.name?.endsWith(".vthumb.enc") == true
+
+        fun deleteThumbnailsFor(vaultFile: File) {
+            runCatching { File(vaultFile.parentFile, "${vaultFile.name}.vthumb.enc").delete() }
+            runCatching { File(vaultFile.parentFile, "${vaultFile.name}.thumb.enc").delete() }
+        }
     }
 
     private fun ensureVaultDirectory(): Boolean =
         vaultDir.isDirectory || vaultDir.mkdirs()
 
-    fun getVaultItems(): List<MediaItem> = synchronized(metaIoLock) {
+    fun getVaultItems(): List<MediaItem> =
+        readVaultRecords()
+            .map { it.item }
+            .sortedByDescending { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
+
+    private fun readVaultRecords(): List<VaultRecord> = synchronized(metaIoLock) {
         if (!metaFile.exists()) return@synchronized emptyList()
         try {
-            val jsonStr = metaFile.readText()
+            // openDecryptedStream transparently handles both encrypted EMREV1 metadata and legacy plaintext JSON.
+            val jsonStr = VaultCrypto.openDecryptedStream(metaFile).bufferedReader(Charsets.UTF_8).use { it.readText() }
             val array = JSONArray(jsonStr)
-            val list = mutableListOf<MediaItem>()
+            val list = mutableListOf<VaultRecord>()
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)
                 val uriStr = obj.getString("uri")
                 val file = File(Uri.parse(uriStr).path ?: "")
                 if (file.exists()) {
+                    val originalPath = if (obj.has("originalRelativePath") && !obj.isNull("originalRelativePath")) {
+                        obj.getString("originalRelativePath").takeIf { it.isNotBlank() && !it.equals("Locked", ignoreCase = true) }
+                    } else null
                     list.add(
-                        MediaItem(
-                            id = obj.getLong("id"),
-                            uri = uriStr,
-                            name = obj.getString("name"),
-                            mimeType = if (obj.has("mimeType") && !obj.isNull("mimeType")) obj.getString("mimeType") else null,
-                            dateAddedSeconds = obj.optLong("dateAddedSeconds", System.currentTimeMillis() / 1000L),
-                            dateTakenMillis = obj.optLong("dateTakenMillis", 0L),
-                            sizeBytes = file.length(),
-                            width = obj.optInt("width", 0),
-                            height = obj.optInt("height", 0),
-                            relativePath = "Locked",
-                            isVideo = obj.optBoolean("isVideo", false),
-                            durationMillis = obj.optLong("durationMillis", 0L),
-                            isTrashed = false
+                        VaultRecord(
+                            item = MediaItem(
+                                id = obj.getLong("id"),
+                                uri = uriStr,
+                                name = obj.getString("name"),
+                                mimeType = if (obj.has("mimeType") && !obj.isNull("mimeType")) obj.getString("mimeType") else null,
+                                dateAddedSeconds = obj.optLong("dateAddedSeconds", System.currentTimeMillis() / 1000L),
+                                dateTakenMillis = obj.optLong("dateTakenMillis", 0L),
+                                sizeBytes = file.length(),
+                                width = obj.optInt("width", 0),
+                                height = obj.optInt("height", 0),
+                                relativePath = "Locked",
+                                isVideo = obj.optBoolean("isVideo", false),
+                                durationMillis = obj.optLong("durationMillis", 0L),
+                                isTrashed = false
+                            ),
+                            originalRelativePath = originalPath
                         )
                     )
                 }
             }
-            list.sortedByDescending { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
+            list
         } catch (e: Exception) {
+            Log.e(TAG, "Failed to read vault metadata", e)
             emptyList()
         }
     }
 
-    private fun saveVaultItems(items: List<MediaItem>) = synchronized(metaIoLock) {
-        if (!ensureVaultDirectory()) return@synchronized
+    private fun saveVaultRecords(records: List<VaultRecord>) = synchronized(metaIoLock) {
+        if (!ensureVaultDirectory()) {
+            throw IllegalStateException("Could not create locked vault directory")
+        }
         val array = JSONArray()
-        for (item in items) {
+        for (record in records) {
+            val item = record.item
             val obj = JSONObject().apply {
                 put("id", item.id)
                 put("uri", item.uri)
@@ -87,18 +141,74 @@ class LockedVaultManager(private val context: Context) {
                 put("height", item.height)
                 put("isVideo", item.isVideo)
                 put("durationMillis", item.durationMillis)
+                if (!record.originalRelativePath.isNullOrBlank()) {
+                    put("originalRelativePath", record.originalRelativePath)
+                }
             }
             array.put(obj)
         }
-        val tmpFile = File(vaultDir, "vault_metadata.json.tmp")
-        tmpFile.writeText(array.toString())
-        if (!tmpFile.renameTo(metaFile)) {
-            metaFile.delete()
-            if (!tmpFile.renameTo(metaFile)) {
-                tmpFile.copyTo(metaFile, overwrite = true)
-                tmpFile.delete()
+        val jsonBytes = array.toString().toByteArray(Charsets.UTF_8)
+        // Encrypt metadata at rest using Android Keystore AES-256-GCM (atomic tmp-file rename inside encryptToFile).
+        VaultCrypto.encryptToFile(ByteArrayInputStream(jsonBytes), metaFile)
+    }
+
+    private fun generateEncryptedThumbnail(srcUri: Uri, isVideo: Boolean, destThumbFile: File) {
+        try {
+            val bitmap: Bitmap? = if (isVideo) {
+                VideoThumbnailExtractor.extract(
+                    context = context,
+                    uri = srcUri,
+                    widthPx = THUMB_MAX_DIM,
+                    heightPx = THUMB_MAX_DIM
+                )
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(srcUri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, bounds)
+                }
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    var sampleSize = 1
+                    while (bounds.outWidth / sampleSize > THUMB_MAX_DIM * 2 || bounds.outHeight / sampleSize > THUMB_MAX_DIM * 2) {
+                        sampleSize *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    context.contentResolver.openInputStream(srcUri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, decodeOpts)
+                    }
+                } else null
             }
+            if (bitmap != null) {
+                try {
+                    val baos = ByteArrayOutputStream()
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, THUMB_JPEG_QUALITY, baos)) {
+                        VaultCrypto.encryptToFile(ByteArrayInputStream(baos.toByteArray()), destThumbFile)
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not generate encrypted vault thumbnail for $srcUri", e)
+            runCatching { destThumbFile.delete() }
         }
+    }
+
+    private fun resolveRestoreRelativePath(originalRelativePath: String?, isVideo: Boolean): String {
+        val defaultPrimary = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+        val fallback = "$defaultPrimary/Restored"
+        val cleaned = originalRelativePath
+            ?.trim()
+            ?.trim('/')
+            ?.replace('\\', '/')
+            ?.takeIf { it.isNotBlank() && !it.equals("Locked", ignoreCase = true) && !it.contains("..") }
+            ?: return fallback
+        val firstSegment = cleaned.substringBefore('/')
+        return if (firstSegment in VALID_RESTORE_ROOTS) cleaned else fallback
     }
 
     /**
@@ -110,47 +220,72 @@ class LockedVaultManager(private val context: Context) {
 
     suspend fun lockItemsDetailed(items: List<MediaItem>): VaultLockResult = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
-        if (!ensureVaultDirectory()) return@withLock VaultLockResult(emptyList())
-        val currentVaultItems = getVaultItems().toMutableList()
-        val lockedList = mutableListOf<MediaItem>()
-        val pendingDeleteSourceUris = mutableListOf<String>()
+            if (!ensureVaultDirectory()) return@withLock VaultLockResult(emptyList())
+            val currentVaultRecords = readVaultRecords().toMutableList()
+            val lockedList = mutableListOf<MediaItem>()
+            val pendingDeleteSourceUris = mutableListOf<String>()
 
-        for (item in items) {
-            try {
-                val safeName = item.name.replace(SAFE_NAME_REGEX, "_")
-                val destFile = File(vaultDir, "vault_${item.id}_$safeName")
-                val srcUri = Uri.parse(item.uri)
+            for (item in items) {
+                var destFile: File? = null
+                var thumbFile: File? = null
+                var savedToMetadata = false
+                try {
+                    // Use an opaque random filename on disk so original names do not leak via filesystem listings.
+                    val opaqueFile = File(vaultDir, "vault_${UUID.randomUUID()}.enc")
+                    destFile = opaqueFile
+                    val encryptedThumb = thumbnailFileFor(opaqueFile, item.isVideo)
+                    thumbFile = encryptedThumb
+                    val srcUri = Uri.parse(item.uri)
 
-                // Encrypt stream into isolated vault file using Android Keystore AES-256-GCM
-                context.contentResolver.openInputStream(srcUri)?.use { input ->
-                    VaultCrypto.encryptToFile(input, destFile)
-                }
+                    // Generate a compact encrypted thumbnail while the original MediaStore URI is still available.
+                    generateEncryptedThumbnail(srcUri, item.isVideo, encryptedThumb)
 
-                if (destFile.exists() && destFile.length() > 0) {
-                    val lockedItem = item.copy(
-                        uri = Uri.fromFile(destFile).toString(),
-                        relativePath = "Locked",
-                        sizeBytes = item.sizeBytes.takeIf { it > 0L } ?: destFile.length()
-                    )
-                    currentVaultItems.removeAll { it.id == item.id || it.uri == lockedItem.uri }
-                    currentVaultItems.add(lockedItem)
-                    lockedList.add(lockedItem)
+                    // Encrypt stream into isolated vault file using Android Keystore AES-256-GCM
+                    context.contentResolver.openInputStream(srcUri)?.use { input ->
+                        VaultCrypto.encryptToFile(input, opaqueFile)
+                    } ?: throw IllegalStateException("Could not open input stream for $srcUri")
 
-                    // Remove original from device mainline storage; if Scoped Storage requires
-                    // user confirmation, record the URI so the caller can launch createDeleteRequest.
-                    val deleted = runCatching {
-                        context.contentResolver.delete(srcUri, null, null) > 0
-                    }.getOrDefault(false)
-                    if (!deleted && srcUri.scheme.equals("content", ignoreCase = true)) {
-                        pendingDeleteSourceUris.add(item.uri)
+                    if (opaqueFile.exists() && opaqueFile.length() > 0) {
+                        val originalRelPath = item.relativePath
+                            .takeIf { it.isNotBlank() && !it.equals("Locked", ignoreCase = true) }
+                        val lockedItem = item.copy(
+                            uri = Uri.fromFile(opaqueFile).toString(),
+                            relativePath = "Locked",
+                            sizeBytes = item.sizeBytes.takeIf { it > 0L } ?: opaqueFile.length()
+                        )
+                        currentVaultRecords.removeAll { it.item.id == item.id || it.item.uri == lockedItem.uri }
+                        currentVaultRecords.add(VaultRecord(lockedItem, originalRelPath))
+
+                        // Persist metadata BEFORE deleting the original so process death never orphans files.
+                        saveVaultRecords(currentVaultRecords)
+                        savedToMetadata = true
+                        lockedList.add(lockedItem)
+
+                        // Remove original from device mainline storage; if Scoped Storage requires
+                        // user confirmation, record the URI so the caller can launch createDeleteRequest.
+                        val deleted = runCatching {
+                            context.contentResolver.delete(srcUri, null, null) > 0
+                        }.getOrDefault(false)
+                        if (!deleted && srcUri.scheme.equals("content", ignoreCase = true)) {
+                            pendingDeleteSourceUris.add(item.uri)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    if (!savedToMetadata) {
+                        runCatching { destFile?.delete() }
+                        runCatching { thumbFile?.delete() }
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to lock item id=${item.id}", e)
+                    if (!savedToMetadata) {
+                        runCatching { destFile?.delete() }
+                        runCatching { thumbFile?.delete() }
                     }
                 }
-            } catch (_: Exception) {
             }
-        }
 
-        saveVaultItems(currentVaultItems)
-        VaultLockResult(lockedList, pendingDeleteSourceUris)
+            VaultLockResult(lockedList, pendingDeleteSourceUris)
         }
     }
 
@@ -159,61 +294,72 @@ class LockedVaultManager(private val context: Context) {
      */
     suspend fun unlockItems(items: List<MediaItem>): List<String> = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
-        val currentVaultItems = getVaultItems().toMutableList()
-        val restoredUris = mutableListOf<String>()
+            val currentVaultRecords = readVaultRecords().toMutableList()
+            val restoredUris = mutableListOf<String>()
 
-        for (item in items) {
-            try {
-                val srcFile = File(Uri.parse(item.uri).path ?: "")
-                if (!srcFile.exists()) continue
+            for (item in items) {
+                var insertedUri: Uri? = null
+                try {
+                    val srcFile = File(Uri.parse(item.uri).path ?: "")
+                    if (!srcFile.exists()) continue
 
-                val collection = if (item.isVideo) {
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                } else {
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                }
-                val targetPrimaryDir = if (item.isVideo) {
-                    Environment.DIRECTORY_MOVIES
-                } else {
-                    Environment.DIRECTORY_PICTURES
-                }
-
-                val cv = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType ?: if (item.isVideo) "video/mp4" else "image/jpeg")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$targetPrimaryDir/Restored")
-                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    val matchingRecord = currentVaultRecords.firstOrNull {
+                        it.item.uri == item.uri || it.item.id == item.id
                     }
-                }
+                    val restorePath = resolveRestoreRelativePath(matchingRecord?.originalRelativePath, item.isVideo)
 
-                val insertedUri = context.contentResolver.insert(collection, cv)
-                if (insertedUri != null) {
-                    var bytesCopied = 0L
-                    VaultCrypto.openDecryptedStream(srcFile).use { input ->
-                        context.contentResolver.openOutputStream(insertedUri)?.use { output ->
-                            bytesCopied = input.copyTo(output, COPY_BUFFER_BYTES)
-                        }
-                    }
-                    if (bytesCopied > 0L) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            cv.clear()
-                            cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                            context.contentResolver.update(insertedUri, cv, null, null)
-                        }
-                        srcFile.delete()
-                        currentVaultItems.removeAll { it.uri == item.uri || it.id == item.id }
-                        restoredUris.add(insertedUri.toString())
+                    val collection = if (item.isVideo) {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     } else {
-                        runCatching { context.contentResolver.delete(insertedUri, null, null) }
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                     }
-                }
-            } catch (_: Exception) {
-            }
-        }
 
-        saveVaultItems(currentVaultItems)
-        restoredUris
+                    val cv = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType ?: if (item.isVideo) "video/mp4" else "image/jpeg")
+                        if (item.dateTakenMillis > 0L) {
+                            put(MediaStore.MediaColumns.DATE_TAKEN, item.dateTakenMillis)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, restorePath)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+
+                    insertedUri = context.contentResolver.insert(collection, cv)
+                    if (insertedUri != null) {
+                        var bytesCopied = 0L
+                        VaultCrypto.openDecryptedStream(srcFile).use { input ->
+                            context.contentResolver.openOutputStream(insertedUri)?.use { output ->
+                                bytesCopied = input.copyTo(output, COPY_BUFFER_BYTES)
+                            } ?: throw IllegalStateException("Could not open MediaStore output stream")
+                        }
+                        if (bytesCopied > 0L) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                cv.clear()
+                                cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                                context.contentResolver.update(insertedUri, cv, null, null)
+                            }
+                            currentVaultRecords.removeAll { it.item.uri == item.uri || it.item.id == item.id }
+                            saveVaultRecords(currentVaultRecords)
+                            runCatching { srcFile.delete() }
+                            deleteThumbnailsFor(srcFile)
+                            restoredUris.add(insertedUri.toString())
+                        } else {
+                            runCatching { context.contentResolver.delete(insertedUri, null, null) }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    runCatching { insertedUri?.let { context.contentResolver.delete(it, null, null) } }
+                    throw e
+                } catch (e: Exception) {
+                    // Delete any partial/unauthenticated IS_PENDING MediaStore row left behind when GCM fails.
+                    runCatching { insertedUri?.let { context.contentResolver.delete(it, null, null) } }
+                    Log.e(TAG, "Failed to unlock item id=${item.id}", e)
+                }
+            }
+
+            restoredUris
         }
     }
 
@@ -222,16 +368,20 @@ class LockedVaultManager(private val context: Context) {
      */
     suspend fun deletePermanently(items: List<MediaItem>) = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
-        val currentVaultItems = getVaultItems().toMutableList()
-        for (item in items) {
-            try {
-                val file = File(Uri.parse(item.uri).path ?: "")
-                if (file.exists()) file.delete()
-                currentVaultItems.removeAll { it.uri == item.uri || it.id == item.id }
-            } catch (_: Exception) {
+            val currentVaultRecords = readVaultRecords().toMutableList()
+            for (item in items) {
+                try {
+                    val file = File(Uri.parse(item.uri).path ?: "")
+                    if (file.exists()) file.delete()
+                    deleteThumbnailsFor(file)
+                    currentVaultRecords.removeAll { it.item.uri == item.uri || it.item.id == item.id }
+                    saveVaultRecords(currentVaultRecords)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to permanently delete vault item id=${item.id}", e)
+                }
             }
-        }
-        saveVaultItems(currentVaultItems)
         }
     }
 }

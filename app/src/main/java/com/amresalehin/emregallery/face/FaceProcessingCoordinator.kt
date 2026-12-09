@@ -68,14 +68,9 @@ object FaceProcessingCoordinator {
     fun isBusy(context: Context? = null): Boolean {
         synchronized(lock) {
             if (activeOperationsMap.isNotEmpty()) return true
-            val ctx = context?.applicationContext ?: appContext
-            if (ctx != null) {
-                val prefs = ctx.getSharedPreferences(IndexingForegroundService.STATE_PREFS, Context.MODE_PRIVATE)
-                if (prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false)) {
-                    val task = prefs.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
-                    if (task == "face" || task == "model") return true
-                }
-            }
+            if (IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_FACE) ||
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_MODEL)
+            ) return true
             return false
         }
     }
@@ -86,17 +81,9 @@ object FaceProcessingCoordinator {
     fun refreshState() {
         synchronized(lock) {
             val hasOps = activeOperationsMap.isNotEmpty()
-            var serviceRunning = false
-            val ctx = appContext
-            if (ctx != null) {
-                val prefs = ctx.getSharedPreferences(IndexingForegroundService.STATE_PREFS, Context.MODE_PRIVATE)
-                if (prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, false)) {
-                    val task = prefs.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
-                    if (task == "face" || task == "model") {
-                        serviceRunning = true
-                    }
-                }
-            }
+            val serviceRunning =
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_FACE) ||
+                    IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_MODEL)
             val busy = hasOps || serviceRunning
             _isProcessingActive.value = busy
             _activeOperationsFlow.value = activeOperationsMap.values.toSet()

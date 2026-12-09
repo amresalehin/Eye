@@ -276,7 +276,9 @@ class GalleryMediaLoader(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("GalleryMediaLoader", "Suppressed exception: ${e.message}", e) }
             return@withLock false
         }
 

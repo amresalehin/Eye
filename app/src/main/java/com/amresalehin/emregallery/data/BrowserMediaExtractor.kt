@@ -834,16 +834,32 @@ class BrowserMediaExtractor(private val context: Context) {
         private val onBlobCaptured: ((ScrapedMediaItem) -> Unit)? = null,
         private val expectedToken: String? = null
     ) {
+        private fun isAllowedCandidateUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val trimmed = url.trim()
+            return trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true)
+        }
+
         @Keep
         @android.webkit.JavascriptInterface
         fun reportMedia(url: String?) {
-            if (!url.isNullOrBlank()) onMediaFound(url, null)
+            if (expectedToken != null) return
+            if (isAllowedCandidateUrl(url)) onMediaFound(url!!.trim(), null)
         }
 
         @Keep
         @android.webkit.JavascriptInterface
         fun reportMediaWithMime(url: String?, mimeHint: String?) {
-            if (!url.isNullOrBlank()) onMediaFound(url, mimeHint)
+            if (expectedToken != null) return
+            if (isAllowedCandidateUrl(url)) onMediaFound(url!!.trim(), mimeHint)
+        }
+
+        @Keep
+        @android.webkit.JavascriptInterface
+        fun reportMediaWithToken(token: String?, url: String?, mimeHint: String?) {
+            if (expectedToken != null && token != expectedToken) return
+            if (isAllowedCandidateUrl(url)) onMediaFound(url!!.trim(), mimeHint?.takeIf { it.isNotBlank() })
         }
 
         @Keep
@@ -954,7 +970,9 @@ class BrowserMediaExtractor(private val context: Context) {
             oldWebView?.webViewClient = WebViewClient()
             oldWebView?.webChromeClient = WebChromeClient()
             oldWebView?.destroy()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("BrowserMediaExtractor", "Suppressed exception: ${e.message}", e) }
         }
     }
 

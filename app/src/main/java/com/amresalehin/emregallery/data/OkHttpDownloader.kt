@@ -184,7 +184,9 @@ object OkHttpDownloader {
                 val diffSec = (date.time - System.currentTimeMillis()) / 1000L
                 if (diffSec > 0) diffSec.coerceIn(1L, 300L) else null
             } else null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("OkHttpDownloader", "Suppressed exception: ${e.message}", e) }
             null
         }
     }

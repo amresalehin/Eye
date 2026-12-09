@@ -138,7 +138,9 @@ object MediaCaptureEngine {
                         return;
                     }
                     var reportedMime = (hasPattern && !authoritativeMime) ? '' : mime;
-                    if (window.EmreBridge && window.EmreBridge.reportMediaWithMime) {
+                    if (window.EmreBridge && window.EmreBridge.reportMediaWithToken && __emreCaptureToken) {
+                        window.EmreBridge.reportMediaWithToken(__emreCaptureToken, candidate, reportedMime || '');
+                    } else if (window.EmreBridge && window.EmreBridge.reportMediaWithMime) {
                         window.EmreBridge.reportMediaWithMime(candidate, reportedMime);
                     } else if (window.EmreBridge && window.EmreBridge.reportMedia) {
                         window.EmreBridge.reportMedia(candidate);
@@ -913,7 +915,9 @@ object MediaCaptureEngine {
                         if (seenUrls.size > 2500) seenUrls.clear();
                         seenUrls.add(u);
                         seenUrls.add(abs);
-                        if (window.EmreBridge && window.EmreBridge.reportMediaWithMime && mimeHint) {
+                        if (window.EmreBridge && window.EmreBridge.reportMediaWithToken && __emreCaptureToken) {
+                            window.EmreBridge.reportMediaWithToken(__emreCaptureToken, abs, mimeHint || '');
+                        } else if (window.EmreBridge && window.EmreBridge.reportMediaWithMime && mimeHint) {
                             window.EmreBridge.reportMediaWithMime(abs, mimeHint);
                         } else if (window.EmreBridge && window.EmreBridge.reportMedia) {
                             window.EmreBridge.reportMedia(abs);
@@ -1533,7 +1537,9 @@ object MediaCaptureEngine {
                 }
             }
             results
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            runCatching { android.util.Log.w("MediaCaptureEngine", "Suppressed exception: ${e.message}", e) }
             emptyList()
         }
     }

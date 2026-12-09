@@ -58,7 +58,9 @@ object MlKitOcr {
         val inputImage = try {
             try {
                 InputImage.fromFilePath(context, uri)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                runCatching { android.util.Log.w("MlKitOcr", "Suppressed exception: ${e.message}", e) }
                 val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
                     ?: error("Could not decode image at URI: $uri")
                 tempBitmap = decoded.bitmap

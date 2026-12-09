@@ -522,7 +522,9 @@ object TesseractOcr {
                     temporary.outputStream().use { output -> input.copyTo(output) }
                 }
                 loaded = temporary.length() >= 1024
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                runCatching { android.util.Log.w("TesseractOcr", "Suppressed exception: ${e.message}", e) }
                 loaded = false
             }
 
@@ -533,7 +535,9 @@ object TesseractOcr {
                         temporary.outputStream().use { output -> input.copyTo(output) }
                     }
                     loaded = temporary.length() >= 1024
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    runCatching { android.util.Log.w("TesseractOcr", "Suppressed exception: ${e.message}", e) }
                     loaded = false
                 }
             }

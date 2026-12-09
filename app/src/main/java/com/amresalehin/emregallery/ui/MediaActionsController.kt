@@ -479,6 +479,22 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     }
     runCatching { SemanticEmbeddingStore.getInstance(context).deleteBatch(uris) }
     runCatching { MediaKnowledgeStore.getInstance(context).deleteBatch(uris) }
+    runCatching {
+        val exifCache = com.amresalehin.emregallery.data.ExifMetadataCache(context)
+        try {
+            exifCache.deleteBatch(uris)
+        } finally {
+            exifCache.close()
+        }
+    }
+    runCatching {
+        val locationCache = com.amresalehin.emregallery.data.PhotoMapLocationCache(context)
+        try {
+            locationCache.deleteBatch(uris)
+        } finally {
+            locationCache.close()
+        }
+    }
 }
 
 data class PendingVaultSourceDelete(

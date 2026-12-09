@@ -282,6 +282,7 @@ fun GalleryApp(
                 onOpenSearch = { viewModel.navigation.openSearchFromPill() },
                 onSelectBottomNav = { viewModel.navigation.selectBottomNavDestination(it) },
                 onScrollHomeToTop = { scope.launch { scrollStates.homeListState.scrollToItem(0) } },
+                onScrollAlbumsToTop = { scope.launch { scrollStates.albumsListState.scrollToItem(0) } },
                 onNavigateFromDrawer = { viewModel.navigation.navigateFromDrawer(it) },
                 onOpenBrowser = { viewModel.navigation.openBrowser() },
                 onCloseBrowser = { viewModel.navigation.closeBrowser() },

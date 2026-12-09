@@ -444,6 +444,7 @@ private fun PersistentAlbumsHost(
             onOpenBrowser = { viewModel.navigation.openBrowser() },
             isVisible = albumsVisible,
             hiddenFolders = generalPrefs.hiddenFolders,
+            listState = scrollStates.albumsListState,
             onCreateAlbumClick = { parentPreset -> modalState.openCreateAlbum(parentPreset) },
             onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
             onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) }

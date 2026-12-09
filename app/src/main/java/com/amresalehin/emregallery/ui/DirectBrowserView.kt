@@ -1607,6 +1607,8 @@ fun DirectBrowserView(
 
                                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                     super.doUpdateVisitedHistory(view, url, isReload)
+                                    canGoBack = view?.canGoBack() == true
+                                    canGoForward = view?.canGoForward() == true
                                     val navigatedUrl = url?.takeIf {
                                         it.isNotBlank() && it != "about:blank"
                                     } ?: return
@@ -2610,15 +2612,6 @@ private fun BrowserHomeFavicon(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = site.title.ifBlank { site.domain }
-                .firstOrNull()?.uppercaseChar()?.toString() ?: "W",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1
-        )
-
         if (!faviconFailed) {
             AsyncImage(
                 model = remember(faviconUrl, context) {
@@ -2633,6 +2626,15 @@ private fun BrowserHomeFavicon(
                     .fillMaxSize()
                     .padding(iconPadding),
                 contentScale = ContentScale.Fit
+            )
+        } else {
+            Text(
+                text = site.title.ifBlank { site.domain }
+                    .firstOrNull()?.uppercaseChar()?.toString() ?: "W",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
             )
         }
     }

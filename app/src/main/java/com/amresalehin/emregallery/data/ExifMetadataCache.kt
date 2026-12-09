@@ -112,6 +112,24 @@ class ExifMetadataCache(context: Context) :
         return result
     }
 
+    fun deleteBatch(uris: Collection<String>) {
+        if (uris.isEmpty()) return
+        val distinct = uris.distinct()
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                distinct.chunked(500).forEach { chunk ->
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    db.delete(TABLE_EXIF, "media_uri IN ($placeholders)", chunk.toTypedArray())
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
     fun saveEntry(
         entry: CachedExif,
         sizeBytes: Long = 0L,

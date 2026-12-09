@@ -997,6 +997,12 @@ fun PeopleScreen(
                 }
 
                 if (detailMedia.isNotEmpty()) {
+                    val showDetailBackToTop by remember(detailListState) {
+                        derivedStateOf {
+                            detailListState.firstVisibleItemIndex > 4 ||
+                                detailListState.firstVisibleItemScrollOffset > 1200
+                        }
+                    }
                     HomeFastScrollbar(
                         listState = detailListState,
                         topContentPadding = 4.dp,
@@ -1004,6 +1010,10 @@ fun PeopleScreen(
                         thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         sections = detailScrollbarSections,
                         previewSections = detailScrollbarPreviewSections
+                    )
+                    CollectionBackToTopButton(
+                        visible = showDetailBackToTop,
+                        onClick = { reloadScope.launch { detailListState.scrollToItem(0) } }
                     )
                 }
             }

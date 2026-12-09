@@ -49,6 +49,25 @@ class PhotoMapLocationCache(context: Context) :
         writableDatabase.delete("photo_locations", null, null)
     }
 
+    @Synchronized
+    fun deleteBatch(uris: Collection<String>) {
+        if (uris.isEmpty()) return
+        val distinct = uris.distinct()
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                distinct.chunked(500).forEach { chunk ->
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    db.delete("photo_locations", "uri IN ($placeholders)", chunk.toTypedArray())
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
     fun loadAll(): Map<String, CachedLocation> {
         val result = mutableMapOf<String, CachedLocation>()
         readableDatabase.query(

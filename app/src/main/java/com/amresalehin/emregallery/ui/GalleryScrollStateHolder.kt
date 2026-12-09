@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 class GalleryScrollStateHolder(
     val homeListState: LazyListState,
     val homeGridState: HomeScreenGridState,
+    val albumsListState: LazyListState,
     val albumCollectionListState: LazyListState,
     val albumCollectionGridState: HomeScreenGridState,
     val folderListState: LazyListState,
@@ -25,6 +26,7 @@ class GalleryScrollStateHolder(
 fun rememberGalleryScrollStateHolder(navState: GalleryNavigationState): GalleryScrollStateHolder {
     val homeListState = remember { LazyListState() }
     val homeGridState = remember { HomeScreenGridState() }
+    val albumsListState = remember { LazyListState() }
     val albumCollectionListState = remember(
         navState.albumFilter,
         navState.albumFilterReturnDestination,
@@ -54,6 +56,7 @@ fun rememberGalleryScrollStateHolder(navState: GalleryNavigationState): GalleryS
     return remember(
         homeListState,
         homeGridState,
+        albumsListState,
         albumCollectionListState,
         albumCollectionGridState,
         folderListState,
@@ -62,6 +65,7 @@ fun rememberGalleryScrollStateHolder(navState: GalleryNavigationState): GalleryS
         GalleryScrollStateHolder(
             homeListState = homeListState,
             homeGridState = homeGridState,
+            albumsListState = albumsListState,
             albumCollectionListState = albumCollectionListState,
             albumCollectionGridState = albumCollectionGridState,
             folderListState = folderListState,

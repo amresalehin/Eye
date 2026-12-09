@@ -114,6 +114,7 @@ object DownloadActivityManager {
             _activities.value = cleaned
             persistActivities(immediate = true)
             syncWithInboxRepository()
+            pruneOrphanedMediaThumbnails(context.applicationContext)
             resumePersistedRetries(context.applicationContext)
         }
     }
@@ -796,9 +797,11 @@ object DownloadActivityManager {
         activeRetryJobs[itemId]?.cancel()
         activeRetryJobs.remove(itemId)
         val current = _activities.value.toMutableList()
+        val removed = current.filter { it.id == itemId }
         current.removeAll { it.id == itemId }
         _activities.value = current
         persistActivities(immediate = true)
+        deleteManagedThumbnailsAsync(removed)
     }
 
     fun cancelAllActive(context: Context) {
@@ -827,9 +830,47 @@ object DownloadActivityManager {
 
     fun clearFinished() {
         val current = _activities.value.toMutableList()
+        val removed = current.filter { it.status == DownloadActivityStatus.FINISHED }
         current.removeAll { it.status == DownloadActivityStatus.FINISHED }
         _activities.value = current
         persistActivities(immediate = true)
+        deleteManagedThumbnailsAsync(removed)
+    }
+
+    private fun deleteManagedThumbnailsAsync(removedItems: List<DownloadActivityItem>) {
+        val ctx = appContext ?: return
+        val paths = removedItems.mapNotNull { it.thumbnailUrl }.filter { it.isNotBlank() }
+        if (paths.isEmpty()) return
+        scope.launch {
+            val thumbDir = runCatching { File(ctx.filesDir, "media_thumbnails").canonicalPath }.getOrNull() ?: return@launch
+            for (path in paths) {
+                runCatching {
+                    val file = File(path)
+                    val canonical = file.canonicalPath
+                    if (canonical.startsWith(thumbDir + File.separator) && file.isFile) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pruneOrphanedMediaThumbnails(context: Context) {
+        val thumbDir = File(context.filesDir, "media_thumbnails")
+        val files = thumbDir.listFiles() ?: return
+        val referenced = _activities.value
+            .mapNotNull { it.thumbnailUrl }
+            .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
+            .toHashSet()
+        val now = System.currentTimeMillis()
+        for (file in files) {
+            if (!file.isFile) continue
+            if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
+            val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
+            if (canonical !in referenced) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     fun formatBytes(bytes: Long): String {

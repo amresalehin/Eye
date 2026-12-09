@@ -81,12 +81,12 @@ fun AlbumsScreen(
     onOpenPerson: ((String) -> Unit)? = null,
     onOpenBrowser: (() -> Unit)? = null,
     isVisible: Boolean = true,
-    hiddenFolders: Set<String> = emptySet()
+    hiddenFolders: Set<String> = emptySet(),
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive
-    val listState = rememberLazyListState()
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
     val faceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
     var detectedPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }

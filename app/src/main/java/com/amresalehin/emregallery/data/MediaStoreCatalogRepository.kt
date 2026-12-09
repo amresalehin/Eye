@@ -50,6 +50,7 @@ class MediaStoreCatalogRepository(
             var scannedCount = 0
             var updatedCount = 0
             var totalRemovedCount = 0
+            val allRemovedUris = mutableListOf<String>()
             var anyDatabaseMutation = false
             var usedGenerationDelta = false
 
@@ -122,10 +123,14 @@ class MediaStoreCatalogRepository(
                 }
                 updatedCount += resolvedRows.size
 
+                val staleVolumeUris = volumePrevious.keys.filter { it !in seenUris }
+                if (staleVolumeUris.isNotEmpty()) {
+                    allRemovedUris.addAll(staleVolumeUris)
+                }
                 val removedUris = if (mustRebuildVolume) {
                     emptyList()
                 } else {
-                    volumePrevious.keys.filter { it !in seenUris }
+                    staleVolumeUris
                 }
                 totalRemovedCount += removedUris.size
 
@@ -158,6 +163,10 @@ class MediaStoreCatalogRepository(
                     replaceVolume = true
                 )
                 anyDatabaseMutation = true
+            }
+
+            if (allRemovedUris.isNotEmpty()) {
+                com.amresalehin.emregallery.ui.cleanupDeletedMediaIndexes(context, allRemovedUris)
             }
 
             val items = if (!anyDatabaseMutation && previousItems.isNotEmpty()) {

@@ -178,8 +178,8 @@ private fun InboxSearchFavicon(url: String, modifier: Modifier = Modifier) {
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
-        // The initial is a fallback only. Do not leave it beneath transparent favicon artwork.
-        if (!loaded) {
+        // Show fallback initial only when no favicon is available or loading failed.
+        if (failed) {
             Text(
                 text = host.firstOrNull()?.uppercaseChar()?.toString() ?: "W",
                 style = MaterialTheme.typography.titleSmall,
@@ -1986,7 +1986,10 @@ fun DownloaderResultsContent(
         }
     }
 
-    val isAllSelected = filteredItems.isNotEmpty() && selectedItemIds.containsAll(filteredItems.map { it.id })
+    val selectedFilteredItems = remember(filteredItems, selectedItemIds) {
+        filteredItems.filter { it.id in selectedItemIds }
+    }
+    val isAllSelected = filteredItems.isNotEmpty() && selectedFilteredItems.size == filteredItems.size
     val filterOptions = mediaKinds.map { it.label }
 
     BackHandler(enabled = showDimensionFilter) {
@@ -2530,13 +2533,12 @@ fun DownloaderResultsContent(
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp)
                     .clickable(enabled = !isDownloading) {
-                        if (selectedItemIds.isEmpty() || isDownloading) return@clickable
+                        if (selectedFilteredItems.isEmpty() || isDownloading) return@clickable
                         isDownloading = true
                         downloadProgress = 0.2f
                         downloadStatusText = "Preparing download batch..."
                         scope.launch {
-                            val selectedItems = filteredItems
-                                .filter { it.id in selectedItemIds }
+                            val selectedItems = selectedFilteredItems
                                 .map { item ->
                                     val refinedKind = VideoDurationProber.getCachedMediaKind(item.url) ?: item.mediaKind
                                     item.copy(
@@ -2602,7 +2604,7 @@ fun DownloaderResultsContent(
                         )
                     }
                     Text(
-                        text = "(${selectedItemIds.size})",
+                        text = "(${selectedFilteredItems.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.surface

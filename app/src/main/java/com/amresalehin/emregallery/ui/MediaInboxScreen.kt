@@ -2163,7 +2163,7 @@ fun FullScreenBrowserView(
                 onSwitchToMediaTab = {
                     showDiscoveredMediaSheet = true
                 },
-                isActive = isActive,
+                isActive = isActive && !showDiscoveredMediaSheet,
                 onAddressBarFocusChanged = { isAddressBarFocused = it },
                 modifier = Modifier.fillMaxSize()
             )

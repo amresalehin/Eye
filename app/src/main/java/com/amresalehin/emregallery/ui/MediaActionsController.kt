@@ -53,9 +53,11 @@ class MediaActionsController(
     private val permanentDeleteLauncher: ActivityResultLauncher<IntentSenderRequest>,
     private val restoreLauncher: ActivityResultLauncher<IntentSenderRequest>,
     private val trashLauncher: ActivityResultLauncher<IntentSenderRequest>,
+    private val vaultDeleteSourceLauncher: ActivityResultLauncher<IntentSenderRequest>,
     private val onSetPendingPermanentDelete: (List<String>) -> Unit,
     private val onSetPendingRestore: (List<String>) -> Unit,
-    private val onSetPendingTrash: (List<String>) -> Unit
+    private val onSetPendingTrash: (List<String>) -> Unit,
+    private val onSetPendingVaultSourceDelete: (PendingVaultSourceDelete?) -> Unit
 ) {
     fun permanentlyDelete(items: List<MediaItem>) {
         if (items.isEmpty()) return
@@ -248,25 +250,70 @@ class MediaActionsController(
         scope.launch {
             val itemsToLock = mediaProvider().filter { it.uri in uris }
             if (itemsToLock.isNotEmpty()) {
-                val lockedList = withContext(Dispatchers.IO) { lockedVaultManager.lockItems(itemsToLock) }
-                onRefreshVault()
+                val lockResult = withContext(Dispatchers.IO) { lockedVaultManager.lockItemsDetailed(itemsToLock) }
+                val lockedList = lockResult.lockedItems
                 val lockedIds = lockedList.map { it.id }.toSet()
                 val lockedSourceUris = itemsToLock.filter { it.id in lockedIds }.map { it.uri }.toSet()
                 if (lockedSourceUris.isEmpty()) {
                     snackbarHostState.showSnackbar("Could not move items to Locked folder", duration = SnackbarDuration.Short)
                     return@launch
                 }
-                prefs.setHiddenBatch(lockedSourceUris, true)
-                onRefreshMedia()
+
+                val pendingSet = lockResult.pendingDeleteSourceUris.toSet()
+                val pendingIds = itemsToLock.filter { it.uri in pendingSet }.map { it.id }.toSet()
+                val pendingLockedItems = lockedList.filter { it.id in pendingIds }
+                val completedLockedItems = lockedList.filter { it.id !in pendingIds }
+                val completedSourceUris = itemsToLock
+                    .filter { it.id in lockedIds && it.uri !in pendingSet }
+                    .map { it.uri }
+                    .toSet()
+
+                if (completedSourceUris.isNotEmpty()) {
+                    prefs.setHiddenBatch(completedSourceUris, true)
+                    onRefreshVault()
+                    onRefreshMedia()
+                }
+
+                if (pendingSet.isNotEmpty()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val requestLaunched = runCatching {
+                            val request = MediaStore.createDeleteRequest(
+                                context.contentResolver,
+                                lockResult.pendingDeleteSourceUris.map { Uri.parse(it) }
+                            )
+                            onSetPendingVaultSourceDelete(
+                                PendingVaultSourceDelete(
+                                    lockedItems = pendingLockedItems,
+                                    sourceUris = pendingSet
+                                )
+                            )
+                            vaultDeleteSourceLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                            true
+                        }.getOrDefault(false)
+                        if (requestLaunched) return@launch
+                    }
+                    // Roll back vault copies whose original source files could not be deleted.
+                    withContext(Dispatchers.IO) { lockedVaultManager.deletePermanently(pendingLockedItems) }
+                    onSetPendingVaultSourceDelete(null)
+                    onRefreshVault()
+                    if (completedSourceUris.isEmpty()) {
+                        snackbarHostState.showSnackbar(
+                            "Permission required to remove original files",
+                            duration = SnackbarDuration.Short
+                        )
+                        return@launch
+                    }
+                }
+
                 val res = snackbarHostState.showSnackbar(
-                    message = if (lockedSourceUris.size == 1) "Moved to Locked folder" else "${lockedSourceUris.size} items moved to Locked folder",
+                    message = if (completedSourceUris.size == 1) "Moved to Locked folder" else "${completedSourceUris.size} items moved to Locked folder",
                     actionLabel = "Undo",
                     duration = SnackbarDuration.Short
                 )
                 if (res == SnackbarResult.ActionPerformed) {
-                    withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(lockedList) }
+                    withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(completedLockedItems) }
                     onRefreshVault()
-                    prefs.setHiddenBatch(lockedSourceUris, false)
+                    prefs.setHiddenBatch(completedSourceUris, false)
                     onRefreshMedia()
                 }
             }
@@ -286,12 +333,40 @@ class MediaActionsController(
         }
         scope.launch {
             if (!isAlreadyLocked) {
-                val lockedList = withContext(Dispatchers.IO) { lockedVaultManager.lockItems(listOf(item)) }
-                onRefreshVault()
+                val lockResult = withContext(Dispatchers.IO) { lockedVaultManager.lockItemsDetailed(listOf(item)) }
+                val lockedList = lockResult.lockedItems
                 if (lockedList.isEmpty()) {
                     snackbarHostState.showSnackbar("Could not move item to Locked folder", duration = SnackbarDuration.Short)
                     return@launch
                 }
+                if (lockResult.pendingDeleteSourceUris.isNotEmpty()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val requestLaunched = runCatching {
+                            val request = MediaStore.createDeleteRequest(
+                                context.contentResolver,
+                                lockResult.pendingDeleteSourceUris.map { Uri.parse(it) }
+                            )
+                            onSetPendingVaultSourceDelete(
+                                PendingVaultSourceDelete(
+                                    lockedItems = lockedList,
+                                    sourceUris = setOf(item.uri)
+                                )
+                            )
+                            vaultDeleteSourceLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                            true
+                        }.getOrDefault(false)
+                        if (requestLaunched) return@launch
+                    }
+                    withContext(Dispatchers.IO) { lockedVaultManager.deletePermanently(lockedList) }
+                    onSetPendingVaultSourceDelete(null)
+                    onRefreshVault()
+                    snackbarHostState.showSnackbar(
+                        "Permission required to remove original file",
+                        duration = SnackbarDuration.Short
+                    )
+                    return@launch
+                }
+                onRefreshVault()
                 prefs.setHidden(item.uri, true)
                 onRefreshMedia()
                 val res = snackbarHostState.showSnackbar(
@@ -394,10 +469,22 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     runCatching { FaceClusterStore.getInstance(context).deleteMediaCompletely(uris) }
     runCatching { AiMetadataStore.getInstance(context).deleteBatch(uris) }
     runCatching { OcrResultStore.get(context).deleteBatch(uris) }
-    runCatching { OcrSearchIndex(context).use { it.deleteBatch(uris) } }
+    runCatching {
+        val ocrIndex = OcrSearchIndex(context)
+        try {
+            ocrIndex.deleteBatch(uris)
+        } finally {
+            ocrIndex.close()
+        }
+    }
     runCatching { SemanticEmbeddingStore.getInstance(context).deleteBatch(uris) }
     runCatching { MediaKnowledgeStore.getInstance(context).deleteBatch(uris) }
 }
+
+data class PendingVaultSourceDelete(
+    val lockedItems: List<MediaItem>,
+    val sourceUris: Set<String>
+)
 
 @Composable
 fun rememberMediaActionsController(
@@ -413,6 +500,7 @@ fun rememberMediaActionsController(
     var pendingPermanentDeleteUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var pendingRestoreUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var pendingTrashUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingVaultSourceDelete by remember { mutableStateOf<PendingVaultSourceDelete?>(null) }
 
     val permanentDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -477,6 +565,41 @@ fun rememberMediaActionsController(
         }
     }
 
+    val vaultDeleteSourceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingVaultSourceDelete
+        pendingVaultSourceDelete = null
+        if (pending == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            if (result.resultCode == Activity.RESULT_OK) {
+                prefs.setHiddenBatch(pending.sourceUris, true)
+                onRefreshVault()
+                onRefreshMedia()
+                val res = snackbarHostState.showSnackbar(
+                    message = if (pending.sourceUris.size == 1) "Moved to Locked folder" else "${pending.sourceUris.size} items moved to Locked folder",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(pending.lockedItems) }
+                    onRefreshVault()
+                    prefs.setHiddenBatch(pending.sourceUris, false)
+                    onRefreshMedia()
+                }
+            } else {
+                // User denied removing the original file(s); roll back the encrypted vault copies.
+                withContext(Dispatchers.IO) { lockedVaultManager.deletePermanently(pending.lockedItems) }
+                onRefreshVault()
+                onRefreshMedia()
+                snackbarHostState.showSnackbar(
+                    "Cancelled: original files were not removed",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
+
     val controller = remember(context, prefs, lockedVaultManager, snackbarHostState) {
         MediaActionsController(
             context = context,
@@ -490,9 +613,11 @@ fun rememberMediaActionsController(
             permanentDeleteLauncher = permanentDeleteLauncher,
             restoreLauncher = restoreLauncher,
             trashLauncher = trashLauncher,
+            vaultDeleteSourceLauncher = vaultDeleteSourceLauncher,
             onSetPendingPermanentDelete = { pendingPermanentDeleteUris = it },
             onSetPendingRestore = { pendingRestoreUris = it },
-            onSetPendingTrash = { pendingTrashUris = it }
+            onSetPendingTrash = { pendingTrashUris = it },
+            onSetPendingVaultSourceDelete = { pendingVaultSourceDelete = it }
         )
     }
     controllerRef = controller

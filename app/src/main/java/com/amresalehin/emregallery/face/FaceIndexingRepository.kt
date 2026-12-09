@@ -9,7 +9,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 
 enum class StageState {
@@ -70,7 +69,7 @@ class FaceIndexingRepository(
     suspend fun indexNewMedia(
         media: List<MediaItem>,
         store: FaceClusterStore,
-        onProgress: suspend (FaceIndexingProgress) -> Unit = {},
+        onProgress: (FaceIndexingProgress) -> Unit = {},
         awaitIfResumed: suspend () -> Unit = {},
         detectionThreshold: Float = FaceRecognitionSettings.DEFAULT_DETECTION_CONFIDENCE,
         recognitionDistance: Float = FaceRecognitionSettings.DEFAULT_RECOGNITION_DISTANCE,
@@ -399,16 +398,14 @@ class FaceIndexingRepository(
                                 val percentage=if(safeTotal>0) safeDone*100/safeTotal else 100
                                 clusteringStage=StageProgress(StageState.RUNNING,safeDone,safeTotal,percentage.coerceIn(0,99))
                                 groupingStatus=if(safeTotal>0) "Grouping people… $safeDone/$safeTotal faces" else "Grouping people…"
-                                runBlocking {
-                                    onProgress(FaceIndexingProgress(
-                                        processed=processed,total=totalPending,facesFound=facesFound,photosWithFaces=photosWithFaces,failed=failed,
-                                        currentItemName=lastCompletedItemName,currentItemStatus=lastCompletedItemStatus,
-                        groupingStatus=groupingStatus.orEmpty(),currentItemFaces=lastCompletedItemFaces,
-                                        engineId=engineId,engineName=engineFactory.displayName,
-                                        detectionStage=detectionStage,embeddingStage=embeddingStage,
-                                        clusteringStage=clusteringStage,failedItems=failedList.toList()
-                                    ))
-                                }
+                                onProgress(FaceIndexingProgress(
+                                    processed=processed,total=totalPending,facesFound=facesFound,photosWithFaces=photosWithFaces,failed=failed,
+                                    currentItemName=lastCompletedItemName,currentItemStatus=lastCompletedItemStatus,
+                                    groupingStatus=groupingStatus.orEmpty(),currentItemFaces=lastCompletedItemFaces,
+                                    engineId=engineId,engineName=engineFactory.displayName,
+                                    detectionStage=detectionStage,embeddingStage=embeddingStage,
+                                    clusteringStage=clusteringStage,failedItems=failedList.toList()
+                                ))
                             }
                         )
                         store.ensurePersonCovers(engineId)

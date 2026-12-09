@@ -235,6 +235,7 @@ class ViewerVideoState(
         private set
 
     private var localAssetDescriptor: AssetFileDescriptor? = null
+    private var decryptedVaultTempFile: File? = null
     private var libVlcViewsAttached = false
     private var libVlcViewsOwner: Any? = null
     var videoWidth by mutableIntStateOf(0)
@@ -362,12 +363,16 @@ class ViewerVideoState(
 
     private fun releaseNativeResources(
         player: VlcMediaPlayer?,
-        descriptor: AssetFileDescriptor?
+        descriptor: AssetFileDescriptor?,
+        tempFile: File? = null
     ) {
         // The shared LibVLC core remains alive for the next video.
         runCatching { player?.stop() }
         runCatching { player?.release() }
         runCatching { descriptor?.close() }
+        if (tempFile != null) {
+            runCatching { tempFile.delete() }
+        }
     }
 
     val isPlayableMedia: Boolean
@@ -910,6 +915,7 @@ class ViewerVideoState(
         forceMediaRecreation = false
 
         var descriptor: AssetFileDescriptor? = null
+        var vaultTempFile: File? = null
         var fallbackPlayer: VlcMediaPlayer? = null
 
         return try {
@@ -1019,7 +1025,21 @@ class ViewerVideoState(
                 descriptor = openedDescriptor
                 VlcMedia(vlcInstance, openedDescriptor)
             } else {
-                val sourceUri = if (parsedUri.scheme.isNullOrBlank()) {
+                val localFile = when {
+                    parsedUri.scheme.isNullOrBlank() -> File(mediaUri)
+                    parsedUri.scheme.equals("file", ignoreCase = true) -> parsedUri.path?.let { File(it) }
+                    else -> null
+                }
+                val sourceUri = if (
+                    localFile != null &&
+                    com.amresalehin.emregallery.data.VaultCrypto.isVaultFile(context, localFile) &&
+                    com.amresalehin.emregallery.data.VaultCrypto.isEncrypted(localFile)
+                ) {
+                    val ext = localFile.extension.ifBlank { "mp4" }
+                    val decrypted = com.amresalehin.emregallery.data.VaultCrypto.decryptToTempFile(context, localFile, ".$ext")
+                    vaultTempFile = decrypted
+                    Uri.fromFile(decrypted)
+                } else if (parsedUri.scheme.isNullOrBlank()) {
                     Uri.fromFile(File(mediaUri))
                 } else {
                     parsedUri
@@ -1075,12 +1095,13 @@ class ViewerVideoState(
                     false
                 } else {
                     localAssetDescriptor = descriptor
+                    decryptedVaultTempFile = vaultTempFile
                     initializationInFlight = false
                     true
                 }
             }
             if (!accepted) {
-                releaseNativeResources(vlcPlayer, descriptor)
+                releaseNativeResources(vlcPlayer, descriptor, vaultTempFile)
                 initializationInFlight = false
                 return false
             }
@@ -1090,7 +1111,7 @@ class ViewerVideoState(
             mainHandler.post {
                 if (playbackReleased || requestGeneration != playerGeneration) {
                     postPlayback {
-                        releaseNativeResources(vlcPlayer, descriptor)
+                        releaseNativeResources(vlcPlayer, descriptor, vaultTempFile)
                     }
                     return@post
                 }
@@ -1122,7 +1143,7 @@ class ViewerVideoState(
             }
             true
         } catch (_: Throwable) {
-            releaseNativeResources(fallbackPlayer, descriptor)
+            releaseNativeResources(fallbackPlayer, descriptor, vaultTempFile)
             if (requestGeneration == playerGeneration) initializationInFlight = false
             postToMain {
                 if (!playbackReleased && requestGeneration == playerGeneration) {
@@ -1383,13 +1404,15 @@ class ViewerVideoState(
     private fun releaseLibVlcBlocking() {
         val player = libVlcPlayer
         val descriptor = localAssetDescriptor
+        val tempFile = decryptedVaultTempFile
         localAssetDescriptor = null
+        decryptedVaultTempFile = null
         postToMain {
             if (libVlcPlayer === player) {
                 libVlcPlayer = null
             }
         }
-        releaseNativeResources(player, descriptor)
+        releaseNativeResources(player, descriptor, tempFile)
     }
 
     fun releasePlayback() {
@@ -1417,14 +1440,17 @@ class ViewerVideoState(
 
         var player: VlcMediaPlayer? = null
         var descriptor: AssetFileDescriptor? = null
+        var tempFile: File? = null
         synchronized(playbackHandlerLock) {
             if (playbackReleased) return
             playbackReleased = true
             playerGeneration++
             player = libVlcPlayer
             descriptor = localAssetDescriptor
+            tempFile = decryptedVaultTempFile
             libVlcPlayer = null
             localAssetDescriptor = null
+            decryptedVaultTempFile = null
             isPlaying = false
             audioTrackOptions = emptyList()
             subtitleTrackOptions = emptyList()
@@ -1434,7 +1460,7 @@ class ViewerVideoState(
         val thread = synchronized(playbackHandlerLock) { playbackThread }
         if (worker != null) {
             worker.post {
-                releaseNativeResources(player, descriptor)
+                releaseNativeResources(player, descriptor, tempFile)
                 thread?.quitSafely()
                 synchronized(playbackHandlerLock) {
                     if (playbackThread === thread) {
@@ -1444,7 +1470,7 @@ class ViewerVideoState(
                 }
             }
         } else {
-            releaseNativeResources(player, descriptor)
+            releaseNativeResources(player, descriptor, tempFile)
         }
     }
 
@@ -1524,7 +1550,10 @@ fun rememberViewerVideoState(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivityForPictureInPicture() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val prefersLibVlc = remember(uri) { PlaybackSourceResolver.prefersLibVlc(uri) }
+    val prefersLibVlc = remember(uri) {
+        PlaybackSourceResolver.prefersLibVlc(uri) ||
+            com.amresalehin.emregallery.data.VaultCrypto.isVaultUri(context, Uri.parse(uri))
+    }
 
     val media3Player = remember(uri, isVideo, isAudio, mimeType, prefersLibVlc) {
         if ((isVideo || isAudio) && !prefersLibVlc) {

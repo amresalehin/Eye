@@ -83,6 +83,7 @@ class GalleryApplication : Application() {
                     .build()
             }
             .components {
+                add(com.amresalehin.emregallery.data.VaultMediaFetcher.Factory(this@GalleryApplication))
                 add(MediaStoreThumbnailFetcher.Factory(this@GalleryApplication))
                 add(VideoFrameDecoder.Factory())
                 add(SvgDecoder.Factory())
@@ -115,6 +116,7 @@ class GalleryApplication : Application() {
                 com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
                 com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
+                com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)
             }
             runCatching { retiredVlmDirectory.deleteRecursively() }
             runCatching {

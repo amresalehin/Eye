@@ -14,6 +14,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class VaultLockResult(
+    val lockedItems: List<MediaItem>,
+    val pendingDeleteSourceUris: List<String> = emptyList()
+)
+
 class LockedVaultManager(private val context: Context) {
 
     // Keep construction side-effect free: this manager is created from Compose on the
@@ -100,11 +105,15 @@ class LockedVaultManager(private val context: Context) {
      * Copies media from mainline storage into app-private locked vault
      * and deletes the original file from mainline storage (MediaStore).
      */
-    suspend fun lockItems(items: List<MediaItem>): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun lockItems(items: List<MediaItem>): List<MediaItem> =
+        lockItemsDetailed(items).lockedItems
+
+    suspend fun lockItemsDetailed(items: List<MediaItem>): VaultLockResult = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
-        if (!ensureVaultDirectory()) return@withLock emptyList()
+        if (!ensureVaultDirectory()) return@withLock VaultLockResult(emptyList())
         val currentVaultItems = getVaultItems().toMutableList()
         val lockedList = mutableListOf<MediaItem>()
+        val pendingDeleteSourceUris = mutableListOf<String>()
 
         for (item in items) {
             try {
@@ -112,31 +121,28 @@ class LockedVaultManager(private val context: Context) {
                 val destFile = File(vaultDir, "vault_${item.id}_$safeName")
                 val srcUri = Uri.parse(item.uri)
 
-                // Copy stream to isolated vault file
+                // Encrypt stream into isolated vault file using Android Keystore AES-256-GCM
                 context.contentResolver.openInputStream(srcUri)?.use { input ->
-                    destFile.outputStream().use { output ->
-                        input.copyTo(output, COPY_BUFFER_BYTES)
-                    }
+                    VaultCrypto.encryptToFile(input, destFile)
                 }
 
                 if (destFile.exists() && destFile.length() > 0) {
                     val lockedItem = item.copy(
                         uri = Uri.fromFile(destFile).toString(),
                         relativePath = "Locked",
-                        sizeBytes = destFile.length()
+                        sizeBytes = item.sizeBytes.takeIf { it > 0L } ?: destFile.length()
                     )
                     currentVaultItems.removeAll { it.id == item.id || it.uri == lockedItem.uri }
                     currentVaultItems.add(lockedItem)
                     lockedList.add(lockedItem)
 
-                    // Remove original from device mainline storage
-                    runCatching {
-                        val rows = context.contentResolver.delete(srcUri, null, null)
-                        if (rows <= 0) {
-                            android.util.Log.w("LockedVaultManager", "Original media was not deleted from MediaStore: $srcUri")
-                        }
-                    }.onFailure { err ->
-                        android.util.Log.w("LockedVaultManager", "Could not delete original media after vault copy: $srcUri", err)
+                    // Remove original from device mainline storage; if Scoped Storage requires
+                    // user confirmation, record the URI so the caller can launch createDeleteRequest.
+                    val deleted = runCatching {
+                        context.contentResolver.delete(srcUri, null, null) > 0
+                    }.getOrDefault(false)
+                    if (!deleted && srcUri.scheme.equals("content", ignoreCase = true)) {
+                        pendingDeleteSourceUris.add(item.uri)
                     }
                 }
             } catch (_: Exception) {
@@ -144,7 +150,7 @@ class LockedVaultManager(private val context: Context) {
         }
 
         saveVaultItems(currentVaultItems)
-        lockedList
+        VaultLockResult(lockedList, pendingDeleteSourceUris)
         }
     }
 
@@ -184,9 +190,9 @@ class LockedVaultManager(private val context: Context) {
                 val insertedUri = context.contentResolver.insert(collection, cv)
                 if (insertedUri != null) {
                     var bytesCopied = 0L
-                    srcFile.inputStream().use { input ->
+                    VaultCrypto.openDecryptedStream(srcFile).use { input ->
                         context.contentResolver.openOutputStream(insertedUri)?.use { output ->
-                            bytesCopied = input.copyTo(output)
+                            bytesCopied = input.copyTo(output, COPY_BUFFER_BYTES)
                         }
                     }
                     if (bytesCopied > 0L) {

@@ -413,6 +413,10 @@ class MainActivity : FragmentActivity() {
                     context = appCtx,
                     minAgeMillis = 60_000L
                 )
+                com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(
+                    context = appCtx,
+                    minAgeMillis = 60_000L
+                )
             }
         }
         super.onDestroy()

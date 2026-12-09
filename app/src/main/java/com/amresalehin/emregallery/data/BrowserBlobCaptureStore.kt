@@ -172,7 +172,8 @@ class BrowserBlobCaptureStore(context: Context) {
         var totalBytes = 0L
         for (f in files) {
             if (!f.isFile) continue
-            if (f.absolutePath in activeTempPaths) {
+            val canonical = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+            if (f.absolutePath in activeTempPaths || canonical in activeTempFilePaths) {
                 totalBytes += f.length()
                 continue
             }

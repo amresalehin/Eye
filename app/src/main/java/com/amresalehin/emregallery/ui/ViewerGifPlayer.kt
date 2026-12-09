@@ -179,7 +179,17 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
         val directDrawable = runCatching {
             val parsedUri = Uri.parse(uri)
             val source = when (parsedUri.scheme) {
-                "file" -> parsedUri.path?.let { ImageDecoder.createSource(File(it)) }
+                "file" -> parsedUri.path?.let { path ->
+                    val file = File(path)
+                    if (com.amresalehin.emregallery.data.VaultCrypto.isVaultFile(appContext, file) &&
+                        com.amresalehin.emregallery.data.VaultCrypto.isEncrypted(file)
+                    ) {
+                        val bytes = com.amresalehin.emregallery.data.VaultCrypto.openDecryptedStream(file).use { it.readBytes() }
+                        ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                    } else {
+                        ImageDecoder.createSource(file)
+                    }
+                }
                 else -> ImageDecoder.createSource(appContext.contentResolver, parsedUri)
             }
             source?.let {

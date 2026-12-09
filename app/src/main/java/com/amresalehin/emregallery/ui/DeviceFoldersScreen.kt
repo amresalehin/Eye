@@ -132,13 +132,22 @@ fun DeviceFoldersScreen(
         }
         grouped
     }
-    var folderCreationTimestamps by remember(media) { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var folderCreationTimestamps by remember {
+        mutableStateOf<Map<String, Long>>(DeviceFolderTimestampCache.snapshot())
+    }
 
     LaunchedEffect(folderMediaGroups, context) {
-        folderCreationTimestamps = withContext(Dispatchers.IO) {
-            folderMediaGroups.mapValues { (_, items) ->
-                resolveDeviceFolderCreationTimestamp(context, items)
+        val missingFolders = folderMediaGroups.filterKeys { folder ->
+            !DeviceFolderTimestampCache.contains(folder)
+        }
+        if (missingFolders.isNotEmpty()) {
+            val resolved = withContext(Dispatchers.IO) {
+                missingFolders.mapValues { (_, items) ->
+                    resolveDeviceFolderCreationTimestamp(context, items)
+                }
             }
+            DeviceFolderTimestampCache.putAll(resolved)
+            folderCreationTimestamps = DeviceFolderTimestampCache.snapshot()
         }
     }
 
@@ -911,4 +920,16 @@ private fun resolveDeviceStorageRoot(context: Context, volumeName: String?): Fil
 private fun formatDeviceFolderDate(timestampMillis: Long, pattern: String): String {
     if (timestampMillis <= 0L) return "Unknown date"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+}
+
+private object DeviceFolderTimestampCache {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun contains(folderPath: String): Boolean = cache.containsKey(folderPath)
+
+    fun putAll(entries: Map<String, Long>) {
+        cache.putAll(entries)
+    }
+
+    fun snapshot(): Map<String, Long> = HashMap(cache)
 }

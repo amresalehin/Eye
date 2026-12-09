@@ -24,6 +24,22 @@ private object ViewOptionsHiddenFolderCache {
     @Volatile
     var discoveredMedia: List<MediaItem> = emptyList()
 
+    fun isSameFolderSet(a: List<MediaItem>, b: List<MediaItem>): Boolean {
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            val x = a[i]
+            val y = b[i]
+            if (x.uri != y.uri ||
+                x.relativePath != y.relativePath ||
+                x.dateTakenMillis != y.dateTakenMillis ||
+                x.sizeBytes != y.sizeBytes
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     fun getCached(context: Context): List<MediaItem> {
         if (!loadedFromDisk) {
             synchronized(this) {
@@ -37,9 +53,10 @@ private object ViewOptionsHiddenFolderCache {
     }
 
     fun update(context: Context, items: List<MediaItem>, persist: Boolean) {
+        val changed = !isSameFolderSet(discoveredMedia, items)
         discoveredMedia = items
         loadedFromDisk = true
-        if (persist) {
+        if (persist && changed) {
             saveToPrefs(context.applicationContext, items)
         }
     }
@@ -143,8 +160,11 @@ fun ViewOptionsScreen(
                     }
                 }
             }.getOrDefault(discoveredHiddenMedia)
+            val changed = !ViewOptionsHiddenFolderCache.isSameFolderSet(discoveredHiddenMedia, scanned)
             ViewOptionsHiddenFolderCache.update(appCtx, scanned, persist = true)
-            discoveredHiddenMedia = scanned
+            if (changed) {
+                discoveredHiddenMedia = scanned
+            }
         }
     }
 

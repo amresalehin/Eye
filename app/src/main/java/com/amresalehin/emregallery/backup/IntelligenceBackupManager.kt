@@ -376,6 +376,7 @@ object IntelligenceBackupManager {
             // Invalidate cold-start indexing counts cache and notify observers so UI refreshes immediately.
             runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
             runCatching { AiStoreEvents.notifyMediaUpdated() }
+            runCatching { com.amresalehin.emregallery.face.FaceStoreEvents.notifyAllUpdated() }
             onProgress(BackupProgress("Restore complete", 1f))
 
             BackupRestoreResult(

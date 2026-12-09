@@ -54,12 +54,15 @@ import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.PersonSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun AlbumsScreen(
     media: List<MediaItem>,
@@ -89,7 +92,9 @@ fun AlbumsScreen(
     val isBusy = isProcessingActive
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
     val faceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
-    var detectedPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }
+    var detectedPeople by remember(selectedEngineId) {
+        mutableStateOf(faceStore.getCachedVisiblePeople(selectedEngineId).orEmpty())
+    }
     var engineMenuExpanded by remember { mutableStateOf(false) }
     var savedStackCount by remember { mutableIntStateOf(0) }
     var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
@@ -102,13 +107,23 @@ fun AlbumsScreen(
         if (!isVisible) return@LaunchedEffect
         suspend fun refreshPeople() {
             detectedPeople = withContext(Dispatchers.IO) {
-                faceStore.personSummaries(engineId = selectedEngineId)
+                faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
             }
         }
-        refreshPeople()
+        val cached = faceStore.getCachedVisiblePeople(selectedEngineId)
+        if (cached != null) {
+            detectedPeople = cached
+        }
+        if (!faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
+            refreshPeople()
+        }
         kotlinx.coroutines.coroutineScope {
-            launch { FaceStoreEvents.peopleUpdates.collect { refreshPeople() } }
-            launch { FaceStoreEvents.mediaUpdates.collect { refreshPeople() } }
+            merge(
+                FaceStoreEvents.peopleUpdates.map { Unit },
+                FaceStoreEvents.mediaUpdates.map { Unit }
+            ).debounce(180L).collect {
+                refreshPeople()
+            }
         }
     }
 

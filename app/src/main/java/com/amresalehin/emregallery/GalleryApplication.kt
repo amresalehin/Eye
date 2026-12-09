@@ -114,6 +114,8 @@ class GalleryApplication : Application() {
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
             launch {
                 com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
+                com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
+                    .prewarmActivePeopleCache(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
                 com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
                 com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)

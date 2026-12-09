@@ -17,23 +17,41 @@ import kotlinx.coroutines.flow.asSharedFlow
  * Event bus for notifying UI observers when media face records or clusters change.
  */
 object FaceStoreEvents {
+    private val mutationVersion = java.util.concurrent.atomic.AtomicLong(1L)
+
+    fun currentVersion(): Long = mutationVersion.get()
+
     private val _mediaUpdates = MutableSharedFlow<String>(extraBufferCapacity = 128)
     val mediaUpdates = _mediaUpdates.asSharedFlow()
 
     fun notifyMediaUpdated(uri: String) {
+        mutationVersion.incrementAndGet()
         _mediaUpdates.tryEmit(uri)
     }
 
     private val _peopleUpdates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val peopleUpdates = _peopleUpdates.asSharedFlow()
 
-    fun notifyPeopleUpdated() { _peopleUpdates.tryEmit(Unit) }
+    fun notifyPeopleUpdated() {
+        mutationVersion.incrementAndGet()
+        _peopleUpdates.tryEmit(Unit)
+    }
 
     fun notifyAllUpdated() {
+        mutationVersion.incrementAndGet()
         _mediaUpdates.tryEmit("")
-        notifyPeopleUpdated()
+        _peopleUpdates.tryEmit(Unit)
     }
 }
+
+data class CachedPeopleScreenSnapshot(
+    val people: List<PersonSummary>,
+    val hiddenPeople: List<PersonSummary>,
+    val suggestions: List<ReviewSuggestion>,
+    val mediaIndex: Map<String, PersonMediaIndex>,
+    val mediaSignature: Int,
+    val version: Long
+)
 
 data class EmbeddingProvenance(
     val engineId: String = BuffaloLFaceEngine.ENGINE_ID,
@@ -178,6 +196,84 @@ data class EngineComparisonResult(
  */
 class FaceClusterStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    private data class CachedSummariesEntry(
+        val visiblePeople: List<PersonSummary>,
+        val hiddenPeople: List<PersonSummary>,
+        val version: Long
+    )
+
+    private val summaryCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedSummariesEntry>()
+    private val peopleScreenCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedPeopleScreenSnapshot>()
+
+    fun clearPeopleMemoryCache() {
+        summaryCacheByEngine.clear()
+        peopleScreenCacheByEngine.clear()
+    }
+
+    fun getCachedVisiblePeople(engineId: String): List<PersonSummary>? =
+        summaryCacheByEngine[engineId]?.visiblePeople
+
+    fun isVisiblePeopleCacheFresh(engineId: String): Boolean {
+        val entry = summaryCacheByEngine[engineId] ?: return false
+        return entry.version == FaceStoreEvents.currentVersion()
+    }
+
+    fun loadVisiblePeopleCached(engineId: String): List<PersonSummary> {
+        val versionBefore = FaceStoreEvents.currentVersion()
+        val all = personSummaries(includeHidden = true, engineId = engineId)
+        val visible = all.filterNot { it.isHidden }
+        val hidden = all.filter { it.isHidden }
+        summaryCacheByEngine[engineId] = CachedSummariesEntry(
+            visiblePeople = visible,
+            hiddenPeople = hidden,
+            version = versionBefore
+        )
+        return visible
+    }
+
+    fun getCachedPeopleScreenSnapshot(engineId: String): CachedPeopleScreenSnapshot? =
+        peopleScreenCacheByEngine[engineId]
+
+    fun isPeopleScreenSnapshotFresh(engineId: String, mediaSignature: Int): Boolean {
+        val entry = peopleScreenCacheByEngine[engineId] ?: return false
+        return entry.version == FaceStoreEvents.currentVersion() && entry.mediaSignature == mediaSignature
+    }
+
+    fun loadPeopleScreenSnapshotCached(
+        engineId: String,
+        availableUris: Collection<String>,
+        mediaSignature: Int
+    ): CachedPeopleScreenSnapshot {
+        val versionBefore = FaceStoreEvents.currentVersion()
+        val all = personSummaries(includeHidden = true, engineId = engineId)
+        val visible = all.filterNot { it.isHidden }
+        val hidden = all.filter { it.isHidden }
+        summaryCacheByEngine[engineId] = CachedSummariesEntry(
+            visiblePeople = visible,
+            hiddenPeople = hidden,
+            version = versionBefore
+        )
+        val snapshot = CachedPeopleScreenSnapshot(
+            people = visible,
+            hiddenPeople = hidden,
+            suggestions = getPendingSuggestions(engineId = engineId),
+            mediaIndex = personMediaIndex(engineId, availableUris),
+            mediaSignature = mediaSignature,
+            version = versionBefore
+        )
+        peopleScreenCacheByEngine[engineId] = snapshot
+        return snapshot
+    }
+
+    fun prewarmActivePeopleCache(context: Context) {
+        runCatching {
+            val activeEngine = FaceRecognitionSettings.getActiveEngine(context)
+            if (!isVisiblePeopleCacheFresh(activeEngine)) {
+                loadVisiblePeopleCached(activeEngine)
+            }
+        }
+    }
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -2234,7 +2330,10 @@ class FaceClusterStore(context: Context) :
 
         fun resetInstanceForRestore() {
             synchronized(this) {
-                sharedInstance?.let { runCatching { it.close() } }
+                sharedInstance?.let {
+                    runCatching { it.clearPeopleMemoryCache() }
+                    runCatching { it.close() }
+                }
                 sharedInstance = null
                 sharedAppContext = null
             }

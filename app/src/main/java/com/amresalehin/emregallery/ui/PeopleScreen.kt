@@ -66,13 +66,6 @@ import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
 import java.util.Locale
 
-private data class PeopleScreenSnapshot(
-    val people: List<PersonSummary>,
-    val hiddenPeople: List<PersonSummary>,
-    val suggestions: List<ReviewSuggestion>,
-    val mediaIndex: Map<String, com.amresalehin.emregallery.face.PersonMediaIndex>
-)
-
 /** A stable initial key for named people; unnamed/invalid names share the final # group. */
 internal fun peopleInitialKey(person: PersonSummary): String {
     if (!person.isNamed) return "#"
@@ -198,10 +191,28 @@ fun PeopleScreen(
     val photoByUri = remember(media) { media.filterNot { it.isVideo }.associateBy { it.uri } }
 
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
-    var allPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }
-    var hiddenPeople by remember { mutableStateOf(emptyList<PersonSummary>()) }
-    var pendingSuggestions by remember { mutableStateOf(emptyList<ReviewSuggestion>()) }
-    var personMediaIndex by remember { mutableStateOf<Map<String, com.amresalehin.emregallery.face.PersonMediaIndex>>(emptyMap()) }
+    val mediaSignature = remember(photoByUri) {
+        var hash = photoByUri.size * 31
+        photoByUri.keys.firstOrNull()?.let { hash = hash * 31 + it.hashCode() }
+        photoByUri.keys.lastOrNull()?.let { hash = hash * 31 + it.hashCode() }
+        hash
+    }
+    val initialSnapshot = remember(selectedEngineId) { store.getCachedPeopleScreenSnapshot(selectedEngineId) }
+    var allPeople by remember(selectedEngineId) {
+        mutableStateOf(
+            initialSnapshot?.people
+                ?: store.getCachedVisiblePeople(selectedEngineId).orEmpty()
+        )
+    }
+    var hiddenPeople by remember(selectedEngineId) {
+        mutableStateOf(initialSnapshot?.hiddenPeople.orEmpty())
+    }
+    var pendingSuggestions by remember(selectedEngineId) {
+        mutableStateOf(initialSnapshot?.suggestions.orEmpty())
+    }
+    var personMediaIndex by remember(selectedEngineId) {
+        mutableStateOf(initialSnapshot?.mediaIndex.orEmpty())
+    }
     val reloadScope = rememberCoroutineScope()
     val reloadGeneration = remember { AtomicInteger(0) }
     val activeReloadJob = remember { AtomicReference<Job?>(null) }
@@ -249,17 +260,15 @@ fun PeopleScreen(
     fun reload() {
         val request = reloadGeneration.incrementAndGet()
         val engineId = selectedEngineId
+        val sig = mediaSignature
         // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
         val availableUris = photoByUri.keys
         val job = reloadScope.launch(start = CoroutineStart.LAZY) {
             val snapshot = withContext(Dispatchers.IO) {
-                // One aggregate query supplies both visible and hidden people.
-                val summaries = store.personSummaries(includeHidden = true, engineId = engineId)
-                PeopleScreenSnapshot(
-                    people = summaries.filterNot { it.isHidden },
-                    hiddenPeople = summaries.filter { it.isHidden },
-                    suggestions = store.getPendingSuggestions(engineId = engineId),
-                    mediaIndex = store.personMediaIndex(engineId, availableUris)
+                store.loadPeopleScreenSnapshotCached(
+                    engineId = engineId,
+                    availableUris = availableUris,
+                    mediaSignature = sig
                 )
             }
             if (request == reloadGeneration.get() && engineId == selectedEngineId) {
@@ -283,7 +292,16 @@ fun PeopleScreen(
 
     LaunchedEffect(selectedEngineId, photoByUri, isVisible) {
         if (!isVisible) return@LaunchedEffect
-        reload()
+        val cached = store.getCachedPeopleScreenSnapshot(selectedEngineId)
+        if (cached != null) {
+            allPeople = cached.people
+            hiddenPeople = cached.hiddenPeople
+            pendingSuggestions = cached.suggestions
+            personMediaIndex = cached.mediaIndex
+        }
+        if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature)) {
+            reload()
+        }
         kotlinx.coroutines.coroutineScope {
             // Face indexing can emit both event streams in bursts. Coalesce them into one
             // refresh so the People screen does not repeatedly queue full SQLite snapshots.
@@ -300,7 +318,7 @@ fun PeopleScreen(
     val visiblePeople = remember(allPeople, personMediaIndex, photoByUri, minimumGroupFaces, selectedEngineId, showAllPeople) {
         allPeople.mapNotNull { person ->
             val index = personMediaIndex[person.id]
-            val count = index?.faceCount ?: 0
+            val count = index?.faceCount ?: if (personMediaIndex.isEmpty()) person.faceCount else 0
             if (!showAllPeople && count < minimumGroupFaces && !person.isNamed) null
             else person.copy(
                 faceCount = count,

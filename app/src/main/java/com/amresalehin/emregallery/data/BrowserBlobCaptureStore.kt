@@ -210,6 +210,39 @@ class BrowserBlobCaptureStore(context: Context) {
     }
 
     companion object {
+        /**
+         * Prunes staged browser blob captures that are not referenced by any pending or active
+         * download. Safe to call on app close and cold startup to reclaim internal storage.
+         */
+        fun pruneUnusedCaptures(context: Context) {
+            val dir = File(context.applicationContext.filesDir, "browser_blob_captures")
+            val files = dir.listFiles() ?: return
+            val protectedPaths = runCatching {
+                DownloadActivityManager.activities.value
+                    .asSequence()
+                    .filter {
+                        it.status == DownloadActivityStatus.QUEUED ||
+                            it.status == DownloadActivityStatus.DOWNLOADING ||
+                            it.status == DownloadActivityStatus.RETRYING ||
+                            it.status == DownloadActivityStatus.PAUSED
+                    }
+                    .mapNotNull { item ->
+                        if (item.mediaUrl.startsWith("file:", ignoreCase = true)) {
+                            runCatching { File(java.net.URI(item.mediaUrl)).canonicalPath }.getOrNull()
+                        } else null
+                    }
+                    .toHashSet()
+            }.getOrDefault(emptySet())
+
+            for (file in files) {
+                if (!file.isFile) continue
+                val canonical = runCatching { file.canonicalPath }.getOrNull() ?: file.absolutePath
+                if (canonical !in protectedPaths) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+
         private const val MAX_CONCURRENT_CAPTURES = 2
         private const val MAX_CAPTURE_BYTES = 512L * 1024L * 1024L
         private const val MAX_TOTAL_CAPTURE_BYTES = 1024L * 1024L * 1024L

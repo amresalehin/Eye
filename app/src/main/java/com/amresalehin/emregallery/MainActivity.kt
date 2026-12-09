@@ -33,6 +33,7 @@ import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
 import com.amresalehin.emregallery.ui.theme.applyEmreGalleryWindowTheme
 import com.amresalehin.emregallery.ui.theme.resolveEmreGalleryDarkTheme
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
@@ -405,6 +406,12 @@ class MainActivity : FragmentActivity() {
         unregisterPipControlReceiver()
         releaseMediaSession()
         activePipPlaybackState = null
+        if (!isChangingConfigurations) {
+            val appCtx = applicationContext
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(appCtx)
+            }
+        }
         super.onDestroy()
     }
 

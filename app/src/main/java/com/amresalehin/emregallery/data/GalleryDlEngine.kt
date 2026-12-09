@@ -615,6 +615,7 @@ object GalleryDlEngine {
                     errorMessage = "Captured browser media could not be copied to download storage"
                 )
             }
+            runCatching { source.delete() }
             val mimeType = android.webkit.MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(target.extension.lowercase(Locale.ROOT))
             android.media.MediaScannerConnection.scanFile(

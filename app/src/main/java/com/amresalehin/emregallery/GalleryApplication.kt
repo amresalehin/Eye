@@ -114,6 +114,7 @@ class GalleryApplication : Application() {
             launch {
                 com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
+                com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
             }
             runCatching { retiredVlmDirectory.deleteRecursively() }
             runCatching {

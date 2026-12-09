@@ -373,7 +373,8 @@ object IntelligenceBackupManager {
                 collectionsRestored = true
             }
 
-            // Notify observers so UI refreshes AI/OCR/people views immediately.
+            // Invalidate cold-start indexing counts cache and notify observers so UI refreshes immediately.
+            runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
             runCatching { AiStoreEvents.notifyMediaUpdated() }
             onProgress(BackupProgress("Restore complete", 1f))
 

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.ui
 
+import android.content.Context
 import com.amresalehin.emregallery.semantic.SemanticModelProfile
 
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
@@ -139,3 +140,100 @@ data class IndexingStatusUiState(
     val enteClustering: FaceClusteringState = FaceClusteringState(clusterDistance = EnteFaceConstants.DEFAULT_RECOGNITION_DISTANCE),
     val engine: EngineState = EngineState()
 )
+
+internal data class CachedIndexingCounts(
+    val totalPhotos: Int,
+    val ocrProcessed: Int,
+    val ocrCached: Int,
+    val ocrScopedTotal: Int,
+    val aiProcessed: Int,
+    val aiFailedCount: Int,
+    val aiScopedTotal: Int,
+    val semanticProcessed: Int,
+    val semanticScopedTotal: Int,
+    val semanticInstalled: Boolean,
+    val buffaloProcessed: Int,
+    val buffaloWithFaces: Int,
+    val buffaloDetected: Int,
+    val buffaloFailedCount: Int,
+    val faceScopedTotal: Int,
+    val enteProcessed: Int,
+    val enteWithFaces: Int,
+    val enteDetected: Int,
+    val enteFailedCount: Int,
+    val locProcessed: Int,
+    val locLocated: Int
+)
+
+/**
+ * Lightweight cold-start SharedPreferences snapshot of Indexing Status counts so cards render
+ * immediately on frame 1 without flashing zeros while SQLite stores reconcile in the background.
+ */
+object IndexingStatusCountsCache {
+    private const val PREFS_NAME = "indexing_status_counts_cache"
+    private const val KEY_HAS_SNAPSHOT = "has_snapshot"
+
+    internal fun load(context: Context): CachedIndexingCounts? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_HAS_SNAPSHOT, false)) return null
+        return CachedIndexingCounts(
+            totalPhotos = prefs.getInt("total_photos", 0),
+            ocrProcessed = prefs.getInt("ocr_processed", 0),
+            ocrCached = prefs.getInt("ocr_cached", 0),
+            ocrScopedTotal = prefs.getInt("ocr_scoped_total", 0),
+            aiProcessed = prefs.getInt("ai_processed", 0),
+            aiFailedCount = prefs.getInt("ai_failed_count", 0),
+            aiScopedTotal = prefs.getInt("ai_scoped_total", 0),
+            semanticProcessed = prefs.getInt("semantic_processed", 0),
+            semanticScopedTotal = prefs.getInt("semantic_scoped_total", 0),
+            semanticInstalled = prefs.getBoolean("semantic_installed", false),
+            buffaloProcessed = prefs.getInt("buffalo_processed", 0),
+            buffaloWithFaces = prefs.getInt("buffalo_with_faces", 0),
+            buffaloDetected = prefs.getInt("buffalo_detected", 0),
+            buffaloFailedCount = prefs.getInt("buffalo_failed_count", 0),
+            faceScopedTotal = prefs.getInt("face_scoped_total", 0),
+            enteProcessed = prefs.getInt("ente_processed", 0),
+            enteWithFaces = prefs.getInt("ente_with_faces", 0),
+            enteDetected = prefs.getInt("ente_detected", 0),
+            enteFailedCount = prefs.getInt("ente_failed_count", 0),
+            locProcessed = prefs.getInt("loc_processed", 0),
+            locLocated = prefs.getInt("loc_located", 0)
+        )
+    }
+
+    internal fun save(context: Context, snapshot: CachedIndexingCounts) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_HAS_SNAPSHOT, true)
+            .putInt("total_photos", snapshot.totalPhotos)
+            .putInt("ocr_processed", snapshot.ocrProcessed)
+            .putInt("ocr_cached", snapshot.ocrCached)
+            .putInt("ocr_scoped_total", snapshot.ocrScopedTotal)
+            .putInt("ai_processed", snapshot.aiProcessed)
+            .putInt("ai_failed_count", snapshot.aiFailedCount)
+            .putInt("ai_scoped_total", snapshot.aiScopedTotal)
+            .putInt("semantic_processed", snapshot.semanticProcessed)
+            .putInt("semantic_scoped_total", snapshot.semanticScopedTotal)
+            .putBoolean("semantic_installed", snapshot.semanticInstalled)
+            .putInt("buffalo_processed", snapshot.buffaloProcessed)
+            .putInt("buffalo_with_faces", snapshot.buffaloWithFaces)
+            .putInt("buffalo_detected", snapshot.buffaloDetected)
+            .putInt("buffalo_failed_count", snapshot.buffaloFailedCount)
+            .putInt("face_scoped_total", snapshot.faceScopedTotal)
+            .putInt("ente_processed", snapshot.enteProcessed)
+            .putInt("ente_with_faces", snapshot.enteWithFaces)
+            .putInt("ente_detected", snapshot.enteDetected)
+            .putInt("ente_failed_count", snapshot.enteFailedCount)
+            .putInt("loc_processed", snapshot.locProcessed)
+            .putInt("loc_located", snapshot.locLocated)
+            .apply()
+    }
+
+    fun clear(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+    }
+}

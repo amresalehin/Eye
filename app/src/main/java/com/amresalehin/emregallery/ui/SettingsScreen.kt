@@ -238,7 +238,6 @@ fun SettingsScreen(
                 } else {
                     ElevatedCard(
                         onClick = {
-                            if (label == "Indexing Status") onRefresh()
                             onSettings(label)
                         },
                         modifier = Modifier

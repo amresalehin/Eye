@@ -58,24 +58,70 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private val knowledgeStore = MediaKnowledgeStore.getInstance(context.applicationContext)
     private val aiPrefs = AiPreferencesManager(context.applicationContext)
 
-    private val _uiState = MutableStateFlow(
-        IndexingStatusUiState(
+    private val _uiState = MutableStateFlow(buildInitialUiState(application.applicationContext))
+
+    private fun buildInitialUiState(appContext: Context): IndexingStatusUiState {
+        val cached = IndexingStatusCountsCache.load(appContext)
+        val semanticProfile = SemanticIndexingSettings.getSelectedProfile(appContext)
+        return IndexingStatusUiState(
+            totalPhotos = cached?.totalPhotos ?: 0,
+            countsReady = cached != null,
+            ocr = OcrState(
+                processed = cached?.ocrProcessed ?: 0,
+                cachedCount = cached?.ocrCached ?: 0,
+                isAllFolders = OcrIndexingSettings.isIndexAllFolders(appContext),
+                selectedFolders = OcrIndexingSettings.getSelectedFolders(appContext),
+                scopedTotalPhotos = cached?.ocrScopedTotal ?: 0
+            ),
+            ai = AiIndexingState(
+                processed = cached?.aiProcessed ?: 0,
+                failedCount = cached?.aiFailedCount ?: 0,
+                isAllFolders = AiIndexingSettings.isIndexAllFolders(appContext),
+                selectedFolders = AiIndexingSettings.getSelectedFolders(appContext),
+                scopedTotalPhotos = cached?.aiScopedTotal ?: 0
+            ),
+            semantic = SemanticSearchIndexingState(
+                processed = cached?.semanticProcessed ?: 0,
+                isModelInstalled = cached?.semanticInstalled ?: false,
+                isAllFolders = SemanticIndexingSettings.isIndexAllFolders(appContext),
+                selectedFolders = SemanticIndexingSettings.getSelectedFolders(appContext),
+                scopedTotalPhotos = cached?.semanticScopedTotal ?: 0,
+                selectedProfile = semanticProfile
+            ),
             faceFinding = FaceFindingState(
-                detectionConfidence = FaceRecognitionSettings.detectionConfidence(context, BuffaloLFaceEngine.ENGINE_ID)
+                processed = cached?.buffaloProcessed ?: 0,
+                successfulCount = cached?.buffaloWithFaces ?: 0,
+                totalDetected = cached?.buffaloDetected ?: 0,
+                failedCount = cached?.buffaloFailedCount ?: 0,
+                detectionConfidence = FaceRecognitionSettings.detectionConfidence(appContext, BuffaloLFaceEngine.ENGINE_ID),
+                isAllFolders = FaceRecognitionSettings.isIndexAllFolders(appContext),
+                selectedFolders = FaceRecognitionSettings.getSelectedFolders(appContext),
+                scopedTotalPhotos = cached?.faceScopedTotal ?: 0
             ),
             clustering = FaceClusteringState(
-                minGroupFaces = FaceRecognitionSettings.minGroupFaces(context, BuffaloLFaceEngine.ENGINE_ID),
-                clusterDistance = FaceRecognitionSettings.recognitionDistance(context, BuffaloLFaceEngine.ENGINE_ID)
+                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, BuffaloLFaceEngine.ENGINE_ID),
+                clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, BuffaloLFaceEngine.ENGINE_ID)
             ),
             enteFaceFinding = FaceFindingState(
-                detectionConfidence = FaceRecognitionSettings.detectionConfidence(context, EnteFaceConstants.ENGINE_ID)
+                processed = cached?.enteProcessed ?: 0,
+                successfulCount = cached?.enteWithFaces ?: 0,
+                totalDetected = cached?.enteDetected ?: 0,
+                failedCount = cached?.enteFailedCount ?: 0,
+                detectionConfidence = FaceRecognitionSettings.detectionConfidence(appContext, EnteFaceConstants.ENGINE_ID),
+                isAllFolders = FaceRecognitionSettings.isIndexAllFolders(appContext),
+                selectedFolders = FaceRecognitionSettings.getSelectedFolders(appContext),
+                scopedTotalPhotos = cached?.faceScopedTotal ?: 0
             ),
             enteClustering = FaceClusteringState(
-                minGroupFaces = FaceRecognitionSettings.minGroupFaces(context, EnteFaceConstants.ENGINE_ID),
-                clusterDistance = FaceRecognitionSettings.recognitionDistance(context, EnteFaceConstants.ENGINE_ID)
+                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, EnteFaceConstants.ENGINE_ID),
+                clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, EnteFaceConstants.ENGINE_ID)
+            ),
+            location = LocationIndexingState(
+                processed = cached?.locProcessed ?: 0,
+                locatedCount = cached?.locLocated ?: 0
             )
         )
-    )
+    }
     val uiState: StateFlow<IndexingStatusUiState> = _uiState.asStateFlow()
 
     private var currentAllMedia: List<MediaItem> = emptyList()
@@ -86,6 +132,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var currentPpOcrScriptPacks: Set<String> = setOf("en")
     private var currentOcrModel: String = "fast"
     private var currentOcrEngine: String = "tesseract"
+    private var lastSyncedSignature: String? = null
 
     var rescanAllRequested: Boolean = false
         private set
@@ -245,7 +292,19 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             )
         }
-        refreshCounts()
+        val signature = buildString {
+            append(visibleMedia.size).append('|')
+            append(photos.size).append('|')
+            append(photos.firstOrNull()?.uri.orEmpty()).append('|')
+            append(photos.lastOrNull()?.uri.orEmpty()).append('|')
+            append(ocrEngine).append('|').append(ocrModel).append('|')
+            append(ocrLanguages.size).append('|').append(mlKitLanguages.size).append('|')
+            append(ppOcrScriptPacks.size).append('|').append(semanticProfile.id)
+        }
+        if (signature != lastSyncedSignature || IndexingStatusCountsCache.load(context) == null) {
+            lastSyncedSignature = signature
+            refreshCounts()
+        }
     }
 
     fun setOcrModel(modelId: String) {
@@ -441,6 +500,35 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     )
                 )
             }
+
+            val totalPhotos = photos.size
+            val scopedFaceTotal = facePhotos.size
+            IndexingStatusCountsCache.save(
+                context,
+                CachedIndexingCounts(
+                    totalPhotos = totalPhotos,
+                    ocrProcessed = result.ocrProcessed.coerceIn(0, ocrPhotos.size),
+                    ocrCached = result.ocrCached,
+                    ocrScopedTotal = ocrPhotos.size,
+                    aiProcessed = result.aiProcessed.coerceIn(0, aiPhotos.size),
+                    aiFailedCount = result.aiFailedCount,
+                    aiScopedTotal = aiPhotos.size,
+                    semanticProcessed = result.semanticProcessed.coerceIn(0, semanticMedia.size),
+                    semanticScopedTotal = semanticMedia.size,
+                    semanticInstalled = result.semanticInstalled,
+                    buffaloProcessed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
+                    buffaloWithFaces = result.buffaloWithFaces.coerceIn(0, scopedFaceTotal),
+                    buffaloDetected = result.buffaloDetected,
+                    buffaloFailedCount = result.buffaloFailures,
+                    faceScopedTotal = scopedFaceTotal,
+                    enteProcessed = (result.enteProcessed + result.enteFailures).coerceIn(0, scopedFaceTotal),
+                    enteWithFaces = result.enteWithFaces.coerceIn(0, scopedFaceTotal),
+                    enteDetected = result.enteDetected,
+                    enteFailedCount = result.enteFailures,
+                    locProcessed = result.locProcessed.coerceIn(0, totalPhotos),
+                    locLocated = result.locLocated
+                )
+            )
         }
     }
 

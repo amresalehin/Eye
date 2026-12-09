@@ -728,6 +728,7 @@ fun OverviewTabContent(
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenTag: (String) -> Unit = {},
     onOpenAlbum: (String) -> Unit = {},
+    onOpenRelatedMedia: ((String) -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -981,6 +982,15 @@ fun OverviewTabContent(
                 onAddTags = onAddTags,
                 onAddToNamedAlbum = onAddToNamedAlbum,
                 onOpenAiSettings = onOpenAiSettings
+            )
+        }
+
+        // 2c. Interconnected Evolving Knowledge Card
+        item(key = "overview_connected_knowledge") {
+            ConnectedKnowledgeSection(
+                mediaUri = item.uri,
+                onOpenTag = onOpenTag,
+                onOpenRelatedMedia = onOpenRelatedMedia
             )
         }
 

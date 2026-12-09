@@ -576,7 +576,8 @@ class CustomAiClient(
         query: String,
         retrievedDocuments: List<Pair<String, String>>,
         config: AiConfig,
-        totalMatchingCount: Int = retrievedDocuments.size
+        totalMatchingCount: Int = retrievedDocuments.size,
+        graphContext: String = ""
     ): Result<AiKnowledgeAnswerResult> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
@@ -600,16 +601,21 @@ class CustomAiClient(
                     }
                 )
             }
+            val graphSection = if (graphContext.isNotBlank()) {
+                "\nInterconnected evolving knowledge graph context (chapters, recurring connections, personal notes):\n${graphContext.take(1600)}\n"
+            } else {
+                ""
+            }
             val prompt = """
                 You are a grounded personal media knowledge assistant (like NotebookLM for a photo/video library).
-                Answer the user's question using ONLY the retrieved media sources below (indexed by "i"). Never invent facts not present in the sources.
+                Answer the user's question using ONLY the retrieved media sources and evolving knowledge graph context below (media indexed by "i"). Never invent facts not present in the sources.
                 Total library items matching the search before top-24 selection: $totalMatchingCount.
                 Return ONLY valid JSON with this exact schema:
                 {
-                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources.",
+                  "answer": "Concise 1-4 sentence grounded answer based strictly on the retrieved sources and graph context.",
                   "matched_indices": [0, 2]
                 }
-                User question: "$trimmed"
+                User question: "$trimmed"$graphSection
                 Retrieved media sources:
                 $sourcesJson
             """.trimIndent()
@@ -640,6 +646,58 @@ class CustomAiClient(
             }
         }
         return AiKnowledgeAnswerResult(answer = answer, matchingUris = uris)
+    }
+
+    /**
+     * Synthesizes high-level evolving personal insights from a compact digest of the user's
+     * knowledge graph (top active concepts, episodes, people, places, and co-occurrence edges).
+     */
+    suspend fun synthesizeEvolvingKnowledgeInsights(
+        graphDigest: String,
+        config: AiConfig
+    ): Result<List<Pair<String, String>>> = withContext(Dispatchers.IO) {
+        suspendRunCatching {
+            require(config.enabled) { "AI features are currently paused." }
+            validateCredentials(config)
+            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+                error("Strict local-only mode is enabled.")
+            }
+            val prompt = """
+                You are an intelligent personal knowledge synthesizer analyzing a user's evolving personal memory graph.
+                Based strictly on the interconnected nodes and relationships below, distill 3 to 4 concise, insightful, human-like observations about recurring themes, evolving interests, life chapters, or meaningful connections. Never invent facts not present in the graph digest.
+                Return ONLY valid JSON with this exact schema:
+                {
+                  "insights": [
+                    { "title": "Short 3-6 word headline", "body": "1-2 grounded sentences explaining the connection or evolution." }
+                  ]
+                }
+                Knowledge graph digest:
+                ${graphDigest.take(3200)}
+            """.trimIndent()
+            val raw = executePrompt(
+                adapter = selectAdapter(config.normalizedBaseUrl),
+                prompt = prompt,
+                jpegBase64 = null,
+                config = config,
+                expectJson = true
+            )
+            parseSynthesizedInsightsJson(raw)
+        }
+    }
+
+    internal fun parseSynthesizedInsightsJson(rawText: String): List<Pair<String, String>> {
+        val obj = extractJsonObject(rawText)
+        val arr = obj.optJSONArray("insights") ?: JSONArray()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val title = item.optString("title", "").trim()
+                val body = item.optString("body", "").trim()
+                if (title.isNotEmpty() && body.isNotEmpty()) {
+                    add(title to body)
+                }
+            }
+        }.take(5)
     }
 
     private fun validateCredentials(config: AiConfig) {

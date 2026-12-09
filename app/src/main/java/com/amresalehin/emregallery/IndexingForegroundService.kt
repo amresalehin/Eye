@@ -32,6 +32,7 @@ import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.ClipOnnxEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.knowledge.KnowledgeGraphEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
@@ -1175,6 +1176,11 @@ class IndexingForegroundService : Service() {
         } finally {
             ClipOnnxEngine.closeVisionSession()
             MediaKnowledgeEmbedder.close()
+        }
+        if (fatalFailure == null) {
+            runCatching {
+                KnowledgeGraphEngine.syncAndConsolidate(applicationContext, visibleMedia)
+            }
         }
         return firstError
     }

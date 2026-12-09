@@ -1,0 +1,386 @@
+package com.amresalehin.emregallery.knowledge
+
+import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Human-like associative recall via Spreading Activation over [KnowledgeGraphStore].
+ *
+ * Given a natural-language query or a seed media item, activates matching nodes and propagates
+ * activation across 1-2 hops with edge-weight attenuation and hub dampening (`1 / sqrt(degree)`),
+ * surfacing interconnected concepts, episodes, people, places, notes, and related memories
+ * together with human-readable association explanations.
+ */
+class AssociativeRecallEngine(
+    private val store: KnowledgeGraphStore
+) {
+
+    /**
+     * Runs spreading-activation recall for a free-text query.
+     */
+    fun recallForQuery(
+        query: String,
+        maxConcepts: Int = 18,
+        maxMedia: Int = 36,
+        reinforceRecalled: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ): AssociativeRecallResult {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return AssociativeRecallResult(
+                query = "",
+                activatedConcepts = emptyList(),
+                activatedMedia = emptyList(),
+                relatedInsights = store.getInsights(limit = 12)
+            )
+        }
+
+        val queryTokens = trimmed
+            .lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 }
+            .distinct()
+
+        val candidateNodes = store.getAllNonMediaNodes(limit = 1200)
+        val activations = HashMap<String, MutableActivation>()
+
+        // Step 1: Direct seed matching against non-media knowledge nodes
+        for (node in candidateNodes) {
+            val matchScore = scoreNodeMatch(node, trimmed, queryTokens)
+            if (matchScore > 0f) {
+                val baseActivation = matchScore * (0.65f + 0.35f * KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation(nowMillis)))
+                activations[node.id] = MutableActivation(
+                    node = node,
+                    score = baseActivation,
+                    hop = 0,
+                    reason = "Direct match"
+                )
+            }
+        }
+
+        val seedEntries = activations.values
+            .sortedByDescending { it.score }
+            .take(10)
+
+        // Step 2: 2-hop Spreading Activation with hub dampening
+        val hop1Queue = ArrayList<MutableActivation>()
+        for (seed in seedEntries) {
+            val neighbors = store.getNeighbors(seed.node.id, limit = 60)
+            val dampening = KnowledgeMemoryDynamics.hubDampening(neighbors.size)
+            for (conn in neighbors) {
+                val edgeWeight = conn.edge.effectiveWeight(nowMillis)
+                val relBoost = relationMultiplier(conn.edge.relationType)
+                val propagated = seed.score * HOP1_DECAY * dampening * (0.4f + 0.6f * (edgeWeight / (edgeWeight + 1.5f))) * relBoost
+                if (propagated < MIN_ACTIVATION) continue
+
+                val reason = buildReason(seed.node, conn.edge.relationType)
+                val existing = activations[conn.node.id]
+                if (existing == null) {
+                    val created = MutableActivation(conn.node, propagated, 1, reason)
+                    activations[conn.node.id] = created
+                    if (conn.node.type != KnowledgeNodeType.MEDIA) {
+                        hop1Queue.add(created)
+                    }
+                } else {
+                    existing.score += propagated * 0.7f
+                }
+            }
+        }
+
+        // Hop 2: Spread from top non-media Hop-1 hubs to uncover indirect associations & related media
+        val topHop1 = hop1Queue.sortedByDescending { it.score }.take(12)
+        for (hub in topHop1) {
+            val neighbors = store.getNeighbors(hub.node.id, limit = 40)
+            val dampening = KnowledgeMemoryDynamics.hubDampening(neighbors.size)
+            for (conn in neighbors) {
+                val edgeWeight = conn.edge.effectiveWeight(nowMillis)
+                val relBoost = relationMultiplier(conn.edge.relationType)
+                val propagated = hub.score * HOP2_DECAY * dampening * (0.4f + 0.6f * (edgeWeight / (edgeWeight + 1.5f))) * relBoost
+                if (propagated < MIN_ACTIVATION) continue
+
+                val reason = buildReason(hub.node, conn.edge.relationType)
+                val existing = activations[conn.node.id]
+                if (existing == null) {
+                    activations[conn.node.id] = MutableActivation(conn.node, propagated, 2, reason)
+                } else {
+                    existing.score += propagated * 0.45f
+                }
+            }
+        }
+
+        val sortedConcepts = activations.values
+            .filter { it.node.type != KnowledgeNodeType.MEDIA }
+            .sortedByDescending { it.score }
+            .take(maxConcepts)
+            .map { ActivatedNode(it.node, it.score, it.hop, it.reason) }
+
+        val sortedMedia = activations.values
+            .filter { it.node.type == KnowledgeNodeType.MEDIA }
+            .sortedByDescending { it.score }
+            .take(maxMedia)
+            .map { ActivatedNode(it.node, it.score, it.hop, it.reason) }
+
+        if (reinforceRecalled) {
+            sortedConcepts.take(4).forEach { store.recordNodeAccess(it.node.id, nowMillis) }
+        }
+
+        val activeNodeIds = sortedConcepts.mapTo(HashSet()) { it.node.id }
+        val insights = store.getInsights(limit = 40).filter { insight ->
+            insight.relatedNodeIds.any { it in activeNodeIds } ||
+                FuzzySearchMatcher.matches(insight.title, trimmed) ||
+                FuzzySearchMatcher.matches(insight.body, trimmed)
+        }.take(6)
+
+        return AssociativeRecallResult(
+            query = trimmed,
+            activatedConcepts = sortedConcepts,
+            activatedMedia = sortedMedia,
+            relatedInsights = insights
+        )
+    }
+
+    /**
+     * Computes interconnected knowledge for a single media item (used in ViewerDetailsDrawer):
+     * its Episode, Concepts, People, Place, linked Notes, and associatively related Media items.
+     */
+    fun recallConnectedToMedia(
+        mediaUri: String,
+        maxRelatedMedia: Int = 10,
+        nowMillis: Long = System.currentTimeMillis()
+    ): MediaConnectedKnowledge {
+        val mediaNodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, mediaUri)
+        val directNeighbors = store.getNeighbors(mediaNodeId, limit = 80)
+        if (directNeighbors.isEmpty()) {
+            return MediaConnectedKnowledge(
+                mediaUri = mediaUri,
+                episode = null,
+                concepts = emptyList(),
+                people = emptyList(),
+                place = null,
+                notes = emptyList(),
+                relatedMedia = emptyList()
+            )
+        }
+
+        var episode: KnowledgeNode? = null
+        var place: KnowledgeNode? = null
+        val concepts = ArrayList<KnowledgeNode>()
+        val people = ArrayList<KnowledgeNode>()
+        val notes = ArrayList<KnowledgeNode>()
+        val relatedMediaScores = HashMap<String, MutableActivation>()
+
+        for (conn in directNeighbors) {
+            when (conn.node.type) {
+                KnowledgeNodeType.EPISODE -> {
+                    if (episode == null || conn.edge.weight > 1f) episode = conn.node
+                }
+                KnowledgeNodeType.PLACE -> {
+                    if (place == null) place = conn.node
+                }
+                KnowledgeNodeType.CONCEPT -> concepts.add(conn.node)
+                KnowledgeNodeType.PERSON -> people.add(conn.node)
+                KnowledgeNodeType.NOTE -> notes.add(conn.node)
+                KnowledgeNodeType.MEDIA -> {
+                    if (conn.node.id != mediaNodeId) {
+                        val score = conn.edge.effectiveWeight(nowMillis) * 1.4f
+                        relatedMediaScores[conn.node.id] = MutableActivation(
+                            node = conn.node,
+                            score = score,
+                            hop = 1,
+                            reason = conn.edge.contextNote.ifBlank { "Semantically related" }
+                        )
+                    }
+                }
+                KnowledgeNodeType.ALBUM -> Unit
+            }
+        }
+
+        // Spread 1 hop through shared People, Episode, Concepts, and Place to find related memories
+        val bridgeNodes = buildList {
+            episode?.let { add(it to 1.25f) }
+            people.take(4).forEach { add(it to 1.15f) }
+            concepts.sortedByDescending { it.effectiveActivation(nowMillis) }.take(5).forEach { add(it to 1.0f) }
+            place?.let { add(it to 0.85f) }
+        }
+
+        for ((bridge, bridgePriority) in bridgeNodes) {
+            val bridgeNeighbors = store.getNeighbors(bridge.id, limit = 50)
+            val dampening = KnowledgeMemoryDynamics.hubDampening(bridgeNeighbors.size)
+            for (conn in bridgeNeighbors) {
+                if (conn.node.type != KnowledgeNodeType.MEDIA || conn.node.id == mediaNodeId) continue
+                val propagated = bridgePriority * dampening * conn.edge.effectiveWeight(nowMillis)
+                val reason = when (bridge.type) {
+                    KnowledgeNodeType.EPISODE -> "Same chapter · ${bridge.label}"
+                    KnowledgeNodeType.PERSON -> "With ${bridge.label}"
+                    KnowledgeNodeType.PLACE -> "Also in ${bridge.label}"
+                    KnowledgeNodeType.CONCEPT -> "Shared topic · ${bridge.label}"
+                    else -> "Connected via ${bridge.label}"
+                }
+                val existing = relatedMediaScores[conn.node.id]
+                if (existing == null) {
+                    relatedMediaScores[conn.node.id] = MutableActivation(conn.node, propagated, 2, reason)
+                } else {
+                    existing.score += propagated * 0.75f
+                }
+            }
+        }
+
+        val relatedMedia = relatedMediaScores.values
+            .sortedByDescending { it.score }
+            .take(maxRelatedMedia)
+            .map { ActivatedNode(it.node, it.score, it.hop, it.reason) }
+
+        return MediaConnectedKnowledge(
+            mediaUri = mediaUri,
+            episode = episode,
+            concepts = concepts.distinctBy { it.id }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(8),
+            people = people.distinctBy { it.id }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(6),
+            place = place,
+            notes = notes.distinctBy { it.id }.take(4),
+            relatedMedia = relatedMedia
+        )
+    }
+
+    /**
+     * Builds a compact, high-signal interconnected knowledge brief for Grounded Q&A
+     * (`CustomAiClient.answerFromMediaKnowledge`), giving the LLM longitudinal awareness
+     * of episodes, recurring person-place-concept associations, and personal notes/insights.
+     */
+    fun buildGroundedGraphContext(
+        query: String,
+        candidateMediaUris: Collection<String>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val recall = recallForQuery(query, maxConcepts = 8, maxMedia = 12, reinforceRecalled = false, nowMillis = nowMillis)
+        val connectedEpisodes = LinkedHashMap<String, KnowledgeNode>()
+        val connectedConcepts = LinkedHashMap<String, KnowledgeNode>()
+        val connectedPeople = LinkedHashMap<String, KnowledgeNode>()
+        val connectedPlaces = LinkedHashMap<String, KnowledgeNode>()
+
+        for (hit in recall.activatedConcepts) {
+            when (hit.node.type) {
+                KnowledgeNodeType.EPISODE -> connectedEpisodes[hit.node.id] = hit.node
+                KnowledgeNodeType.CONCEPT -> connectedConcepts[hit.node.id] = hit.node
+                KnowledgeNodeType.PERSON -> connectedPeople[hit.node.id] = hit.node
+                KnowledgeNodeType.PLACE -> connectedPlaces[hit.node.id] = hit.node
+                else -> Unit
+            }
+        }
+
+        // Also pull direct episode/concept context from top candidate media items
+        for (uri in candidateMediaUris.take(10)) {
+            val mediaId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, uri)
+            for (conn in store.getNeighbors(mediaId, limit = 16)) {
+                when (conn.node.type) {
+                    KnowledgeNodeType.EPISODE -> connectedEpisodes.putIfAbsent(conn.node.id, conn.node)
+                    KnowledgeNodeType.PERSON -> connectedPeople.putIfAbsent(conn.node.id, conn.node)
+                    KnowledgeNodeType.PLACE -> connectedPlaces.putIfAbsent(conn.node.id, conn.node)
+                    KnowledgeNodeType.CONCEPT -> {
+                        if (connectedConcepts.size < 10) connectedConcepts.putIfAbsent(conn.node.id, conn.node)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        val allFocusIds = (connectedEpisodes.keys + connectedPeople.keys + connectedPlaces.keys + connectedConcepts.keys).toSet()
+        val coEdges = if (allFocusIds.size >= 2) {
+            store.getEdgesAmong(allFocusIds)
+                .filter { it.relationType == KnowledgeRelationType.CO_OCCURS_WITH || it.relationType == KnowledgeRelationType.TEMPORALLY_NEXT }
+                .sortedByDescending { it.effectiveWeight(nowMillis) }
+                .take(6)
+        } else {
+            emptyList()
+        }
+        val focusMap = connectedEpisodes + connectedPeople + connectedPlaces + connectedConcepts
+        val dateFmt = SimpleDateFormat("MMM yyyy", Locale.US)
+
+        return buildString {
+            if (connectedEpisodes.isNotEmpty()) {
+                appendLine("Related life chapters / episodes:")
+                connectedEpisodes.values.take(4).forEach { ep ->
+                    val span = if (ep.firstSeenMillis > 0L) " (${dateFmt.format(Date(ep.firstSeenMillis))})" else ""
+                    val desc = if (ep.summary.isNotBlank()) ": ${ep.summary}" else ""
+                    appendLine("- ${ep.label}$span$desc")
+                }
+            }
+            if (coEdges.isNotEmpty()) {
+                appendLine("Recurring connections:")
+                coEdges.forEach { edge ->
+                    val src = focusMap[edge.sourceId]?.label ?: return@forEach
+                    val dst = focusMap[edge.targetId]?.label ?: return@forEach
+                    appendLine("- $src <-> $dst (${edge.evidenceCount} shared memories)")
+                }
+            }
+            if (recall.relatedInsights.isNotEmpty()) {
+                appendLine("Evolving insights & personal notes:")
+                recall.relatedInsights.take(4).forEach { ins ->
+                    appendLine("- [${ins.category.displayLabel}] ${ins.title}: ${ins.body.take(220)}")
+                }
+            }
+        }.trim()
+    }
+
+    private fun scoreNodeMatch(node: KnowledgeNode, rawQuery: String, queryTokens: List<String>): Float {
+        val labelLower = node.label.lowercase(Locale.ROOT)
+        val qLower = rawQuery.lowercase(Locale.ROOT)
+        if (labelLower == qLower) return 1.0f
+        if (labelLower.startsWith(qLower) || qLower.contains(labelLower) && labelLower.length >= 3) return 0.88f
+        if (labelLower.contains(qLower)) return 0.78f
+
+        var tokenHits = 0
+        for (tok in queryTokens) {
+            if (labelLower.contains(tok)) {
+                tokenHits++
+            } else if (node.summary.isNotBlank() && node.summary.lowercase(Locale.ROOT).contains(tok)) {
+                tokenHits++
+            }
+        }
+        if (tokenHits > 0) {
+            return (0.45f + 0.35f * (tokenHits.toFloat() / queryTokens.size.coerceAtLeast(1))).coerceAtMost(0.82f)
+        }
+        val fuzzy = FuzzySearchMatcher.score(node.label, rawQuery)
+        return if (fuzzy >= 55) (fuzzy / 130f).coerceIn(0.35f, 0.72f) else 0f
+    }
+
+    private fun relationMultiplier(rel: KnowledgeRelationType): Float = when (rel) {
+        KnowledgeRelationType.CO_OCCURS_WITH -> 1.15f
+        KnowledgeRelationType.PART_OF_EPISODE -> 1.10f
+        KnowledgeRelationType.APPEARS_IN -> 1.08f
+        KnowledgeRelationType.ABOUT -> 1.05f
+        KnowledgeRelationType.SEMANTICALLY_RELATED -> 1.12f
+        KnowledgeRelationType.LINKED_TO, KnowledgeRelationType.REINFORCES -> 1.10f
+        KnowledgeRelationType.TAKEN_AT -> 0.95f
+        KnowledgeRelationType.TEMPORALLY_NEXT -> 0.85f
+        KnowledgeRelationType.IN_ALBUM -> 0.90f
+        KnowledgeRelationType.EVOLVES_FROM -> 1.05f
+    }
+
+    private fun buildReason(fromNode: KnowledgeNode, relation: KnowledgeRelationType): String = when (relation) {
+        KnowledgeRelationType.PART_OF_EPISODE -> "Part of ${fromNode.label}"
+        KnowledgeRelationType.APPEARS_IN -> "Features ${fromNode.label}"
+        KnowledgeRelationType.TAKEN_AT -> "Captured at ${fromNode.label}"
+        KnowledgeRelationType.ABOUT -> "Related to ${fromNode.label}"
+        KnowledgeRelationType.CO_OCCURS_WITH -> "Often connected with ${fromNode.label}"
+        KnowledgeRelationType.SEMANTICALLY_RELATED -> "Semantically close to ${fromNode.label}"
+        KnowledgeRelationType.TEMPORALLY_NEXT -> "Follows ${fromNode.label}"
+        KnowledgeRelationType.IN_ALBUM -> "In album ${fromNode.label}"
+        KnowledgeRelationType.LINKED_TO, KnowledgeRelationType.REINFORCES, KnowledgeRelationType.EVOLVES_FROM ->
+            "Linked to ${fromNode.label}"
+    }
+
+    private class MutableActivation(
+        val node: KnowledgeNode,
+        var score: Float,
+        var hop: Int,
+        var reason: String
+    )
+
+    companion object {
+        private const val HOP1_DECAY = 0.62f
+        private const val HOP2_DECAY = 0.34f
+        private const val MIN_ACTIVATION = 0.08f
+    }
+}

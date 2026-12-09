@@ -471,7 +471,8 @@ class GalleryNavigationController {
             Destination.LOCKED_FOLDER,
             Destination.ARCHIVE,
             Destination.PEOPLE,
-            Destination.MAP
+            Destination.MAP,
+            Destination.KNOWLEDGE
         )
 
         val SETTINGS_SUB_DESTINATIONS = setOf(

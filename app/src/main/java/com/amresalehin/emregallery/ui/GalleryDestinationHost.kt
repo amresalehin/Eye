@@ -378,6 +378,15 @@ fun GalleryDestinationHost(
             )
         }
 
+        Destination.KNOWLEDGE -> {
+            val knowledgeMedia = visibleMediaState.homeVisibleMedia
+            KnowledgeScreen(
+                media = knowledgeMedia,
+                onBack = onBack,
+                onOpenMedia = { item, list -> onOpenInViewer(item, list) }
+            )
+        }
+
         Destination.DEVICE_FOLDERS -> {
             val foldersPresentation by viewModel.prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle()
             val visibleMedia = visibleMediaState.homeVisibleMedia

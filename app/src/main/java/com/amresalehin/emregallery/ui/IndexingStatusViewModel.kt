@@ -132,7 +132,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var currentPpOcrScriptPacks: Set<String> = setOf("en")
     private var currentOcrModel: String = "fast"
     private var currentOcrEngine: String = "tesseract"
-    private var lastSyncedSignature: String? = null
 
     var rescanAllRequested: Boolean = false
         private set
@@ -292,19 +291,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             )
         }
-        val signature = buildString {
-            append(visibleMedia.size).append('|')
-            append(photos.size).append('|')
-            append(photos.firstOrNull()?.uri.orEmpty()).append('|')
-            append(photos.lastOrNull()?.uri.orEmpty()).append('|')
-            append(ocrEngine).append('|').append(ocrModel).append('|')
-            append(ocrLanguages.size).append('|').append(mlKitLanguages.size).append('|')
-            append(ppOcrScriptPacks.size).append('|').append(semanticProfile.id)
-        }
-        if (signature != lastSyncedSignature || IndexingStatusCountsCache.load(context) == null) {
-            lastSyncedSignature = signature
-            refreshCounts()
-        }
+        refreshCounts()
     }
 
     fun setOcrModel(modelId: String) {

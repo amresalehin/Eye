@@ -73,4 +73,41 @@ class DownloaderBrowserNavigationTest {
         assertEquals("https://example.com", normalizeDownloaderTargetUrl("  example.com  "))
         assertEquals("", normalizeDownloaderTargetUrl("   "))
     }
+
+    @Test
+    fun browserZoomStepsAndClampsCleanly() {
+        assertEquals(110, com.amresalehin.emregallery.ui.stepBrowserZoomPercent(100, 10))
+        assertEquals(90, com.amresalehin.emregallery.ui.stepBrowserZoomPercent(100, -10))
+        assertEquals(50, com.amresalehin.emregallery.ui.stepBrowserZoomPercent(50, -10))
+        assertEquals(300, com.amresalehin.emregallery.ui.stepBrowserZoomPercent(300, 10))
+        assertTrue(com.amresalehin.emregallery.ui.buildPageZoomScript(120).contains("120"))
+        assertTrue(com.amresalehin.emregallery.ui.buildPageZoomScript(100).contains("100"))
+    }
+
+    @Test
+    fun desktopModeRewritesMobileUrlsAndBuildsDesktopViewportScript() {
+        assertEquals(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            com.amresalehin.emregallery.ui.rewriteUrlForDesktopMode(
+                "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+                desktopMode = true
+            )
+        )
+        assertEquals(
+            "https://en.wikipedia.org/wiki/Android",
+            com.amresalehin.emregallery.ui.rewriteUrlForDesktopMode(
+                "https://en.m.wikipedia.org/wiki/Android",
+                desktopMode = true
+            )
+        )
+        assertEquals(
+            "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+            com.amresalehin.emregallery.ui.rewriteUrlForDesktopMode(
+                "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+                desktopMode = false
+            )
+        )
+        assertTrue(com.amresalehin.emregallery.ui.buildDesktopViewportScript(true).contains("width=1280"))
+        assertEquals("", com.amresalehin.emregallery.ui.buildDesktopViewportScript(false))
+    }
 }

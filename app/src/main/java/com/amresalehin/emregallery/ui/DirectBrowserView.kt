@@ -131,6 +131,99 @@ private fun BrowserLoadingProgressBar(
 }
 
 @SuppressLint("SetJavaScriptEnabled")
+internal const val DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+internal const val BROWSER_MIN_ZOOM_PERCENT = 50
+internal const val BROWSER_MAX_ZOOM_PERCENT = 300
+internal const val BROWSER_ZOOM_STEP_PERCENT = 10
+
+internal fun stepBrowserZoomPercent(currentPercent: Int, delta: Int): Int =
+    (currentPercent + delta).coerceIn(BROWSER_MIN_ZOOM_PERCENT, BROWSER_MAX_ZOOM_PERCENT)
+
+internal fun buildPageZoomScript(zoomPercent: Int): String {
+    val clamped = zoomPercent.coerceIn(BROWSER_MIN_ZOOM_PERCENT, BROWSER_MAX_ZOOM_PERCENT)
+    return """
+        (function() {
+            var root = document.documentElement;
+            if (!root) return;
+            var pct = $clamped;
+            root.style.zoom = (pct === 100) ? '' : (pct + '%');
+        })();
+    """.trimIndent()
+}
+
+internal fun buildDesktopViewportScript(desktopMode: Boolean): String {
+    if (!desktopMode) return ""
+    return """
+        (function() {
+            try {
+                var head = document.head || document.getElementsByTagName('head')[0] || document.documentElement;
+                if (!head) return;
+                var metas = document.querySelectorAll('meta[name="viewport"], meta[name="VIEWPORT"]');
+                var meta = metas.length > 0 ? metas[0] : null;
+                for (var i = 1; i < metas.length; i++) {
+                    if (metas[i].parentNode) metas[i].parentNode.removeChild(metas[i]);
+                }
+                if (!meta) {
+                    meta = document.createElement('meta');
+                    meta.setAttribute('name', 'viewport');
+                    head.appendChild(meta);
+                }
+                meta.setAttribute('content', 'width=1280, user-scalable=yes');
+            } catch (e) {}
+        })();
+    """.trimIndent()
+}
+
+internal fun rewriteUrlForDesktopMode(rawUrl: String, desktopMode: Boolean): String {
+    if (!desktopMode || rawUrl.isBlank()) return rawUrl
+    return runCatching {
+        val parsed = java.net.URI(rawUrl)
+        val scheme = parsed.scheme?.lowercase(java.util.Locale.ROOT) ?: return@runCatching rawUrl
+        if (scheme != "http" && scheme != "https") return@runCatching rawUrl
+        val host = parsed.host ?: return@runCatching rawUrl
+        val lowerHost = host.lowercase(java.util.Locale.ROOT)
+        val wwwSites = setOf("youtube.com", "facebook.com", "reddit.com", "imdb.com", "twitch.tv")
+        val newHost = when {
+            lowerHost == "mobile.twitter.com" || lowerHost == "mobile.x.com" -> "x.com"
+            lowerHost.startsWith("m.") && lowerHost.count { it == '.' } >= 2 -> {
+                val base = lowerHost.removePrefix("m.")
+                if (base in wwwSites) "www.$base" else base
+            }
+            lowerHost.startsWith("mobile.") && lowerHost.count { it == '.' } >= 2 -> {
+                val base = lowerHost.removePrefix("mobile.")
+                if (base in wwwSites) "www.$base" else base
+            }
+            lowerHost.contains(".m.") && lowerHost.count { it == '.' } >= 3 -> {
+                lowerHost.replaceFirst(".m.", ".")
+            }
+            else -> host
+        }
+        val query = parsed.rawQuery
+        val newQuery = if (!query.isNullOrBlank()) {
+            query.split("&")
+                .filterNot { it.equals("m=1", ignoreCase = true) }
+                .joinToString("&")
+                .ifBlank { null }
+        } else {
+            null
+        }
+        if (newHost == host && newQuery == query) {
+            rawUrl
+        } else {
+            java.net.URI(
+                parsed.scheme,
+                parsed.rawUserInfo,
+                newHost,
+                parsed.port,
+                parsed.rawPath,
+                newQuery,
+                parsed.rawFragment
+            ).toASCIIString()
+        }
+    }.getOrDefault(rawUrl)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DirectBrowserView(
@@ -539,7 +632,7 @@ fun DirectBrowserView(
     fun navigateToUrl(target: String) {
         val trimmed = target.trim()
         if (trimmed.isBlank()) return
-        val formatted = MediaClassifier.formatQueryOrUrl(trimmed, defaultSearchEngine)
+        val formatted = rewriteUrlForDesktopMode(MediaClassifier.formatQueryOrUrl(trimmed, defaultSearchEngine), isDesktopMode)
         if (formatted != currentUrl) {
             seenRawUrls.clear()
             lastScannedDomUrl = ""
@@ -627,6 +720,30 @@ fun DirectBrowserView(
         isDesktopMode
     ).joinToString("|")
 
+    fun applyBrowserPageZoom(view: WebView?, targetPercent: Int) {
+        val clamped = targetPercent.coerceIn(BROWSER_MIN_ZOOM_PERCENT, BROWSER_MAX_ZOOM_PERCENT)
+        pageZoomPercent = clamped
+        val activeView = view ?: return
+        if (browserJavaScriptEnabled) {
+            activeView.evaluateJavascript(buildPageZoomScript(clamped), null)
+            if (clamped == 100) {
+                val density = activeView.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                val currentScale = activeView.scale
+                if (currentScale > 0f && kotlin.math.abs(currentScale - density) > 0.05f) {
+                    activeView.zoomBy(density / currentScale)
+                }
+            }
+        } else {
+            val density = activeView.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+            val currentRelative = (activeView.scale / density).takeIf { it > 0f } ?: 1f
+            val targetRelative = clamped / 100f
+            val factor = (targetRelative / currentRelative).coerceIn(0.01f, 100f)
+            if (kotlin.math.abs(factor - 1f) > 0.005f) {
+                activeView.zoomBy(factor)
+            }
+        }
+    }
+
     LaunchedEffect(webViewInstance, browserRuntimeSettingsKey) {
         val activeWebView = webViewInstance ?: return@LaunchedEffect
         val previousSettings = lastAppliedBrowserSettings
@@ -635,7 +752,22 @@ fun DirectBrowserView(
             previousSettings != browserRuntimeSettingsKey &&
             currentUrl.isNotBlank()
         ) {
-            activeWebView.reload()
+            activeWebView.settings.userAgentString = if (isDesktopMode) {
+                DESKTOP_USER_AGENT
+            } else {
+                OkHttpDownloader.DEFAULT_USER_AGENT
+            }
+            activeWebView.settings.useWideViewPort = true
+            activeWebView.settings.loadWithOverviewMode = true
+            val activeUrl = activeWebView.url?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            } ?: currentUrl
+            val targetUrl = rewriteUrlForDesktopMode(activeUrl, isDesktopMode)
+            if (targetUrl != activeUrl) {
+                activeWebView.loadUrl(targetUrl)
+            } else {
+                activeWebView.reload()
+            }
         }
     }
 
@@ -894,15 +1026,12 @@ fun DirectBrowserView(
                                 )
                                 IconButton(
                                     onClick = {
-                                        val view = webViewInstance ?: return@IconButton
-                                        val currentScale = view.scale.takeIf { it > 0f } ?: 1f
-                                        val targetScale = (currentScale * 0.9f).coerceAtLeast(0.5f)
-                                        if (targetScale < currentScale) {
-                                            view.zoomBy(targetScale / currentScale)
-                                            pageZoomPercent = Math.round(targetScale * 100f)
-                                        }
+                                        applyBrowserPageZoom(
+                                            webViewInstance,
+                                            stepBrowserZoomPercent(pageZoomPercent, -BROWSER_ZOOM_STEP_PERCENT)
+                                        )
                                     },
-                                    enabled = currentUrl.isNotBlank() && webViewInstance != null && pageZoomPercent > 50,
+                                    enabled = currentUrl.isNotBlank() && webViewInstance != null && pageZoomPercent > BROWSER_MIN_ZOOM_PERCENT,
                                     modifier = Modifier
                                         .size(36.dp)
                                         .testTag("browser_menu_zoom_out")
@@ -917,13 +1046,8 @@ fun DirectBrowserView(
                                     text = pageZoomPercent.toString() + "%",
                                     modifier = Modifier
                                         .widthIn(min = 48.dp)
-                                        .clickable(enabled = currentUrl.isNotBlank() && pageZoomPercent != 100) {
-                                            val view = webViewInstance
-                                            if (view != null) {
-                                                val currentScale = view.scale.takeIf { it > 0f } ?: 1f
-                                                view.zoomBy(1f / currentScale)
-                                                pageZoomPercent = 100
-                                            }
+                                        .clickable(enabled = currentUrl.isNotBlank() && webViewInstance != null && pageZoomPercent != 100) {
+                                            applyBrowserPageZoom(webViewInstance, 100)
                                         }
                                         .testTag("browser_menu_zoom_reset")
                                         .padding(horizontal = 4.dp, vertical = 8.dp),
@@ -934,15 +1058,12 @@ fun DirectBrowserView(
                                 )
                                 IconButton(
                                     onClick = {
-                                        val view = webViewInstance ?: return@IconButton
-                                        val currentScale = view.scale.takeIf { it > 0f } ?: 1f
-                                        val targetScale = (currentScale * 1.1f).coerceAtMost(3f)
-                                        if (targetScale > currentScale) {
-                                            view.zoomBy(targetScale / currentScale)
-                                            pageZoomPercent = Math.round(targetScale * 100f)
-                                        }
+                                        applyBrowserPageZoom(
+                                            webViewInstance,
+                                            stepBrowserZoomPercent(pageZoomPercent, BROWSER_ZOOM_STEP_PERCENT)
+                                        )
                                     },
-                                    enabled = currentUrl.isNotBlank() && webViewInstance != null && pageZoomPercent < 300,
+                                    enabled = currentUrl.isNotBlank() && webViewInstance != null && pageZoomPercent < BROWSER_MAX_ZOOM_PERCENT,
                                     modifier = Modifier
                                         .size(36.dp)
                                         .testTag("browser_menu_zoom_in")
@@ -1254,7 +1375,7 @@ fun DirectBrowserView(
                                     WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                 }
                                 userAgentString = if (isDesktopMode) {
-                                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                                    DESKTOP_USER_AGENT
                                 } else {
                                     OkHttpDownloader.DEFAULT_USER_AGENT
                                 }
@@ -1341,7 +1462,11 @@ fun DirectBrowserView(
                             webViewClient = object : WebViewClient() {
                                 override fun onScaleChanged(view: WebView?, oldScale: Float, newScale: Float) {
                                     super.onScaleChanged(view, oldScale, newScale)
-                                    pageZoomPercent = Math.round(newScale * 100f).coerceIn(1, 500)
+                                    if (!browserJavaScriptEnabled) {
+                                        val density = view?.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
+                                        pageZoomPercent = Math.round((newScale / density) * 100f)
+                                            .coerceIn(BROWSER_MIN_ZOOM_PERCENT, BROWSER_MAX_ZOOM_PERCENT)
+                                    }
                                 }
 
                                 private fun handleExternalNavigation(view: WebView?, urlString: String): Boolean {
@@ -1445,6 +1570,9 @@ fun DirectBrowserView(
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
+                                    if (isDesktopMode && browserJavaScriptEnabled) {
+                                        view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                    }
                                     if (!isLoading) isLoading = true
                                     url?.let {
                                         if (it == "about:blank" || it.isBlank()) {
@@ -1532,6 +1660,12 @@ fun DirectBrowserView(
                                             // Install dynamic media hooks before the live observer and DOM scan.
                                             view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
                                             view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
+                                            if (isDesktopMode && browserJavaScriptEnabled) {
+                                                view?.evaluateJavascript(buildDesktopViewportScript(true), null)
+                                            }
+                                            if (pageZoomPercent != 100 && browserJavaScriptEnabled) {
+                                                view?.evaluateJavascript(buildPageZoomScript(pageZoomPercent), null)
+                                            }
                                             if (it != lastScannedDomUrl) {
                                                 lastScannedDomUrl = it
                                                 pendingDomScanJob?.cancel()
@@ -1708,7 +1842,7 @@ fun DirectBrowserView(
                             wv.settings.setSupportZoom(browserPinchZoomEnabled)
                             wv.settings.builtInZoomControls = browserPinchZoomEnabled
                             wv.settings.userAgentString = if (isDesktopMode) {
-                                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                                DESKTOP_USER_AGENT
                             } else {
                                 OkHttpDownloader.DEFAULT_USER_AGENT
                             }

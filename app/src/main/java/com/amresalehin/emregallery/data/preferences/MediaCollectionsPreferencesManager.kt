@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.amresalehin.emregallery.backup.BackupCollectionsSnapshot
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MetadataNameNormalizer
 import com.amresalehin.emregallery.data.galleryDataStore
@@ -373,6 +374,111 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                 obj.put(uri, newArr)
                 prefs[mediaPeopleKey] = obj.toString()
             }
+        }
+    }
+
+    suspend fun restoreSnapshot(
+        snapshot: BackupCollectionsSnapshot,
+        replaceExisting: Boolean
+    ) {
+        val finalAlbums = if (replaceExisting) {
+            snapshot.customAlbums
+        } else {
+            val merged = LinkedHashMap<String, CustomAlbum>()
+            customAlbums.first().forEach { album ->
+                merged[album.fullPath.lowercase()] = album
+            }
+            snapshot.customAlbums.forEach { incoming ->
+                val key = incoming.fullPath.lowercase()
+                val existing = merged[key]
+                merged[key] = if (existing != null) {
+                    existing.copy(mediaUris = existing.mediaUris + incoming.mediaUris)
+                } else {
+                    incoming
+                }
+            }
+            merged.values.toList()
+        }
+
+        saveCustomAlbums(finalAlbums)
+
+        context.galleryDataStore.edit { prefs ->
+            val targetFavourites = if (replaceExisting) {
+                snapshot.favourites
+            } else {
+                (prefs[favouritesKey] ?: emptySet()) + snapshot.favourites
+            }
+            prefs[favouritesKey] = targetFavourites
+
+            val targetArchive = if (replaceExisting) {
+                snapshot.archive
+            } else {
+                (prefs[archiveKey] ?: emptySet()) + snapshot.archive
+            }
+            prefs[archiveKey] = targetArchive
+
+            val mergedTags = LinkedHashMap<String, MutableSet<String>>()
+            if (!replaceExisting) {
+                val rawExisting = prefs[mediaTagsKey] ?: "{}"
+                runCatching {
+                    val obj = JSONObject(rawExisting)
+                    for (key in obj.keys()) {
+                        val arr = obj.getJSONArray(key)
+                        val set = LinkedHashSet<String>()
+                        for (i in 0 until arr.length()) set.add(arr.optString(i, ""))
+                        mergedTags[key] = MetadataNameNormalizer.normalizeTags(set).toMutableSet()
+                    }
+                }
+            }
+            snapshot.customTagsMap.forEach { (uri, tags) ->
+                val clean = MetadataNameNormalizer.normalizeTags(tags)
+                if (clean.isNotEmpty()) {
+                    mergedTags.getOrPut(uri) { LinkedHashSet() }.addAll(clean)
+                }
+            }
+            val tagsJson = JSONObject()
+            mergedTags.forEach { (uri, tags) -> tagsJson.put(uri, JSONArray(tags.toList())) }
+            prefs[mediaTagsKey] = tagsJson.toString()
+
+            val mergedPeople = LinkedHashMap<String, MutableSet<String>>()
+            if (!replaceExisting) {
+                val rawExisting = prefs[mediaPeopleKey] ?: "{}"
+                runCatching {
+                    val obj = JSONObject(rawExisting)
+                    for (key in obj.keys()) {
+                        val arr = obj.getJSONArray(key)
+                        val set = LinkedHashSet<String>()
+                        for (i in 0 until arr.length()) {
+                            val v = arr.optString(i, "").trim()
+                            if (v.isNotEmpty()) set.add(v)
+                        }
+                        if (set.isNotEmpty()) mergedPeople[key] = set
+                    }
+                }
+            }
+            snapshot.customPeopleMap.forEach { (uri, people) ->
+                val clean = people.map { it.trim() }.filter { it.isNotEmpty() }
+                if (clean.isNotEmpty()) {
+                    mergedPeople.getOrPut(uri) { LinkedHashSet() }.addAll(clean)
+                }
+            }
+            val peopleJson = JSONObject()
+            mergedPeople.forEach { (uri, people) -> peopleJson.put(uri, JSONArray(people.toList())) }
+            prefs[mediaPeopleKey] = peopleJson.toString()
+
+            val targetSearches = if (replaceExisting) {
+                snapshot.recentSearches.take(20)
+            } else {
+                val existing = runCatching {
+                    val raw = prefs[searchesKey]
+                    if (raw != null) {
+                        val arr = JSONArray(raw)
+                        (0 until arr.length()).map { arr.optString(it, "") }.filter { it.isNotEmpty() }
+                    } else emptyList()
+                }.getOrDefault(emptyList())
+                (existing + snapshot.recentSearches).distinct().take(20)
+            }
+            prefs[searchesKey] = JSONArray(targetSearches).toString()
         }
     }
 }

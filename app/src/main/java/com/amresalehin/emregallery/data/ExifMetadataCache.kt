@@ -303,5 +303,12 @@ class ExifMetadataCache(context: Context) :
             instance ?: synchronized(this) {
                 instance ?: ExifMetadataCache(context.applicationContext).also { instance = it }
             }
+
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                instance?.let { runCatching { it.close() } }
+                instance = null
+            }
+        }
     }
 }

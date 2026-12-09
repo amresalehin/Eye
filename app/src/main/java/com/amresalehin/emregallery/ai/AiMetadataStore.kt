@@ -764,5 +764,13 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                 }
             }
         }
+
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                sharedInstance?.let { runCatching { it.close() } }
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
     }
 }

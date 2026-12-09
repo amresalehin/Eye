@@ -275,6 +275,14 @@ class PhotoMapLocationCache(context: Context) :
             }
         }
 
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                sharedInstance?.let { runCatching { it.close() } }
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
+
         private const val LOCATION_PERMISSION_PREFS = "photo_map_location_permission_state"
         private const val LOCATION_PERMISSION_GRANTED = "access_media_location_granted"
 

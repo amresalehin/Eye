@@ -48,6 +48,7 @@ fun GalleryUtilityDestinationHost(
                     when (label) {
                         "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
+                        "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
                         "View Options" -> viewModel.navigation.navigateTo(Destination.VIEW_OPTIONS)
                         "Inbox" -> viewModel.navigation.navigateTo(Destination.MEDIA_INBOX)
@@ -147,6 +148,11 @@ fun GalleryUtilityDestinationHost(
             onBack = onBack,
             preloadedConfigFlow = viewModel.prefsSlices.aiConfig,
             preloadedProvidersFlow = viewModel.prefsSlices.aiProviders
+        )
+        Destination.BACKUP_RESTORE -> BackupRestoreScreen(
+            media = media,
+            onRestoreComplete = { viewModel.refreshMedia(userInitiated = true) },
+            onBack = onBack
         )
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 

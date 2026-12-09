@@ -344,6 +344,17 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             sharedInstance?.trimCache()
         }
 
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                sharedInstance?.let {
+                    runCatching { it.trimCache() }
+                    runCatching { it.close() }
+                }
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
+
         fun getInstance(context: Context): SemanticEmbeddingStore {
             val appCtx = context.applicationContext
             val existing = sharedInstance

@@ -2232,6 +2232,14 @@ class FaceClusterStore(context: Context) :
             }
         }
 
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                sharedInstance?.let { runCatching { it.close() } }
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
+
         fun normalize(values: FloatArray): FloatArray = FaceVectorMath.normalize(values)
         fun cosineDistance(a: FloatArray, b: FloatArray): Float = FaceVectorMath.cosineDistance(a, b)
         fun floatsToBytes(values: FloatArray): ByteArray = FaceVectorMath.floatsToBytes(values)

@@ -1,0 +1,161 @@
+package com.amresalehin.emregallery.backup
+
+import com.amresalehin.emregallery.data.CustomAlbum
+
+enum class BackupCategory(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val dbFileNames: List<String>
+) {
+    COLLECTIONS(
+        id = "collections",
+        title = "Albums & Curation",
+        subtitle = "Custom albums, favourites, archive, manual tags & people",
+        dbFileNames = emptyList()
+    ),
+    FACES(
+        id = "faces",
+        title = "People & Faces",
+        subtitle = "Named people, face clusters, embeddings & feedback",
+        dbFileNames = listOf("face_index.db")
+    ),
+    OCR(
+        id = "ocr",
+        title = "OCR & Text Search",
+        subtitle = "Extracted text, bounding boxes & full-text search index",
+        dbFileNames = listOf("ocr_results.db", "ocr_search.db")
+    ),
+    AI_METADATA(
+        id = "ai_metadata",
+        title = "AI Descriptions & Tags",
+        subtitle = "Generated titles, descriptions, tags & suggested albums",
+        dbFileNames = listOf("emre_ai_metadata.db")
+    ),
+    SEMANTIC(
+        id = "semantic",
+        title = "Semantic Search Index",
+        subtitle = "CLIP / SigLIP 2 embeddings & knowledge chunks",
+        dbFileNames = listOf("emre_semantic_embeddings.db", "emre_media_knowledge.db")
+    ),
+    EXIF_AND_MAP(
+        id = "exif_and_map",
+        title = "EXIF & Map Cache",
+        subtitle = "Cached camera metadata & photo map coordinates",
+        dbFileNames = listOf("exif_metadata_cache.db", "photo_map_locations.db")
+    );
+
+    companion object {
+        fun fromId(id: String): BackupCategory? = entries.firstOrNull { it.id == id }
+    }
+}
+
+enum class RestoreMode {
+    REPLACE,
+    MERGE
+}
+
+data class BackupOptions(
+    val categories: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    val passphrase: String? = null
+)
+
+data class MediaFingerprint(
+    val uri: String,
+    val name: String,
+    val relativePath: String,
+    val sizeBytes: Long,
+    val dateTakenMillis: Long,
+    val dateModifiedSeconds: Long = 0L,
+    val mimeType: String? = null
+)
+
+data class BackupCollectionsSnapshot(
+    val favourites: Set<String> = emptySet(),
+    val archive: Set<String> = emptySet(),
+    val customAlbums: List<CustomAlbum> = emptyList(),
+    val customTagsMap: Map<String, Set<String>> = emptyMap(),
+    val customPeopleMap: Map<String, Set<String>> = emptyMap(),
+    val recentSearches: List<String> = emptyList()
+) {
+    fun allReferencedUris(): Set<String> = buildSet {
+        addAll(favourites)
+        addAll(archive)
+        customAlbums.forEach { addAll(it.mediaUris) }
+        addAll(customTagsMap.keys)
+        addAll(customPeopleMap.keys)
+    }
+}
+
+data class BackupManifest(
+    val formatVersion: Int = CURRENT_FORMAT_VERSION,
+    val createdAtMillis: Long,
+    val appVersionName: String,
+    val deviceModel: String,
+    val encrypted: Boolean,
+    val categories: List<String>,
+    val databaseFiles: List<String>,
+    val mediaFingerprintCount: Int,
+    val summaryCounts: Map<String, Int> = emptyMap()
+) {
+    companion object {
+        const val CURRENT_FORMAT_VERSION = 1
+    }
+}
+
+data class BackupPreview(
+    val manifest: BackupManifest,
+    val isEncrypted: Boolean,
+    val archiveSizeBytes: Long
+)
+
+data class LocalIntelligenceSummary(
+    val totalDatabaseBytes: Long,
+    val databaseSizeByCategory: Map<BackupCategory, Long>,
+    val customAlbumCount: Int,
+    val favouriteCount: Int,
+    val archivedCount: Int,
+    val namedPeopleCount: Int,
+    val faceCount: Int,
+    val ocrDocumentCount: Int,
+    val aiAnalysisCount: Int,
+    val semanticEmbeddingCount: Int,
+    val mappedLocationCount: Int
+)
+
+data class BackupProgress(
+    val stage: String,
+    val fraction: Float
+)
+
+data class UriRemapResult(
+    val uriMap: Map<String, String>,
+    val exactCount: Int,
+    val remappedCount: Int,
+    val unmatchedCount: Int
+) {
+    val totalProcessed: Int get() = exactCount + remappedCount + unmatchedCount
+}
+
+data class BackupExportResult(
+    val bytesWritten: Long,
+    val includedCategories: Set<BackupCategory>,
+    val databaseCount: Int,
+    val fingerprintedMediaCount: Int,
+    val encrypted: Boolean
+)
+
+data class BackupRestoreResult(
+    val restoredCategories: Set<BackupCategory>,
+    val restoredDatabaseCount: Int,
+    val collectionsRestored: Boolean,
+    val exactMatches: Int,
+    val remappedMatches: Int,
+    val unmatchedCount: Int
+)
+
+class BackupPassphraseRequiredException : Exception("This backup is encrypted and requires a passphrase.")
+class InvalidBackupPassphraseException(cause: Throwable? = null) :
+    Exception("Incorrect passphrase or corrupted backup file.", cause)
+class InvalidBackupArchiveException(message: String, cause: Throwable? = null) :
+    Exception(message, cause)

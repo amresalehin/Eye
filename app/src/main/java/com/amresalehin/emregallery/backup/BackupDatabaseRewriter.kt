@@ -1,0 +1,293 @@
+package com.amresalehin.emregallery.backup
+
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import org.json.JSONArray
+import java.io.File
+
+/**
+ * Performs WAL-safe snapshotting, referenced-URI discovery, and in-place staged URI remapping
+ * across all local Emre Gallery intelligence SQLite databases.
+ */
+internal object BackupDatabaseRewriter {
+
+    private data class UriColumnSpec(
+        val table: String,
+        val column: String,
+        val isPrimaryKeyColumn: Boolean
+    )
+
+    private val dbUriSpecs: Map<String, List<UriColumnSpec>> = mapOf(
+        "face_index.db" to listOf(
+            UriColumnSpec("faces", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("indexed_media", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("face_metrics_v2", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("review_suggestions", "media_uri", isPrimaryKeyColumn = false),
+            UriColumnSpec("people", "cover_media_uri", isPrimaryKeyColumn = false)
+        ),
+        "ocr_results.db" to listOf(
+            UriColumnSpec("ocr_results", "media_uri", isPrimaryKeyColumn = true)
+        ),
+        "ocr_search.db" to listOf(
+            UriColumnSpec("ocr_search_documents", "uri", isPrimaryKeyColumn = true)
+        ),
+        "emre_ai_metadata.db" to listOf(
+            UriColumnSpec("ai_media_analysis", "media_uri", isPrimaryKeyColumn = true)
+        ),
+        "emre_semantic_embeddings.db" to listOf(
+            UriColumnSpec("semantic_embeddings", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("semantic_failed", "media_uri", isPrimaryKeyColumn = true)
+        ),
+        "emre_media_knowledge.db" to listOf(
+            UriColumnSpec("media_knowledge_docs", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("media_knowledge_chunks", "media_uri", isPrimaryKeyColumn = true)
+        ),
+        "exif_metadata_cache.db" to listOf(
+            UriColumnSpec("exif_metadata", "media_uri", isPrimaryKeyColumn = true)
+        ),
+        "photo_map_locations.db" to listOf(
+            UriColumnSpec("photo_locations", "uri", isPrimaryKeyColumn = true)
+        )
+    )
+
+    /**
+     * Collects all distinct media URIs referenced inside a staged SQLite database file.
+     */
+    fun collectReferencedUris(dbFile: File, dbName: String): Set<String> {
+        val specs = dbUriSpecs[dbName] ?: return emptySet()
+        if (!dbFile.isFile || dbFile.length() == 0L) return emptySet()
+
+        val uris = LinkedHashSet<String>()
+        runCatching {
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                for (spec in specs) {
+                    if (!tableExists(db, spec.table)) continue
+                    runCatching {
+                        db.rawQuery(
+                            "SELECT DISTINCT ${spec.column} FROM ${spec.table} WHERE ${spec.column} IS NOT NULL AND ${spec.column} != ''",
+                            null
+                        ).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val u = cursor.getString(0)
+                                if (!u.isNullOrBlank()) uris.add(u)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return uris
+    }
+
+    /**
+     * Rewrites all media URI references (and composite face_ids + FTS virtual tables) in a staged
+     * copy of [dbFile] before it is swapped into the live database directory.
+     */
+    fun rewriteStagedDatabase(dbFile: File, dbName: String, uriMap: Map<String, String>) {
+        if (!dbFile.isFile || dbFile.length() == 0L) return
+        if (uriMap.isEmpty()) return
+        val specs = dbUriSpecs[dbName] ?: return
+
+        SQLiteDatabase.openDatabase(
+            dbFile.absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READWRITE
+        ).use { db ->
+            runCatching { db.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() } }
+            db.execSQL("PRAGMA foreign_keys = OFF")
+            db.beginTransaction()
+            try {
+                for (spec in specs) {
+                    if (!tableExists(db, spec.table)) continue
+                    remapTableColumn(db, spec.table, spec.column, uriMap, spec.isPrimaryKeyColumn)
+                }
+
+                if (dbName == "face_index.db") {
+                    remapFaceIdColumn(db, "faces", "face_id", uriMap)
+                    remapFaceIdColumn(db, "people", "cover_face_id", uriMap)
+                    remapFaceIdColumn(db, "clusters", "representative_face_id", uriMap)
+                    remapFaceIdColumn(db, "review_suggestions", "face_id", uriMap)
+                    remapFaceIdColumn(db, "face_feedback", "source_id", uriMap)
+                    remapFaceIdColumn(db, "face_feedback", "target_id", uriMap)
+                }
+
+                if (dbName == "ocr_search.db") {
+                    rebuildOcrSearchFts(db)
+                }
+
+                if (dbName == "emre_ai_metadata.db") {
+                    rebuildAiSearchFts(db)
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+                runCatching { db.execSQL("PRAGMA foreign_keys = ON") }
+            }
+        }
+    }
+
+    /**
+     * Validates that a staged file is a readable, non-corrupt SQLite database.
+     */
+    fun validateSqliteFile(dbFile: File): Boolean {
+        if (!dbFile.isFile || dbFile.length() < 100L) return false
+        return runCatching {
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("PRAGMA quick_check", null).use { cursor ->
+                    cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun remapTableColumn(
+        db: SQLiteDatabase,
+        table: String,
+        column: String,
+        uriMap: Map<String, String>,
+        isPrimaryKeyColumn: Boolean
+    ) {
+        // Only touch URIs that actually appear in this table.
+        val presentUris = ArrayList<String>()
+        db.rawQuery(
+            "SELECT DISTINCT $column FROM $table WHERE $column IS NOT NULL",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val existing = cursor.getString(0) ?: continue
+                if (uriMap.containsKey(existing)) {
+                    presentUris.add(existing)
+                }
+            }
+        }
+        if (presentUris.isEmpty()) return
+
+        // Use two-phase prefixing when rewriting primary keys to avoid A -> B -> C collision chains.
+        if (isPrimaryKeyColumn) {
+            val tempPrefix = "__emrebak_tmp_${System.nanoTime()}__"
+            val tempToFinal = ArrayList<Pair<String, String>>(presentUris.size)
+            for ((index, oldUri) in presentUris.withIndex()) {
+                val newUri = uriMap[oldUri] ?: continue
+                val tempUri = "$tempPrefix$index"
+                db.execSQL(
+                    "UPDATE OR REPLACE $table SET $column = ? WHERE $column = ?",
+                    arrayOf<Any>(tempUri, oldUri)
+                )
+                tempToFinal.add(tempUri to newUri)
+            }
+            for ((tempUri, newUri) in tempToFinal) {
+                db.execSQL(
+                    "UPDATE OR REPLACE $table SET $column = ? WHERE $column = ?",
+                    arrayOf<Any>(newUri, tempUri)
+                )
+            }
+        } else {
+            for (oldUri in presentUris) {
+                val newUri = uriMap[oldUri] ?: continue
+                db.execSQL(
+                    "UPDATE $table SET $column = ? WHERE $column = ?",
+                    arrayOf<Any>(newUri, oldUri)
+                )
+            }
+        }
+    }
+
+    private fun remapFaceIdColumn(
+        db: SQLiteDatabase,
+        table: String,
+        column: String,
+        uriMap: Map<String, String>
+    ) {
+        if (!tableExists(db, table)) return
+        val updates = ArrayList<Pair<String, String>>()
+        db.rawQuery(
+            "SELECT DISTINCT $column FROM $table WHERE $column IS NOT NULL AND $column LIKE '%#%'",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val oldFaceId = cursor.getString(0) ?: continue
+                val newFaceId = BackupUriRemapper.rewriteFaceId(oldFaceId, uriMap)
+                if (newFaceId != null && newFaceId != oldFaceId) {
+                    updates.add(oldFaceId to newFaceId)
+                }
+            }
+        }
+        for ((oldId, newId) in updates) {
+            db.execSQL(
+                "UPDATE $table SET $column = ? WHERE $column = ?",
+                arrayOf<Any>(newId, oldId)
+            )
+        }
+    }
+
+    private fun rebuildOcrSearchFts(db: SQLiteDatabase) {
+        if (!tableExists(db, "ocr_search_documents") || !tableExists(db, "ocr_search_fts")) return
+        runCatching {
+            db.delete("ocr_search_fts", null, null)
+            db.rawQuery("SELECT rowid, uri, text FROM ocr_search_documents", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val values = ContentValues().apply {
+                        put("rowid", cursor.getLong(0))
+                        put("uri", cursor.getString(1))
+                        put("text", cursor.getString(2))
+                    }
+                    db.insert("ocr_search_fts", null, values)
+                }
+            }
+        }
+    }
+
+    private fun rebuildAiSearchFts(db: SQLiteDatabase) {
+        if (!tableExists(db, "ai_media_analysis") || !tableExists(db, "ai_search_fts")) return
+        runCatching {
+            db.delete("ai_search_fts", null, null)
+            db.rawQuery(
+                "SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json FROM ai_media_analysis",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val values = ContentValues().apply {
+                        put("rowid", cursor.getLong(0))
+                        put("media_uri", cursor.getString(1))
+                        put("title", cursor.getString(2) ?: "")
+                        put("description", cursor.getString(3) ?: "")
+                        put("tags_text", flattenJsonArray(cursor.getString(4)))
+                        put("collections_text", flattenJsonArray(cursor.getString(5)))
+                    }
+                    db.insert("ai_search_fts", null, values)
+                }
+            }
+        }
+    }
+
+    private fun flattenJsonArray(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildString {
+                for (i in 0 until arr.length()) {
+                    val token = arr.optString(i, "").trim()
+                    if (token.isNotEmpty()) {
+                        if (isNotEmpty()) append(' ')
+                        append(token)
+                    }
+                }
+            }
+        }.getOrDefault("")
+    }
+
+    private fun tableExists(db: SQLiteDatabase, tableName: String): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            arrayOf(tableName)
+        ).use { it.moveToFirst() }
+}

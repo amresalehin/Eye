@@ -41,16 +41,23 @@ fun SettingsScreen(
         FuzzySearchMatcher.matches("Hidden Folders", query) ||
         FuzzySearchMatcher.matches("Individual Folders", query)
 
+    val backupQueryMatch = query.isBlank() ||
+        FuzzySearchMatcher.matches("Export", query) ||
+        FuzzySearchMatcher.matches("Import", query) ||
+        FuzzySearchMatcher.matches("Migration", query)
+
     val entries = listOf(
         "Theme" to Icons.Default.Palette,
         "View Options" to Icons.Default.Visibility,
         "AI & API Key" to Icons.Outlined.AutoAwesome,
         "Indexing Status" to Icons.Default.Storage,
+        "Backup & Restore" to Icons.Default.Restore,
         "About" to Icons.Default.Info
     ).filter {
         query.isBlank() ||
             FuzzySearchMatcher.matches(it.first, query) ||
-            (it.first == "View Options" && viewOptionsQueryMatch)
+            (it.first == "View Options" && viewOptionsQueryMatch) ||
+            (it.first == "Backup & Restore" && backupQueryMatch)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -269,6 +276,7 @@ fun SettingsScreen(
                                         "AI & API Key" -> "Configure Cloud or Local Models"
                                         "OCR Settings" -> "Google ML Kit (multi-language) & Tesseract models"
                                         "Indexing Status" -> "Local MediaStore scan & OCR status"
+                                        "Backup & Restore" -> "Export & restore AI, faces, OCR & albums"
                                         "About" -> "Emre Gallery · 0.1.0"
                                         else -> ""
                                     },

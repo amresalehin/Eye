@@ -269,5 +269,12 @@ internal class OcrResultStore(
             instance ?: synchronized(DATABASE_LOCK) {
                 instance ?: OcrResultStore(context.applicationContext).also { instance = it }
             }
+
+        fun resetInstanceForRestore() {
+            synchronized(DATABASE_LOCK) {
+                instance?.let { runCatching { it.close() } }
+                instance = null
+            }
+        }
     }
 }

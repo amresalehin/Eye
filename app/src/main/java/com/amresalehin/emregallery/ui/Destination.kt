@@ -19,6 +19,7 @@ enum class Destination {
     INDEXING_STATUS,
     OCR_SETTINGS,
     AI_SETTINGS,
+    BACKUP_RESTORE,
     ABOUT,
     SEARCH,
     VIEWER,

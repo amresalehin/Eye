@@ -480,6 +480,7 @@ class GalleryNavigationController {
             Destination.INDEXING_STATUS,
             Destination.OCR_SETTINGS,
             Destination.AI_SETTINGS,
+            Destination.BACKUP_RESTORE,
             Destination.ABOUT
         )
     }

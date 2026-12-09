@@ -435,6 +435,17 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             sharedInstance?.trimCache()
         }
 
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                sharedInstance?.let {
+                    runCatching { it.trimCache() }
+                    runCatching { it.close() }
+                }
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
+
         fun getInstance(context: Context): MediaKnowledgeStore {
             val appCtx = context.applicationContext
             val existing = sharedInstance

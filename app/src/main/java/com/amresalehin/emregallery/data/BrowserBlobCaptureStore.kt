@@ -228,8 +228,7 @@ class BrowserBlobCaptureStore(context: Context) {
                 DownloadActivityManager.activities.value
                     .asSequence()
                     .filter {
-                        it.status == DownloadActivityStatus.QUEUED ||
-                            it.status == DownloadActivityStatus.DOWNLOADING ||
+                        it.status == DownloadActivityStatus.DOWNLOADING ||
                             it.status == DownloadActivityStatus.RETRYING ||
                             it.status == DownloadActivityStatus.PAUSED
                     }

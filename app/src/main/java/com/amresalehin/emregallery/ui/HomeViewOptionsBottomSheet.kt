@@ -56,7 +56,9 @@ fun HomeViewOptionsBottomSheet(
     hideDayMonthYearAndFolderGroupOptions: Boolean = false,
     sortSectionTitle: String = "Sort Media",
     hideFolderSortSection: Boolean = false,
-    resetGridColumns: Int = 3
+    resetGridColumns: Int = 3,
+    showListHiddenFoldersAction: Boolean = false,
+    onListHiddenFolders: () -> Unit = {}
 ) {
     var tempGridStyle by remember(gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
     var tempGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
@@ -595,12 +597,50 @@ fun HomeViewOptionsBottomSheet(
                             text = "Reset to Default",
                             fontWeight = FontWeight.SemiBold,
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-
+                if (showListHiddenFoldersAction) {
+                    Surface(
+                        onClick = {
+                            applySelections()
+                            onListHiddenFolders()
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("list_hidden_folders_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "List Hidden Folders",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

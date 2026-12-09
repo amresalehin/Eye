@@ -2,14 +2,20 @@ package com.amresalehin.emregallery.ui
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.MediaItem
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -136,10 +142,25 @@ fun ViewOptionsScreen(
     gridColumns: Int = 2,
     gridStyle: String = "square",
     listViewSelected: Boolean = true,
-    onOpenViewOptions: () -> Unit = {}
+    onOpenViewOptions: () -> Unit = {},
+    scanHiddenFoldersNonce: Int = 0
 ) {
     val context = LocalContext.current
-    val allFilesGranted = remember { hasAllFilesAccess() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
+    var isScanningHiddenFolders by remember { mutableStateOf(false) }
+
+    // Re-check All Files Access when returning from system settings.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                allFilesGranted = hasAllFilesAccess()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Show persisted hidden folder covers immediately on frame 1 (even after cold restart),
     // then refresh progressively on Dispatchers.IO without competing with background indexers.
@@ -148,23 +169,55 @@ fun ViewOptionsScreen(
             if (allFilesGranted) ViewOptionsHiddenFolderCache.getCached(context) else emptyList()
         )
     }
+
+    fun triggerHiddenFolderScan(userInitiated: Boolean) {
+        val granted = hasAllFilesAccess()
+        allFilesGranted = granted
+        if (!granted) {
+            if (userInitiated) {
+                requestAllFilesAccess(context)
+            }
+            return
+        }
+        if (isScanningHiddenFolders) return
+        scope.launch {
+            isScanningHiddenFolders = true
+            try {
+                val appCtx = context.applicationContext
+                val hadCached = discoveredHiddenMedia.isNotEmpty()
+                val scanned = runCatching {
+                    HiddenMediaScanner.scanHiddenFolderCovers(appCtx) { partial ->
+                        // On cold start with no cache or manual rescan, stream folders into the list as they are found.
+                        if (!hadCached || userInitiated) {
+                            discoveredHiddenMedia = partial
+                        }
+                    }
+                }.getOrDefault(discoveredHiddenMedia)
+                val changed = !ViewOptionsHiddenFolderCache.isSameFolderSet(discoveredHiddenMedia, scanned)
+                ViewOptionsHiddenFolderCache.update(appCtx, scanned, persist = true)
+                if (changed) {
+                    discoveredHiddenMedia = scanned
+                }
+            } finally {
+                isScanningHiddenFolders = false
+            }
+        }
+    }
+
+    LaunchedEffect(scanHiddenFoldersNonce) {
+        if (scanHiddenFoldersNonce > 0) {
+            triggerHiddenFolderScan(userInitiated = true)
+        }
+    }
+
     LaunchedEffect(allFilesGranted) {
         if (allFilesGranted) {
-            val appCtx = context.applicationContext
-            val hadCached = discoveredHiddenMedia.isNotEmpty()
-            val scanned = runCatching {
-                HiddenMediaScanner.scanHiddenFolderCovers(appCtx) { partial ->
-                    // On cold start with no cache, stream folders into the list as they are found.
-                    if (!hadCached) {
-                        discoveredHiddenMedia = partial
-                    }
-                }
-            }.getOrDefault(discoveredHiddenMedia)
-            val changed = !ViewOptionsHiddenFolderCache.isSameFolderSet(discoveredHiddenMedia, scanned)
-            ViewOptionsHiddenFolderCache.update(appCtx, scanned, persist = true)
-            if (changed) {
-                discoveredHiddenMedia = scanned
+            if (discoveredHiddenMedia.isEmpty()) {
+                discoveredHiddenMedia = ViewOptionsHiddenFolderCache.getCached(context)
             }
+            triggerHiddenFolderScan(userInitiated = false)
+        } else {
+            discoveredHiddenMedia = emptyList()
         }
     }
 
@@ -200,6 +253,8 @@ fun ViewOptionsScreen(
 
     DeviceFoldersScreen(
         media = combinedMedia,
+        isRefreshing = isScanningHiddenFolders,
+        onRefresh = { triggerHiddenFolderScan(userInitiated = true) },
         onBack = onBack,
         onOpenFolder = {},
         folderSortOrder = folderSortOrder,

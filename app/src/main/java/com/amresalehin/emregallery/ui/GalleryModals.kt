@@ -13,6 +13,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +33,7 @@ class GalleryModalState {
     var showAddToAlbumSheet by mutableStateOf(false)
     var mediaForAddToAlbum by mutableStateOf<MediaItem?>(null)
     var showAddPhotosPickerForAlbum by mutableStateOf<CustomAlbum?>(null)
+    var hiddenFolderScanNonce by mutableIntStateOf(0)
 
     fun openCreateAlbum(parentPreset: String = "") {
         createAlbumPresetParent = parentPreset
@@ -246,7 +248,9 @@ fun GalleryModalsHost(
                 else -> "Sort Media"
             },
             hideFolderSortSection = isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen,
-            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen || isViewOptionsScreen) 2 else 3
+            resetGridColumns = if (isBinScreen || isFavouritesScreen || isLockedFolderScreen || isArchiveScreen || isViewOptionsScreen) 2 else 3,
+            showListHiddenFoldersAction = isViewOptionsScreen,
+            onListHiddenFolders = { modalState.hiddenFolderScanNonce += 1 }
         )
     }
 }

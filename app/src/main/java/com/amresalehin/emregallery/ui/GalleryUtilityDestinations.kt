@@ -89,7 +89,8 @@ fun GalleryUtilityDestinationHost(
                 gridColumns = viewOptionsPresentation.gridColumns,
                 gridStyle = viewOptionsPresentation.gridStyle,
                 listViewSelected = viewOptionsPresentation.listView,
-                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
+                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) },
+                scanHiddenFoldersNonce = modalState.hiddenFolderScanNonce
             )
         }
 

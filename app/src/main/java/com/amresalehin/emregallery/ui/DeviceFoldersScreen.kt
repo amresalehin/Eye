@@ -462,14 +462,45 @@ fun DeviceFoldersScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            FolderListContent(
-                contentPadding = PaddingValues(
-                    top = floatingTopPadding,
-                    bottom = floatingBottomPadding
-                ),
-                topScrollbarPadding = floatingTopPadding,
-                bottomScrollbarPadding = floatingBottomPadding
-            )
+            if (onRefresh != null) {
+                val visibilityPullRefreshState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRefresh()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = visibilityPullRefreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = visibilityPullRefreshState,
+                            isRefreshing = isRefreshing,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = floatingTopPadding - 12.dp)
+                        )
+                    }
+                ) {
+                    FolderListContent(
+                        contentPadding = PaddingValues(
+                            top = floatingTopPadding,
+                            bottom = floatingBottomPadding
+                        ),
+                        topScrollbarPadding = floatingTopPadding,
+                        bottomScrollbarPadding = floatingBottomPadding
+                    )
+                }
+            } else {
+                FolderListContent(
+                    contentPadding = PaddingValues(
+                        top = floatingTopPadding,
+                        bottom = floatingBottomPadding
+                    ),
+                    topScrollbarPadding = floatingTopPadding,
+                    bottomScrollbarPadding = floatingBottomPadding
+                )
+            }
 
             // Wide floating top search bar matching SettingsScreen, ArchiveScreen, and FavouritesScreen.
             Box(

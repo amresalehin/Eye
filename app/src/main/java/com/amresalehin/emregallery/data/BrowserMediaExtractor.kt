@@ -511,14 +511,23 @@ class BrowserMediaExtractor(private val context: Context) {
                             }
                             val requestHeaders = MediaCaptureEngine.filterDownloadHeaders(rawRequestHeaders)
                             val requestReferer = requestHeaders["Referer"] ?: normalizedUrl
+                            val destination = rawRequestHeaders.entries.firstOrNull {
+                                it.key.equals("Sec-Fetch-Dest", ignoreCase = true)
+                            }?.value.orEmpty().lowercase(Locale.ROOT)
                             val accept = requestHeaders.entries.firstOrNull {
                                 it.key.equals("Accept", ignoreCase = true)
                             }?.value.orEmpty().lowercase(Locale.ROOT)
+                            val isStrictAudioAccept = accept.startsWith("audio/") && !accept.contains("video/") &&
+                                !accept.contains("image/") && !accept.contains("text/html") && !accept.contains("*/*")
+                            val isStrictVideoAccept = accept.startsWith("video/") && !accept.contains("text/html") &&
+                                !accept.contains("*/*")
                             val mimeHint = when {
-                                candidateUrl.contains(".m3u8", true) && accept.contains("audio/") -> "audio/mpegurl"
-                                candidateUrl.contains(".mpd", true) && accept.contains("audio/") -> "audio/dash+xml"
-                                accept.startsWith("audio/") -> accept.substringBefore(',')
-                                accept.startsWith("video/") -> accept.substringBefore(',')
+                                candidateUrl.contains(".m3u8", true) && (destination == "audio" || isStrictAudioAccept) -> "audio/mpegurl"
+                                candidateUrl.contains(".mpd", true) && (destination == "audio" || isStrictAudioAccept) -> "audio/dash+xml"
+                                destination == "audio" -> "audio/mpeg"
+                                isStrictAudioAccept -> accept.substringBefore(',').substringBefore(';').trim().takeIf { !it.contains('*') }
+                                destination == "video" -> "video/mp4"
+                                isStrictVideoAccept -> accept.substringBefore(',').substringBefore(';').trim().takeIf { !it.contains('*') }
                                 else -> null
                             }
                             val isVideoCandidate = candidateUrl.contains(".m3u8", true) ||

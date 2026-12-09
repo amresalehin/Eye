@@ -1402,18 +1402,21 @@ object MediaClassifier {
             return result(if (audioOnly) MediaKind.AUDIO else MediaKind.VIDEO,
                 "DASH (mpd)", "application/dash+xml", DeliveryProtocol.DASH)
         }
-        if (mime.startsWith("image/")) return result(MediaKind.IMAGE, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
-        if (mime.startsWith("video/")) return result(MediaKind.VIDEO, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
-        if (mime.startsWith("audio/")) return result(MediaKind.AUDIO, mime.substringAfter('/').uppercase(Locale.ROOT), mime)
+        val specificMime = mime.takeIf { it.isNotBlank() && !it.contains('*') && !it.contains(',') }.orEmpty()
 
         val image = mapOf("jpg" to "JPEG", "jpeg" to "JPEG", "png" to "PNG", "webp" to "WEBP",
             "gif" to "GIF", "svg" to "SVG", "avif" to "AVIF", "bmp" to "BMP", "heic" to "HEIC",
             "heif" to "HEIF", "ico" to "ICO", "tif" to "TIFF", "tiff" to "TIFF")
-        image[ext]?.let { return result(MediaKind.IMAGE, it, when(it) {
-            "JPEG" -> "image/jpeg"; "PNG" -> "image/png"; "WEBP" -> "image/webp"; "GIF" -> "image/gif"
-            "SVG" -> "image/svg+xml"; "AVIF" -> "image/avif"; "BMP" -> "image/bmp"
-            "HEIC", "HEIF" -> "image/heif"; "ICO" -> "image/x-icon"; else -> "image/tiff"
-        }) }
+        image[ext]?.let {
+            if (ext == "gif" && specificMime.startsWith("video/")) {
+                return result(MediaKind.VIDEO, specificMime.substringAfter('/').uppercase(Locale.ROOT), specificMime)
+            }
+            return result(MediaKind.IMAGE, it, when(it) {
+                "JPEG" -> "image/jpeg"; "PNG" -> "image/png"; "WEBP" -> "image/webp"; "GIF" -> "image/gif"
+                "SVG" -> "image/svg+xml"; "AVIF" -> "image/avif"; "BMP" -> "image/bmp"
+                "HEIC", "HEIF" -> "image/heif"; "ICO" -> "image/x-icon"; else -> "image/tiff"
+            })
+        }
 
         val video = mapOf("mp4" to ("MP4" to "video/mp4"), "m4v" to ("M4V" to "video/x-m4v"),
             "webm" to ("WEBM" to "video/webm"), "mov" to ("MOV" to "video/quicktime"),
@@ -1421,7 +1424,14 @@ object MediaClassifier {
             "flv" to ("FLV" to "video/x-flv"), "3gp" to ("3GP" to "video/3gpp"),
             "ts" to ("TS" to "video/mp2t"), "mpeg" to ("MPEG" to "video/mpeg"),
             "mpg" to ("MPG" to "video/mpeg"), "ogv" to ("OGV" to "video/ogg"))
-        video[ext]?.let { return result(MediaKind.VIDEO, it.first, it.second) }
+        video[ext]?.let {
+            val isAudioContainerMime = (ext == "mp4" && specificMime in setOf("audio/mp4", "audio/m4a", "audio/aac")) ||
+                (ext == "webm" && specificMime in setOf("audio/webm", "audio/opus", "audio/vorbis"))
+            if (isAudioContainerMime) {
+                return result(MediaKind.AUDIO, specificMime.substringAfter('/').uppercase(Locale.ROOT), specificMime)
+            }
+            return result(MediaKind.VIDEO, it.first, it.second)
+        }
 
         val audio = mapOf("mp3" to ("MP3" to "audio/mpeg"), "m4a" to ("M4A" to "audio/mp4"),
             "aac" to ("AAC" to "audio/aac"), "wav" to ("WAV" to "audio/wav"),
@@ -1472,6 +1482,15 @@ object MediaClassifier {
             "dae" to ("DAE" to "model/vnd.collada+xml"), "3ds" to ("3DS" to "application/octet-stream"),
             "blend" to ("BLEND" to "application/octet-stream"), "ply" to ("PLY" to "model/ply"))
         models[ext]?.let { return result(MediaKind.MODEL_3D, it.first, it.second) }
+
+        val nonMediaWebExtensions = setOf("html", "htm", "xhtml", "php", "asp", "aspx", "jsp", "js", "mjs", "cjs", "css", "map")
+        if (ext in nonMediaWebExtensions) {
+            return result(MediaKind.OTHER, ext.uppercase(Locale.ROOT), specificMime.ifBlank { "application/octet-stream" }, DeliveryProtocol.OTHER)
+        }
+
+        if (specificMime.startsWith("image/")) return result(MediaKind.IMAGE, specificMime.substringAfter('/').uppercase(Locale.ROOT), specificMime)
+        if (specificMime.startsWith("video/")) return result(MediaKind.VIDEO, specificMime.substringAfter('/').uppercase(Locale.ROOT), specificMime)
+        if (specificMime.startsWith("audio/")) return result(MediaKind.AUDIO, specificMime.substringAfter('/').uppercase(Locale.ROOT), specificMime)
 
         if (mime == "application/pdf") return result(MediaKind.DOCUMENT, "PDF", mime)
         if (mime.contains("zip") || mime.contains("compressed") || mime.contains("gzip")) return result(MediaKind.ARCHIVE, mime.substringAfter('/').uppercase(Locale.ROOT), mime)

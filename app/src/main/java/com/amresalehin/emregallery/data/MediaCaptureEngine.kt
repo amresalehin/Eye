@@ -52,21 +52,33 @@ object MediaCaptureEngine {
                 var MAX_API_BYTES = 1024 * 1024;
                 var MAX_API_NODES = 5000;
 
-                function mimeFromHint(hint) {
-                    var h = (hint || '').toLowerCase();
-                    if (/(mpegurl|mpeg-url|m3u8|hls|hls manifest|playlist)/.test(h)) return 'application/x-mpegURL';
-                    if (/(dash\+xml|\.mpd|dash manifest)/.test(h)) return 'application/dash+xml';
-                    if (/(image|photo|picture|thumbnail|poster|cover|artwork)/.test(h)) return 'image/jpeg';
-                    if (/(video|clip|movie|stream)/.test(h)) return 'video/mp4';
-                    if (/(audio|music|sound|track)/.test(h)) return 'audio/mpeg';
-                    return '';
-                }
-
                 function isMediaMime(mime) {
                     return mime.indexOf('image/') === 0 ||
                         mime.indexOf('video/') === 0 ||
                         mime.indexOf('audio/') === 0 ||
                         /(?:mpegurl|mpeg-url|dash\+xml)/i.test(mime);
+                }
+
+                function isNonMediaUrl(url) {
+                    return /\.(?:html?|xhtml|php|aspx?|jsp|cgi|js|mjs|cjs|css|map|json|xml|txt|md|vtt|srt|ass|ssa|woff2?|ttf|otf|eot)(?:[?#]|$)/i.test(url);
+                }
+
+                function mimeFromHint(hint) {
+                    var h = (hint || '').trim().toLowerCase();
+                    if (!h) return '';
+                    var cleanMime = h.split(';')[0].trim();
+                    if (isMediaMime(cleanMime) && cleanMime.indexOf('*') === -1 && cleanMime.indexOf(',') === -1) {
+                        return cleanMime;
+                    }
+                    if (/(?:^|[^a-z])(mpegurl|mpeg-url|m3u8|hls|hls manifest)(?:$|[^a-z])/.test(h)) return 'application/x-mpegURL';
+                    if (/(?:^|[^a-z])(dash\+xml|\.mpd|dash manifest)(?:$|[^a-z])/.test(h)) return 'application/dash+xml';
+                    if (/(?:^|[^a-z])(image|photo|picture|thumbnail|poster|cover|artwork)(?:$|[^a-z])/.test(h)) return 'image/jpeg';
+                    if (/(?:^|[^a-z])(video|clip|movie|stream)(?:$|[^a-z])/.test(h)) return 'video/mp4';
+                    if (/(?:^|[^a-z])(audio|audiourl|audio_url|podcast|mp3|m4a|aac|flac|opus|ogg|wav)(?:$|[^a-z])/.test(h) &&
+                        !/(?:^|[^a-z])(has_?audio|audio_?(?:lang|language|channel|channels|codec|bitrate|config|info|label|name|id|track_?id|enabled|muted))(?:$|[^a-z])/.test(h)) {
+                        return 'audio/mpeg';
+                    }
+                    return '';
                 }
 
                 function mediaUrlPattern(url) {
@@ -86,7 +98,7 @@ object MediaCaptureEngine {
                     return start < 0 ? '' : value.substring(start).replace(/[)\]},;]+$/, '');
                 }
 
-                function reportApiUrl(raw, hint) {
+                function reportApiUrl(raw, hint, authoritativeMime) {
                     if (typeof raw !== 'string' || raw.length < 6 || raw.length > 8192) return;
                     var value = raw.trim();
                     if (value.indexOf('blob:') === 0) {
@@ -104,9 +116,9 @@ object MediaCaptureEngine {
                             }
                         } catch(e) {}
                     }
+                    var mime = mimeFromHint(hint);
                     if (candidate.indexOf('http://') !== 0 && candidate.indexOf('https://') !== 0) {
-                        var mimeHint = mimeFromHint(hint);
-                        if (value.indexOf('/') === 0 || mediaUrlPattern(value) || mimeHint) {
+                        if (value.indexOf('/') === 0 || mediaUrlPattern(value) || authoritativeMime) {
                             try {
                                 candidate = new URL(value, window.location.href).href;
                             } catch(e) {
@@ -117,10 +129,15 @@ object MediaCaptureEngine {
                         }
                     }
 
-                    var mime = mimeFromHint(hint);
-                    if (!mime && !mediaUrlPattern(candidate)) return;
+                    if (!authoritativeMime && isNonMediaUrl(candidate)) return;
+                    var hasPattern = mediaUrlPattern(candidate);
+                    if (!hasPattern && !authoritativeMime &&
+                        mime !== 'application/x-mpegURL' && mime !== 'application/dash+xml') {
+                        return;
+                    }
+                    var reportedMime = (hasPattern && !authoritativeMime) ? '' : mime;
                     if (window.EmreBridge && window.EmreBridge.reportMediaWithMime) {
-                        window.EmreBridge.reportMediaWithMime(candidate, mime);
+                        window.EmreBridge.reportMediaWithMime(candidate, reportedMime);
                     } else if (window.EmreBridge && window.EmreBridge.reportMedia) {
                         window.EmreBridge.reportMedia(candidate);
                     }
@@ -156,7 +173,8 @@ object MediaCaptureEngine {
                         var keys = Object.keys(value);
                         for (var k = 0; k < Math.min(keys.length, 200); k++) {
                             var key = keys[k];
-                            walkApiValue(value[key], hint + ' ' + typeHint + ' ' + key, depth + 1, budget);
+                            var localHint = (typeHint ? typeHint + ' ' : '') + key;
+                            walkApiValue(value[key], localHint, depth + 1, budget);
                         }
                     }
                 }
@@ -177,7 +195,7 @@ object MediaCaptureEngine {
                     try {
                         var contentType = (response.headers && response.headers.get('content-type') || '').toLowerCase();
                         if (isMediaMime(contentType)) {
-                            if (response.url) reportApiUrl(response.url, contentType);
+                            if (response.url) reportApiUrl(response.url, contentType, true);
                             return;
                         }
                         if (contentType.indexOf('json') === -1 && contentType.indexOf('text/') !== 0) return;
@@ -1326,7 +1344,12 @@ object MediaCaptureEngine {
         val looksLikeManifest = reqLower.contains(".m3u8") || reqLower.contains(".mpd") ||
             reqLower.contains("chunklist") || reqLower.contains("manifest.mpd") ||
             reqLower.contains("format=hls") || reqLower.contains("type=m3u8")
-        val videoRequestHint = acceptHeader.contains("video/") || destination == "video"
+        val videoRequestHint = destination == "video" ||
+            (acceptHeader.startsWith("video/") && !acceptHeader.contains("text/html") && !acceptHeader.contains("*/*"))
+        val audioRequestHint = destination == "audio" ||
+            (acceptHeader.startsWith("audio/") && !acceptHeader.contains("video/") &&
+                !acceptHeader.contains("image/") && !acceptHeader.contains("text/html") &&
+                !acceptHeader.contains("*/*"))
 
         // Do not discard extensionless PHP/ASP playlist endpoints when their URL or request
         // metadata explicitly identifies a media manifest or a native video resource.
@@ -1334,7 +1357,7 @@ object MediaCaptureEngine {
             cleanReqPath.endsWith(".php") || cleanReqPath.endsWith(".js") || cleanReqPath.endsWith(".css") ||
             cleanReqPath.endsWith(".do") || cleanReqPath.endsWith(".asp") || cleanReqPath.endsWith(".aspx") ||
             cleanReqPath.endsWith(".woff2") || cleanReqPath.endsWith(".woff") || cleanReqPath.endsWith(".ttf")) &&
-            !looksLikeManifest && !videoRequestHint
+            !looksLikeManifest && !videoRequestHint && !audioRequestHint
         ) {
             return null
         }
@@ -1363,7 +1386,7 @@ object MediaCaptureEngine {
         val isAudio = cleanReqPath.endsWith(".mp3") || cleanReqPath.endsWith(".m4a") ||
                 cleanReqPath.endsWith(".aac") || cleanReqPath.endsWith(".wav") ||
                 cleanReqPath.endsWith(".ogg") || cleanReqPath.endsWith(".flac") ||
-                cleanReqPath.endsWith(".opus") || acceptHeader.contains("audio/")
+                cleanReqPath.endsWith(".opus") || audioRequestHint
 
         val hasImageExt = cleanReqPath.endsWith(".jpg") || cleanReqPath.endsWith(".jpeg") ||
                 cleanReqPath.endsWith(".png") || cleanReqPath.endsWith(".webp") ||
@@ -1374,7 +1397,7 @@ object MediaCaptureEngine {
 
         val isImage = hasImageExt && !acceptHeader.contains("text/html")
 
-        val inferredKind = MediaClassifier.classify(reqUrl, acceptHeader).mediaKind
+        val inferredKind = MediaClassifier.classify(reqUrl, null).mediaKind
         return when {
             isVideo || isStream -> MediaClassifier.cleanMediaUrl(reqUrl)
             isAudio || isImage -> reqUrl
@@ -1401,14 +1424,23 @@ object MediaCaptureEngine {
 
         // 2. Candidate media matching
         val candidateUrl = matchCandidateMediaUrl(request) ?: return null
-        val accept = request.requestHeaders.entries.firstOrNull {
+        val destination = request.requestHeaders?.entries?.firstOrNull {
+            it.key.equals("Sec-Fetch-Dest", ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        val accept = request.requestHeaders?.entries?.firstOrNull {
             it.key.equals("Accept", ignoreCase = true)
         }?.value.orEmpty().lowercase(Locale.ROOT)
+        val isStrictAudioAccept = accept.startsWith("audio/") && !accept.contains("video/") &&
+            !accept.contains("image/") && !accept.contains("text/html") && !accept.contains("*/*")
+        val isStrictVideoAccept = accept.startsWith("video/") && !accept.contains("text/html") &&
+            !accept.contains("*/*")
         val mimeHint = when {
-            candidateUrl.contains(".m3u8", true) && accept.contains("audio/") -> "audio/mpegurl"
-            candidateUrl.contains(".mpd", true) && accept.contains("audio/") -> "audio/dash+xml"
-            accept.startsWith("audio/") -> accept.substringBefore(',')
-            accept.startsWith("video/") -> accept.substringBefore(',')
+            candidateUrl.contains(".m3u8", true) && (destination == "audio" || isStrictAudioAccept) -> "audio/mpegurl"
+            candidateUrl.contains(".mpd", true) && (destination == "audio" || isStrictAudioAccept) -> "audio/dash+xml"
+            destination == "audio" -> "audio/mpeg"
+            isStrictAudioAccept -> accept.substringBefore(',').substringBefore(';').trim().takeIf { !it.contains('*') }
+            destination == "video" -> "video/mp4"
+            isStrictVideoAccept -> accept.substringBefore(',').substringBefore(';').trim().takeIf { !it.contains('*') }
             else -> null
         }
         val item = buildMediaItem(

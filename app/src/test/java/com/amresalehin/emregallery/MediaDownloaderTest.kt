@@ -2703,4 +2703,56 @@ class MediaDownloaderTest {
         )
     }
 
+
+    @Test
+    fun heuristicAudioMimeHintDoesNotOverrideKnownNonAudioExtensions() {
+        val jpg = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/photo.jpg",
+            "audio/mpeg"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.IMAGE, jpg.mediaKind)
+        assertFalse(jpg.isAudio)
+
+        val mp4 = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/video.mp4",
+            "audio/mpeg"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.VIDEO, mp4.mediaKind)
+        assertFalse(mp4.isAudio)
+
+        val vtt = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://cdn.example.test/captions.vtt",
+            "audio/mpeg"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.SUBTITLE, vtt.mediaKind)
+        assertFalse(vtt.isAudio)
+
+        val html = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://example.test/page.html",
+            "audio/mpeg"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.OTHER, html.mediaKind)
+        assertFalse(html.isAudio)
+
+        val wildcardAudio = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://example.test/endpoint",
+            "audio/*"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.OTHER, wildcardAudio.mediaKind)
+        assertFalse(wildcardAudio.isAudio)
+
+        val audioMp4 = com.amresalehin.emregallery.data.MediaClassifier.classify(
+            "https://v.redd.it/k8m9n0p/DASH_AUDIO_128.mp4",
+            "audio/mp4"
+        )
+        assertEquals(com.amresalehin.emregallery.data.MediaKind.AUDIO, audioMp4.mediaKind)
+        assertTrue(audioMp4.isAudio)
+    }
+
+    @Test
+    fun dynamicMediaCaptureScriptDoesNotClassifyTrackingKeysAsAudio() {
+        val dynamicScript = com.amresalehin.emregallery.data.MediaCaptureEngine.getDynamicMediaCaptureScript()
+        assertFalse(dynamicScript.contains("(audio|music|sound|track)"))
+        assertTrue(dynamicScript.contains("isNonMediaUrl"))
+    }
 }

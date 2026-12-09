@@ -32,13 +32,17 @@ object OkHttpDownloader {
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (cookies.isEmpty()) return
-            val host = url.host
             val urlString = url.toString()
 
             synchronized(cookieLock) {
-                val currentList = inMemoryCookies.getOrPut(host) { mutableListOf() }
                 for (newCookie in cookies) {
-                    currentList.removeAll { it.name == newCookie.name }
+                    val domainKey = newCookie.domain.lowercase(java.util.Locale.ROOT)
+                    val currentList = inMemoryCookies.getOrPut(domainKey) { mutableListOf() }
+                    currentList.removeAll {
+                        it.name == newCookie.name &&
+                            it.domain.equals(newCookie.domain, ignoreCase = true) &&
+                            it.path == newCookie.path
+                    }
                     currentList.add(newCookie)
                 }
             }
@@ -55,15 +59,30 @@ object OkHttpDownloader {
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val host = url.host
+            val host = url.host.lowercase(java.util.Locale.ROOT)
             val urlString = url.toString()
             val now = System.currentTimeMillis()
 
             val result = synchronized(cookieLock) {
                 val mem = mutableListOf<Cookie>()
-                inMemoryCookies[host]?.let { list ->
-                    list.removeAll { it.expiresAt <= now }
-                    mem.addAll(list)
+                val candidateDomains = buildList {
+                    var current = host
+                    while (current.isNotEmpty()) {
+                        add(current)
+                        val dot = current.indexOf('.')
+                        if (dot < 0 || dot == current.lastIndex) break
+                        current = current.substring(dot + 1)
+                    }
+                }
+                for (domainKey in candidateDomains) {
+                    inMemoryCookies[domainKey]?.let { list ->
+                        list.removeAll { it.expiresAt <= now }
+                        for (cookie in list) {
+                            if (cookie.matches(url) && mem.none { it.name == cookie.name && it.path == cookie.path }) {
+                                mem.add(cookie)
+                            }
+                        }
+                    }
                 }
                 mem
             }
@@ -181,6 +200,8 @@ object OkHttpDownloader {
         }.getOrDefault(Integer.toHexString(mediaUrl.hashCode()))
         val base = fileName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
         val ext = fileName.substringAfterLast('.', "")
+            .replace(Regex("[^a-zA-Z0-9_-]"), "")
+            .take(12)
         return if (ext.isNotEmpty()) "${base}_$hash.$ext" else "${base}_$hash"
     }
 
@@ -201,11 +222,19 @@ object OkHttpDownloader {
             if (!fallbackFolder.exists()) fallbackFolder.mkdirs()
             fallbackFolder
         }
-        val cleanSub = subfolder?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanSub = subfolder?.trim()?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
         return if (cleanSub != null) {
             val subDir = File(baseDir, cleanSub)
-            if (!subDir.exists()) subDir.mkdirs()
-            if (subDir.exists() && subDir.canWrite()) subDir else baseDir
+            val baseCanonical = runCatching { baseDir.canonicalPath }.getOrNull()
+            val subCanonical = runCatching { subDir.canonicalPath }.getOrNull()
+            val withinBase = baseCanonical != null && subCanonical != null &&
+                subCanonical.startsWith(baseCanonical + File.separator)
+            if (!withinBase) {
+                baseDir
+            } else {
+                if (!subDir.exists()) subDir.mkdirs()
+                if (subDir.exists() && subDir.canWrite()) subDir else baseDir
+            }
         } else {
             baseDir
         }

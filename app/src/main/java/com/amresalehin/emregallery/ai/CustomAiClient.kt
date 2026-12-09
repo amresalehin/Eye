@@ -116,7 +116,7 @@ class CustomAiClient(
 
     suspend fun fetchAvailableModels(config: AiConfig): Result<List<String>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 require(config.normalizedBaseUrl.isNotBlank()) { "Base URL is required." }
                 val base = config.normalizedBaseUrl
                 val uri = URI(base)

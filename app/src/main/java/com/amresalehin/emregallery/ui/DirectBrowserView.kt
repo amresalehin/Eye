@@ -1404,6 +1404,7 @@ fun DirectBrowserView(
                             }
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, browserThirdPartyCookies)
 
+                            val blobCaptureToken = java.util.UUID.randomUUID().toString()
                             addJavascriptInterface(
                                 BrowserMediaExtractor.EmreMediaBridge(
                                     onMediaFound = { rawUrl, mimeHint ->
@@ -1434,7 +1435,8 @@ fun DirectBrowserView(
                                                 latestOnBatchExtracted(listOf(item), title, domain)
                                             }
                                         }
-                                    }
+                                    },
+                                    expectedToken = blobCaptureToken
                                 ),
                                 "EmreBridge"
                             )
@@ -1569,7 +1571,7 @@ fun DirectBrowserView(
                                     return handleExternalNavigation(view, url)
                                 }
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
+                                    view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                                     if (isDesktopMode && browserJavaScriptEnabled) {
                                         view?.evaluateJavascript(buildDesktopViewportScript(true), null)
                                     }
@@ -1658,7 +1660,7 @@ fun DirectBrowserView(
                                                 }
                                             }
                                             // Install dynamic media hooks before the live observer and DOM scan.
-                                            view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
+                                            view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                                             view?.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
                                             if (isDesktopMode && browserJavaScriptEnabled) {
                                                 view?.evaluateJavascript(buildDesktopViewportScript(true), null)

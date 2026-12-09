@@ -54,12 +54,16 @@ object DownloadQueueManager {
     }
 
     fun markDownloadCompleted(itemId: String? = null) {
-        if (itemId != null) {
-            activeItemIds.remove(itemId)
+        val shouldDecrement = if (itemId != null) {
+            val removed = activeItemIds.remove(itemId)
             uniqueNameByItemId.remove(itemId)?.let { uniqueName ->
                 activeWorkIdsByUniqueName.remove(uniqueName)
             }
+            removed
+        } else {
+            true
         }
+        if (!shouldDecrement) return
         val remaining = activeDownloadCount.decrementAndGet()
         if (remaining <= 0) {
             activeDownloadCount.set(0)
@@ -132,7 +136,7 @@ object DownloadQueueManager {
             .build()
 
         val dedupKey = MediaClassifier.deduplicationKey(item.url)
-        val uniqueWorkName = "download_${abs(dedupKey.hashCode())}"
+        val uniqueWorkName = "download_${dedupKey.hashCode() and 0x7fffffff}"
 
         val workManager = WorkManager.getInstance(context)
         val existingWorkId = activeWorkIdsByUniqueName[uniqueWorkName]
@@ -233,7 +237,7 @@ object DownloadQueueManager {
                 .build()
 
             val dedupKey = MediaClassifier.deduplicationKey(item.url)
-            val uniqueWorkName = "download_${abs(dedupKey.hashCode())}"
+            val uniqueWorkName = "download_${dedupKey.hashCode() and 0x7fffffff}"
 
             val existingWorkId = activeWorkIdsByUniqueName[uniqueWorkName]
             if (existingWorkId != null && activeItemIds.contains(item.id)) {
@@ -273,7 +277,30 @@ object DownloadQueueManager {
         runCatching {
             WorkManager.getInstance(context).cancelWorkById(workId)
         }
-        markDownloadCompleted()
+        val matchedUniqueNames = activeWorkIdsByUniqueName.entries
+            .filter { it.value == workId }
+            .map { it.key }
+        var removedAny = false
+        for (uniqueName in matchedUniqueNames) {
+            activeWorkIdsByUniqueName.remove(uniqueName, workId)
+            val matchingItemIds = uniqueNameByItemId.entries
+                .filter { it.value == uniqueName }
+                .map { it.key }
+            for (itemId in matchingItemIds) {
+                uniqueNameByItemId.remove(itemId, uniqueName)
+                if (activeItemIds.remove(itemId)) {
+                    removedAny = true
+                    val remaining = activeDownloadCount.decrementAndGet()
+                    if (remaining <= 0) {
+                        activeDownloadCount.set(0)
+                        _inMemoryDownloading.value = false
+                    }
+                }
+            }
+        }
+        if (!removedAny && matchedUniqueNames.isEmpty()) {
+            markDownloadCompleted()
+        }
     }
 
     fun cancelAll(context: Context) {

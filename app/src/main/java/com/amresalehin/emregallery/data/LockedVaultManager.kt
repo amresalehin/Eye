@@ -21,6 +21,7 @@ class LockedVaultManager(private val context: Context) {
     private val vaultDir: File = File(context.filesDir, "locked_vault")
     private val metaFile: File = File(vaultDir, "vault_metadata.json")
     private val vaultMutex = Mutex()
+    private val metaIoLock = Any()
 
     companion object {
         private val SAFE_NAME_REGEX = "[^a-zA-Z0-9._-]".toRegex()
@@ -30,9 +31,9 @@ class LockedVaultManager(private val context: Context) {
     private fun ensureVaultDirectory(): Boolean =
         vaultDir.isDirectory || vaultDir.mkdirs()
 
-    fun getVaultItems(): List<MediaItem> {
-        if (!metaFile.exists()) return emptyList()
-        return try {
+    fun getVaultItems(): List<MediaItem> = synchronized(metaIoLock) {
+        if (!metaFile.exists()) return@synchronized emptyList()
+        try {
             val jsonStr = metaFile.readText()
             val array = JSONArray(jsonStr)
             val list = mutableListOf<MediaItem>()
@@ -66,8 +67,8 @@ class LockedVaultManager(private val context: Context) {
         }
     }
 
-    private fun saveVaultItems(items: List<MediaItem>) {
-        if (!ensureVaultDirectory()) return
+    private fun saveVaultItems(items: List<MediaItem>) = synchronized(metaIoLock) {
+        if (!ensureVaultDirectory()) return@synchronized
         val array = JSONArray()
         for (item in items) {
             val obj = JSONObject().apply {
@@ -130,7 +131,12 @@ class LockedVaultManager(private val context: Context) {
 
                     // Remove original from device mainline storage
                     runCatching {
-                        context.contentResolver.delete(srcUri, null, null)
+                        val rows = context.contentResolver.delete(srcUri, null, null)
+                        if (rows <= 0) {
+                            android.util.Log.w("LockedVaultManager", "Original media was not deleted from MediaStore: $srcUri")
+                        }
+                    }.onFailure { err ->
+                        android.util.Log.w("LockedVaultManager", "Could not delete original media after vault copy: $srcUri", err)
                     }
                 }
             } catch (_: Exception) {
@@ -146,6 +152,7 @@ class LockedVaultManager(private val context: Context) {
      * Restores media items back from locked vault to mainline storage
      */
     suspend fun unlockItems(items: List<MediaItem>): List<String> = withContext(Dispatchers.IO) {
+        vaultMutex.withLock {
         val currentVaultItems = getVaultItems().toMutableList()
         val restoredUris = mutableListOf<String>()
 
@@ -159,12 +166,17 @@ class LockedVaultManager(private val context: Context) {
                 } else {
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 }
+                val targetPrimaryDir = if (item.isVideo) {
+                    Environment.DIRECTORY_MOVIES
+                } else {
+                    Environment.DIRECTORY_PICTURES
+                }
 
                 val cv = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
                     put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType ?: if (item.isVideo) "video/mp4" else "image/jpeg")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Restored")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$targetPrimaryDir/Restored")
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
                 }
@@ -196,12 +208,14 @@ class LockedVaultManager(private val context: Context) {
 
         saveVaultItems(currentVaultItems)
         restoredUris
+        }
     }
 
     /**
      * Permanently deletes items from the locked vault
      */
     suspend fun deletePermanently(items: List<MediaItem>) = withContext(Dispatchers.IO) {
+        vaultMutex.withLock {
         val currentVaultItems = getVaultItems().toMutableList()
         for (item in items) {
             try {
@@ -212,5 +226,6 @@ class LockedVaultManager(private val context: Context) {
             }
         }
         saveVaultItems(currentVaultItems)
+        }
     }
 }

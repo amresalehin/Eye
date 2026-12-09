@@ -23,7 +23,12 @@ import androidx.compose.runtime.setValue
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.face.FaceClusterStore
+import com.amresalehin.emregallery.ocr.OcrResultStore
+import com.amresalehin.emregallery.ocr.OcrSearchIndex
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,7 +69,7 @@ class MediaActionsController(
                 }
                 if (deleted.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        FaceClusterStore.getInstance(context).deleteMediaCompletely(deleted)
+                        cleanupDeletedMediaIndexes(context, deleted)
                     }
                     prefs.removePermanently(deleted)
                     onRefreshMedia()
@@ -104,7 +109,7 @@ class MediaActionsController(
                 }
                 if (deleted.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        FaceClusterStore.getInstance(context).deleteMediaCompletely(deleted)
+                        cleanupDeletedMediaIndexes(context, deleted)
                     }
                     prefs.removePermanently(deleted)
                     onRefreshMedia()
@@ -245,17 +250,23 @@ class MediaActionsController(
             if (itemsToLock.isNotEmpty()) {
                 val lockedList = withContext(Dispatchers.IO) { lockedVaultManager.lockItems(itemsToLock) }
                 onRefreshVault()
-                prefs.setHiddenBatch(uris, true)
+                val lockedIds = lockedList.map { it.id }.toSet()
+                val lockedSourceUris = itemsToLock.filter { it.id in lockedIds }.map { it.uri }.toSet()
+                if (lockedSourceUris.isEmpty()) {
+                    snackbarHostState.showSnackbar("Could not move items to Locked folder", duration = SnackbarDuration.Short)
+                    return@launch
+                }
+                prefs.setHiddenBatch(lockedSourceUris, true)
                 onRefreshMedia()
                 val res = snackbarHostState.showSnackbar(
-                    message = if (uris.size == 1) "Moved to Locked folder" else "${uris.size} items moved to Locked folder",
+                    message = if (lockedSourceUris.size == 1) "Moved to Locked folder" else "${lockedSourceUris.size} items moved to Locked folder",
                     actionLabel = "Undo",
                     duration = SnackbarDuration.Short
                 )
                 if (res == SnackbarResult.ActionPerformed) {
                     withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(lockedList) }
                     onRefreshVault()
-                    prefs.setHiddenBatch(uris, false)
+                    prefs.setHiddenBatch(lockedSourceUris, false)
                     onRefreshMedia()
                 }
             }
@@ -277,6 +288,10 @@ class MediaActionsController(
             if (!isAlreadyLocked) {
                 val lockedList = withContext(Dispatchers.IO) { lockedVaultManager.lockItems(listOf(item)) }
                 onRefreshVault()
+                if (lockedList.isEmpty()) {
+                    snackbarHostState.showSnackbar("Could not move item to Locked folder", duration = SnackbarDuration.Short)
+                    return@launch
+                }
                 prefs.setHidden(item.uri, true)
                 onRefreshMedia()
                 val res = snackbarHostState.showSnackbar(
@@ -374,6 +389,16 @@ class MediaActionsController(
     }
 }
 
+internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<String>) {
+    if (uris.isEmpty()) return
+    runCatching { FaceClusterStore.getInstance(context).deleteMediaCompletely(uris) }
+    runCatching { AiMetadataStore.getInstance(context).deleteBatch(uris) }
+    runCatching { OcrResultStore.get(context).deleteBatch(uris) }
+    runCatching { OcrSearchIndex(context).use { it.deleteBatch(uris) } }
+    runCatching { SemanticEmbeddingStore.getInstance(context).deleteBatch(uris) }
+    runCatching { MediaKnowledgeStore.getInstance(context).deleteBatch(uris) }
+}
+
 @Composable
 fun rememberMediaActionsController(
     context: Context,
@@ -397,7 +422,7 @@ fun rememberMediaActionsController(
         if (result.resultCode == Activity.RESULT_OK && deletedUris.isNotEmpty()) {
             scope.launch {
                 withContext(Dispatchers.IO) {
-                    FaceClusterStore.getInstance(context).deleteMediaCompletely(deletedUris)
+                    cleanupDeletedMediaIndexes(context, deletedUris)
                 }
                 prefs.removePermanently(deletedUris)
                 onRefreshMedia()

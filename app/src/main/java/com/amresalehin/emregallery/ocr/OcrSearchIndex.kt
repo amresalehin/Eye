@@ -269,6 +269,27 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
+    fun deleteBatch(uris: Collection<String>) {
+        val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        if (distinct.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val hasFts = hasFullTextTable(db)
+            for (uri in distinct) {
+                val rowId = findRowId(db, uri)
+                if (rowId != null && hasFts) {
+                    db.delete("ocr_search_fts", "rowid = ?", arrayOf(rowId.toString()))
+                }
+                db.delete("ocr_search_documents", "uri = ?", arrayOf(uri))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
     fun clear() {
         val db = writableDatabase
         db.beginTransaction()

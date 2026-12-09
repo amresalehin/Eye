@@ -441,6 +441,7 @@ class BrowserMediaExtractor(private val context: Context) {
                     }
                 }
 
+                val blobCaptureToken = java.util.UUID.randomUUID().toString()
                 wv.addJavascriptInterface(
                     EmreMediaBridge(
                         onMediaFound = { rawUrl, mimeHint ->
@@ -462,7 +463,8 @@ class BrowserMediaExtractor(private val context: Context) {
                             // finishBlobCapture is invoked only after every byte is written;
                             // merge immediately so provider cleanup cannot race a queued callback.
                             if (isCurrentRun()) dispatchCapturedBlobItem(item)
-                        }
+                        },
+                        expectedToken = blobCaptureToken
                     ),
                     "EmreBridge"
                 )
@@ -648,7 +650,8 @@ class BrowserMediaExtractor(private val context: Context) {
                         handler: SslErrorHandler?,
                         error: SslError?
                     ) {
-                        handler?.proceed()
+                        Log.w("BrowserMediaExtractor", "Cancelling request due to SSL error: ${error?.primaryError}")
+                        handler?.cancel()
                     }
 
                     override fun onRenderProcessGone(
@@ -676,7 +679,7 @@ class BrowserMediaExtractor(private val context: Context) {
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         if (!isCurrentRun()) return
-                        view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
+                        view?.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                         pendingGracePeriodRunnable?.let { mainHandler.removeCallbacks(it) }
                         if (pageFinishedCount > 0) {
                             onStatusUpdate("Verification solved / page navigating to dynamic content...")
@@ -693,7 +696,7 @@ class BrowserMediaExtractor(private val context: Context) {
                         onStatusUpdate("Scanning DOM, API responses, Blob URLs, and dynamic media tags...")
 
                         // Install page-context API/Blob hooks before DOM and mutation scans.
-                        wv.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(), null)
+                        wv.evaluateJavascript(MediaCaptureEngine.getDynamicMediaCaptureScript(blobCaptureToken), null)
                         wv.evaluateJavascript(MediaCaptureEngine.getMutationObserverScript(), null)
 
                         // Native media elements are muted and started inside this private extraction
@@ -828,7 +831,8 @@ class BrowserMediaExtractor(private val context: Context) {
     class EmreMediaBridge(
         private val onMediaFound: (String, String?) -> Unit,
         private val blobCaptureStore: BrowserBlobCaptureStore? = null,
-        private val onBlobCaptured: ((ScrapedMediaItem) -> Unit)? = null
+        private val onBlobCaptured: ((ScrapedMediaItem) -> Unit)? = null,
+        private val expectedToken: String? = null
     ) {
         @Keep
         @android.webkit.JavascriptInterface
@@ -845,6 +849,20 @@ class BrowserMediaExtractor(private val context: Context) {
         @Keep
         @android.webkit.JavascriptInterface
         fun beginBlobCapture(captureId: String?, mimeType: String?, fileName: String?, expectedBytes: Long): Boolean {
+            if (expectedToken != null) return false
+            return blobCaptureStore?.beginCapture(captureId, mimeType, fileName, expectedBytes) == true
+        }
+
+        @Keep
+        @android.webkit.JavascriptInterface
+        fun beginBlobCaptureWithToken(
+            token: String?,
+            captureId: String?,
+            mimeType: String?,
+            fileName: String?,
+            expectedBytes: Long
+        ): Boolean {
+            if (expectedToken != null && token != expectedToken) return false
             return blobCaptureStore?.beginCapture(captureId, mimeType, fileName, expectedBytes) == true
         }
 

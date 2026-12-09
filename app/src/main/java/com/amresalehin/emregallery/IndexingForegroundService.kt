@@ -38,6 +38,7 @@ import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.SemanticModelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -186,7 +187,7 @@ class IndexingForegroundService : Service() {
         if (taskKey == TASK_SEMANTIC || taskKey == TASK_SEMANTIC_MODEL) {
             updateState(task = taskKey, running = true, paused = false, error = null)
         }
-        val job = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             try {
                 var finalError: String? = null
                 when (action) {
@@ -233,12 +234,18 @@ class IndexingForegroundService : Service() {
                 android.util.Log.e("IndexingService", "Task $taskKey failed", e)
                 updateState(task = taskKey, running = false, paused = false, error = e.localizedMessage ?: e.javaClass.simpleName)
             } finally {
-                taskJobs.remove(taskKey)
+                val selfJob = coroutineContext[Job]
+                if (selfJob != null) {
+                    taskJobs.remove(taskKey, selfJob)
+                } else {
+                    taskJobs.remove(taskKey)
+                }
                 pauseSignalFor(taskKey).value = false
                 stopServiceIfIdle()
             }
         }
         taskJobs[taskKey] = job
+        job.start()
         return START_NOT_STICKY
     }
 
@@ -1157,6 +1164,18 @@ class IndexingForegroundService : Service() {
         return firstError
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w("IndexingService", "Foreground service timeout reached (type=$fgsType); stopping gracefully")
+        for ((taskKey, job) in taskJobs.entries.toList()) {
+            taskJobs.remove(taskKey, job)
+            job.cancel(CancellationException("Foreground service time limit reached"))
+            pauseSignalFor(taskKey).value = false
+            updateState(task = taskKey, running = false, paused = false, error = "Paused by Android background time limit")
+        }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         serviceScope.cancel()
         super.onDestroy()
@@ -1231,7 +1250,11 @@ class IndexingForegroundService : Service() {
         private fun command(context: Context, action: String, configure: Intent.() -> Unit = {}) {
             val intent = Intent(context, IndexingForegroundService::class.java).setAction(action).apply(configure)
             if (action == ACTION_PAUSE || action == ACTION_RESUME || action == ACTION_CANCEL || action == ACTION_STATUS) {
-                context.startService(intent)
+                runCatching {
+                    context.startService(intent)
+                }.onFailure { err ->
+                    android.util.Log.w("IndexingService", "Ignored background startService for $action: ${err.message}")
+                }
             } else {
                 ContextCompat.startForegroundService(context, intent)
             }

@@ -58,6 +58,7 @@ class BrowserBlobCaptureStore(context: Context) {
 
         return try {
             if (!captureDirectory.exists() && !captureDirectory.mkdirs()) return false
+            pruneStaleAndEnforceQuotaLocked(expectedBytes.coerceAtLeast(0L))
             val temporaryFile = File(captureDirectory, "${id}.part")
             if (temporaryFile.exists() && !temporaryFile.delete()) return false
             val output = BufferedOutputStream(FileOutputStream(temporaryFile), IO_BUFFER_BYTES)
@@ -161,6 +162,39 @@ class BrowserBlobCaptureStore(context: Context) {
         sessions.keys.toList().forEach(::abortCaptureInternal)
     }
 
+    private fun pruneStaleAndEnforceQuotaLocked(incomingBytes: Long) {
+        val files = captureDirectory.listFiles() ?: return
+        val activeTempPaths = sessions.values.map { it.temporaryFile.absolutePath }.toHashSet()
+        val now = System.currentTimeMillis()
+        val retained = mutableListOf<File>()
+        var totalBytes = 0L
+        for (f in files) {
+            if (!f.isFile) continue
+            if (f.absolutePath in activeTempPaths) {
+                totalBytes += f.length()
+                continue
+            }
+            val ageMs = now - f.lastModified()
+            if (f.name.endsWith(".part") || ageMs > STALE_CAPTURE_MAX_AGE_MS) {
+                runCatching { f.delete() }
+            } else {
+                retained.add(f)
+                totalBytes += f.length()
+            }
+        }
+        val budget = (MAX_TOTAL_CAPTURE_BYTES - incomingBytes).coerceAtLeast(0L)
+        if (totalBytes > budget) {
+            retained.sortBy { it.lastModified() }
+            for (f in retained) {
+                if (totalBytes <= budget) break
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) {
+                    totalBytes = (totalBytes - len).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
+
     private fun abortCaptureInternal(id: String) {
         val session = sessions.remove(id) ?: return
         runCatching { session.output.close() }
@@ -178,6 +212,8 @@ class BrowserBlobCaptureStore(context: Context) {
     companion object {
         private const val MAX_CONCURRENT_CAPTURES = 2
         private const val MAX_CAPTURE_BYTES = 512L * 1024L * 1024L
+        private const val MAX_TOTAL_CAPTURE_BYTES = 1024L * 1024L * 1024L
+        private const val STALE_CAPTURE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
         private const val IO_BUFFER_BYTES = 64 * 1024
         private const val MAX_ENCODED_CHUNK_CHARS = 96 * 1024
         private val MEDIA_EXTENSIONS = setOf(

@@ -29,7 +29,7 @@ class MediaDownloadWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     private fun getWorkerNotificationId(key: String): Int {
-        return 4001 + (abs(key.hashCode()) % 50000)
+        return 4001 + ((key.hashCode() and 0x7fffffff) % 50000)
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
@@ -256,12 +256,13 @@ class MediaDownloadWorker(
                 }
                 Result.failure(workDataOf(KEY_ERROR to finalError))
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "Error in MediaDownloadWorker for $mediaUrl", e)
             val err = e.message ?: "Unknown error"
             val currentItem = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
             val isPausedOrCancelled = isStopped ||
-                e is kotlinx.coroutines.CancellationException ||
                 currentItem?.status == DownloadActivityStatus.PAUSED ||
                 currentItem?.errorMessage == "Cancelled by user"
 

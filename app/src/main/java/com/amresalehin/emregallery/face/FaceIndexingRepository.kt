@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 
@@ -386,11 +387,13 @@ class FaceIndexingRepository(
                         clusteringStage=clusteringStage,failedItems=failedList.toList()
                     ))
                     try {
+                        val parentJob = currentCoroutineContext()[Job]
                         val groupedPeople = strategy.clusterFaces(
                             store=store,mediaUris=pending.map { it.uri },engineId=engineId,
                             modelVersion=engineFactory.modelVersion,embeddingDimension=actualDimension,
                             maxDistance=recognitionDistance,
                             onProgress={ done,total ->
+                                parentJob?.ensureActive()
                                 val safeTotal=total.coerceAtLeast(0)
                                 val safeDone=done.coerceIn(0,safeTotal)
                                 val percentage=if(safeTotal>0) safeDone*100/safeTotal else 100

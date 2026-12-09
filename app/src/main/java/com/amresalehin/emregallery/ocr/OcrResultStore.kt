@@ -167,6 +167,25 @@ internal class OcrResultStore(
         }
     }
 
+    /** Removes all OCR result records for the given deleted media URIs. */
+    fun deleteBatch(uris: Collection<String>): Int = synchronized(DATABASE_LOCK) {
+        val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        if (distinct.isEmpty()) return@synchronized 0
+        val db = writableDatabase
+        var totalDeleted = 0
+        db.beginTransaction()
+        try {
+            distinct.chunked(500).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                totalDeleted += db.delete("ocr_results", "media_uri IN ($placeholders)", chunk.toTypedArray())
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        totalDeleted
+    }
+
     /** Removes every OCR result record. Legacy cache files are handled by the caller. */
     fun clearAll(): Int = synchronized(DATABASE_LOCK) {
         val db = writableDatabase

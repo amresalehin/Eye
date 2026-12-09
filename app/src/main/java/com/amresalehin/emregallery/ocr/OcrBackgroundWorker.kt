@@ -51,12 +51,15 @@ class OcrBackgroundWorker(
         val mlKitLanguages = runCatching { prefs.mlKitLanguages.first() }.getOrDefault(setOf("latin"))
         val ppOcrPacks = runCatching { prefs.ppOcrScriptPacks.first() }.getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
 
+        val selectedDeepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
+            .getSelectedModel(applicationContext)
         val partition = resolvePartition(
             engineId = engineRaw,
             tesseractModelId = modelRaw,
             tesseractLanguages = tessLanguages,
             mlKitLanguages = mlKitLanguages,
-            ppOcrPacks = ppOcrPacks
+            ppOcrPacks = ppOcrPacks,
+            deepReadModelId = selectedDeepReadModel.id
         )
 
         val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
@@ -101,7 +104,7 @@ class OcrBackgroundWorker(
                             com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
                                 applicationContext,
                                 mediaUri,
-                                com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(applicationContext)
+                                selectedDeepReadModel
                             )
                         )
                     PpOcrV5Engine.ENGINE_ID ->
@@ -124,8 +127,9 @@ class OcrBackgroundWorker(
     }
 
     private fun isForegroundOcrRunning(context: Context): Boolean {
-        val statePrefs = context.getSharedPreferences("indexing_service_state", Context.MODE_PRIVATE)
-        return statePrefs.getBoolean("running", false)
+        return com.amresalehin.emregallery.IndexingForegroundService.taskStates.value[
+            com.amresalehin.emregallery.IndexingForegroundService.TASK_OCR
+        ]?.running == true
     }
 
     companion object {
@@ -137,11 +141,12 @@ class OcrBackgroundWorker(
             tesseractModelId: String,
             tesseractLanguages: Set<String>,
             mlKitLanguages: Set<String>,
-            ppOcrPacks: Set<String>
+            ppOcrPacks: Set<String>,
+            deepReadModelId: String = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.DEFAULT.id
         ): OcrPartition = when (OcrEngine.fromId(engineId)) {
             OcrEngine.DEEP_READ_VLM -> OcrPartition(
                 engineId = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
-                modelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.DEFAULT.id,
+                modelId = deepReadModelId,
                 codes = listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
             )
             OcrEngine.PP_OCRV5 -> OcrPartition(

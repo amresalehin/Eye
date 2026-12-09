@@ -512,9 +512,9 @@ class DownloaderPreferencesManager(private val context: Context) {
                         .trim()
                         .removePrefix("www.")
                         .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                        .trim('_')
+                        .trim('_', '.')
                         .take(48)
-                    clean.ifBlank { null }
+                    clean.takeIf { it.isNotBlank() && it != "." && it != ".." }
                 }
                 DownloaderSubfolderMode.BY_STACK -> {
                     val clean = (stackTitle ?: sourceDomain ?: "")

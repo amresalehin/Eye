@@ -36,7 +36,8 @@ object MediaCaptureEngine {
      * URLs created by JavaScript. Blob bytes are streamed to the native bridge in bounded chunks;
      * the page's own fetch/XHR responses are never consumed or modified.
      */
-    fun getDynamicMediaCaptureScript(): String {
+    fun getDynamicMediaCaptureScript(bridgeToken: String? = null): String {
+        val safeToken = bridgeToken?.replace(Regex("[^A-Za-z0-9_-]"), "").orEmpty()
         return """
             (function() {
                 if (window.__emreDynamicMediaCaptureInstalled) {
@@ -44,6 +45,7 @@ object MediaCaptureEngine {
                     return;
                 }
                 window.__emreDynamicMediaCaptureInstalled = true;
+                var __emreCaptureToken = '$safeToken';
 
                 var seenBlobUrls = window.__emreSeenBlobUrls || new Set();
                 var activeBlobUrls = window.__emreActiveBlobUrls || new Set();
@@ -269,7 +271,9 @@ object MediaCaptureEngine {
 
                         var contentLength = Number(response.headers.get('content-length') || 0);
                         var fileName = request.nameHint || 'captured_media';
-                        started = window.EmreBridge.beginBlobCapture(captureId, responseMime, fileName, contentLength);
+                        started = (__emreCaptureToken && window.EmreBridge.beginBlobCaptureWithToken)
+                            ? window.EmreBridge.beginBlobCaptureWithToken(__emreCaptureToken, captureId, responseMime, fileName, contentLength)
+                            : window.EmreBridge.beginBlobCapture(captureId, responseMime, fileName, contentLength);
                         if (!started) return;
 
                         var reader = response.body.getReader();

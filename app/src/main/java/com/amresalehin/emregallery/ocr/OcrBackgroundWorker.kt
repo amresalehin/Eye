@@ -64,13 +64,17 @@ class OcrBackgroundWorker(
 
         val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
         val binUris = runCatching { prefs.bin.first() }.getOrDefault(emptySet())
-        val photos = runCatching {
+        val allPhotos = runCatching {
             MediaRepository(applicationContext.contentResolver).loadMedia().filterNot {
                 it.isVideo || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
             }
         }.getOrElse {
             return@withContext Result.retry()
         }
+        val photos = OcrIndexingSettings.filterMediaForOcrIndexing(
+            context = applicationContext,
+            media = allPhotos
+        ) { it.relativePath }
 
         if (photos.isEmpty()) return@withContext Result.success()
 

@@ -171,33 +171,25 @@ internal object BackupDatabaseRewriter {
         }
         if (presentUris.isEmpty()) return
 
-        // Use two-phase prefixing when rewriting primary keys to avoid A -> B -> C collision chains.
-        if (isPrimaryKeyColumn) {
-            val tempPrefix = "__emrebak_tmp_${System.nanoTime()}__"
-            val tempToFinal = ArrayList<Pair<String, String>>(presentUris.size)
-            for ((index, oldUri) in presentUris.withIndex()) {
-                val newUri = uriMap[oldUri] ?: continue
-                val tempUri = "$tempPrefix$index"
-                db.execSQL(
-                    "UPDATE OR REPLACE $table SET $column = ? WHERE $column = ?",
-                    arrayOf<Any>(tempUri, oldUri)
-                )
-                tempToFinal.add(tempUri to newUri)
-            }
-            for ((tempUri, newUri) in tempToFinal) {
-                db.execSQL(
-                    "UPDATE OR REPLACE $table SET $column = ? WHERE $column = ?",
-                    arrayOf<Any>(newUri, tempUri)
-                )
-            }
-        } else {
-            for (oldUri in presentUris) {
-                val newUri = uriMap[oldUri] ?: continue
-                db.execSQL(
-                    "UPDATE $table SET $column = ? WHERE $column = ?",
-                    arrayOf<Any>(newUri, oldUri)
-                )
-            }
+        // Always use two-phase prefixing to avoid A -> B -> C collision chains
+        // on both primary-key and non-PK URI columns.
+        val updateVerb = if (isPrimaryKeyColumn) "UPDATE OR REPLACE" else "UPDATE"
+        val tempPrefix = "__emrebak_tmp_${System.nanoTime()}__"
+        val tempToFinal = ArrayList<Pair<String, String>>(presentUris.size)
+        for ((index, oldUri) in presentUris.withIndex()) {
+            val newUri = uriMap[oldUri] ?: continue
+            val tempUri = "$tempPrefix$index"
+            db.execSQL(
+                "$updateVerb $table SET $column = ? WHERE $column = ?",
+                arrayOf<Any>(tempUri, oldUri)
+            )
+            tempToFinal.add(tempUri to newUri)
+        }
+        for ((tempUri, newUri) in tempToFinal) {
+            db.execSQL(
+                "$updateVerb $table SET $column = ? WHERE $column = ?",
+                arrayOf<Any>(newUri, tempUri)
+            )
         }
     }
 
@@ -221,10 +213,22 @@ internal object BackupDatabaseRewriter {
                 }
             }
         }
-        for ((oldId, newId) in updates) {
+        if (updates.isEmpty()) return
+        val tempPrefix = "__emrebak_fid_${System.nanoTime()}__"
+        val tempToFinal = ArrayList<Pair<String, String>>(updates.size)
+        for ((index, pair) in updates.withIndex()) {
+            val (oldId, newId) = pair
+            val tempId = "$tempPrefix$index"
             db.execSQL(
                 "UPDATE $table SET $column = ? WHERE $column = ?",
-                arrayOf<Any>(newId, oldId)
+                arrayOf<Any>(tempId, oldId)
+            )
+            tempToFinal.add(tempId to newId)
+        }
+        for ((tempId, newId) in tempToFinal) {
+            db.execSQL(
+                "UPDATE $table SET $column = ? WHERE $column = ?",
+                arrayOf<Any>(newId, tempId)
             )
         }
     }

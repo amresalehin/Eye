@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.ui.GalleryApp
 import com.amresalehin.emregallery.ui.ViewerVideoState
@@ -400,6 +401,9 @@ class MainActivity : FragmentActivity() {
         suppressNextUserLeaveAutoPip = false
         applyMaximumRefreshRate()
         updatePictureInPictureParams()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            IndexingForegroundService.resumePendingTimeoutTasksIfAny(applicationContext)
+        }
     }
 
     override fun onDestroy() {

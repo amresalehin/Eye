@@ -234,6 +234,7 @@ class ViewerVideoState(
     var subtitleTrackOptions by mutableStateOf<List<PlaybackTrackOption>>(emptyList())
         private set
 
+    private var pendingLibVlcPlayer: VlcMediaPlayer? = null
     private var localAssetDescriptor: AssetFileDescriptor? = null
     private var decryptedVaultTempFile: File? = null
     private var libVlcViewsAttached = false
@@ -1094,6 +1095,7 @@ class ViewerVideoState(
                 if (playbackReleased || requestGeneration != playerGeneration) {
                     false
                 } else {
+                    pendingLibVlcPlayer = vlcPlayer
                     localAssetDescriptor = descriptor
                     decryptedVaultTempFile = vaultTempFile
                     initializationInFlight = false
@@ -1109,13 +1111,32 @@ class ViewerVideoState(
             val initialVolume = if (isMuted) 0 else 100
             val shouldStartPlaying = playIntent
             mainHandler.post {
-                if (playbackReleased || requestGeneration != playerGeneration) {
-                    postPlayback {
-                        releaseNativeResources(vlcPlayer, descriptor, vaultTempFile)
+                var shouldPublish = false
+                var shouldReleaseHere = false
+                synchronized(playbackHandlerLock) {
+                    if (playbackReleased || requestGeneration != playerGeneration) {
+                        if (pendingLibVlcPlayer === vlcPlayer) {
+                            pendingLibVlcPlayer = null
+                            if (localAssetDescriptor === descriptor) localAssetDescriptor = null
+                            if (decryptedVaultTempFile === vaultTempFile) decryptedVaultTempFile = null
+                            shouldReleaseHere = !playbackReleased
+                        }
+                    } else {
+                        if (pendingLibVlcPlayer === vlcPlayer) {
+                            pendingLibVlcPlayer = null
+                        }
+                        libVlcPlayer = vlcPlayer
+                        shouldPublish = true
+                    }
+                }
+                if (!shouldPublish) {
+                    if (shouldReleaseHere) {
+                        postPlayback {
+                            releaseNativeResources(vlcPlayer, descriptor, vaultTempFile)
+                        }
                     }
                     return@post
                 }
-                libVlcPlayer = vlcPlayer
                 isOutputModeTransitioning = false
                 playbackError = null
                 isFirstFrameRendered = false
@@ -1439,6 +1460,7 @@ class ViewerVideoState(
         detachLibVlcViews()
 
         var player: VlcMediaPlayer? = null
+        var pendingPlayer: VlcMediaPlayer? = null
         var descriptor: AssetFileDescriptor? = null
         var tempFile: File? = null
         synchronized(playbackHandlerLock) {
@@ -1446,9 +1468,11 @@ class ViewerVideoState(
             playbackReleased = true
             playerGeneration++
             player = libVlcPlayer
+            pendingPlayer = pendingLibVlcPlayer?.takeIf { it !== player }
             descriptor = localAssetDescriptor
             tempFile = decryptedVaultTempFile
             libVlcPlayer = null
+            pendingLibVlcPlayer = null
             localAssetDescriptor = null
             decryptedVaultTempFile = null
             isPlaying = false
@@ -1461,6 +1485,9 @@ class ViewerVideoState(
         if (worker != null) {
             worker.post {
                 releaseNativeResources(player, descriptor, tempFile)
+                if (pendingPlayer != null) {
+                    releaseNativeResources(pendingPlayer, null, null)
+                }
                 thread?.quitSafely()
                 synchronized(playbackHandlerLock) {
                     if (playbackThread === thread) {
@@ -1471,6 +1498,9 @@ class ViewerVideoState(
             }
         } else {
             releaseNativeResources(player, descriptor, tempFile)
+            if (pendingPlayer != null) {
+                releaseNativeResources(pendingPlayer, null, null)
+            }
         }
     }
 

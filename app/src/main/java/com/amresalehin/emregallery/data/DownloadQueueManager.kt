@@ -48,9 +48,11 @@ object DownloadQueueManager {
     }
 
     fun markDownloadStarted(count: Int = 1, itemId: String? = null) {
-        if (itemId != null) activeItemIds.add(itemId)
-        activeDownloadCount.addAndGet(count)
-        _inMemoryDownloading.value = true
+        val added = itemId == null || activeItemIds.add(itemId)
+        if (added) {
+            activeDownloadCount.addAndGet(count)
+        }
+        _inMemoryDownloading.value = activeItemIds.isNotEmpty() || activeDownloadCount.get() > 0
     }
 
     fun markDownloadCompleted(itemId: String? = null) {
@@ -140,7 +142,7 @@ object DownloadQueueManager {
 
         val workManager = WorkManager.getInstance(context)
         val existingWorkId = activeWorkIdsByUniqueName[uniqueWorkName]
-        val isAlreadyActiveInMemory = existingWorkId != null && activeItemIds.contains(item.id) && !isRetry
+        val isAlreadyActiveInMemory = existingWorkId != null && !isRetry
 
         val finalWorkId: UUID = if (isAlreadyActiveInMemory && existingWorkId != null) {
             existingWorkId
@@ -240,7 +242,7 @@ object DownloadQueueManager {
             val uniqueWorkName = "download_${dedupKey.hashCode() and 0x7fffffff}"
 
             val existingWorkId = activeWorkIdsByUniqueName[uniqueWorkName]
-            if (existingWorkId != null && activeItemIds.contains(item.id)) {
+            if (existingWorkId != null) {
                 existingWorkId
             } else {
                 activeWorkIdsByUniqueName[uniqueWorkName] = request.id

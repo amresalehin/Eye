@@ -37,7 +37,9 @@ import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.ui.DownloaderResultsPage
 import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,9 +77,13 @@ class ShareReceiverActivity : ComponentActivity() {
         lifecycleScope.launch {
             // Resolve the saved palette before rendering the translucent share UI;
             // otherwise "system" may briefly override the user's explicit theme.
-            val initialTheme = preferences.theme.first()
+            val safeThemeFlow = preferences.theme.catch { error ->
+                Log.e(TAG, "Failed to read theme preference; falling back to system", error)
+                emit("system")
+            }
+            val initialTheme = safeThemeFlow.first()
             setContent {
-                val theme by preferences.theme.collectAsStateWithLifecycle(initialValue = initialTheme)
+                val theme by safeThemeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
                 val currentUrl by sharedUrlState
 
                 EmreGalleryTheme(theme = theme, surfaceColor = Color.Transparent) {
@@ -132,10 +138,16 @@ class ShareReceiverActivity : ComponentActivity() {
             val saved = withContext(Dispatchers.IO) {
                 var insertedUri: Uri? = null
                 try {
-                    val resolvedMime = contentResolver.getType(sourceUri)
-                        ?: intentMimeType
+                    val rawMime = contentResolver.getType(sourceUri)
+                        ?.takeIf { it.isNotBlank() && !it.contains('*') }
+                        ?: intentMimeType?.takeIf { it.isNotBlank() }
                         ?: "image/jpeg"
-                    val isVideo = resolvedMime.startsWith("video/", ignoreCase = true)
+                    val isVideo = rawMime.startsWith("video/", ignoreCase = true)
+                    val resolvedMime = if (rawMime.contains('*')) {
+                        if (isVideo) "video/mp4" else "image/jpeg"
+                    } else {
+                        rawMime
+                    }
                     val displayName = resolveDisplayName(sourceUri, isVideo)
                     val collection = if (isVideo) {
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -172,6 +184,9 @@ class ShareReceiverActivity : ComponentActivity() {
                         contentResolver.update(insertedUri, cv, null, null)
                     }
                     true
+                } catch (cancelled: CancellationException) {
+                    runCatching { insertedUri?.let { contentResolver.delete(it, null, null) } }
+                    throw cancelled
                 } catch (e: Exception) {
                     runCatching { insertedUri?.let { contentResolver.delete(it, null, null) } }
                     Log.e(TAG, "Failed to import shared media from $sourceUri", e)

@@ -157,6 +157,9 @@ class GalleryApplication : Application() {
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
                         com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll()
                         com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close()
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                        }
                     }
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW -> {
@@ -176,6 +179,9 @@ class GalleryApplication : Application() {
             com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
             com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll()
             com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close()
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+            }
         }
     }
 }

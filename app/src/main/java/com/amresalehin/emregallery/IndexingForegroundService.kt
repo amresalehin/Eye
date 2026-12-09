@@ -204,7 +204,7 @@ class IndexingForegroundService : Service() {
                 when (action) {
                     ACTION_START_OCR -> runOcr(
                         languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
-                        mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
+                        mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code) } ?: arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
                         ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                         modelId = intent?.getStringExtra(EXTRA_MODEL) ?: "fast",
@@ -275,7 +275,7 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runOcr(
         languages: List<String>,
-        mlKitLanguages: List<String> = listOf("en"),
+        mlKitLanguages: List<String> = listOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
         ppOcrPacks: List<String> = listOf("en"),
         rescanAll: Boolean,
         modelId: String = "fast",
@@ -1289,7 +1289,7 @@ class IndexingForegroundService : Service() {
             rescanAll: Boolean = false,
             modelId: String = "fast",
             engineId: String = "tesseract",
-            mlKitLanguages: List<String> = listOf("en"),
+            mlKitLanguages: List<String> = listOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
             ppOcrPacks: List<String> = listOf("en")
         ) =
             command(context, ACTION_START_OCR) {
@@ -1375,7 +1375,70 @@ class IndexingForegroundService : Service() {
             if (task != null) putExtra(EXTRA_TASK, task)
         }
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
+        private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
         private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC)
+
+        fun savePendingResumeTasks(context: Context, tasks: List<String>) {
+            val valid = tasks.filter { it in RESUMABLE_TASKS }.toSet()
+            if (valid.isEmpty()) return
+            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val merged = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty() + valid
+            sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, merged).apply()
+        }
+
+        suspend fun resumePendingTimeoutTasksIfAny(context: Context) {
+            val appCtx = context.applicationContext
+            val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val pending = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet())
+                ?.filter { it in RESUMABLE_TASKS }
+                .orEmpty()
+            if (pending.isEmpty()) return
+            sp.edit().remove(KEY_PENDING_RESUME_TASKS).apply()
+
+            val prefs = PreferencesRepository.getInstance(appCtx)
+            val failed = mutableListOf<String>()
+            for (task in pending) {
+                if (isTaskActiveInProcess(task)) continue
+                try {
+                    when (task) {
+                        TASK_OCR -> {
+                            val languages = runCatching { prefs.ocrLanguages.first().toList() }.getOrDefault(listOf("eng"))
+                            val mlKit = runCatching { prefs.mlKitLanguages.first().toList() }
+                                .getOrDefault(listOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code))
+                            val ppOcr = runCatching { prefs.ppOcrScriptPacks.first().toList() }.getOrDefault(listOf("en"))
+                            val model = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
+                            val engine = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
+                            startOcr(
+                                context = appCtx,
+                                languages = languages,
+                                rescanAll = false,
+                                modelId = model,
+                                engineId = engine,
+                                mlKitLanguages = mlKit,
+                                ppOcrPacks = ppOcr
+                            )
+                        }
+                        TASK_FACE -> {
+                            val engineId = FaceRecognitionSettings.getActiveEngine(appCtx)
+                            startFace(context = appCtx, rescanAll = false, engineId = engineId)
+                        }
+                        TASK_LOCATION -> startLocation(appCtx, rescanAll = false)
+                        TASK_AI -> startAi(appCtx, rescanAll = false)
+                        TASK_SEMANTIC -> startSemantic(appCtx, rescanAll = false)
+                    }
+                } catch (cancelled: CancellationException) {
+                    failed.add(task)
+                    savePendingResumeTasks(appCtx, failed)
+                    throw cancelled
+                } catch (e: Exception) {
+                    android.util.Log.w("IndexingService", "Deferred foreground resume failed for $task", e)
+                    failed.add(task)
+                }
+            }
+            if (failed.isNotEmpty()) {
+                savePendingResumeTasks(appCtx, failed)
+            }
+        }
 
         fun isTaskActiveInProcess(task: String): Boolean =
             _taskStates.value[task]?.running == true

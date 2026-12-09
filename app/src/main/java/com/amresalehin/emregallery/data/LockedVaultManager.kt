@@ -26,6 +26,12 @@ data class VaultLockResult(
     val pendingDeleteSourceUris: List<String> = emptyList()
 )
 
+data class VaultUnlockResult(
+    val restoredUris: List<String>,
+    val originalSourceUris: Set<String> = emptySet(),
+    val restoredVaultUris: Set<String> = emptySet()
+)
+
 class LockedVaultManager(private val context: Context) {
 
     // Keep construction side-effect free: this manager is created from Compose on the
@@ -37,7 +43,8 @@ class LockedVaultManager(private val context: Context) {
 
     private data class VaultRecord(
         val item: MediaItem,
-        val originalRelativePath: String? = null
+        val originalRelativePath: String? = null,
+        val originalUri: String? = null
     )
 
     companion object {
@@ -94,6 +101,9 @@ class LockedVaultManager(private val context: Context) {
                     val originalPath = if (obj.has("originalRelativePath") && !obj.isNull("originalRelativePath")) {
                         obj.getString("originalRelativePath").takeIf { it.isNotBlank() && !it.equals("Locked", ignoreCase = true) }
                     } else null
+                    val originalUri = if (obj.has("originalUri") && !obj.isNull("originalUri")) {
+                        obj.getString("originalUri").takeIf { it.isNotBlank() }
+                    } else null
                     list.add(
                         VaultRecord(
                             item = MediaItem(
@@ -111,7 +121,8 @@ class LockedVaultManager(private val context: Context) {
                                 durationMillis = obj.optLong("durationMillis", 0L),
                                 isTrashed = false
                             ),
-                            originalRelativePath = originalPath
+                            originalRelativePath = originalPath,
+                            originalUri = originalUri
                         )
                     )
                 }
@@ -143,6 +154,9 @@ class LockedVaultManager(private val context: Context) {
                 put("durationMillis", item.durationMillis)
                 if (!record.originalRelativePath.isNullOrBlank()) {
                     put("originalRelativePath", record.originalRelativePath)
+                }
+                if (!record.originalUri.isNullOrBlank()) {
+                    put("originalUri", record.originalUri)
                 }
             }
             array.put(obj)
@@ -254,7 +268,7 @@ class LockedVaultManager(private val context: Context) {
                             sizeBytes = item.sizeBytes.takeIf { it > 0L } ?: opaqueFile.length()
                         )
                         currentVaultRecords.removeAll { it.item.id == item.id || it.item.uri == lockedItem.uri }
-                        currentVaultRecords.add(VaultRecord(lockedItem, originalRelPath))
+                        currentVaultRecords.add(VaultRecord(lockedItem, originalRelPath, item.uri))
 
                         // Persist metadata BEFORE deleting the original so process death never orphans files.
                         saveVaultRecords(currentVaultRecords)
@@ -292,10 +306,15 @@ class LockedVaultManager(private val context: Context) {
     /**
      * Restores media items back from locked vault to mainline storage
      */
-    suspend fun unlockItems(items: List<MediaItem>): List<String> = withContext(Dispatchers.IO) {
+    suspend fun unlockItems(items: List<MediaItem>): List<String> =
+        unlockItemsDetailed(items).restoredUris
+
+    suspend fun unlockItemsDetailed(items: List<MediaItem>): VaultUnlockResult = withContext(Dispatchers.IO) {
         vaultMutex.withLock {
             val currentVaultRecords = readVaultRecords().toMutableList()
             val restoredUris = mutableListOf<String>()
+            val originalSourceUris = mutableSetOf<String>()
+            val restoredVaultUris = mutableSetOf<String>()
 
             for (item in items) {
                 var insertedUri: Uri? = null
@@ -345,6 +364,8 @@ class LockedVaultManager(private val context: Context) {
                             runCatching { srcFile.delete() }
                             deleteThumbnailsFor(srcFile)
                             restoredUris.add(insertedUri.toString())
+                            restoredVaultUris.add(item.uri)
+                            matchingRecord?.originalUri?.takeIf { it.isNotBlank() }?.let { originalSourceUris.add(it) }
                         } else {
                             runCatching { context.contentResolver.delete(insertedUri, null, null) }
                         }
@@ -359,7 +380,11 @@ class LockedVaultManager(private val context: Context) {
                 }
             }
 
-            restoredUris
+            VaultUnlockResult(
+                restoredUris = restoredUris,
+                originalSourceUris = originalSourceUris,
+                restoredVaultUris = restoredVaultUris
+            )
         }
     }
 

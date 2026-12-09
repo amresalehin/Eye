@@ -138,9 +138,6 @@ object VaultCrypto {
                     inputStream.copyTo(cipherOut, BUFFER_BYTES)
                 }
             }
-            if (destFile.exists() && !destFile.delete()) {
-                throw IllegalStateException("Could not replace existing vault file")
-            }
             if (!tmpFile.renameTo(destFile)) {
                 tmpFile.copyTo(destFile, overwrite = true)
                 tmpFile.delete()
@@ -168,9 +165,14 @@ object VaultCrypto {
             throw IllegalStateException("Corrupted encrypted vault file header")
         }
 
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        return CipherInputStream(raw, cipher)
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            CipherInputStream(raw, cipher)
+        } catch (t: Throwable) {
+            runCatching { raw.close() }
+            throw t
+        }
     }
 
     /**

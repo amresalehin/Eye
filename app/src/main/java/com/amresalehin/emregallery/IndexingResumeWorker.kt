@@ -10,6 +10,10 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import android.app.ForegroundServiceStartNotAllowedException
+import android.os.Build
+import com.amresalehin.emregallery.ocr.MlKitLanguage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
@@ -26,13 +30,15 @@ class IndexingResumeWorker(
         val tasks = inputData.getStringArray(KEY_TASKS)?.toList().orEmpty()
         if (tasks.isEmpty()) return Result.success()
 
+        val remaining = tasks.toMutableList()
         return try {
             val prefs = PreferencesRepository.getInstance(applicationContext)
             for (task in tasks) {
                 when (task) {
                     IndexingForegroundService.TASK_OCR -> {
                         val languages = runCatching { prefs.ocrLanguages.first().toList() }.getOrDefault(listOf("eng"))
-                        val mlKit = runCatching { prefs.mlKitLanguages.first().toList() }.getOrDefault(listOf("en"))
+                        val mlKit = runCatching { prefs.mlKitLanguages.first().toList() }
+                            .getOrDefault(listOf(MlKitLanguage.LATIN.code))
                         val ppOcr = runCatching { prefs.ppOcrScriptPacks.first().toList() }.getOrDefault(listOf("en"))
                         val model = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
                         val engine = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
@@ -64,11 +70,25 @@ class IndexingResumeWorker(
                         IndexingForegroundService.startSemantic(applicationContext, rescanAll = false)
                     }
                 }
+                remaining.remove(task)
             }
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.w(TAG, "Deferred indexing resume failed; will retry", e)
-            Result.retry()
+            val blockedInBackground = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException) || e is IllegalStateException
+            if (blockedInBackground) {
+                // Android 12+ forbids starting a foreground service from a background worker.
+                // Persist the remaining tasks so MainActivity resumes them once foregrounded
+                // instead of looping forever in WorkManager.
+                Log.i(TAG, "Deferring foreground indexing resume until app returns to foreground: $remaining")
+                IndexingForegroundService.savePendingResumeTasks(applicationContext, remaining)
+                Result.success()
+            } else {
+                Log.w(TAG, "Deferred indexing resume failed; will retry", e)
+                Result.retry()
+            }
         }
     }
 

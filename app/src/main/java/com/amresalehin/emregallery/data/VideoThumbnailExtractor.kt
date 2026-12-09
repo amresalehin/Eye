@@ -123,10 +123,10 @@ internal object VideoThumbnailExtractor {
         bitmap: Bitmap,
         targetWidth: Int,
         targetHeight: Int
-    ): Bitmap {
+    ): Bitmap? {
         if (bitmap.width <= 0 || bitmap.height <= 0) {
             bitmap.recycle()
-            return bitmap
+            return null
         }
 
         val scale = minOf(

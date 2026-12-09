@@ -381,11 +381,16 @@ class MediaActionsController(
                     onRefreshMedia()
                 }
             } else {
-                withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(listOf(item)) }
+                val unlockResult = withContext(Dispatchers.IO) { lockedVaultManager.unlockItemsDetailed(listOf(item)) }
                 onRefreshVault()
-                prefs.setHidden(item.uri, false)
-                onRefreshMedia()
-                snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+                if (unlockResult.restoredUris.isNotEmpty()) {
+                    prefs.setHiddenBatch(unlockResult.originalSourceUris + item.uri, false)
+                    onRefreshMedia()
+                    snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+                } else {
+                    onRefreshMedia()
+                    snackbarHostState.showSnackbar("Could not restore item from Locked folder", duration = SnackbarDuration.Short)
+                }
             }
         }
         onNavigateBack()
@@ -393,21 +398,35 @@ class MediaActionsController(
 
     fun unlockLockedItem(item: MediaItem) {
         scope.launch {
-            withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(listOf(item)) }
-            prefs.setHidden(item.uri, false)
-            onRefreshVault()
-            onRefreshMedia()
-            snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+            val unlockResult = withContext(Dispatchers.IO) { lockedVaultManager.unlockItemsDetailed(listOf(item)) }
+            if (unlockResult.restoredUris.isNotEmpty()) {
+                prefs.setHiddenBatch(unlockResult.originalSourceUris + item.uri, false)
+                onRefreshVault()
+                onRefreshMedia()
+                snackbarHostState.showSnackbar("Restored to gallery", duration = SnackbarDuration.Short)
+            } else {
+                onRefreshVault()
+                onRefreshMedia()
+                snackbarHostState.showSnackbar("Could not restore item from Locked folder", duration = SnackbarDuration.Short)
+            }
         }
     }
 
     fun unlockLockedBatch(uris: Set<String>, targets: List<MediaItem>) {
         scope.launch {
-            withContext(Dispatchers.IO) { lockedVaultManager.unlockItems(targets) }
-            prefs.setHiddenBatch(uris, false)
+            val unlockResult = withContext(Dispatchers.IO) { lockedVaultManager.unlockItemsDetailed(targets) }
+            val restoredCount = unlockResult.restoredUris.size
+            if (restoredCount > 0) {
+                prefs.setHiddenBatch(unlockResult.originalSourceUris + unlockResult.restoredVaultUris, false)
+            }
             onRefreshVault()
             onRefreshMedia()
-            snackbarHostState.showSnackbar("${uris.size} items restored to gallery", duration = SnackbarDuration.Short)
+            val message = when {
+                restoredCount == 0 -> "Could not restore items from Locked folder"
+                restoredCount == targets.size -> "$restoredCount items restored to gallery"
+                else -> "Restored $restoredCount of ${targets.size} items to gallery"
+            }
+            snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
         }
     }
 

@@ -222,8 +222,14 @@ object AndroidMediaMuxer {
                     if (sampleSize < 0) {
                         videoEof = true
                     } else {
-                        val pts = maxOf(lastVideoPts, nextVideoPts.coerceAtLeast(0L))
-                        lastVideoPts = pts
+                        // Preserve non-monotonic B-frame presentation timestamps in MP4
+                        // so ctts composition offsets remain intact; keep WebM monotonic.
+                        val pts = if (outputFormat == MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) {
+                            nextVideoPts.coerceAtLeast(0L)
+                        } else {
+                            maxOf(lastVideoPts, nextVideoPts.coerceAtLeast(0L))
+                        }
+                        lastVideoPts = maxOf(lastVideoPts, pts)
                         bufferInfo.offset = 0
                         bufferInfo.size = sampleSize
                         bufferInfo.presentationTimeUs = pts

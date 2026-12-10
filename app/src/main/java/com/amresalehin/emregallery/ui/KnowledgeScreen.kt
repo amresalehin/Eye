@@ -250,11 +250,11 @@ fun KnowledgeScreen(
 
                     // Core Knowledge Library Cards (previously floating tab pills) -> each opens a Saved-Library stacked deck screen
                     val nodeCollectionCards = listOf(
-                        Triple(KnowledgeTab.CONCEPTS, Icons.Default.Lightbulb, uiState.concepts.size),
-                        Triple(KnowledgeTab.EPISODES, Icons.Default.AutoStories, uiState.episodes.size),
-                        Triple(KnowledgeTab.PEOPLE, Icons.Default.People, uiState.people.size),
+                        Triple(KnowledgeTab.CONCEPTS, Icons.Default.Tag, uiState.concepts.size),
+                        Triple(KnowledgeTab.EPISODES, Icons.Default.CalendarMonth, uiState.episodes.size),
+                        Triple(KnowledgeTab.PEOPLE, Icons.Default.Face, uiState.people.size),
                         Triple(KnowledgeTab.PLACES, Icons.Default.Place, uiState.places.size),
-                        Triple(KnowledgeTab.NOTES, Icons.Default.EditNote, uiState.notes.size)
+                        Triple(KnowledgeTab.NOTES, Icons.Default.Notes, uiState.notes.size)
                     )
                     nodeCollectionCards
                         .filter { (tab, _, count) -> count > 0 || tab == KnowledgeTab.NOTES }
@@ -1471,7 +1471,7 @@ private fun KnowledgeInsightStackDetailScreen(
                         if (insight.relatedNodeIds.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text("Explore node") },
-                                leadingIcon = { Icon(Icons.Default.Hub, null, modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Icons.Default.Explore, null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     menuExpanded = false
                                     onExploreNode()
@@ -1842,7 +1842,7 @@ private fun KnowledgeInsightStackDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Hub,
+                                            imageVector = Icons.Default.Explore,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.inverseOnSurface,
                                             modifier = Modifier.size(15.dp)
@@ -2124,10 +2124,10 @@ private fun KnowledgeTimelineDetailScreen(
                     }
                     val icon = when (ev.eventType) {
                         KnowledgeEvolutionType.CONCEPT_EMERGED -> Icons.Default.AutoAwesome
-                        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> Icons.Default.Hub
-                        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> Icons.Default.AutoStories
-                        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> Icons.Default.Insights
-                        KnowledgeEvolutionType.NOTE_RECORDED -> Icons.Default.EditNote
+                        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> Icons.Default.Explore
+                        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> Icons.Default.CalendarMonth
+                        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> Icons.Default.AutoAwesome
+                        KnowledgeEvolutionType.NOTE_RECORDED -> Icons.Default.Notes
                     }
 
                     Box(

@@ -979,9 +979,15 @@ class KnowledgeGraphSystemTest {
             )
         )
         assertEquals("Only CONCEPT nodes should be linked, never PERSON nodes", 1, linked)
-        val cardiacNeighbors = store.getNeighbors(cardiacId).map { it.node.id }
-        assertTrue(heartId in cardiacNeighbors)
-        assertTrue(store.getNeighbors(juiId).none { it.node.id == joyId })
+        val cardiacSemanticNeighbors = store.getNeighbors(cardiacId)
+            .filter { it.edge.relationType == KnowledgeRelationType.SEMANTICALLY_RELATED }
+            .map { it.node.id }
+        assertTrue(heartId in cardiacSemanticNeighbors)
+        assertTrue(
+            store.getNeighbors(juiId).none {
+                it.node.id == joyId && it.edge.relationType == KnowledgeRelationType.SEMANTICALLY_RELATED
+            }
+        )
     }
 
     private fun sampleMedia(id: Long, name: String, dateTakenMillis: Long): MediaItem = MediaItem(

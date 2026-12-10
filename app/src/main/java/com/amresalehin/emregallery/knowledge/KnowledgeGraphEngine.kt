@@ -823,11 +823,11 @@ object KnowledgeGraphEngine {
 
         class EpisodeDraft {
             val items: MutableList<Pair<MediaItem, Long>> = mutableListOf()
+            val pendingDriftItems: MutableList<Triple<MediaItem, Long, String?>> = mutableListOf()
             var dominantPlace: String? = null
             private var centroidSum: FloatArray? = null
             private var centroidCount: Int = 0
             var normalizedCentroid: FloatArray? = null
-            var consecutiveVisualDrift: Int = 0
 
             fun addVisualVector(vec: FloatArray?) {
                 if (!isNonZeroVector(vec)) return
@@ -844,6 +844,17 @@ object KnowledgeGraphEngine {
                     normalizedCentroid = SemanticVectorMath.l2Normalize(it)
                 }
             }
+
+            fun flushPendingDrift(visualVectors: Map<String, FloatArray>) {
+                for ((pendingItem, pendingTs, pendingPlace) in pendingDriftItems) {
+                    items.add(pendingItem to pendingTs)
+                    if (dominantPlace == null && pendingPlace != null) {
+                        dominantPlace = pendingPlace
+                    }
+                    addVisualVector(visualVectors[pendingItem.uri])
+                }
+                pendingDriftItems.clear()
+            }
         }
 
         val drafts = ArrayList<EpisodeDraft>()
@@ -857,43 +868,71 @@ object KnowledgeGraphEngine {
                 current.dominantPlace = place
                 current.addVisualVector(vec)
             } else {
-                val lastTs = current.items.last().second
+                val lastTs = current.pendingDriftItems.lastOrNull()?.second ?: current.items.last().second
                 val timeGap = abs(ts - lastTs)
                 val placeChanged = place != null && current.dominantPlace != null &&
                     !place.equals(current.dominantPlace, ignoreCase = true)
 
-                var visualDriftSplit = false
-                val curCentroid = current.normalizedCentroid
-                if (!placeChanged && timeGap > VISUAL_DRIFT_GAP_MILLIS && isNonZeroVector(vec) && isNonZeroVector(curCentroid) && vec!!.size == curCentroid!!.size) {
-                    val visSim = SemanticVectorMath.dotProduct(curCentroid, vec)
-                    if (visSim < 0.42f) {
-                        current.consecutiveVisualDrift++
-                    } else {
-                        current.consecutiveVisualDrift = 0
-                    }
-                    if (current.consecutiveVisualDrift >= 2 || (timeGap > LONG_DRIFT_GAP_MILLIS && visSim < 0.38f)) {
-                        visualDriftSplit = true
-                    }
-                } else if (timeGap <= VISUAL_DRIFT_GAP_MILLIS) {
-                    current.consecutiveVisualDrift = 0
-                }
-
-                if (timeGap > EPISODE_TIME_GAP_MILLIS || placeChanged || visualDriftSplit) {
+                if (timeGap > EPISODE_TIME_GAP_MILLIS || placeChanged) {
+                    current.flushPendingDrift(visualVectors)
                     drafts.add(current)
                     current = EpisodeDraft().apply {
                         items.add(item to ts)
                         dominantPlace = place
                         addVisualVector(vec)
                     }
+                    continue
+                }
+
+                val curCentroid = current.normalizedCentroid
+                val hasComparableVec = isNonZeroVector(vec) && isNonZeroVector(curCentroid) &&
+                    vec!!.size == curCentroid!!.size
+
+                if (current.pendingDriftItems.isNotEmpty()) {
+                    if (hasComparableVec && SemanticVectorMath.dotProduct(curCentroid!!, vec!!) < 0.42f) {
+                        val promoted = current.pendingDriftItems.toList()
+                        current.pendingDriftItems.clear()
+                        drafts.add(current)
+                        current = EpisodeDraft().apply {
+                            for ((pItem, pTs, pPlace) in promoted) {
+                                items.add(pItem to pTs)
+                                if (dominantPlace == null && pPlace != null) dominantPlace = pPlace
+                                addVisualVector(visualVectors[pItem.uri])
+                            }
+                            items.add(item to ts)
+                            if (dominantPlace == null && place != null) dominantPlace = place
+                            addVisualVector(vec)
+                        }
+                    } else {
+                        current.flushPendingDrift(visualVectors)
+                        current.items.add(item to ts)
+                        if (current.dominantPlace == null && place != null) current.dominantPlace = place
+                        current.addVisualVector(vec)
+                    }
+                } else if (timeGap > VISUAL_DRIFT_GAP_MILLIS && hasComparableVec) {
+                    val visSim = SemanticVectorMath.dotProduct(curCentroid!!, vec!!)
+                    if (timeGap > LONG_DRIFT_GAP_MILLIS && visSim < 0.38f) {
+                        drafts.add(current)
+                        current = EpisodeDraft().apply {
+                            items.add(item to ts)
+                            dominantPlace = place
+                            addVisualVector(vec)
+                        }
+                    } else if (visSim < 0.42f) {
+                        current.pendingDriftItems.add(Triple(item, ts, place))
+                    } else {
+                        current.items.add(item to ts)
+                        if (current.dominantPlace == null && place != null) current.dominantPlace = place
+                        current.addVisualVector(vec)
+                    }
                 } else {
                     current.items.add(item to ts)
-                    if (current.dominantPlace == null && place != null) {
-                        current.dominantPlace = place
-                    }
+                    if (current.dominantPlace == null && place != null) current.dominantPlace = place
                     current.addVisualVector(vec)
                 }
             }
         }
+        current.flushPendingDrift(visualVectors)
         if (current.items.isNotEmpty()) drafts.add(current)
 
         val meaningfulDrafts = drafts.filter { draft ->

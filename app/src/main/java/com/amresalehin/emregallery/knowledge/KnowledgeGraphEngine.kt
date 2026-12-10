@@ -973,20 +973,16 @@ object KnowledgeGraphEngine {
             store.deleteNodesOfTypeExcept(KnowledgeNodeType.EPISODE, createdEpisodeIds, db)
 
             for ((oldKey, edge) in preservedNoteLinks) {
-                val epId = legacyEpisodeToNewId[oldKey]
-                    ?: KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, oldKey)
-                if (epId in createdEpisodeIds) {
-                    store.upsertAndReinforceEdge(
-                        sourceId = edge.sourceId,
-                        targetId = epId,
-                        relationType = edge.relationType,
-                        signalConfidence = edge.confidence,
-                        weightDelta = 0.1f,
-                        observedAtMillis = edge.lastSeenMillis,
-                        contextNote = edge.contextNote,
-                        db = db
-                    )
+                val legacyEpisodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, oldKey)
+                val epId = legacyEpisodeToNewId[oldKey] ?: legacyEpisodeId
+                if (epId !in createdEpisodeIds) continue
+                val migratedEdge = when {
+                    edge.sourceId == legacyEpisodeId -> edge.copy(sourceId = epId)
+                    edge.targetId == legacyEpisodeId -> edge.copy(targetId = epId)
+                    else -> edge
                 }
+                // Preserve original note-link strength, confidence and evidence history.
+                store.upsertEdgeSnapshot(migratedEdge, db)
             }
         }
 

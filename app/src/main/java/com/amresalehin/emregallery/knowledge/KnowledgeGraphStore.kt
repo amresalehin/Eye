@@ -935,6 +935,11 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
+    fun upsertEdgeSnapshot(edge: KnowledgeEdge, db: SQLiteDatabase = writableDatabase) {
+        db.insertWithOnConflict(TABLE_EDGES, null, edge.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
     fun deleteEdgesForNodes(nodeIds: Collection<String>, db: SQLiteDatabase = writableDatabase) {
         nodeIds.distinct().chunked(400).forEach { chunk ->
             if (chunk.isEmpty()) return@forEach

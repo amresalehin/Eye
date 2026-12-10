@@ -128,6 +128,7 @@ data class SemanticSearchIndexingState(
 data class KnowledgeIndexingState(
     val processed: Int = 0,
     val multimodalCount: Int = 0,
+    val multimodalEligibleTotal: Int = 0,
     val claimCount: Int = 0,
     val evidenceCount: Int = 0,
     val failedCount: Int = 0,

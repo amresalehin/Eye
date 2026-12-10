@@ -447,6 +447,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
                     val (semanticProcessed, semanticInstalled) = semanticDeferred.await()
                     val kgStats = kgDeferred.await()
+                    val kgMultimodalEligible = if (
+                        com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
+                    ) {
+                        kgMedia.count { !it.isVideo }
+                    } else {
+                        kgMedia.size
+                    }
 
                     FullCountsResult(
                         oCount, oFiles,
@@ -458,7 +465,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         aiProcessed, aiFailedItems.size, aiFailedItems,
                         aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
                         semanticProcessed, semanticInstalled,
-                        kgStats[0], kgStats[1], kgStats[2], kgStats[3], kgStats[4]
+                        kgStats[0], kgStats[1], kgMultimodalEligible, kgStats[2], kgStats[3], kgStats[4]
                     )
                 }
             }
@@ -498,6 +505,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     knowledge = state.knowledge.copy(
                         processed = result.knowledgeProcessed.coerceIn(0, kgMedia.size),
                         multimodalCount = result.knowledgeMultimodal.coerceIn(0, kgMedia.size),
+                        multimodalEligibleTotal = result.knowledgeMultimodalEligible.coerceIn(0, kgMedia.size),
                         claimCount = result.knowledgeClaims,
                         evidenceCount = result.knowledgeEvidence,
                         failedCount = result.knowledgeFailed,
@@ -604,6 +612,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val semanticInstalled: Boolean,
         val knowledgeProcessed: Int,
         val knowledgeMultimodal: Int,
+        val knowledgeMultimodalEligible: Int,
         val knowledgeClaims: Int,
         val knowledgeEvidence: Int,
         val knowledgeFailed: Int

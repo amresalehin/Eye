@@ -9,6 +9,7 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.knowledge.AssociativeRecallEngine
 import com.amresalehin.emregallery.knowledge.AssociativeRecallResult
 import com.amresalehin.emregallery.knowledge.ConnectedKnowledgeNode
+import com.amresalehin.emregallery.knowledge.GroundedClaim
 import com.amresalehin.emregallery.knowledge.KnowledgeEdge
 import com.amresalehin.emregallery.knowledge.KnowledgeEvolutionEvent
 import com.amresalehin.emregallery.knowledge.KnowledgeGraphEngine
@@ -41,7 +42,8 @@ data class InspectedNodeState(
     val node: KnowledgeNode,
     val neighbors: List<ConnectedKnowledgeNode>,
     val linkedMediaUris: List<String>,
-    val relatedInsights: List<KnowledgeInsight>
+    val relatedInsights: List<KnowledgeInsight>,
+    val groundedClaims: List<GroundedClaim> = emptyList()
 )
 
 data class KnowledgeUiState(
@@ -58,6 +60,7 @@ data class KnowledgeUiState(
     val notes: List<KnowledgeNode> = emptyList(),
     val insights: List<KnowledgeInsight> = emptyList(),
     val insightPreviewUris: Map<String, List<String>> = emptyMap(),
+    val nodePreviewUris: Map<String, List<String>> = emptyMap(),
     val evolutionEvents: List<KnowledgeEvolutionEvent> = emptyList(),
     val inspectedNode: InspectedNodeState? = null,
     val isConsolidating: Boolean = false,
@@ -157,6 +160,17 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 insight.id to uris.toList()
             }
+            val allCollectionNodes = concepts + episodes + people + places + notes
+            val nodePreviewUris = allCollectionNodes.associate { node ->
+                val uris = previewCache.getOrPut(node.id) {
+                    store.getNeighbors(node.id, limit = 24)
+                        .filter { it.node.type == KnowledgeNodeType.MEDIA }
+                        .sortedByDescending { it.edge.effectiveWeight(now) }
+                        .map { it.node.canonicalKey }
+                        .take(6)
+                }
+                node.id to uris
+            }
             val events = store.getRecentEvolutionEvents(limit = 25)
 
             _uiState.update {
@@ -171,6 +185,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     notes = notes,
                     insights = insights,
                     insightPreviewUris = insightPreviewUris,
+                    nodePreviewUris = nodePreviewUris,
                     evolutionEvents = events,
                     hasLoadedInitialSnapshot = true
                 )
@@ -258,6 +273,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             val relatedInsights = store.getInsights(limit = 40)
                 .filter { nodeId in it.relatedNodeIds }
                 .take(5)
+            val groundedClaims = store.getGroundedClaimsForNode(nodeId, limit = 12)
 
             withContext(Dispatchers.Main) {
                 _uiState.update {
@@ -266,7 +282,8 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                             node = node,
                             neighbors = nonMediaNeighbors,
                             linkedMediaUris = mediaUris,
-                            relatedInsights = relatedInsights
+                            relatedInsights = relatedInsights,
+                            groundedClaims = groundedClaims
                         )
                     )
                 }

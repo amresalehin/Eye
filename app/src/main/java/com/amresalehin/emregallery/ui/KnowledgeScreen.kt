@@ -3,17 +3,38 @@ package com.amresalehin.emregallery.ui
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.positionChange
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sqrt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -52,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.KnowledgeEdge
 import com.amresalehin.emregallery.knowledge.KnowledgeEvolutionEvent
@@ -85,6 +108,7 @@ fun KnowledgeScreen(
     var showConstellationScreen by remember { mutableStateOf(false) }
     var openedInsightCategory by remember { mutableStateOf<KnowledgeInsightCategory?>(null) }
     var showTimelineScreen by remember { mutableStateOf(false) }
+    var openedNodeTab by remember { mutableStateOf<KnowledgeTab?>(null) }
 
     val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
@@ -114,36 +138,6 @@ fun KnowledgeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Theme-aware inverseSurface Filter Pills
-            if (uiState.searchQuery.isBlank()) {
-                item(key = "knowledge_tabs") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        KnowledgeTab.entries.forEach { tab ->
-                            val selected = uiState.selectedTab == tab
-                            Surface(
-                                onClick = { viewModel.selectTab(tab) },
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else cardBackground,
-                                border = if (selected) null else cardBorder
-                            ) {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // Dismissible transient status card matching BackupRestoreScreen
             if (!statusMsg.isNullOrBlank()) {
                 item(key = "knowledge_status_banner") {
@@ -243,134 +237,92 @@ fun KnowledgeScreen(
                         }
                     }
                 } else {
-                    when (uiState.selectedTab) {
-                        KnowledgeTab.OVERVIEW -> {
-                            // Constellation Entry Card -> opens dedicated full-screen ConstellationScreen
-                            item {
-                                KnowledgeConstellationEntryCard(
-                                    nodeCount = uiState.constellationNodes.size,
-                                    edgeCount = uiState.constellationEdges.size,
+                    // Constellation Entry Card -> opens dedicated full-screen ConstellationScreen
+                    item(key = "constellation_card") {
+                        KnowledgeConstellationEntryCard(
+                            nodeCount = uiState.constellationNodes.size,
+                            edgeCount = uiState.constellationEdges.size,
+                            cardBackground = cardBackground,
+                            cardBorder = cardBorder,
+                            onClick = { showConstellationScreen = true }
+                        )
+                    }
+
+                    // Core Knowledge Library Cards (previously floating tab pills) -> each opens a Saved-Library stacked deck screen
+                    val nodeCollectionCards = listOf(
+                        Triple(KnowledgeTab.CONCEPTS, Icons.Default.Lightbulb, uiState.concepts.size),
+                        Triple(KnowledgeTab.EPISODES, Icons.Default.AutoStories, uiState.episodes.size),
+                        Triple(KnowledgeTab.PEOPLE, Icons.Default.People, uiState.people.size),
+                        Triple(KnowledgeTab.PLACES, Icons.Default.Place, uiState.places.size),
+                        Triple(KnowledgeTab.NOTES, Icons.Default.EditNote, uiState.notes.size)
+                    )
+                    nodeCollectionCards
+                        .filter { (tab, _, count) -> count > 0 || tab == KnowledgeTab.NOTES }
+                        .forEach { (tab, icon, count) ->
+                            item(key = "node_collection_${tab.name}") {
+                                KnowledgeOverviewEntryCard(
+                                    icon = icon,
+                                    title = tab.label,
+                                    subtitle = if (count > 0) "$count ${if (count == 1) "item" else "items"}" else "Empty",
                                     cardBackground = cardBackground,
                                     cardBorder = cardBorder,
-                                    onClick = { showConstellationScreen = true }
+                                    onClick = { openedNodeTab = tab }
                                 )
                             }
-
-                            // Grouped Overview cards: header + Constellation-style icon inside the card outline, with inline image previews
-                            val categoryOrder = listOf(
-                                KnowledgeInsightCategory.THEME,
-                                KnowledgeInsightCategory.CHAPTER,
-                                KnowledgeInsightCategory.CONNECTION,
-                                KnowledgeInsightCategory.TREND,
-                                KnowledgeInsightCategory.AI_SYNTHESIS,
-                                KnowledgeInsightCategory.NOTE
-                            )
-                            val groupedInsights = categoryOrder.mapNotNull { category ->
-                                val matching = uiState.insights.filter { it.category == category }
-                                if (matching.isEmpty()) null else category to matching
-                            }
-                            val hasSynthesisSection = groupedInsights.any { it.first == KnowledgeInsightCategory.AI_SYNTHESIS }
-
-                            if (groupedInsights.isEmpty() && !uiState.aiConfigured) {
-                                item(key = "empty_overview_insights") {
-                                    EmptyKnowledgeCard(
-                                        title = "No clusters or chapters yet",
-                                        cardBackground = cardBackground,
-                                        cardBorder = cardBorder
-                                    )
-                                }
-                            } else {
-                                groupedInsights.forEach { (category, categoryInsights) ->
-                                    item(key = "insight_section_${category.id}") {
-                                        KnowledgeOverviewEntryCard(
-                                            icon = sectionIconForInsightCategory(category),
-                                            title = sectionTitleForInsightCategory(category),
-                                            subtitle = "${categoryInsights.size} ${if (categoryInsights.size == 1) "item" else "items"}",
-                                            cardBackground = cardBackground,
-                                            cardBorder = cardBorder,
-                                            onClick = { openedInsightCategory = category }
-                                        )
-                                    }
-                                }
-
-                                // Entry card for AI Synthesis when AI is configured and no synthesis exists yet
-                                if (uiState.aiConfigured && !hasSynthesisSection) {
-                                    item(key = "insight_section_synthesis_empty") {
-                                        KnowledgeOverviewEntryCard(
-                                            icon = sectionIconForInsightCategory(KnowledgeInsightCategory.AI_SYNTHESIS),
-                                            title = sectionTitleForInsightCategory(KnowledgeInsightCategory.AI_SYNTHESIS),
-                                            subtitle = if (uiState.isSynthesizingAi) "Synthesizing…" else "Ready to synthesize",
-                                            cardBackground = cardBackground,
-                                            cardBorder = cardBorder,
-                                            onClick = { openedInsightCategory = KnowledgeInsightCategory.AI_SYNTHESIS }
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Timeline Entry Card -> opens dedicated full-screen Timeline screen
-                            if (uiState.evolutionEvents.isNotEmpty()) {
-                                val eventCount = uiState.evolutionEvents.size
-                                item(key = "timeline_card") {
-                                    KnowledgeOverviewEntryCard(
-                                        icon = Icons.Default.History,
-                                        title = "Timeline",
-                                        subtitle = "$eventCount ${if (eventCount == 1) "event" else "events"}",
-                                        cardBackground = cardBackground,
-                                        cardBorder = cardBorder,
-                                        onClick = { showTimelineScreen = true }
-                                    )
-                                }
-                            }
                         }
 
-                        KnowledgeTab.CONCEPTS -> {
-                            nodeListSection(
-                                nodes = uiState.concepts,
-                                emptyTitle = "No concepts yet",
+                    // Grouped Insight Category Cards -> each opens a Saved-Library stacked deck screen
+                    val categoryOrder = listOf(
+                        KnowledgeInsightCategory.THEME,
+                        KnowledgeInsightCategory.CHAPTER,
+                        KnowledgeInsightCategory.CONNECTION,
+                        KnowledgeInsightCategory.TREND,
+                        KnowledgeInsightCategory.AI_SYNTHESIS
+                    )
+                    val groupedInsights = categoryOrder.mapNotNull { category ->
+                        val matching = uiState.insights.filter { it.category == category }
+                        if (matching.isEmpty()) null else category to matching
+                    }
+                    val hasSynthesisSection = groupedInsights.any { it.first == KnowledgeInsightCategory.AI_SYNTHESIS }
+
+                    groupedInsights.forEach { (category, categoryInsights) ->
+                        item(key = "insight_section_${category.id}") {
+                            KnowledgeOverviewEntryCard(
+                                icon = sectionIconForInsightCategory(category),
+                                title = sectionTitleForInsightCategory(category),
+                                subtitle = "${categoryInsights.size} ${if (categoryInsights.size == 1) "item" else "items"}",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
-                                onClick = { viewModel.inspectNode(it.id) }
+                                onClick = { openedInsightCategory = category }
                             )
                         }
+                    }
 
-                        KnowledgeTab.EPISODES -> {
-                            nodeListSection(
-                                nodes = uiState.episodes,
-                                emptyTitle = "No chapters yet",
+                    // Synthesis entry card when AI is configured and no synthesis exists yet
+                    if (uiState.aiConfigured && !hasSynthesisSection) {
+                        item(key = "insight_section_synthesis_empty") {
+                            KnowledgeOverviewEntryCard(
+                                icon = sectionIconForInsightCategory(KnowledgeInsightCategory.AI_SYNTHESIS),
+                                title = sectionTitleForInsightCategory(KnowledgeInsightCategory.AI_SYNTHESIS),
+                                subtitle = if (uiState.isSynthesizingAi) "Synthesizing…" else "Ready to synthesize",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
-                                onClick = { viewModel.inspectNode(it.id) }
+                                onClick = { openedInsightCategory = KnowledgeInsightCategory.AI_SYNTHESIS }
                             )
                         }
+                    }
 
-                        KnowledgeTab.PEOPLE -> {
-                            nodeListSection(
-                                nodes = uiState.people,
-                                emptyTitle = "No people yet",
+                    // Timeline Entry Card -> opens dedicated full-screen Timeline screen
+                    if (uiState.evolutionEvents.isNotEmpty()) {
+                        val eventCount = uiState.evolutionEvents.size
+                        item(key = "timeline_card") {
+                            KnowledgeOverviewEntryCard(
+                                icon = Icons.Default.History,
+                                title = "Timeline",
+                                subtitle = "$eventCount ${if (eventCount == 1) "event" else "events"}",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
-                                onClick = { viewModel.inspectNode(it.id) }
-                            )
-                        }
-
-                        KnowledgeTab.PLACES -> {
-                            nodeListSection(
-                                nodes = uiState.places,
-                                emptyTitle = "No places yet",
-                                cardBackground = cardBackground,
-                                cardBorder = cardBorder,
-                                onClick = { viewModel.inspectNode(it.id) }
-                            )
-                        }
-
-                        KnowledgeTab.NOTES -> {
-                            nodeListSection(
-                                nodes = uiState.notes,
-                                emptyTitle = "No notes yet",
-                                cardBackground = cardBackground,
-                                cardBorder = cardBorder,
-                                onClick = { viewModel.inspectNode(it.id) }
+                                onClick = { showTimelineScreen = true }
                             )
                         }
                     }
@@ -568,25 +520,49 @@ fun KnowledgeScreen(
         )
     }
 
-    // Node Inspector Bottom Sheet
+    // Dedicated full-screen Node Collection Screen (Concepts, Episodes, People, Places, Notes)
+    val activeNodeTab = openedNodeTab
+    if (activeNodeTab != null) {
+        BackHandler { openedNodeTab = null }
+        val tabNodes = when (activeNodeTab) {
+            KnowledgeTab.CONCEPTS -> uiState.concepts
+            KnowledgeTab.EPISODES -> uiState.episodes
+            KnowledgeTab.PEOPLE -> uiState.people
+            KnowledgeTab.PLACES -> uiState.places
+            KnowledgeTab.NOTES -> uiState.notes
+            KnowledgeTab.OVERVIEW -> emptyList()
+        }
+        KnowledgeNodeCollectionDetailScreen(
+            title = activeNodeTab.label,
+            nodes = tabNodes,
+            nodePreviewUris = uiState.nodePreviewUris,
+            mediaByUri = mediaByUri,
+            pageBackground = pageBackground,
+            cardBackground = cardBackground,
+            cardBorder = cardBorder,
+            onNodeClick = { node -> viewModel.inspectNode(node.id) },
+            onBack = { openedNodeTab = null }
+        )
+    }
+
+    // Dedicated full-screen Node Stack Detail Screen (matches Saved Library swipeable stack UX)
     val inspected = uiState.inspectedNode
     if (inspected != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { viewModel.closeNodeInspector() },
-            sheetState = sheetState,
-            containerColor = cardBackground
-        ) {
-            NodeInspectorContent(
-                state = inspected,
-                mediaByUri = mediaByUri,
-                onJumpToNode = { viewModel.inspectNode(it) },
-                onOpenMedia = { item, list ->
-                    viewModel.closeNodeInspector()
-                    onOpenMedia(item, list)
-                }
-            )
+        BackHandler { viewModel.closeNodeInspector() }
+        val nodeMedia = remember(inspected.node.id, inspected.linkedMediaUris, mediaByUri) {
+            inspected.linkedMediaUris.mapNotNull { mediaByUri[it] }.take(20)
         }
+        KnowledgeNodeStackDetailScreen(
+            state = inspected,
+            previewMedia = nodeMedia,
+            pageBackground = pageBackground,
+            onClose = { viewModel.closeNodeInspector() },
+            onJumpToNode = { viewModel.inspectNode(it) },
+            onOpenMedia = { item ->
+                viewModel.closeNodeInspector()
+                onOpenMedia(item, nodeMedia)
+            }
+        )
     }
 
     // Add Personal Knowledge Note Dialog
@@ -632,34 +608,6 @@ fun KnowledgeScreen(
                 }
             }
         )
-    }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.nodeListSection(
-    nodes: List<KnowledgeNode>,
-    emptyTitle: String,
-    cardBackground: Color,
-    cardBorder: BorderStroke,
-    onClick: (KnowledgeNode) -> Unit
-) {
-    if (nodes.isEmpty()) {
-        item {
-            EmptyKnowledgeCard(
-                title = emptyTitle,
-                cardBackground = cardBackground,
-                cardBorder = cardBorder
-            )
-        }
-    } else {
-        items(nodes, key = { it.id }) { node ->
-            KnowledgeNodeRowCard(
-                node = node,
-                subtitleOverride = null,
-                cardBackground = cardBackground,
-                cardBorder = cardBorder,
-                onClick = { onClick(node) }
-            )
-        }
     }
 }
 
@@ -1275,6 +1223,25 @@ private fun KnowledgeDetailFloatingTopBar(
     }
 }
 
+private val KnowledgeDeckPalettesLight = listOf(
+    listOf(Color(0xFFEDE9FE), Color(0xFFDDD6FE)), // Lavender
+    listOf(Color(0xFFFEF3C7), Color(0xFFFFD1D8)), // Warm Amber / Peach
+    listOf(Color(0xFFD1FAE5), Color(0xFFA7F3D0)), // Mint / Emerald
+    listOf(Color(0xFFFCE7F3), Color(0xFFFBCFE8)), // Rose / Pink
+    listOf(Color(0xFFCFFAFE), Color(0xFFA5F3FC)), // Cyan / Sky
+    listOf(Color(0xFFE0E7FF), Color(0xFFC7D2FE))  // Periwinkle
+)
+
+private val KnowledgeDeckPalettesDark = listOf(
+    listOf(Color(0xFF312E81).copy(alpha = 0.65f), Color(0xFF3730A3).copy(alpha = 0.45f)),
+    listOf(Color(0xFF78350F).copy(alpha = 0.65f), Color(0xFF92400E).copy(alpha = 0.45f)),
+    listOf(Color(0xFF064E3B).copy(alpha = 0.65f), Color(0xFF065F46).copy(alpha = 0.45f)),
+    listOf(Color(0xFF831843).copy(alpha = 0.65f), Color(0xFF9D174D).copy(alpha = 0.45f)),
+    listOf(Color(0xFF164E63).copy(alpha = 0.65f), Color(0xFF155E75).copy(alpha = 0.45f)),
+    listOf(Color(0xFF1E3A8A).copy(alpha = 0.65f), Color(0xFF1D4ED8).copy(alpha = 0.45f))
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun KnowledgeCategoryDetailScreen(
     category: KnowledgeInsightCategory,
@@ -1295,23 +1262,26 @@ private fun KnowledgeCategoryDetailScreen(
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var selectedInsightId by remember { mutableStateOf<String?>(null) }
+    val selectedInsight = remember(selectedInsightId, insights) {
+        insights.firstOrNull { it.id == selectedInsightId }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = statusBarTop + 72.dp,
-                bottom = navBarBottom + 24.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (insights.isEmpty()) {
+        if (insights.isEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = statusBarTop + 76.dp,
+                    bottom = navBarBottom + 24.dp
+                )
+            ) {
                 item(key = "category_empty") {
                     EmptyKnowledgeCard(
                         title = if (category == KnowledgeInsightCategory.AI_SYNTHESIS) {
@@ -1323,39 +1293,33 @@ private fun KnowledgeCategoryDetailScreen(
                         cardBorder = cardBorder
                     )
                 }
-            } else {
-                item(key = "category_insights_card") {
-                    Card(
-                        shape = RoundedCornerShape(26.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBackground),
-                        border = cardBorder,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            insights.forEachIndexed { idx, insight ->
-                                val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
-                                    (insightPreviewUris[insight.id] ?: insight.sourceUris)
-                                        .mapNotNull { mediaByUri[it] }
-                                        .take(6)
-                                }
-                                KnowledgeInsightRow(
-                                    insight = insight,
-                                    previewMedia = previewMedia,
-                                    onTogglePin = { onTogglePin(insight.id) },
-                                    onDelete = { onDelete(insight.id) },
-                                    onInspectFirstNode = { onInspectFirstNode(insight) },
-                                    onOpenMedia = onOpenMedia
-                                )
-                                if (idx < insights.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 18.dp),
-                                        thickness = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-                                    )
-                                }
-                            }
-                        }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 20.dp),
+                contentPadding = PaddingValues(
+                    top = statusBarTop + 74.dp,
+                    bottom = navBarBottom + 28.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                itemsIndexed(insights, key = { _, ins -> ins.id }) { index, insight ->
+                    val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
+                        (insightPreviewUris[insight.id] ?: insight.sourceUris)
+                            .mapNotNull { mediaByUri[it] }
+                            .take(6)
                     }
+                    KnowledgeDeckStackCard(
+                        insight = insight,
+                        category = category,
+                        previewMedia = previewMedia,
+                        accentIndex = index,
+                        onClick = { selectedInsightId = insight.id }
+                    )
                 }
             }
         }
@@ -1374,6 +1338,740 @@ private fun KnowledgeCategoryDetailScreen(
             } else null
         )
     }
+
+    if (selectedInsight != null) {
+        BackHandler { selectedInsightId = null }
+        val previewMedia = remember(selectedInsight.id, insightPreviewUris, mediaByUri) {
+            (insightPreviewUris[selectedInsight.id] ?: selectedInsight.sourceUris)
+                .mapNotNull { mediaByUri[it] }
+                .take(16)
+        }
+        KnowledgeInsightStackDetailScreen(
+            insight = selectedInsight,
+            category = category,
+            previewMedia = previewMedia,
+            pageBackground = pageBackground,
+            onClose = { selectedInsightId = null },
+            onOpenMedia = { item -> onOpenMedia(item, previewMedia) },
+            onTogglePin = { onTogglePin(selectedInsight.id) },
+            onExploreNode = {
+                val target = selectedInsight
+                selectedInsightId = null
+                onInspectFirstNode(target)
+            },
+            onDelete = {
+                val idToDelete = selectedInsight.id
+                selectedInsightId = null
+                onDelete(idToDelete)
+            }
+        )
+    }
+}
+
+@Composable
+private fun KnowledgeInsightStackDetailScreen(
+    insight: KnowledgeInsight,
+    category: KnowledgeInsightCategory,
+    previewMedia: List<MediaItem>,
+    pageBackground: Color,
+    onClose: () -> Unit,
+    onOpenMedia: (MediaItem) -> Unit,
+    onTogglePin: () -> Unit,
+    onExploreNode: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+    var menuExpanded by remember { mutableStateOf(false) }
+    var isDrawerExpanded by remember { mutableStateOf(true) }
+
+    var currentIndex by remember(insight.id) { mutableIntStateOf(0) }
+    val activeIndex = currentIndex.coerceIn(0, (previewMedia.size - 1).coerceAtLeast(0))
+    val activeItem = previewMedia.getOrNull(activeIndex)
+
+    val dragOffsetX = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+
+    val formattedDate = remember(insight.updatedAtMillis, insight.createdAtMillis) {
+        val ts = if (insight.updatedAtMillis > 0L) insight.updatedAtMillis else insight.createdAtMillis
+        if (ts > 0L) SimpleDateFormat("MMM dd, yyyy • hh:mm a", Locale.getDefault()).format(Date(ts)) else ""
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBackground)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // 1. Top Bar with Circular Back Button and Circular More Button (matches Saved Library)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 3.dp,
+                    tonalElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Box {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 3.dp,
+                        tonalElevation = 2.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreHoriz,
+                                contentDescription = "More",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        if (activeItem != null) {
+                            DropdownMenuItem(
+                                text = { Text("Open photo") },
+                                leadingIcon = { Icon(Icons.Default.Photo, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenMedia(activeItem)
+                                }
+                            )
+                        }
+                        if (insight.relatedNodeIds.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Explore node") },
+                                leadingIcon = { Icon(Icons.Default.Hub, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onExploreNode()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(if (insight.isPinned) "Unpin" else "Pin") },
+                            leadingIcon = { Icon(Icons.Default.PushPin, null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onTogglePin()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete") },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 2. Upper Interactive Stacked Photo Deck (matches MediaStackDetailTab)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (previewMedia.isEmpty()) {
+                        val palette = if (isDark) KnowledgeDeckPalettesDark[0] else KnowledgeDeckPalettesLight[0]
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = palette[0].copy(alpha = if (isDark) 0.6f else 0.85f),
+                            shadowElevation = 10.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .aspectRatio(0.9f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.4f else 0.8f),
+                                    modifier = Modifier.size(72.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = sectionIconForInsightCategory(category),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val maxDepth = 3
+                        val maxVisibleIndex = (activeIndex + maxDepth).coerceAtMost(previewMedia.size - 1)
+                        val dragDistance = sqrt(dragOffsetX.value * dragOffsetX.value + dragOffsetY.value * dragOffsetY.value)
+                        val swipeProgress = (dragDistance / 350f).coerceIn(0f, 1f)
+
+                        for (i in maxVisibleIndex downTo activeIndex) {
+                            val depth = i - activeIndex
+                            val item = previewMedia[i]
+
+                            val cardScale = when (depth) {
+                                0 -> 1.0f
+                                1 -> 0.93f + (1.0f - 0.93f) * swipeProgress
+                                2 -> 0.86f + (0.93f - 0.86f) * swipeProgress
+                                else -> 0.80f + (0.86f - 0.80f) * swipeProgress
+                            }
+                            val cardRotZ = when (depth) {
+                                0 -> dragOffsetX.value * 0.04f
+                                1 -> 3.5f * (1f - swipeProgress)
+                                2 -> -4.5f + (3.5f - -4.5f) * swipeProgress
+                                else -> 5.5f + (-4.5f - 5.5f) * swipeProgress
+                            }
+                            val cardTransX = when (depth) {
+                                0 -> dragOffsetX.value
+                                1 -> (14f * density) * (1f - swipeProgress)
+                                2 -> (-16f * density) + ((14f * density) - (-16f * density)) * swipeProgress
+                                else -> (18f * density) + ((-16f * density) - (18f * density)) * swipeProgress
+                            }
+                            val cardTransY = when (depth) {
+                                0 -> dragOffsetY.value
+                                1 -> (8f * density) * (1f - swipeProgress)
+                                2 -> (16f * density) + ((8f * density) - (16f * density)) * swipeProgress
+                                else -> (24f * density) + ((16f * density) - (24f * density)) * swipeProgress
+                            }
+                            val cardAlpha = when (depth) {
+                                0 -> (1f - swipeProgress * 0.25f).coerceIn(0.75f, 1f)
+                                else -> (0.88f + 0.12f * swipeProgress).coerceIn(0.88f, 1f)
+                            }
+                            val cardElevation = when (depth) {
+                                0 -> 16.dp
+                                1 -> 10.dp
+                                2 -> 6.dp
+                                else -> 3.dp
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = cardScale
+                                        scaleY = cardScale
+                                        rotationZ = cardRotZ
+                                        translationX = cardTransX
+                                        translationY = cardTransY
+                                        alpha = cardAlpha
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val gestureMod = if (depth == 0) {
+                                    Modifier.pointerInput(activeIndex, previewMedia.size) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            var hasMoved = false
+                                            var dragDeltaX = 0f
+                                            var dragDeltaY = 0f
+                                            val touchSlop = viewConfiguration.touchSlop
+
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (change.changedToUp()) {
+                                                    change.consume()
+                                                    break
+                                                }
+                                                val posDelta = change.positionChange()
+                                                if (posDelta != Offset.Zero) {
+                                                    dragDeltaX += posDelta.x
+                                                    dragDeltaY += posDelta.y
+                                                    if (sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY) > touchSlop) {
+                                                        hasMoved = true
+                                                    }
+                                                    if (hasMoved) {
+                                                        change.consume()
+                                                        scope.launch {
+                                                            dragOffsetX.snapTo(dragOffsetX.value + posDelta.x)
+                                                            dragOffsetY.snapTo(dragOffsetY.value + posDelta.y)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            val offsetX = dragOffsetX.value
+                                            val offsetY = dragOffsetY.value
+                                            val totalDrag = sqrt(offsetX * offsetX + offsetY * offsetY)
+
+                                            if (!hasMoved || totalDrag < 45f) {
+                                                onOpenMedia(item)
+                                            } else if ((offsetX < -140f || offsetY < -150f) && activeIndex < previewMedia.size - 1) {
+                                                scope.launch {
+                                                    val exitX = if (abs(offsetX) > 20f) (if (offsetX < 0) -1300f else 1300f) else 0f
+                                                    val exitY = if (abs(offsetY) > 20f) (if (offsetY < 0) -1300f else 1300f) else 0f
+                                                    launch { dragOffsetX.animateTo(exitX, tween(160)) }
+                                                    launch { dragOffsetY.animateTo(exitY, tween(160)) }
+                                                    delay(160)
+                                                    currentIndex = (activeIndex + 1).coerceAtMost(previewMedia.size - 1)
+                                                    dragOffsetX.snapTo(0f)
+                                                    dragOffsetY.snapTo(0f)
+                                                }
+                                            } else if (offsetX > 140f && activeIndex > 0) {
+                                                scope.launch {
+                                                    launch { dragOffsetX.animateTo(1300f, tween(160)) }
+                                                    delay(160)
+                                                    currentIndex = (activeIndex - 1).coerceAtLeast(0)
+                                                    dragOffsetX.snapTo(0f)
+                                                    dragOffsetY.snapTo(0f)
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    launch { dragOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
+                                                    launch { dragOffsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier.clickable {
+                                        scope.launch {
+                                            dragOffsetX.snapTo(0f)
+                                            dragOffsetY.snapTo(0f)
+                                            currentIndex = i
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(26.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    shadowElevation = cardElevation,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(gestureMod)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(item.uri)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Numeric Page Indicator (matches Saved Library)
+                if (previewMedia.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${activeIndex + 1}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = " / ${previewMedia.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Lower Collapsible Drawer Sheet (matches Saved Library)
+            Surface(
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 20.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp)
+                        .animateContentSize()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Tappable drag handle pill to expand/collapse
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isDrawerExpanded = !isDrawerExpanded }
+                            .padding(top = 12.dp, bottom = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(40.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = sectionIconForInsightCategory(category),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = insight.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = if (isDrawerExpanded) 3 else 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = buildString {
+                                append(sectionTitleForInsightCategory(category))
+                                if (formattedDate.isNotBlank()) {
+                                    append(" · ")
+                                    append(formattedDate)
+                                }
+                            }
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (isDrawerExpanded) {
+                        if (insight.body.isNotBlank()) {
+                            Text(
+                                text = insight.body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 20.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (insight.relatedNodeIds.isNotEmpty()) {
+                                Surface(
+                                    onClick = onExploreNode,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                    modifier = Modifier.height(36.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Hub,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Explore node",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.inverseOnSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.weight(1f))
+
+                            Surface(
+                                onClick = onTogglePin,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.PushPin,
+                                        contentDescription = if (insight.isPinned) "Unpin" else "Pin",
+                                        tint = if (insight.isPinned) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onDelete,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeDeckStackCard(
+    insight: KnowledgeInsight,
+    category: KnowledgeInsightCategory,
+    previewMedia: List<MediaItem>,
+    accentIndex: Int,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+    val layerColors = remember(accentIndex, isDark) {
+        val list = if (isDark) KnowledgeDeckPalettesDark else KnowledgeDeckPalettesLight
+        list[accentIndex % list.size]
+    }
+    val dateStr = remember(insight.updatedAtMillis, insight.createdAtMillis) {
+        val ts = if (insight.updatedAtMillis > 0L) insight.updatedAtMillis else insight.createdAtMillis
+        if (ts > 0L) SimpleDateFormat("MMM dd", Locale.US).format(Date(ts)) else ""
+    }
+    val coverUri = previewMedia.firstOrNull()?.uri
+    val cardShape = RoundedCornerShape(22.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(end = 8.dp, bottom = 8.dp)
+    ) {
+        // Layer 2 (Backmost stacked card - offset 8dp bottom-right)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 8.dp, y = 8.dp)
+                .background(layerColors[1], shape = cardShape)
+                .border(1.dp, layerColors[1].copy(alpha = 0.85f), shape = cardShape)
+        )
+
+        // Layer 1 (Middle stacked card - offset 4dp bottom-right)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 4.dp, y = 4.dp)
+                .background(layerColors[0], shape = cardShape)
+                .border(1.dp, layerColors[0].copy(alpha = 0.9f), shape = cardShape)
+        )
+
+        // Front Main Card
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = if (isDark) 1.dp else 3.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.45f)
+            )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Hero Cover (Photo or Soft Pastel Category Canvas)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
+                        .background(layerColors[0].copy(alpha = if (isDark) 0.55f else 0.72f))
+                ) {
+                    if (coverUri != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(coverUri)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = insight.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.35f else 0.75f),
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = sectionIconForInsightCategory(category),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (insight.isPinned) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = "Pinned",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Info section beneath cover
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = insight.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (insight.body.isNotBlank()) {
+                        Text(
+                            text = insight.body,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    val meta = buildString {
+                        if (previewMedia.isNotEmpty()) {
+                            append("${previewMedia.size} ${if (previewMedia.size == 1) "photo" else "photos"}")
+                        }
+                        if (dateStr.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(dateStr)
+                        }
+                    }
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1387,6 +2085,7 @@ private fun KnowledgeTimelineDetailScreen(
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val isDark = isSystemInDarkTheme()
 
     Box(
         modifier = Modifier
@@ -1394,14 +2093,14 @@ private fun KnowledgeTimelineDetailScreen(
             .background(pageBackground)
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 14.dp, end = 20.dp),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = statusBarTop + 72.dp,
-                bottom = navBarBottom + 24.dp
+                top = statusBarTop + 74.dp,
+                bottom = navBarBottom + 28.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (events.isEmpty()) {
                 item(key = "timeline_empty") {
@@ -1412,23 +2111,100 @@ private fun KnowledgeTimelineDetailScreen(
                     )
                 }
             } else {
-                item(key = "timeline_events_card") {
-                    Card(
-                        shape = RoundedCornerShape(26.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBackground),
-                        border = cardBorder,
-                        modifier = Modifier.fillMaxWidth()
+                itemsIndexed(events, key = { idx, ev -> "${ev.id}_$idx" }) { index, ev ->
+                    val layerColors = remember(index, isDark) {
+                        val list = if (isDark) KnowledgeDeckPalettesDark else KnowledgeDeckPalettesLight
+                        list[index % list.size]
+                    }
+                    val cardShape = RoundedCornerShape(22.dp)
+                    val dateStr = remember(ev.timestampMillis) {
+                        if (ev.timestampMillis > 0L) {
+                            SimpleDateFormat("MMM dd, HH:mm", Locale.US).format(Date(ev.timestampMillis))
+                        } else ""
+                    }
+                    val icon = when (ev.eventType) {
+                        KnowledgeEvolutionType.CONCEPT_EMERGED -> Icons.Default.AutoAwesome
+                        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> Icons.Default.Hub
+                        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> Icons.Default.AutoStories
+                        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> Icons.Default.Insights
+                        KnowledgeEvolutionType.NOTE_RECORDED -> Icons.Default.EditNote
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 6.dp, bottom = 6.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(x = 5.dp, y = 5.dp)
+                                .background(layerColors[0], shape = cardShape)
+                                .border(1.dp, layerColors[0].copy(alpha = 0.85f), shape = cardShape)
+                        )
+                        Surface(
+                            onClick = { onEventClick(ev) },
+                            enabled = ev.nodeId != null,
+                            shape = cardShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            shadowElevation = if (isDark) 1.dp else 2.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.45f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            events.forEachIndexed { idx, ev ->
-                                EvolutionEventRow(
-                                    event = ev,
-                                    isFirst = idx == 0,
-                                    isLast = idx == events.lastIndex,
-                                    onClick = { onEventClick(ev) }
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = layerColors[0].copy(alpha = if (isDark) 0.85f else 0.9f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = ev.summary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (dateStr.isNotBlank()) {
+                                        Text(
+                                            text = dateStr,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (ev.nodeId != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1444,433 +2220,699 @@ private fun KnowledgeTimelineDetailScreen(
 }
 
 @Composable
-private fun KnowledgeCardHeader(
-    icon: ImageVector,
+private fun KnowledgeNodeCollectionDetailScreen(
     title: String,
-    subtitle: String? = null,
-    trailing: (@Composable () -> Unit)? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            modifier = Modifier.size(44.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (trailing != null) {
-            Spacer(Modifier.width(10.dp))
-            trailing()
-        }
-    }
-}
-
-@Composable
-private fun KnowledgeCategorySectionCard(
-    category: KnowledgeInsightCategory,
-    insights: List<KnowledgeInsight>,
-    insightPreviewUris: Map<String, List<String>>,
+    nodes: List<KnowledgeNode>,
+    nodePreviewUris: Map<String, List<String>>,
     mediaByUri: Map<String, MediaItem>,
+    pageBackground: Color,
     cardBackground: Color,
     cardBorder: BorderStroke,
-    showSynthesizeAction: Boolean,
-    isSynthesizingAi: Boolean,
-    onSynthesizeAi: () -> Unit,
-    onTogglePin: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onInspectFirstNode: (KnowledgeInsight) -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
+    onNodeClick: (KnowledgeNode) -> Unit,
+    onBack: () -> Unit
 ) {
-    val subtitle = if (insights.isNotEmpty()) {
-        "${insights.size} ${if (insights.size == 1) "item" else "items"}"
-    } else null
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Card(
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBackground),
-        border = cardBorder,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            KnowledgeCardHeader(
-                icon = sectionIconForInsightCategory(category),
-                title = sectionTitleForInsightCategory(category),
-                subtitle = subtitle,
-                trailing = if (showSynthesizeAction) {
-                    {
-                        SynthesizePillButton(
-                            isSynthesizing = isSynthesizingAi,
-                            cardBorder = cardBorder,
-                            onClick = onSynthesizeAi
-                        )
-                    }
-                } else null
-            )
-
-            if (insights.isNotEmpty()) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                )
-
-                insights.forEachIndexed { idx, insight ->
-                    val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
-                        (insightPreviewUris[insight.id] ?: insight.sourceUris)
-                            .mapNotNull { mediaByUri[it] }
-                            .take(6)
-                    }
-                    KnowledgeInsightRow(
-                        insight = insight,
-                        previewMedia = previewMedia,
-                        onTogglePin = { onTogglePin(insight.id) },
-                        onDelete = { onDelete(insight.id) },
-                        onInspectFirstNode = { onInspectFirstNode(insight) },
-                        onOpenMedia = onOpenMedia
-                    )
-                    if (idx < insights.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KnowledgeInsightRow(
-    insight: KnowledgeInsight,
-    previewMedia: List<MediaItem>,
-    onTogglePin: () -> Unit,
-    onDelete: () -> Unit,
-    onInspectFirstNode: () -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
-) {
-    Column(
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onInspectFirstNode)
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .fillMaxSize()
+            .background(pageBackground)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = insight.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
-                Icon(
-                    Icons.Default.PushPin,
-                    contentDescription = if (insight.isPinned) "Unpin" else "Pin",
-                    tint = if (insight.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+        if (nodes.isEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = statusBarTop + 76.dp,
+                    bottom = navBarBottom + 24.dp
                 )
-            }
-            if (insight.isUserAuthored) {
-                IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete note",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-        if (insight.body.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = insight.body,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 19.sp
-            )
-        }
-        if (previewMedia.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
             ) {
-                items(previewMedia, key = { it.uri }) { item ->
-                    AsyncImage(
-                        model = item.uri,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenMedia(item, previewMedia) }
+                item(key = "node_collection_empty") {
+                    EmptyKnowledgeCard(
+                        title = "No ${title.lowercase()} yet",
+                        cardBackground = cardBackground,
+                        cardBorder = cardBorder
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 20.dp),
+                contentPadding = PaddingValues(
+                    top = statusBarTop + 74.dp,
+                    bottom = navBarBottom + 28.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                itemsIndexed(nodes, key = { _, node -> node.id }) { index, node ->
+                    val previewMedia = remember(node.id, nodePreviewUris, mediaByUri) {
+                        nodePreviewUris[node.id].orEmpty().mapNotNull { mediaByUri[it] }.take(6)
+                    }
+                    KnowledgeNodeDeckCard(
+                        node = node,
+                        previewMedia = previewMedia,
+                        accentIndex = index,
+                        onClick = { onNodeClick(node) }
                     )
                 }
             }
         }
+
+        KnowledgeDetailFloatingTopBar(
+            title = title,
+            onBack = onBack
+        )
     }
 }
 
 @Composable
-private fun EvolutionEventRow(
-    event: KnowledgeEvolutionEvent,
-    isFirst: Boolean,
-    isLast: Boolean,
+private fun KnowledgeNodeDeckCard(
+    node: KnowledgeNode,
+    previewMedia: List<MediaItem>,
+    accentIndex: Int,
     onClick: () -> Unit
 ) {
-    val dateFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
-    val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    val nodeColor = when (event.eventType) {
-        KnowledgeEvolutionType.CONCEPT_EMERGED -> MaterialTheme.colorScheme.primary
-        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> MaterialTheme.colorScheme.secondary
-        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> MaterialTheme.colorScheme.tertiary
-        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> MaterialTheme.colorScheme.primary
-        KnowledgeEvolutionType.NOTE_RECORDED -> Color(0xFFD97706)
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+    val layerColors = remember(accentIndex, isDark) {
+        val list = if (isDark) KnowledgeDeckPalettesDark else KnowledgeDeckPalettesLight
+        list[accentIndex % list.size]
     }
-    val typeTag = when (event.eventType) {
-        KnowledgeEvolutionType.CONCEPT_EMERGED -> "Concept"
-        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> "Chapter"
-        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> "Link"
-        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> "Synthesis"
-        KnowledgeEvolutionType.NOTE_RECORDED -> "Note"
+    val dateStr = remember(node.lastSeenMillis, node.updatedAtMillis) {
+        val ts = if (node.lastSeenMillis > 0L) node.lastSeenMillis else node.updatedAtMillis
+        if (ts > 0L) SimpleDateFormat("MMM dd", Locale.US).format(Date(ts)) else ""
     }
+    val coverUri = previewMedia.firstOrNull()?.uri
+    val cardShape = RoundedCornerShape(22.dp)
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clickable(enabled = event.nodeId != null, onClick = onClick)
+            .padding(end = 8.dp, bottom = 8.dp)
     ) {
-        // Continuous vertical thread rail + glowing node dot
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 8.dp, y = 8.dp)
+                .background(layerColors[1], shape = cardShape)
+                .border(1.dp, layerColors[1].copy(alpha = 0.85f), shape = cardShape)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 4.dp, y = 4.dp)
+                .background(layerColors[0], shape = cardShape)
+                .border(1.dp, layerColors[0].copy(alpha = 0.9f), shape = cardShape)
+        )
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = if (isDark) 1.dp else 3.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.45f)
+            )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
+                        .background(layerColors[0].copy(alpha = if (isDark) 0.55f else 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverUri != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(coverUri)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = node.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.38f else 0.78f),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = iconForNodeType(node.type),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 11.dp, end = 11.dp, top = 9.dp, bottom = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = node.label,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (node.summary.isNotBlank()) {
+                        Text(
+                            text = node.summary,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    val meta = buildString {
+                        val photoCount = previewMedia.size.coerceAtLeast(node.evidenceCount)
+                        if (photoCount > 0) {
+                            append("$photoCount ${if (photoCount == 1) "memory" else "memories"}")
+                        }
+                        if (dateStr.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(dateStr)
+                        }
+                    }
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeNodeStackDetailScreen(
+    state: InspectedNodeState,
+    previewMedia: List<MediaItem>,
+    pageBackground: Color,
+    onClose: () -> Unit,
+    onJumpToNode: (String) -> Unit,
+    onOpenMedia: (MediaItem) -> Unit
+) {
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+    val node = state.node
+    var isDrawerExpanded by remember(node.id) { mutableStateOf(true) }
+    var currentIndex by remember(node.id) { mutableIntStateOf(0) }
+    val activeIndex = currentIndex.coerceIn(0, (previewMedia.size - 1).coerceAtLeast(0))
+
+    val dragOffsetX = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBackground)
+    ) {
         Column(
             modifier = Modifier
-                .width(20.dp)
-                .fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxSize()
+                .statusBarsPadding()
         ) {
-            Box(
+            // Top bar matching Saved Library
+            Row(
                 modifier = Modifier
-                    .width(2.dp)
-                    .height(4.dp)
-                    .background(if (isFirst) Color.Transparent else railColor)
-            )
-            Box(
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 3.dp,
+                    tonalElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 3.dp,
+                    tonalElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    ) {
+                        Text(
+                            text = node.type.displayLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Spacer(Modifier.size(44.dp))
+            }
+
+            // Upper Interactive 3D Swipeable Photo Stack
+            Column(
                 modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(nodeColor.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(nodeColor)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .weight(1f)
-                    .background(if (isLast) Color.Transparent else railColor)
-            )
-        }
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (previewMedia.isEmpty()) {
+                        val palette = if (isDark) KnowledgeDeckPalettesDark[0] else KnowledgeDeckPalettesLight[0]
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = palette[0].copy(alpha = if (isDark) 0.6f else 0.85f),
+                            shadowElevation = 10.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth(0.84f)
+                                .aspectRatio(0.95f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.4f else 0.8f),
+                                    modifier = Modifier.size(72.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = iconForNodeType(node.type),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val maxDepth = 3
+                        val maxVisibleIndex = (activeIndex + maxDepth).coerceAtMost(previewMedia.size - 1)
+                        val dragDistance = sqrt(dragOffsetX.value * dragOffsetX.value + dragOffsetY.value * dragOffsetY.value)
+                        val swipeProgress = (dragDistance / 350f).coerceIn(0f, 1f)
 
-        // Right-hand threaded content column
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp, bottom = if (isLast) 0.dp else 18.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (event.timestampMillis > 0L) {
-                    Text(
-                        text = dateFmt.format(Date(event.timestampMillis)),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        for (i in maxVisibleIndex downTo activeIndex) {
+                            val depth = i - activeIndex
+                            val item = previewMedia[i]
+
+                            val cardScale = when (depth) {
+                                0 -> 1.0f
+                                1 -> 0.93f + (1.0f - 0.93f) * swipeProgress
+                                2 -> 0.86f + (0.93f - 0.86f) * swipeProgress
+                                else -> 0.80f + (0.86f - 0.80f) * swipeProgress
+                            }
+                            val cardRotZ = when (depth) {
+                                0 -> dragOffsetX.value * 0.04f
+                                1 -> 3.5f * (1f - swipeProgress)
+                                2 -> -4.5f + (3.5f - -4.5f) * swipeProgress
+                                else -> 5.5f + (-4.5f - 5.5f) * swipeProgress
+                            }
+                            val cardTransX = when (depth) {
+                                0 -> dragOffsetX.value
+                                1 -> (14f * density) * (1f - swipeProgress)
+                                2 -> (-16f * density) + ((14f * density) - (-16f * density)) * swipeProgress
+                                else -> (18f * density) + ((-16f * density) - (18f * density)) * swipeProgress
+                            }
+                            val cardTransY = when (depth) {
+                                0 -> dragOffsetY.value
+                                1 -> (8f * density) * (1f - swipeProgress)
+                                2 -> (16f * density) + ((8f * density) - (16f * density)) * swipeProgress
+                                else -> (24f * density) + ((16f * density) - (24f * density)) * swipeProgress
+                            }
+                            val cardAlpha = when (depth) {
+                                0 -> (1f - swipeProgress * 0.25f).coerceIn(0.75f, 1f)
+                                else -> (0.88f + 0.12f * swipeProgress).coerceIn(0.88f, 1f)
+                            }
+                            val cardElevation = when (depth) {
+                                0 -> 16.dp
+                                1 -> 10.dp
+                                2 -> 6.dp
+                                else -> 3.dp
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = cardScale
+                                        scaleY = cardScale
+                                        rotationZ = cardRotZ
+                                        translationX = cardTransX
+                                        translationY = cardTransY
+                                        alpha = cardAlpha
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val gestureMod = if (depth == 0) {
+                                    Modifier.pointerInput(activeIndex, previewMedia.size) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            var hasMoved = false
+                                            var dragDeltaX = 0f
+                                            var dragDeltaY = 0f
+                                            val touchSlop = viewConfiguration.touchSlop
+
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (change.changedToUp()) {
+                                                    change.consume()
+                                                    break
+                                                }
+                                                val posDelta = change.positionChange()
+                                                if (posDelta != Offset.Zero) {
+                                                    dragDeltaX += posDelta.x
+                                                    dragDeltaY += posDelta.y
+                                                    if (sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY) > touchSlop) {
+                                                        hasMoved = true
+                                                    }
+                                                    if (hasMoved) {
+                                                        change.consume()
+                                                        scope.launch {
+                                                            dragOffsetX.snapTo(dragOffsetX.value + posDelta.x)
+                                                            dragOffsetY.snapTo(dragOffsetY.value + posDelta.y)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            val offsetX = dragOffsetX.value
+                                            val offsetY = dragOffsetY.value
+                                            val totalDrag = sqrt(offsetX * offsetX + offsetY * offsetY)
+
+                                            if (!hasMoved || totalDrag < 45f) {
+                                                onOpenMedia(item)
+                                            } else if ((offsetX < -140f || offsetY < -150f) && activeIndex < previewMedia.size - 1) {
+                                                scope.launch {
+                                                    val exitX = if (abs(offsetX) > 20f) (if (offsetX < 0) -1300f else 1300f) else 0f
+                                                    val exitY = if (abs(offsetY) > 20f) (if (offsetY < 0) -1300f else 1300f) else 0f
+                                                    launch { dragOffsetX.animateTo(exitX, tween(160)) }
+                                                    launch { dragOffsetY.animateTo(exitY, tween(160)) }
+                                                    delay(160)
+                                                    currentIndex = (activeIndex + 1).coerceAtMost(previewMedia.size - 1)
+                                                    dragOffsetX.snapTo(0f)
+                                                    dragOffsetY.snapTo(0f)
+                                                }
+                                            } else if (offsetX > 140f && activeIndex > 0) {
+                                                scope.launch {
+                                                    launch { dragOffsetX.animateTo(1300f, tween(160)) }
+                                                    delay(160)
+                                                    currentIndex = (activeIndex - 1).coerceAtLeast(0)
+                                                    dragOffsetX.snapTo(0f)
+                                                    dragOffsetY.snapTo(0f)
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    launch { dragOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
+                                                    launch { dragOffsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier.clickable {
+                                        scope.launch {
+                                            dragOffsetX.snapTo(0f)
+                                            dragOffsetY.snapTo(0f)
+                                            currentIndex = i
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(26.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    shadowElevation = cardElevation,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(gestureMod)
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(item.uri)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                Text(
-                    text = typeTag,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = nodeColor
-                )
-            }
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = event.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                lineHeight = 19.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
-@Composable
-private fun NodeInspectorContent(
-    state: InspectedNodeState,
-    mediaByUri: Map<String, MediaItem>,
-    onJumpToNode: (String) -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
-) {
-    val dateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.US) }
-    val node = state.node
-    val linkedMedia = remember(state.linkedMediaUris, mediaByUri) {
-        state.linkedMediaUris.mapNotNull { mediaByUri[it] }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                iconForNodeType(node.type),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = node.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "${node.type.displayLabel} · ${node.evidenceCount} sightings · ${(node.confidence * 100).toInt()}% confidence",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        if (node.summary.isNotBlank()) {
-            Text(
-                text = node.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        if (node.firstSeenMillis > 0L && node.lastSeenMillis > 0L) {
-            Text(
-                text = "Memory span: ${dateFmt.format(Date(node.firstSeenMillis))} → ${dateFmt.format(Date(node.lastSeenMillis))}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        if (state.neighbors.isNotEmpty()) {
-            Text(
-                text = "Connected",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.neighbors.take(16), key = { "${it.node.id}_${it.edge.relationType.id}" }) { conn ->
+                if (previewMedia.isNotEmpty()) {
                     Surface(
-                        onClick = { onJumpToNode(conn.node.id) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
-                            Icon(
-                                iconForNodeType(conn.node.type),
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = conn.node.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
+                                text = "${activeIndex + 1}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = " / ${previewMedia.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp
                             )
                         }
                     }
                 }
             }
-        }
 
-        if (linkedMedia.isNotEmpty()) {
-            Text(
-                text = "Memories (${linkedMedia.size})",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(linkedMedia, key = { it.uri }) { item ->
-                    AsyncImage(
-                        model = item.uri,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
+            // Lower Collapsible Drawer Sheet with Grounded Claims & Connected Nodes
+            Surface(
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 20.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp)
+                        .animateContentSize()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .size(84.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenMedia(item, linkedMedia) }
-                    )
+                            .fillMaxWidth()
+                            .clickable { isDrawerExpanded = !isDrawerExpanded }
+                            .padding(top = 12.dp, bottom = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(40.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = iconForNodeType(node.type),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = node.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = if (isDrawerExpanded) 2 else 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${node.evidenceCount} ${if (node.evidenceCount == 1) "memory" else "memories"} · ${state.neighbors.size} links",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (isDrawerExpanded) {
+                        if (node.summary.isNotBlank()) {
+                            Text(
+                                text = node.summary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 20.sp
+                            )
+                        }
+
+                        if (state.groundedClaims.isNotEmpty()) {
+                            Text(
+                                text = "Grounded facts",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            state.groundedClaims.take(6).forEach { gc ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = gc.claim.claimText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
+                                        if (quote != null) {
+                                            Text(
+                                                text = "“${quote.take(120)}”",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.neighbors.isNotEmpty()) {
+                            Text(
+                                text = "Connected",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(state.neighbors.take(14), key = { it.node.id }) { conn ->
+                                    Surface(
+                                        onClick = { onJumpToNode(conn.node.id) },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = iconForNodeType(conn.node.type),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = conn.node.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
     }
 }
 

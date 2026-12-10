@@ -97,8 +97,14 @@ fun KnowledgeIndexingCard(
 
     val isRunning = knowledgeState.isRunning && !knowledgeState.isPaused
     val isPaused = knowledgeState.isRunning && knowledgeState.isPaused
+    val multimodalTarget = if (knowledgeState.multimodalEligibleTotal > 0 || countsReady) {
+        knowledgeState.multimodalEligibleTotal
+    } else {
+        scopedTotal
+    }
     val isCompleted = !knowledgeState.isRunning && scopedTotal > 0 && knowledgeState.processed >= scopedTotal &&
-        (!knowledgeState.hasAiProvider || knowledgeState.multimodalCount >= scopedTotal)
+        knowledgeState.failedCount == 0 &&
+        (!knowledgeState.hasAiProvider || knowledgeState.multimodalCount >= multimodalTarget)
 
     var showActionMenu by remember { mutableStateOf(false) }
 

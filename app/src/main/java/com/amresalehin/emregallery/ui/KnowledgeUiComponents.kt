@@ -435,7 +435,9 @@ internal fun KnowledgeDeckStackCard(
         val ts = if (insight.updatedAtMillis > 0L) insight.updatedAtMillis else insight.createdAtMillis
         if (ts > 0L) SimpleDateFormat("MMM dd", Locale.US).format(Date(ts)) else ""
     }
-    val coverUri = previewMedia.firstOrNull()?.uri ?: fallbackCoverUri
+    val coverItem = previewMedia.firstOrNull { it.uri.isNotBlank() }
+    val coverUri = coverItem?.uri ?: fallbackCoverUri?.takeIf { it.isNotBlank() }
+    val coverIsVideo = coverItem?.isVideo == true || (coverUri?.contains("/video/", ignoreCase = true) == true)
     val cardShape = RoundedCornerShape(22.dp)
 
     Box(
@@ -484,16 +486,20 @@ internal fun KnowledgeDeckStackCard(
                         .background(layerColors[0].copy(alpha = if (isDark) 0.55f else 0.72f))
                 ) {
                     if (coverUri != null) {
-                        val coverRequest = remember(coverUri) {
-                            ImageRequest.Builder(context)
-                                .data(android.net.Uri.parse(coverUri))
-                                .size(1080, 1080)
-                                .precision(coil.size.Precision.INEXACT)
-                                .placeholderMemoryCacheKey(ThumbnailUtils.mediaThumbnailKey(coverUri))
-                                .diskCacheKey("${coverUri}:kg-card-cover")
-                                .memoryCacheKey("${coverUri}:kg-card-cover")
-                                .crossfade(false)
-                                .build()
+                        val coverRequest = remember(coverUri, coverIsVideo) {
+                            if (coverIsVideo) {
+                                ThumbnailUtils.buildThumbnailRequest(context, coverUri)
+                            } else {
+                                ImageRequest.Builder(context)
+                                    .data(android.net.Uri.parse(coverUri))
+                                    .size(1080, 1080)
+                                    .precision(coil.size.Precision.INEXACT)
+                                    .placeholderMemoryCacheKey(ThumbnailUtils.mediaThumbnailKey(coverUri))
+                                    .diskCacheKey("${coverUri}:kg-card-cover")
+                                    .memoryCacheKey("${coverUri}:kg-card-cover")
+                                    .crossfade(false)
+                                    .build()
+                            }
                         }
                         AsyncImage(
                             model = coverRequest,
@@ -619,7 +625,9 @@ internal fun KnowledgeNodeDeckCard(
         val ts = if (node.lastSeenMillis > 0L) node.lastSeenMillis else node.updatedAtMillis
         if (ts > 0L) SimpleDateFormat("MMM dd", Locale.US).format(Date(ts)) else ""
     }
-    val coverUri = previewMedia.firstOrNull()?.uri ?: fallbackCoverUri
+    val coverItem = previewMedia.firstOrNull { it.uri.isNotBlank() }
+    val coverUri = coverItem?.uri ?: fallbackCoverUri?.takeIf { it.isNotBlank() }
+    val coverIsVideo = coverItem?.isVideo == true || (coverUri?.contains("/video/", ignoreCase = true) == true)
     val cardShape = RoundedCornerShape(22.dp)
 
     Box(
@@ -663,16 +671,20 @@ internal fun KnowledgeNodeDeckCard(
                     contentAlignment = Alignment.Center
                 ) {
                     if (coverUri != null) {
-                        val coverRequest = remember(coverUri) {
-                            ImageRequest.Builder(context)
-                                .data(android.net.Uri.parse(coverUri))
-                                .size(1080, 1080)
-                                .precision(coil.size.Precision.INEXACT)
-                                .placeholderMemoryCacheKey(ThumbnailUtils.mediaThumbnailKey(coverUri))
-                                .diskCacheKey("${coverUri}:kg-card-cover")
-                                .memoryCacheKey("${coverUri}:kg-card-cover")
-                                .crossfade(false)
-                                .build()
+                        val coverRequest = remember(coverUri, coverIsVideo) {
+                            if (coverIsVideo) {
+                                ThumbnailUtils.buildThumbnailRequest(context, coverUri)
+                            } else {
+                                ImageRequest.Builder(context)
+                                    .data(android.net.Uri.parse(coverUri))
+                                    .size(1080, 1080)
+                                    .precision(coil.size.Precision.INEXACT)
+                                    .placeholderMemoryCacheKey(ThumbnailUtils.mediaThumbnailKey(coverUri))
+                                    .diskCacheKey("${coverUri}:kg-card-cover")
+                                    .memoryCacheKey("${coverUri}:kg-card-cover")
+                                    .crossfade(false)
+                                    .build()
+                            }
                         }
                         AsyncImage(
                             model = coverRequest,

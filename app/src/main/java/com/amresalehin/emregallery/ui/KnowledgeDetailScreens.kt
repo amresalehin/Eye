@@ -111,6 +111,7 @@ internal fun KnowledgeInsightStackDetailScreen(
     val isDark = isSystemInDarkTheme()
     var menuExpanded by remember { mutableStateOf(false) }
     var isDrawerExpanded by remember { mutableStateOf(true) }
+    var isGridView by remember(insight.id) { mutableStateOf(false) }
     var showEditDialog by remember(insight.id) { mutableStateOf(false) }
 
     var currentIndex by remember(insight.id) { mutableIntStateOf(0) }
@@ -158,30 +159,54 @@ internal fun KnowledgeInsightStackDetailScreen(
                     }
                 }
 
-                Box {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
-                        tonalElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreHoriz,
-                                contentDescription = "More",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (previewMedia.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 3.dp,
+                            tonalElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            IconButton(onClick = { isGridView = !isGridView }) {
+                                Icon(
+                                    imageVector = if (isGridView) Icons.Default.Layers else Icons.Default.GridView,
+                                    contentDescription = if (isGridView) "Switch to stack view" else "Switch to grid view",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        if (activeItem != null) {
+                    Box {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 3.dp,
+                            tonalElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreHoriz,
+                                    contentDescription = "More",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            if (activeItem != null) {
                             DropdownMenuItem(
                                 text = { Text("Open photo") },
                                 leadingIcon = { Icon(Icons.Default.Photo, null, modifier = Modifier.size(18.dp)) },
@@ -229,14 +254,15 @@ internal fun KnowledgeInsightStackDetailScreen(
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("Delete") },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -284,6 +310,11 @@ internal fun KnowledgeInsightStackDetailScreen(
                                 }
                             }
                         }
+                    } else if (isGridView) {
+                        KnowledgeMediaGridView(
+                            previewMedia = previewMedia,
+                            onOpenMedia = onOpenMedia
+                        )
                     } else {
                         SwipeableMediaStack(
                             previewMedia = previewMedia,
@@ -295,7 +326,7 @@ internal fun KnowledgeInsightStackDetailScreen(
                 }
 
                 // Numeric Page Indicator (matches Saved Library)
-                if (previewMedia.isNotEmpty()) {
+                if (previewMedia.isNotEmpty() && !isGridView) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
@@ -1156,6 +1187,10 @@ internal fun SwipeableMediaStack(
     val context = LocalContext.current
     val dragOffsetX = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    LaunchedEffect(activeIndex, previewMedia.size) {
+        dragOffsetX.snapTo(0f)
+        dragOffsetY.snapTo(0f)
+    }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
 
@@ -1337,6 +1372,114 @@ internal fun SwipeableMediaStack(
                             .padding(8.dp)
                             .clip(innerShape)
                     )
+                    if (item.isVideo) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(52.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        if (item.durationMillis > 0L) {
+                            val totalSecs = (item.durationMillis / 1000L).coerceAtLeast(0L)
+                            val mins = totalSecs / 60L
+                            val secs = totalSecs % 60L
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.Black.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(18.dp)
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%d:%02d", mins, secs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeMediaGridView(
+    previewMedia: List<MediaItem>,
+    onOpenMedia: (MediaItem) -> Unit
+) {
+    val context = LocalContext.current
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        itemsIndexed(
+            items = previewMedia,
+            key = { index, item -> "${item.uri}_$index" }
+        ) { _, item ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable { onOpenMedia(item) }
+            ) {
+                AsyncImage(
+                    model = remember(item.uri, context) {
+                        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+                    },
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (item.isVideo) {
+                    val totalSecs = (item.durationMillis / 1000L).coerceAtLeast(0L)
+                    val mins = totalSecs / 60L
+                    val secs = totalSecs % 60L
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Video",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            if (item.durationMillis > 0L) {
+                                Text(
+                                    text = String.format(Locale.US, "%d:%02d", mins, secs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1360,6 +1503,7 @@ internal fun KnowledgeNodeStackDetailScreen(
     val isDark = isSystemInDarkTheme()
     val node = state.node
     var isDrawerExpanded by remember(node.id) { mutableStateOf(true) }
+    var isGridView by remember(node.id) { mutableStateOf(false) }
     var currentIndex by remember(node.id) { mutableIntStateOf(0) }
     var menuExpanded by remember(node.id) { mutableStateOf(false) }
     var showRenameDialog by remember(node.id) { mutableStateOf(false) }
@@ -1424,31 +1568,55 @@ internal fun KnowledgeNodeStackDetailScreen(
                     }
                 }
 
-                Box {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
-                        tonalElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreHoriz,
-                                contentDescription = "More options",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (previewMedia.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 3.dp,
+                            tonalElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            IconButton(onClick = { isGridView = !isGridView }) {
+                                Icon(
+                                    imageVector = if (isGridView) Icons.Default.Layers else Icons.Default.GridView,
+                                    contentDescription = if (isGridView) "Switch to stack view" else "Switch to grid view",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(if (node.type == KnowledgeNodeType.NOTE) "Edit note" else "Rename") },
+                    Box {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 3.dp,
+                            tonalElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreHoriz,
+                                    contentDescription = "More options",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (node.type == KnowledgeNodeType.NOTE) "Edit note" else "Rename") },
                             leadingIcon = { Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 menuExpanded = false
@@ -1465,14 +1633,15 @@ internal fun KnowledgeNodeStackDetailScreen(
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("Delete") },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                showDeleteConfirm = true
-                            }
-                        )
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showDeleteConfirm = true
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1520,6 +1689,11 @@ internal fun KnowledgeNodeStackDetailScreen(
                                 }
                             }
                         }
+                    } else if (isGridView) {
+                        KnowledgeMediaGridView(
+                            previewMedia = previewMedia,
+                            onOpenMedia = onOpenMedia
+                        )
                     } else {
                         SwipeableMediaStack(
                             previewMedia = previewMedia,
@@ -1530,7 +1704,7 @@ internal fun KnowledgeNodeStackDetailScreen(
                     }
                 }
 
-                if (previewMedia.isNotEmpty()) {
+                if (previewMedia.isNotEmpty() && !isGridView) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),

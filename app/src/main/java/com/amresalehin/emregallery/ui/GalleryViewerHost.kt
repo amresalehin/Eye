@@ -16,6 +16,7 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
  * Hosts the full-screen media viewer overlay with saveable state per media URI.
  * Collects its own preference slices only when the viewer is active.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun GalleryViewerHost(
     navState: GalleryNavigationState,
@@ -43,8 +44,11 @@ fun GalleryViewerHost(
         }
     }
 
-    viewerSaveableStateHolder.SaveableStateProvider(key = "viewer:${activeViewerMedia.uri}") {
-        ViewerScreen(
+    // Keep ViewerScreen mounted continuously across neighbor swipes. Keying SaveableStateProvider
+    // by activeViewerMedia.uri tears down HorizontalPager on every swipe and saves the *next*
+    // page index under the *previous* item's key, causing swiping back to previous media to snap
+    // forward to the stale saved page.
+    ViewerScreen(
             item = activeViewerMedia,
             items = itemsForViewer,
             storyTitle = navState.viewerStoryTitle,
@@ -116,6 +120,5 @@ fun GalleryViewerHost(
                 viewModel.navigation.openPerson(personId)
             },
             transitionProgress = viewerTransitionProgress
-        )
-    }
+    )
 }

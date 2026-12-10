@@ -60,7 +60,7 @@ fun BackupRestoreScreen(
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    var summary by remember { mutableStateOf<LocalIntelligenceSummary?>(null) }
+    var summary by remember { mutableStateOf(IntelligenceBackupManager.peekCachedLocalSummary()) }
     var selectedExportCategories by remember { mutableStateOf(BackupCategory.entries.toSet()) }
     var encryptBackup by remember { mutableStateOf(false) }
     var exportPassphrase by remember { mutableStateOf("") }
@@ -87,7 +87,10 @@ fun BackupRestoreScreen(
 
     fun refreshSummary() {
         scope.launch {
-            summary = runCatching { IntelligenceBackupManager.inspectLocalSummary(context) }.getOrNull()
+            val fresh = runCatching { IntelligenceBackupManager.inspectLocalSummary(context) }.getOrNull()
+            if (fresh != null && fresh != summary) {
+                summary = fresh
+            }
         }
     }
 
@@ -205,10 +208,10 @@ fun BackupRestoreScreen(
     val backupHeaderSubtitle = remember(summary, selectedExportCategories, allCategoriesSelected, selectedBytes) {
         val s = summary
         when {
-            s == null -> "Inspecting local stores…"
-            allCategoriesSelected -> "${Formatter.formatShortFileSize(context, s.totalDatabaseBytes)} on device"
-            selectedExportCategories.isEmpty() -> "No categories selected"
-            else -> "${selectedExportCategories.size} of ${BackupCategory.entries.size} selected · ${Formatter.formatShortFileSize(context, selectedBytes ?: 0L)}"
+            s == null -> ""
+            allCategoriesSelected -> Formatter.formatShortFileSize(context, s.totalDatabaseBytes)
+            selectedExportCategories.isEmpty() -> "0 selected"
+            else -> "${selectedExportCategories.size} of ${BackupCategory.entries.size} · ${Formatter.formatShortFileSize(context, selectedBytes ?: 0L)}"
         }
     }
 
@@ -337,13 +340,16 @@ fun BackupRestoreScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (isExporting) progress?.stage.orEmpty() else backupHeaderSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isExporting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val headerSub = if (isExporting) progress?.stage.orEmpty() else backupHeaderSubtitle
+                            if (headerSub.isNotEmpty()) {
+                                Text(
+                                    text = headerSub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isExporting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Spacer(Modifier.width(12.dp))
@@ -490,13 +496,15 @@ fun BackupRestoreScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = detailText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        if (detailText != null) {
+                                            Text(
+                                                text = detailText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                     if (catBytes > 0L) {
                                         Spacer(Modifier.width(8.dp))
@@ -543,19 +551,12 @@ fun BackupRestoreScreen(
                                     tint = if (encryptBackup) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                Column {
-                                    Text(
-                                        text = "Encrypt backup",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "AES-256-GCM passphrase",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = "Encrypt backup",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
                             Switch(
                                 checked = encryptBackup,
@@ -659,17 +660,15 @@ fun BackupRestoreScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (isRestoring) {
-                                    progress?.stage.orEmpty()
-                                } else {
-                                    "Import .emrebak snapshot"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isRestoring) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (isRestoring) {
+                                Text(
+                                    text = progress?.stage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Spacer(Modifier.width(12.dp))
@@ -684,34 +683,22 @@ fun BackupRestoreScreen(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                    ) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 1.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (isRestoring) {
+                    if (isRestoring) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 18.dp, bottom = 14.dp)
+                        ) {
                             LinearProgressIndicator(
                                 progress = { animatedRestoreProgress },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(2.dp),
                                 color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.Transparent
+                                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
                             )
                         }
                     }
-
-                    Text(
-                        text = "Inspect contents before restoring. Media links remap automatically on this device.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
-                    )
                 }
             }
 
@@ -789,11 +776,6 @@ fun BackupRestoreScreen(
             title = { Text("Encrypted Backup") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Enter the passphrase used when creating this backup.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = restorePassphraseInput,
                         onValueChange = {
@@ -1105,8 +1087,8 @@ private fun pluralize(count: Int, singular: String, plural: String = "${singular
 private fun categorySummaryLine(
     category: BackupCategory,
     summary: LocalIntelligenceSummary?
-): String {
-    if (summary == null) return category.subtitle
+): String? {
+    if (summary == null) return null
     return when (category) {
         BackupCategory.COLLECTIONS -> {
             val parts = buildList {
@@ -1114,42 +1096,24 @@ private fun categorySummaryLine(
                 if (summary.favouriteCount > 0) add(pluralize(summary.favouriteCount, "favourite"))
                 if (summary.archivedCount > 0) add("${summary.archivedCount} archived")
             }
-            if (parts.isNotEmpty()) parts.joinToString(" · ") else "Albums, favourites, archive & tags"
+            parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
         }
         BackupCategory.FACES -> {
             if (summary.namedPeopleCount > 0 || summary.faceCount > 0) {
                 "${pluralize(summary.namedPeopleCount, "person", "people")} · ${pluralize(summary.faceCount, "face")}"
-            } else {
-                "Named people, clusters & embeddings"
-            }
+            } else null
         }
         BackupCategory.OCR -> {
-            if (summary.ocrDocumentCount > 0) {
-                "${summary.ocrDocumentCount} indexed"
-            } else {
-                "Extracted text & search index"
-            }
+            if (summary.ocrDocumentCount > 0) "${summary.ocrDocumentCount} indexed" else null
         }
         BackupCategory.AI_METADATA -> {
-            if (summary.aiAnalysisCount > 0) {
-                "${summary.aiAnalysisCount} analyzed"
-            } else {
-                "Descriptions, tags & suggested albums"
-            }
+            if (summary.aiAnalysisCount > 0) "${summary.aiAnalysisCount} analyzed" else null
         }
         BackupCategory.SEMANTIC -> {
-            if (summary.semanticEmbeddingCount > 0) {
-                pluralize(summary.semanticEmbeddingCount, "embedding")
-            } else {
-                "Visual & text embeddings"
-            }
+            if (summary.semanticEmbeddingCount > 0) pluralize(summary.semanticEmbeddingCount, "embedding") else null
         }
         BackupCategory.EXIF_AND_MAP -> {
-            if (summary.mappedLocationCount > 0) {
-                pluralize(summary.mappedLocationCount, "map pin")
-            } else {
-                "Camera metadata & map locations"
-            }
+            if (summary.mappedLocationCount > 0) pluralize(summary.mappedLocationCount, "map pin") else null
         }
     }
 }

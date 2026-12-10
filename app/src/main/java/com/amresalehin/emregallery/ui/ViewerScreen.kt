@@ -478,12 +478,14 @@ fun ViewerScreen(
     // the first swipe, so returning to that item can fail to restore its playback state.
     val selectedItemUri by rememberUpdatedState(item.uri)
     val currentOnOpenNeighbor by rememberUpdatedState(onOpenNeighbor)
+    val currentItems by rememberUpdatedState(items)
+    val currentIsStoryMode by rememberUpdatedState(isStoryMode)
 
     // Synchronize pager page settlement with parent selected media only when the page has settled.
     LaunchedEffect(pagerState, currentStoryItems) {
         snapshotFlow { pagerState.settledPage }.collect { settledPage ->
             storyProgress = 0f
-            val activeList = if (isStoryMode) currentStoryItems else items
+            val activeList = if (currentIsStoryMode) currentStoryItems else currentItems
             val current = activeList.getOrNull(settledPage)
             if (current != null && current.uri != selectedItemUri) {
                 currentOnOpenNeighbor(current)
@@ -596,7 +598,7 @@ fun ViewerScreen(
     LaunchedEffect(item.uri) {
         if (!isStoryMode && !pagerState.isScrollInProgress) {
             val targetIndex = items.indexOfFirst { it.uri == item.uri }
-            if (targetIndex >= 0 && targetIndex != pagerState.currentPage) {
+            if (targetIndex >= 0 && targetIndex != pagerState.currentPage && targetIndex != pagerState.settledPage) {
                 pagerState.scrollToPage(targetIndex)
             }
         }

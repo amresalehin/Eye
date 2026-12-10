@@ -28,6 +28,9 @@ private object ViewOptionsHiddenFolderCache {
     private var loadedFromDisk = false
 
     @Volatile
+    var hasScannedThisSession: Boolean = false
+
+    @Volatile
     var discoveredMedia: List<MediaItem> = emptyList()
 
     fun isSameFolderSet(a: List<MediaItem>, b: List<MediaItem>): Boolean {
@@ -150,6 +153,7 @@ fun ViewOptionsScreen(
     val scope = rememberCoroutineScope()
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
     var isScanningHiddenFolders by remember { mutableStateOf(false) }
+    var isUserRefreshing by remember { mutableStateOf(false) }
 
     // Re-check All Files Access when returning from system settings.
     DisposableEffect(lifecycleOwner) {
@@ -182,6 +186,9 @@ fun ViewOptionsScreen(
         if (isScanningHiddenFolders) return
         scope.launch {
             isScanningHiddenFolders = true
+            if (userInitiated) {
+                isUserRefreshing = true
+            }
             try {
                 val appCtx = context.applicationContext
                 val hadCached = discoveredHiddenMedia.isNotEmpty()
@@ -193,6 +200,7 @@ fun ViewOptionsScreen(
                         }
                     }
                 }.getOrDefault(discoveredHiddenMedia)
+                ViewOptionsHiddenFolderCache.hasScannedThisSession = true
                 val changed = !ViewOptionsHiddenFolderCache.isSameFolderSet(discoveredHiddenMedia, scanned)
                 ViewOptionsHiddenFolderCache.update(appCtx, scanned, persist = true)
                 if (changed) {
@@ -200,6 +208,7 @@ fun ViewOptionsScreen(
                 }
             } finally {
                 isScanningHiddenFolders = false
+                isUserRefreshing = false
             }
         }
     }
@@ -212,10 +221,16 @@ fun ViewOptionsScreen(
 
     LaunchedEffect(allFilesGranted) {
         if (allFilesGranted) {
-            if (discoveredHiddenMedia.isEmpty()) {
-                discoveredHiddenMedia = ViewOptionsHiddenFolderCache.getCached(context)
+            val cached = ViewOptionsHiddenFolderCache.getCached(context)
+            if (discoveredHiddenMedia.isEmpty() && cached.isNotEmpty()) {
+                discoveredHiddenMedia = cached
             }
-            triggerHiddenFolderScan(userInitiated = false)
+            // Do not automatically trigger a pull-to-refresh scan every time View Options is opened.
+            // Only populate silently once when no cached hidden folders exist yet in this session;
+            // explicit refreshes happen via pull-to-refresh or "List Hidden Folders".
+            if (cached.isEmpty() && !ViewOptionsHiddenFolderCache.hasScannedThisSession) {
+                triggerHiddenFolderScan(userInitiated = false)
+            }
         } else {
             discoveredHiddenMedia = emptyList()
         }
@@ -253,7 +268,7 @@ fun ViewOptionsScreen(
 
     DeviceFoldersScreen(
         media = combinedMedia,
-        isRefreshing = isScanningHiddenFolders,
+        isRefreshing = isUserRefreshing,
         onRefresh = { triggerHiddenFolderScan(userInitiated = true) },
         onBack = onBack,
         onOpenFolder = {},

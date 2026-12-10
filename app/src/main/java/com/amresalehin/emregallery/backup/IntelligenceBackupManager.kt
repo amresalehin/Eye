@@ -42,6 +42,11 @@ object IntelligenceBackupManager {
     private const val DATABASES_PREFIX = "databases/"
     private const val BUFFER_BYTES = 64 * 1024
 
+    @Volatile
+    private var cachedLocalSummary: LocalIntelligenceSummary? = null
+
+    fun peekCachedLocalSummary(): LocalIntelligenceSummary? = cachedLocalSummary
+
     suspend fun inspectLocalSummary(context: Context): LocalIntelligenceSummary = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val collectionsPrefs = MediaCollectionsPreferencesManager(appCtx)
@@ -92,7 +97,7 @@ object IntelligenceBackupManager {
             aiAnalysisCount = aiCount,
             semanticEmbeddingCount = semanticCount,
             mappedLocationCount = mapCount
-        )
+        ).also { cachedLocalSummary = it }
     }
 
     suspend fun exportBackup(

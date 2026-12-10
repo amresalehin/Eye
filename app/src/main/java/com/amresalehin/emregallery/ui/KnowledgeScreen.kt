@@ -2833,7 +2833,7 @@ private fun KnowledgeNodeStackDetailScreen(
 
                         if (state.groundedClaims.isNotEmpty()) {
                             Text(
-                                text = "Grounded facts",
+                                text = "Extracted Claims",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -2848,12 +2848,33 @@ private fun KnowledgeNodeStackDetailScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
+                                        val evidenceStatus = gc.evidence?.validationStatus.orEmpty()
+                                        val textVerified = evidenceStatus == "verified_ocr" || evidenceStatus == "user_provided"
                                         Text(
                                             text = gc.claim.claimText,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
+                                        val evidenceLabel = when (evidenceStatus) {
+                                            "verified_ocr" -> "OCR source verified"
+                                            "user_provided" -> "User-provided source"
+                                            "unverified_visual" -> "Visual cue · not independently verified"
+                                            else -> "Source unverified"
+                                        }
+                                        Text(
+                                            text = buildString {
+                                                append(gc.claim.predicate.replace('_', ' '))
+                                                if (gc.claim.assertionStatus != "asserted") {
+                                                    append(" · ").append(gc.claim.assertionStatus)
+                                                }
+                                                append(" · ").append(evidenceLabel)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        val quote = gc.evidence?.quote?.takeIf {
+                                            textVerified && it.isNotBlank() && it != gc.claim.claimText
+                                        }
                                         if (quote != null) {
                                             Text(
                                                 text = "“${quote.take(120)}”",

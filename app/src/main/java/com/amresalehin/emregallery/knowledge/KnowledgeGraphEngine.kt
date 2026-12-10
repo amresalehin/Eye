@@ -97,7 +97,10 @@ object KnowledgeGraphEngine {
         val fingerprint = buildString {
             append(item.uri).append('|')
             append(item.name).append('|')
+            append(item.relativePath).append('|')
+            append(item.isVideo).append('|')
             append(item.dateTakenMillis).append('|')
+            append(item.dateAddedSeconds).append('|')
             append(cleanPlace).append('|')
             append(cleanPeople.sorted().joinToString(",")).append('|')
             append(cleanAlbums.sorted().joinToString(",")).append('|')
@@ -106,9 +109,21 @@ object KnowledgeGraphEngine {
             append(completedAi?.title.orEmpty()).append('|')
             append(completedAi?.description.orEmpty()).append('|')
             append(completedAi?.tags?.sorted()?.joinToString(",").orEmpty()).append('|')
-            append(cleanOcr.take(1200)).append('|')
+            append(completedAi?.suggestedCollections?.sorted()?.joinToString(",").orEmpty()).append('|')
+            append(KnowledgeMemoryDynamics.sha256Hex(ocrText.orEmpty())).append('|')
             append(extractionMode).append('|')
-            append(effectiveBundle.extractorVersion)
+            append(effectiveBundle.extractorVersion).append('|')
+            append(effectiveBundle.extractorId).append('|')
+            effectiveBundle.entities.forEach { entity ->
+                append(entity.type.id).append(':').append(entity.label).append(':')
+                    .append(entity.aliases.sorted().joinToString(",")).append('|')
+            }
+            effectiveBundle.claims.forEach { claim ->
+                append(claim.subject).append('|').append(claim.predicate).append('|')
+                    .append(claim.objectValue).append('|').append(claim.claimText).append('|')
+                    .append(claim.quote).append('|').append(claim.assertionStatus).append('|')
+                    .append(claim.validFromMillis).append('|').append(claim.validToMillis).append('|')
+            }
         }
         val hash = KnowledgeMemoryDynamics.sha256Hex(fingerprint)
         val priorHash = existingHashes?.get(item.uri)
@@ -386,8 +401,17 @@ object KnowledgeGraphEngine {
                 val objKey = KnowledgeMemoryDynamics.normalizeCanonicalKey(claim.objectValue)
                 val objectNode = if (objKey.isNotBlank()) resolvedEntityByLower[objKey] else null
 
-                val quote = claim.quote.ifBlank { claim.claimText }.take(240)
-                val bboxJson = if (ocrBoxes.isNotEmpty()) {
+                val quote = claim.quote.trim().take(240)
+                val evidenceStatus = when {
+                    MultimodalKnowledgeExtractor.isQuoteGroundedInText(quote, ocrText) ->
+                        EvidenceValidationStatus.VERIFIED_OCR
+                    claim.evidenceStatus == EvidenceValidationStatus.USER_PROVIDED ->
+                        EvidenceValidationStatus.USER_PROVIDED
+                    quote.isNotBlank() && effectiveBundle.modality == KnowledgeModality.MULTIMODAL_AI ->
+                        EvidenceValidationStatus.UNVERIFIED_VISUAL
+                    else -> EvidenceValidationStatus.UNVERIFIED
+                }
+                val bboxJson = if (evidenceStatus == EvidenceValidationStatus.VERIFIED_OCR && ocrBoxes.isNotEmpty()) {
                     MultimodalKnowledgeExtractor.findMatchingOcrBboxJson(quote, ocrBoxes)
                 } else null
 
@@ -401,6 +425,8 @@ object KnowledgeGraphEngine {
                         quote = quote,
                         bboxJson = bboxJson,
                         extractorVersion = effectiveBundle.extractorVersion,
+                        extractorId = effectiveBundle.extractorId,
+                        validationStatus = evidenceStatus,
                         confidence = claim.confidence,
                         observedAtMillis = observedAt
                     )
@@ -415,24 +441,16 @@ object KnowledgeGraphEngine {
                         objectText = claim.objectValue.take(180),
                         claimText = claim.claimText.take(320),
                         evidenceId = evidenceId,
+                        assertionStatus = claim.assertionStatus,
+                        validFromMillis = claim.validFromMillis,
+                        validToMillis = claim.validToMillis,
                         confidence = claim.confidence,
                         observedAtMillis = observedAt
                     )
                 )
 
-                // Wire explicit grounded relation edge between subject and object entities
-                if (objectNode != null && objectNode.id != subjectNode.id) {
-                    store.upsertAndReinforceEdge(
-                        sourceId = subjectNode.id,
-                        targetId = objectNode.id,
-                        relationType = KnowledgeRelationType.REINFORCES,
-                        signalConfidence = claim.confidence,
-                        weightDelta = 0.7f,
-                        observedAtMillis = observedAt,
-                        contextNote = "${claim.predicate.replace('_', ' ')}: ${claim.claimText.take(90)}",
-                        db = db
-                    )
-                }
+                // Preserve the exact predicate on the atomic KnowledgeClaim. Distinct relations
+                // must not collapse into a generic REINFORCES graph edge.
             }
 
             // Record at least one media-level evidence span when a grounded summary exists without explicit claims
@@ -759,6 +777,8 @@ object KnowledgeGraphEngine {
             .filter { it.second > 0L }
             .sortedBy { it.second }
 
+        // Do not erase previously consolidated episodes just because the current media snapshot
+        // lacks usable timestamps; there is no reliable chronology to rebuild from.
         if (datedMedia.isEmpty()) return 0
 
         data class EpisodeDraft(
@@ -768,7 +788,6 @@ object KnowledgeGraphEngine {
 
         val drafts = ArrayList<EpisodeDraft>()
         var current = EpisodeDraft()
-
         for ((item, ts) in datedMedia) {
             val place = placeLookup(item.uri)?.trim()?.takeIf { it.isNotBlank() }
             if (current.items.isEmpty()) {
@@ -787,9 +806,7 @@ object KnowledgeGraphEngine {
                     }
                 } else {
                     current.items.add(item to ts)
-                    if (current.dominantPlace == null && place != null) {
-                        current.dominantPlace = place
-                    }
+                    if (current.dominantPlace == null && place != null) current.dominantPlace = place
                 }
             }
         }
@@ -803,17 +820,24 @@ object KnowledgeGraphEngine {
 
         val dayFmt = SimpleDateFormat("MMM d, yyyy", Locale.US)
         val monthDayFmt = SimpleDateFormat("MMM d", Locale.US)
-        val keyFmt = SimpleDateFormat("yyyy-MM-dd-HH", Locale.US)
+        // Legacy key is retained only to migrate note links from pre-v3 episode IDs.
+        val legacyKeyFmt = SimpleDateFormat("yyyy-MM-dd-HH", Locale.US)
 
         var previousEpisodeId: String? = null
         var createdCount = 0
+        var createdAnyNewEpisode = false
 
         store.runInTransaction { db ->
             val preservedNoteLinks = store.getNoteLinksToNodeType(KnowledgeNodeType.EPISODE, db = db)
-            store.deleteEdgesByRelation(KnowledgeRelationType.PART_OF_EPISODE, db = db)
-            store.deleteEdgesByRelation(KnowledgeRelationType.TEMPORALLY_NEXT, db = db)
-            store.deleteNodesByType(KnowledgeNodeType.EPISODE, db = db)
+            val existingEpisodeIds = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 2_000).map { it.id }
+            // Rebuild the episode's derived links, not the episode records themselves. This keeps
+            // user access history and makes repeated consolidation idempotent.
+            store.deleteEdgesForNodes(existingEpisodeIds, db)
+            store.deleteEdgesByRelation(KnowledgeRelationType.PART_OF_EPISODE, db)
+            store.deleteEdgesByRelation(KnowledgeRelationType.TEMPORALLY_NEXT, db)
+
             val createdEpisodeIds = HashSet<String>()
+            val legacyEpisodeToNewId = HashMap<String, String>()
 
             for (draft in meaningfulDrafts) {
                 val startTs = draft.items.first().second
@@ -853,17 +877,43 @@ object KnowledgeGraphEngine {
                     if (topTags.isNotEmpty()) append(" · ${topTags.joinToString(", ")}")
                 }
 
-                val epKey = "ep_${keyFmt.format(Date(startTs))}_${draft.items.size}"
-                val (epNode, _) = store.upsertAndReinforceNode(
-                    type = KnowledgeNodeType.EPISODE,
-                    canonicalKey = epKey,
-                    label = title,
-                    summary = summary,
-                    signalConfidence = 0.85f,
-                    strengthDelta = (0.5f + draft.items.size * 0.12f).coerceAtMost(2.5f),
-                    observedAtMillis = endTs,
-                    db = db
-                )
+                // A stable digest of the ordered member media avoids collisions between separate
+                // episodes that happen to start in the same hour and contain the same item count.
+                val memberKey = draft.items.joinToString("|") { it.first.uri }
+                val epKey = "ep_${KnowledgeMemoryDynamics.sha256Hex(memberKey).take(24)}"
+                val epId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, epKey)
+                val now = System.currentTimeMillis()
+                val existing = store.getNode(epId, db)
+                val epNode = if (existing != null) {
+                    existing.copy(
+                        label = title,
+                        summary = summary,
+                        evidenceCount = draft.items.size,
+                        firstSeenMillis = if (existing.firstSeenMillis > 0L) minOf(existing.firstSeenMillis, startTs) else startTs,
+                        lastSeenMillis = endTs,
+                        updatedAtMillis = now
+                    )
+                } else {
+                    createdAnyNewEpisode = true
+                    KnowledgeNode(
+                        id = epId,
+                        type = KnowledgeNodeType.EPISODE,
+                        canonicalKey = epKey,
+                        label = title,
+                        summary = summary,
+                        strength = 1.0f,
+                        confidence = 0.85f,
+                        evidenceCount = draft.items.size,
+                        firstSeenMillis = startTs,
+                        lastSeenMillis = endTs,
+                        updatedAtMillis = now
+                    )
+                }
+                store.upsertNodeSnapshot(epNode, db)
+
+                val legacyKey = "ep_${legacyKeyFmt.format(Date(startTs))}_${draft.items.size}"
+                legacyEpisodeToNewId[legacyKey] = epNode.id
+                legacyEpisodeToNewId[epKey] = epNode.id
 
                 for ((m, ts) in draft.items) {
                     val mediaId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, m.uri)
@@ -907,7 +957,7 @@ object KnowledgeGraphEngine {
 
                 if (previousEpisodeId != null) {
                     store.upsertAndReinforceEdge(
-                        sourceId = previousEpisodeId!!,
+                        sourceId = previousEpisodeId,
                         targetId = epNode.id,
                         relationType = KnowledgeRelationType.TEMPORALLY_NEXT,
                         signalConfidence = 0.90f,
@@ -919,12 +969,16 @@ object KnowledgeGraphEngine {
                 createdCount++
             }
 
-            for ((epKey, edge) in preservedNoteLinks) {
-                val epId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, epKey)
+            // Remove episodes no longer represented by the current media/timeline snapshot.
+            store.deleteNodesOfTypeExcept(KnowledgeNodeType.EPISODE, createdEpisodeIds, db)
+
+            for ((oldKey, edge) in preservedNoteLinks) {
+                val epId = legacyEpisodeToNewId[oldKey]
+                    ?: KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, oldKey)
                 if (epId in createdEpisodeIds) {
                     store.upsertAndReinforceEdge(
                         sourceId = edge.sourceId,
-                        targetId = edge.targetId,
+                        targetId = epId,
                         relationType = edge.relationType,
                         signalConfidence = edge.confidence,
                         weightDelta = 0.1f,
@@ -936,7 +990,7 @@ object KnowledgeGraphEngine {
             }
         }
 
-        if (createdCount > 0) {
+        if (createdAnyNewEpisode) {
             store.recordEvolutionEvent(
                 eventType = KnowledgeEvolutionType.EPISODE_CONSOLIDATED,
                 summary = "Consolidated $createdCount episodic ${if (createdCount == 1) "chapter" else "chapters"} across your timeline"
@@ -1221,6 +1275,12 @@ object KnowledgeGraphEngine {
         }
 
         val client = CustomAiClient()
+        if (groundedClaims.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException("No verified source-backed claims are available. Re-run Knowledge indexing with readable OCR before synthesizing factual insights.")
+            )
+        }
+
         if (groundedClaims.isNotEmpty()) {
             val topEdges = store.getEdgesAmong(topNodes.mapTo(HashSet()) { it.id })
                 .sortedByDescending { it.effectiveWeight(now) }
@@ -1232,7 +1292,10 @@ object KnowledgeGraphEngine {
                 groundedClaims.forEachIndexed { idx, gc ->
                     val quotePart = gc.evidence?.quote?.takeIf { it.isNotBlank() }?.let { " | Evidence: \"${it.take(140)}\"" }.orEmpty()
                     val mod = gc.evidence?.modality?.displayLabel ?: "Extracted"
-                    appendLine("[E$idx] ($mod) ${gc.claim.claimText}$quotePart")
+                    val target = gc.objectLabel.ifBlank { gc.claim.objectText }
+                    val validFrom = gc.claim.validFromMillis?.let { " from=$it" }.orEmpty()
+                    val validTo = gc.claim.validToMillis?.let { " to=$it" }.orEmpty()
+                    appendLine("[E$idx] ($mod) ${gc.subjectLabel} --${gc.claim.predicate}--> $target; status=${gc.claim.assertionStatus}$validFrom$validTo; ${gc.claim.claimText}$quotePart")
                 }
                 if (topEdges.isNotEmpty()) {
                     appendLine("\nKey graph connections:")
@@ -1248,16 +1311,13 @@ object KnowledgeGraphEngine {
             return@withContext client.synthesizeGroundedKnowledgeInsights(evidenceBrief, aiConfig).map { synthesized ->
                 val insights = synthesized.mapIndexedNotNull { idx, item ->
                     val validClaims = item.evidenceIndices.mapNotNull { groundedClaims.getOrNull(it) }
+                    if (validClaims.isEmpty()) return@mapIndexedNotNull null
                     val citedUris = validClaims.map { it.claim.mediaUri }.distinct()
                     val citedNodeIds = validClaims
                         .flatMap { listOfNotNull(it.claim.subjectNodeId, it.claim.objectNodeId) }
                         .distinct()
-                        .ifEmpty { topNodes.take(3).map { it.id } }
-                    val groundedConf = if (validClaims.isNotEmpty()) {
-                        validClaims.map { it.claim.confidence }.average().toFloat().coerceIn(0.70f, 0.96f)
-                    } else {
-                        0.72f
-                    }
+                    val groundedConf = validClaims.map { it.claim.confidence }
+                        .average().toFloat().coerceIn(0.70f, 0.96f)
                     KnowledgeInsight(
                         id = "ai_synthesis_${now}_$idx",
                         title = item.title,

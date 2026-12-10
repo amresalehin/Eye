@@ -138,6 +138,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 quote TEXT NOT NULL,
                 bbox_json TEXT,
                 extractor_version TEXT NOT NULL DEFAULT 'v2',
+                extractor_id TEXT NOT NULL DEFAULT '',
+                validation_status TEXT NOT NULL DEFAULT 'unverified',
                 confidence REAL NOT NULL DEFAULT 0.75,
                 observed_at_millis INTEGER NOT NULL DEFAULT 0
             )
@@ -154,6 +156,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 object_text TEXT NOT NULL DEFAULT '',
                 claim_text TEXT NOT NULL,
                 evidence_id TEXT NOT NULL,
+                assertion_status TEXT NOT NULL DEFAULT 'asserted',
+                valid_from_millis INTEGER,
+                valid_to_millis INTEGER,
                 confidence REAL NOT NULL DEFAULT 0.75,
                 observed_at_millis INTEGER NOT NULL DEFAULT 0
             )
@@ -202,6 +207,18 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             db.delete(TABLE_INSIGHTS, "is_user_authored = 0 AND is_pinned = 0", null)
             db.delete(TABLE_INGESTED, null, null)
             db.delete(TABLE_FAILURES, null, null)
+        }
+        if (oldVersion < 3) {
+            if (!hasColumn(db, TABLE_EVIDENCE, "extractor_id")) db.execSQL("ALTER TABLE $TABLE_EVIDENCE ADD COLUMN extractor_id TEXT NOT NULL DEFAULT ''")
+            if (!hasColumn(db, TABLE_EVIDENCE, "validation_status")) db.execSQL("ALTER TABLE $TABLE_EVIDENCE ADD COLUMN validation_status TEXT NOT NULL DEFAULT 'unverified'")
+            if (!hasColumn(db, TABLE_CLAIMS, "assertion_status")) db.execSQL("ALTER TABLE $TABLE_CLAIMS ADD COLUMN assertion_status TEXT NOT NULL DEFAULT 'asserted'")
+            if (!hasColumn(db, TABLE_CLAIMS, "valid_from_millis")) db.execSQL("ALTER TABLE $TABLE_CLAIMS ADD COLUMN valid_from_millis INTEGER")
+            if (!hasColumn(db, TABLE_CLAIMS, "valid_to_millis")) db.execSQL("ALTER TABLE $TABLE_CLAIMS ADD COLUMN valid_to_millis INTEGER")
+
+            // Legacy generic edges collapsed distinct predicates and had no per-claim ownership.
+            db.delete(TABLE_EDGES, "relation_type = ?", arrayOf(KnowledgeRelationType.REINFORCES.id))
+            // Re-ingest once to classify existing evidence instead of trusting unverified legacy rows.
+            db.delete(TABLE_INGESTED, null, null)
         }
     }
 
@@ -420,7 +437,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         val list = ArrayList<GroundedClaim>()
         readableDatabase.rawQuery(
             """
-            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
+            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.extractor_id, e.validation_status, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
                    sn.label AS subject_label, onode.label AS object_label
             FROM $TABLE_CLAIMS c
             LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
@@ -441,7 +458,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         val list = ArrayList<GroundedClaim>()
         readableDatabase.rawQuery(
             """
-            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
+            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.extractor_id, e.validation_status, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
                    sn.label AS subject_label, onode.label AS object_label
             FROM $TABLE_CLAIMS c
             LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
@@ -462,10 +479,11 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         val list = ArrayList<GroundedClaim>()
         readableDatabase.rawQuery(
             """
-            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
+            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.extractor_id, e.validation_status, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
                    sn.label AS subject_label, onode.label AS object_label
             FROM $TABLE_CLAIMS c
             LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
+            WHERE e.validation_status IN ('verified_ocr', 'user_provided')
             LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
             LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
             ORDER BY c.confidence DESC, c.observed_at_millis DESC
@@ -520,13 +538,14 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         args.add("400")
         readableDatabase.rawQuery(
             """
-            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
+            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.extractor_id, e.validation_status, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
                    sn.label AS subject_label, onode.label AS object_label
             FROM $TABLE_CLAIMS c
             LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
             LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
             LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
-            WHERE ${whereClauses.joinToString(" OR ")}
+            WHERE e.validation_status IN ('verified_ocr', 'user_provided')
+              AND (${whereClauses.joinToString(" OR ")})
             ORDER BY c.confidence DESC, c.observed_at_millis DESC
             LIMIT ?
             """.trimIndent(),
@@ -911,6 +930,42 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
+    fun upsertNodeSnapshot(node: KnowledgeNode, db: SQLiteDatabase = writableDatabase) {
+        db.insertWithOnConflict(TABLE_NODES, null, node.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun deleteEdgesForNodes(nodeIds: Collection<String>, db: SQLiteDatabase = writableDatabase) {
+        nodeIds.distinct().chunked(400).forEach { chunk ->
+            if (chunk.isEmpty()) return@forEach
+            val placeholders = chunk.joinToString(",") { "?" }
+            val args = chunk.toTypedArray()
+            db.delete(TABLE_EDGES, "source_id IN ($placeholders) OR target_id IN ($placeholders)", args + args)
+        }
+    }
+
+    @Synchronized
+    fun deleteNodesOfTypeExcept(
+        type: KnowledgeNodeType,
+        keepNodeIds: Set<String>,
+        db: SQLiteDatabase = writableDatabase
+    ) {
+        val staleIds = ArrayList<String>()
+        db.rawQuery("SELECT id FROM $TABLE_NODES WHERE type = ?", arrayOf(type.id)).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                if (id !in keepNodeIds) staleIds.add(id)
+            }
+        }
+        deleteEdgesForNodes(staleIds, db)
+        staleIds.chunked(400).forEach { chunk ->
+            if (chunk.isEmpty()) return@forEach
+            val placeholders = chunk.joinToString(",") { "?" }
+            db.delete(TABLE_NODES, "id IN ($placeholders)", chunk.toTypedArray())
+        }
+    }
+
+    @Synchronized
     fun deleteNodesByType(type: KnowledgeNodeType, db: SQLiteDatabase = writableDatabase) {
         val ids = ArrayList<String>()
         db.rawQuery("SELECT id FROM $TABLE_NODES WHERE type = ?", arrayOf(type.id)).use { c ->
@@ -1167,6 +1222,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         put("quote", quote)
         put("bbox_json", bboxJson)
         put("extractor_version", extractorVersion)
+        put("extractor_id", extractorId)
+        put("validation_status", validationStatus)
         put("confidence", confidence)
         put("observed_at_millis", observedAtMillis)
     }
@@ -1180,6 +1237,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         put("object_text", objectText)
         put("claim_text", claimText)
         put("evidence_id", evidenceId)
+        put("assertion_status", assertionStatus)
+        put("valid_from_millis", validFromMillis)
+        put("valid_to_millis", validToMillis)
         put("confidence", confidence)
         put("observed_at_millis", observedAtMillis)
     }
@@ -1220,6 +1280,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         quote = getString(getColumnIndexOrThrow("quote")),
         bboxJson = getColumnIndex("bbox_json").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) },
         extractorVersion = getString(getColumnIndexOrThrow("extractor_version")),
+        extractorId = getColumnIndex("extractor_id").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) }.orEmpty(),
+        validationStatus = getColumnIndex("validation_status").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) }
+            ?: EvidenceValidationStatus.UNVERIFIED,
         confidence = getFloat(getColumnIndexOrThrow("confidence")),
         observedAtMillis = getLong(getColumnIndexOrThrow("observed_at_millis"))
     )
@@ -1234,6 +1297,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             objectText = getString(getColumnIndexOrThrow("object_text")),
             claimText = getString(getColumnIndexOrThrow("claim_text")),
             evidenceId = getString(getColumnIndexOrThrow("evidence_id")),
+            assertionStatus = getColumnIndex("assertion_status").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) } ?: "asserted",
+            validFromMillis = getColumnIndex("valid_from_millis").takeIf { it >= 0 && !isNull(it) }?.let { getLong(it) },
+            validToMillis = getColumnIndex("valid_to_millis").takeIf { it >= 0 && !isNull(it) }?.let { getLong(it) },
             confidence = getFloat(getColumnIndexOrThrow("confidence")),
             observedAtMillis = getLong(getColumnIndexOrThrow("observed_at_millis"))
         )
@@ -1289,7 +1355,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DB_NAME = "emre_knowledge_graph.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_NODES = "kg_nodes"
         private const val TABLE_EDGES = "kg_edges"
         private const val TABLE_EVIDENCE = "kg_evidence"

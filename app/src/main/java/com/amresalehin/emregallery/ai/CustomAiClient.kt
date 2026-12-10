@@ -718,7 +718,8 @@ class CustomAiClient(
         mediaUri: String,
         isVideo: Boolean,
         prompt: String,
-        config: AiConfig
+        config: AiConfig,
+        jpegBase64Override: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
@@ -735,11 +736,14 @@ class CustomAiClient(
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
             }
-            val jpegBase64 = if (isVideo) {
+            val jpegBase64 = jpegBase64Override ?: if (isVideo) {
                 null
             } else {
                 encodeImageToJpegBase64(context, mediaUri)
                     ?: error("Could not decode image for multimodal knowledge extraction.")
+            }
+            if (isVideo && jpegBase64.isNullOrBlank()) {
+                error("Video knowledge extraction requires sampled video frames.")
             }
             val adapter = selectAdapter(config.normalizedBaseUrl)
             executePrompt(

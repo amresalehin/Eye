@@ -17,6 +17,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -162,6 +163,21 @@ class KnowledgeGraphSystemTest {
             peopleLookup = { listOf("Jui") }
         )
         assertEquals("Should consolidate 2 distinct episodes (Kolkata & Darjeeling)", 2, episodeCount)
+
+        val episodesBefore = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 10)
+        val evidenceCountsBefore = episodesBefore.associate { it.id to it.evidenceCount }
+        val rerunEpisodeCount = KnowledgeGraphEngine.consolidateEpisodes(
+            store = store,
+            media = listOf(m1, m2, m3),
+            placeLookup = { uri -> if (uri == m3.uri) "Darjeeling" else "Kolkata" },
+            peopleLookup = { listOf("Jui") }
+        )
+        assertEquals("Re-running consolidation should preserve the same episode count", episodeCount, rerunEpisodeCount)
+        val episodesAfter = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 10)
+        assertEquals("Episode IDs should remain stable across identical consolidations", evidenceCountsBefore.keys, episodesAfter.map { it.id }.toSet())
+        episodesAfter.forEach { episode ->
+            assertEquals("Episode evidence must not inflate on every sync", evidenceCountsBefore[episode.id], episode.evidenceCount)
+        }
 
         val insightsCount = KnowledgeGraphEngine.synthesizeDeterministicInsights(store, nowMillis = baseTime + 48 * 60 * 60_000L)
         assertTrue("Should synthesize longitudinal insights", insightsCount >= 2)
@@ -331,6 +347,18 @@ class KnowledgeGraphSystemTest {
 
 
     @Test
+    fun malformedOrEmptyMultimodalJsonIsRejectedForRetry() {
+        assertTrue(
+            "An empty JSON object must not be marked as successful multimodal extraction",
+            runCatching { MultimodalKnowledgeExtractor.parseMultimodalExtractionJson("{}") }.isFailure
+        )
+        assertTrue(
+            "Non-JSON model output must be rejected",
+            runCatching { MultimodalKnowledgeExtractor.parseMultimodalExtractionJson("not json") }.isFailure
+        )
+    }
+
+    @Test
     fun parsesMultimodalExtractionJsonWithEntitiesClaimsAndAliases() {
         val raw = """
             ```json
@@ -368,13 +396,15 @@ class KnowledgeGraphSystemTest {
             ```
         """.trimIndent()
 
-        val bundle = MultimodalKnowledgeExtractor.parseMultimodalExtractionJson(raw)
+        val sourceOcr = "Article 356 should be used sparingly as a measure of last resort. Sarkaria Commission (1988) on Article 356."
+        val bundle = MultimodalKnowledgeExtractor.parseMultimodalExtractionJson(raw, sourceOcrText = sourceOcr)
         assertEquals("study_note", bundle.mediaCategory)
         assertEquals(2, bundle.entities.size)
         assertEquals("Sarkaria Commission", bundle.entities[0].label)
         assertTrue("Sarkaria Report" in bundle.entities[0].aliases)
         assertEquals(1, bundle.claims.size)
         assertEquals("recommends", bundle.claims[0].predicate)
+        assertEquals(EvidenceValidationStatus.VERIFIED_OCR, bundle.claims[0].evidenceStatus)
         assertTrue(bundle.claims[0].claimText.contains("last resort"))
     }
 
@@ -383,15 +413,15 @@ class KnowledgeGraphSystemTest {
         val boxes = listOf(
             OcrTextBox(
                 text = "HbA1c",
-                points = listOf(OcrPoint(10f, 100f), OcrPoint(110f, 100f), OcrPoint(110f, 130f), OcrPoint(10f, 130f))
+                points = listOf(OcrPoint(0.01f, 0.10f), OcrPoint(0.11f, 0.10f), OcrPoint(0.11f, 0.13f), OcrPoint(0.01f, 0.13f))
             ),
             OcrTextBox(
                 text = "5.6%",
-                points = listOf(OcrPoint(260f, 102f), OcrPoint(340f, 102f), OcrPoint(340f, 130f), OcrPoint(260f, 130f))
+                points = listOf(OcrPoint(0.26f, 0.102f), OcrPoint(0.34f, 0.102f), OcrPoint(0.34f, 0.13f), OcrPoint(0.26f, 0.13f))
             ),
             OcrTextBox(
                 text = "Normal range",
-                points = listOf(OcrPoint(10f, 200f), OcrPoint(180f, 200f), OcrPoint(180f, 230f), OcrPoint(10f, 230f))
+                points = listOf(OcrPoint(0.01f, 0.20f), OcrPoint(0.18f, 0.20f), OcrPoint(0.18f, 0.23f), OcrPoint(0.01f, 0.23f))
             )
         )
         val result = OcrLanguageResult(
@@ -407,7 +437,12 @@ class KnowledgeGraphSystemTest {
 
         val bboxJson = MultimodalKnowledgeExtractor.findMatchingOcrBboxJson("HbA1c 5.6%", boxes)
         assertNotNull("Matching quote should return grounded bounding box JSON", bboxJson)
-        assertTrue(bboxJson!!.contains("x1") && bboxJson.contains("y1"))
+        val coordinates = JSONObject(bboxJson!!)
+        assertTrue(coordinates.getDouble("x1") in 0.0..1.0)
+        assertTrue(coordinates.getDouble("y1") in 0.0..1.0)
+        assertTrue(coordinates.getDouble("x2") in 0.0..1.0)
+        assertTrue(coordinates.getDouble("y2") in 0.0..1.0)
+        assertEquals(null, MultimodalKnowledgeExtractor.findMatchingOcrBboxJson("HbA1c is 5.6%", boxes))
     }
 
     @Test
@@ -501,11 +536,18 @@ class KnowledgeGraphSystemTest {
             modality = KnowledgeModality.MULTIMODAL_AI,
             extractorVersion = "v2-test"
         )
-        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m1, extractedBundle = bundle)
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m1,
+            ocrText = "Indian Polity - Rs 795",
+            extractedBundle = bundle
+        )
 
         val claims = store.getGroundedClaimsForMedia(m1.uri)
         assertEquals(1, claims.size)
         assertEquals("Indian Polity - Rs 795", claims[0].evidence?.quote)
+        assertEquals(EvidenceValidationStatus.VERIFIED_OCR, claims[0].evidence?.validationStatus)
+        assertEquals("cost", claims[0].claim.predicate)
 
         val contextBrief = recall.buildGroundedGraphContext("Indian Polity", listOf(m1.uri))
         assertTrue("Graph context should include grounded claims section", contextBrief.contains("Grounded factual claims"))
@@ -530,6 +572,101 @@ class KnowledgeGraphSystemTest {
         assertEquals(1, parsed.size)
         assertEquals("Constitutional Law Focus", parsed[0].title)
         assertEquals(listOf(0, 3), parsed[0].evidenceIndices)
+    }
+
+    @Test
+    fun unverifiedGeneratedQuoteIsNotAcceptedAsSourceEvidence() {
+        val item = sampleMedia(730L, "IMG_730.jpg", 1_770_000_000_000L)
+        val bundle = ExtractedKnowledgeBundle(
+            mediaCategory = "document",
+            entities = listOf(ExtractedEntity(label = "Marie Curie")),
+            claims = listOf(
+                ExtractedClaim(
+                    subject = "Marie Curie",
+                    predicate = "discovered",
+                    objectValue = "Polonium",
+                    claimText = "Marie Curie discovered polonium.",
+                    quote = "Invented supporting quotation",
+                    confidence = 0.99f
+                )
+            ),
+            modality = KnowledgeModality.MULTIMODAL_AI,
+            extractorVersion = "test"
+        )
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = item,
+            ocrText = "Only the actual source text is present here.",
+            extractedBundle = bundle
+        )
+
+        val claim = store.getGroundedClaimsForMedia(item.uri).single()
+        assertEquals(EvidenceValidationStatus.UNVERIFIED_VISUAL, claim.evidence?.validationStatus)
+        assertTrue("Unverified claims must not be returned as grounded search results",
+            store.searchGroundedClaims("Marie Curie discovered polonium", listOf("Marie", "Curie", "polonium")).isEmpty())
+        assertTrue("Unverified claims must not be promoted into AI synthesis inputs",
+            store.getTopGroundedClaims(limit = 20).isEmpty())
+    }
+
+    @Test
+    fun differentPredicatesRemainSeparateAtomicClaims() {
+        val item = sampleMedia(731L, "IMG_731.jpg", 1_770_000_100_000L)
+        val sourceText = "Marie Curie studied polonium. Marie Curie discovered polonium."
+        val bundle = ExtractedKnowledgeBundle(
+            mediaCategory = "study_note",
+            entities = listOf(
+                ExtractedEntity(label = "Marie Curie", type = KnowledgeNodeType.PERSON),
+                ExtractedEntity(label = "Polonium", type = KnowledgeNodeType.CONCEPT)
+            ),
+            claims = listOf(
+                ExtractedClaim(
+                    subject = "Marie Curie",
+                    predicate = "studied",
+                    objectValue = "Polonium",
+                    claimText = "Marie Curie studied polonium.",
+                    quote = "Marie Curie studied polonium."
+                ),
+                ExtractedClaim(
+                    subject = "Marie Curie",
+                    predicate = "discovered",
+                    objectValue = "Polonium",
+                    claimText = "Marie Curie discovered polonium.",
+                    quote = "Marie Curie discovered polonium."
+                )
+            ),
+            modality = KnowledgeModality.MULTIMODAL_AI,
+            extractorVersion = "test"
+        )
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = item, ocrText = sourceText, extractedBundle = bundle)
+
+        val claims = store.getGroundedClaimsForMedia(item.uri)
+        assertEquals(2, claims.size)
+        assertEquals(setOf("studied", "discovered"), claims.map { it.claim.predicate }.toSet())
+        val subjectId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, "Marie Curie")
+        val objectId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Polonium")
+        assertFalse(
+            "The graph must not replace specific factual predicates with a generic REINFORCES edge",
+            store.getNeighbors(subjectId).any {
+                it.node.id == objectId && it.edge.relationType == KnowledgeRelationType.REINFORCES
+            }
+        )
+    }
+
+    @Test
+    fun episodesWithSameHourAndCountDoNotCollide() {
+        val base = 1_780_000_000_000L
+        val first = sampleMedia(740L, "IMG_740.jpg", base)
+        val second = sampleMedia(741L, "IMG_741.jpg", base + 20 * 60_000L)
+        val count = KnowledgeGraphEngine.consolidateEpisodes(
+            store = store,
+            media = listOf(first, second),
+            placeLookup = { uri -> if (uri == first.uri) "Kolkata" else "Darjeeling" },
+            peopleLookup = { uri -> if (uri == first.uri) listOf("Person A") else listOf("Person B") }
+        )
+        assertEquals(2, count)
+        val episodes = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 10)
+        assertEquals(2, episodes.size)
+        assertEquals(2, episodes.map { it.id }.distinct().size)
     }
 
     @Test

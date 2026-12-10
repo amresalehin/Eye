@@ -8,6 +8,7 @@ import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.knowledge.AssociativeRecallEngine
 import com.amresalehin.emregallery.knowledge.AssociativeRecallResult
+import com.amresalehin.emregallery.knowledge.ActivatedNode
 import com.amresalehin.emregallery.knowledge.ConnectedKnowledgeNode
 import com.amresalehin.emregallery.knowledge.GroundedClaim
 import com.amresalehin.emregallery.knowledge.KnowledgeEdge
@@ -19,6 +20,10 @@ import com.amresalehin.emregallery.knowledge.KnowledgeGraphSummary
 import com.amresalehin.emregallery.knowledge.KnowledgeInsight
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
+import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -113,8 +118,45 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         recallJob = viewModelScope.launch(Dispatchers.IO) {
             delay(140L)
-            val result = recallEngine.recallForQuery(trimmed, maxConcepts = 16, maxMedia = 32, reinforceRecalled = false)
-            _uiState.update { it.copy(recallResult = result) }
+            val graphResult = recallEngine.recallForQuery(
+                trimmed,
+                maxConcepts = 16,
+                maxMedia = 32,
+                reinforceRecalled = false
+            )
+
+            // Hybrid recall: preserve graph/claim matches and add dense semantic media matches.
+            // If no local text embedding model is installed, the graph/lexical path remains usable.
+            val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+            val semanticHits = runCatching {
+                val queryVector = MediaKnowledgeEmbedder.embedQuery(appCtx, trimmed, profile)
+                if (queryVector == null) emptyList()
+                else MediaKnowledgeStore.getInstance(appCtx).searchSimilar(
+                    queryEmbedding = queryVector,
+                    minSimilarity = 0.32f,
+                    limit = 32,
+                    modelId = profile.knowledgeModelId
+                )
+            }.getOrDefault(emptyList())
+
+            val semanticMedia = semanticHits.mapNotNull { hit ->
+                val id = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, hit.mediaUri)
+                val node = store.getNode(id) ?: return@mapNotNull null
+                ActivatedNode(
+                    node = node,
+                    score = hit.similarity.coerceIn(0f, 1f),
+                    hop = 0,
+                    reason = "Semantic match · ${(hit.similarity * 100f).toInt()}%"
+                )
+            }
+            val mergedMedia = (graphResult.activatedMedia + semanticMedia)
+                .groupBy { it.node.id }
+                .values
+                .mapNotNull { matches -> matches.maxByOrNull { it.score } }
+                .sortedByDescending { it.score }
+                .take(32)
+
+            _uiState.update { it.copy(recallResult = graphResult.copy(activatedMedia = mergedMedia)) }
         }
     }
 
@@ -204,7 +246,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             val result = runCatching {
-                KnowledgeGraphEngine.syncAndConsolidate(appCtx, media, useMultimodalAi = false, folderScoped = true) { stage, _, _ ->
+                KnowledgeGraphEngine.syncAndConsolidate(appCtx, media, useMultimodalAi = true, folderScoped = true) { stage, _, _ ->
                     _uiState.update { state -> state.copy(consolidationStatus = stage) }
                 }
             }

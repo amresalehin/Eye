@@ -165,9 +165,25 @@ data class KnowledgeEvidence(
     val quote: String,
     val bboxJson: String? = null,
     val extractorVersion: String = "v2",
+    val extractorId: String = "",
+    val validationStatus: String = EvidenceValidationStatus.UNVERIFIED,
     val confidence: Float = 0.75f,
     val observedAtMillis: Long = 0L
 )
+
+/**
+ * Evidence quality is explicit. A model-generated sentence is never silently promoted
+ * to a verbatim source quotation.
+ */
+object EvidenceValidationStatus {
+    const val VERIFIED_OCR = "verified_ocr"
+    const val USER_PROVIDED = "user_provided"
+    const val UNVERIFIED_VISUAL = "unverified_visual"
+    const val UNVERIFIED = "unverified"
+
+    fun isUsableForGroundedAnswer(status: String): Boolean =
+        status == VERIFIED_OCR || status == USER_PROVIDED
+}
 
 /**
  * An atomic, evidence-grounded factual claim or relation extracted from a media item.
@@ -181,6 +197,9 @@ data class KnowledgeClaim(
     val objectText: String = "",
     val claimText: String,
     val evidenceId: String,
+    val assertionStatus: String = "asserted",
+    val validFromMillis: Long? = null,
+    val validToMillis: Long? = null,
     val confidence: Float = 0.75f,
     val observedAtMillis: Long = 0L
 )
@@ -227,6 +246,10 @@ data class ExtractedClaim(
     val objectValue: String,
     val claimText: String,
     val quote: String = "",
+    val assertionStatus: String = "asserted",
+    val validFromMillis: Long? = null,
+    val validToMillis: Long? = null,
+    val evidenceStatus: String = EvidenceValidationStatus.UNVERIFIED,
     val confidence: Float = 0.82f
 )
 
@@ -239,7 +262,8 @@ data class ExtractedKnowledgeBundle(
     val entities: List<ExtractedEntity> = emptyList(),
     val claims: List<ExtractedClaim> = emptyList(),
     val modality: KnowledgeModality = KnowledgeModality.MULTIMODAL_AI,
-    val extractorVersion: String = "multimodal_v2"
+    val extractorVersion: String = "multimodal_v2",
+    val extractorId: String = ""
 ) {
     val isEmpty: Boolean get() = summary.isBlank() && entities.isEmpty() && claims.isEmpty()
 }

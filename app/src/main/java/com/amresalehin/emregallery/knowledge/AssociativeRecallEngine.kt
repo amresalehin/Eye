@@ -334,14 +334,14 @@ class AssociativeRecallEngine(
         }
 
         val allFocusIds = (connectedEpisodes.keys + connectedPeople.keys + connectedPlaces.keys + connectedConcepts.keys).toSet()
-        val coEdges = if (allFocusIds.size >= 2) {
+        val focusEdges = if (allFocusIds.size >= 2) {
             store.getEdgesAmong(allFocusIds)
-                .filter { it.relationType == KnowledgeRelationType.CO_OCCURS_WITH || it.relationType == KnowledgeRelationType.TEMPORALLY_NEXT }
                 .sortedByDescending { it.effectiveWeight(nowMillis) }
-                .take(6)
         } else {
             emptyList()
         }
+        val coEdges = focusEdges.filter { it.relationType == KnowledgeRelationType.CO_OCCURS_WITH }.take(6)
+        val temporalEdges = focusEdges.filter { it.relationType == KnowledgeRelationType.TEMPORALLY_NEXT }.take(6)
         val focusMap = connectedEpisodes + connectedPeople + connectedPlaces + connectedConcepts
         val dateFmt = SimpleDateFormat("MMM yyyy", Locale.US)
 
@@ -356,9 +356,11 @@ class AssociativeRecallEngine(
         }
         for (uri in candidateMediaUris.take(6)) {
             if (groundedClaims.size >= 10) break
-            store.getGroundedClaimsForMedia(uri, limit = 3).forEach { gc ->
-                if (groundedClaims.size < 10) groundedClaims.putIfAbsent(gc.claim.id, gc)
-            }
+            store.getGroundedClaimsForMedia(uri, limit = 6)
+                .filter { gc -> EvidenceValidationStatus.isUsableForGroundedAnswer(gc.evidence?.validationStatus ?: EvidenceValidationStatus.UNVERIFIED) }
+                .forEach { gc ->
+                    if (groundedClaims.size < 10) groundedClaims.putIfAbsent(gc.claim.id, gc)
+                }
         }
 
         return buildString {
@@ -368,7 +370,7 @@ class AssociativeRecallEngine(
                     val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
                         ?.let { " [Evidence: \"${it.take(110)}\"]" }
                         .orEmpty()
-                    appendLine("- ${gc.claim.claimText}$quote")
+                    appendLine("- [${gc.claim.predicate}; ${gc.claim.assertionStatus}] ${gc.claim.claimText}$quote")
                 }
             }
             if (connectedEpisodes.isNotEmpty()) {
@@ -380,11 +382,19 @@ class AssociativeRecallEngine(
                 }
             }
             if (coEdges.isNotEmpty()) {
-                appendLine("Recurring connections:")
+                appendLine("Repeated co-occurrences (not factual predicates):")
                 coEdges.forEach { edge ->
                     val src = focusMap[edge.sourceId]?.label ?: return@forEach
                     val dst = focusMap[edge.targetId]?.label ?: return@forEach
-                    appendLine("- $src <-> $dst (${edge.evidenceCount} shared memories)")
+                    appendLine("- $src co-occurs with $dst (${edge.evidenceCount} shared memories)")
+                }
+            }
+            if (temporalEdges.isNotEmpty()) {
+                appendLine("Episode sequence:")
+                temporalEdges.forEach { edge ->
+                    val src = focusMap[edge.sourceId]?.label ?: return@forEach
+                    val dst = focusMap[edge.targetId]?.label ?: return@forEach
+                    appendLine("- $src was followed by $dst")
                 }
             }
             if (recall.relatedInsights.isNotEmpty()) {

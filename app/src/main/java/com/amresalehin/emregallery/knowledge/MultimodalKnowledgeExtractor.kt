@@ -1,6 +1,14 @@
 package com.amresalehin.emregallery.knowledge
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.util.Base64
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.MediaItem
@@ -10,7 +18,11 @@ import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.OcrTextBox
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -28,8 +40,8 @@ import kotlin.math.abs
  */
 object MultimodalKnowledgeExtractor {
 
-    const val VERSION_MULTIMODAL = "multimodal_v2"
-    const val VERSION_OFFLINE = "structured_offline_v2"
+    const val VERSION_MULTIMODAL = "multimodal_v3"
+    const val VERSION_OFFLINE = "structured_offline_v3"
 
     /**
      * Runs full multimodal extraction for a media item using the configured AI provider
@@ -48,6 +60,10 @@ object MultimodalKnowledgeExtractor {
         client: CustomAiClient = CustomAiClient()
     ): Result<ExtractedKnowledgeBundle> {
         val layoutOcr = formatLayoutPreservedOcr(ocrResults)
+        val videoFrameSheet = if (item.isVideo) buildVideoFrameContactSheetBase64(context, item) else null
+        if (item.isVideo && videoFrameSheet.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Could not sample readable video frames for knowledge extraction."))
+        }
         val prompt = buildMultimodalExtractionPrompt(
             item = item,
             layoutOcrText = layoutOcr,
@@ -62,9 +78,103 @@ object MultimodalKnowledgeExtractor {
             mediaUri = item.uri,
             isVideo = item.isVideo,
             prompt = prompt,
-            config = aiConfig
+            config = aiConfig,
+            jpegBase64Override = videoFrameSheet
         ).map { rawResponse ->
-            parseMultimodalExtractionJson(rawResponse)
+            parseMultimodalExtractionJson(rawResponse, sourceOcrText = layoutOcr)
+                .copy(extractorId = aiConfig.modelId.trim())
+        }
+    }
+
+    /**
+     * Samples four chronological frames and renders a bounded contact sheet for image-capable
+     * providers. Sampling is capped at 384x216 per tile to control peak memory on Android.
+     */
+    private fun buildVideoFrameContactSheetBase64(context: Context, item: MediaItem): String? {
+        val retriever = MediaMetadataRetriever()
+        val sampledFrames = ArrayList<Pair<Long, Bitmap>>(4)
+        var sheet: Bitmap? = null
+        return try {
+            retriever.setDataSource(context, Uri.parse(item.uri))
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(1L)
+            val sampleTimes = if (durationMs != null) {
+                listOf(0.08, 0.35, 0.65, 0.92)
+                    .map { (durationMs * it).toLong().coerceIn(0L, durationMs) }.distinct()
+            } else listOf(0L)
+
+            for (timeMs in sampleTimes) {
+                val decodedFrame = runCatching {
+                    retriever.getFrameAtTime(timeMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull() ?: continue
+
+                // Downscale immediately: keeping four original 4K frames alive can exhaust
+                // the memory budget on mid-range devices. Preserve the source aspect ratio.
+                val scale = minOf(
+                    1f,
+                    cellWidth.toFloat() / decodedFrame.width.coerceAtLeast(1),
+                    cellHeight.toFloat() / decodedFrame.height.coerceAtLeast(1)
+                )
+                val targetWidth = (decodedFrame.width * scale).toInt().coerceAtLeast(1)
+                val targetHeight = (decodedFrame.height * scale).toInt().coerceAtLeast(1)
+                val frame = if (targetWidth == decodedFrame.width && targetHeight == decodedFrame.height) {
+                    decodedFrame
+                } else {
+                    Bitmap.createScaledBitmap(decodedFrame, targetWidth, targetHeight, true).also {
+                        runCatching { decodedFrame.recycle() }
+                    }
+                }
+                sampledFrames.add(timeMs to frame)
+            }
+            if (sampledFrames.isEmpty()) return null
+
+            val cellWidth = 384
+            val cellHeight = 216
+            val columns = 2
+            val rows = (sampledFrames.size + columns - 1) / columns
+            val contactSheet = Bitmap.createBitmap(columns * cellWidth, rows * cellHeight, Bitmap.Config.ARGB_8888)
+            sheet = contactSheet
+            val canvas = Canvas(contactSheet)
+            canvas.drawColor(Color.BLACK)
+            val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val labelBackground = Paint().apply { color = Color.argb(180, 0, 0, 0) }
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 18f
+            }
+
+            sampledFrames.forEachIndexed { index, pair ->
+                val (timeMs, frame) = pair
+                val left = (index % columns) * cellWidth
+                val top = (index / columns) * cellHeight
+                val frameLeft = left + (cellWidth - frame.width) / 2
+                val frameTop = top + (cellHeight - frame.height) / 2
+                canvas.drawBitmap(
+                    frame,
+                    null,
+                    Rect(frameLeft, frameTop, frameLeft + frame.width, frameTop + frame.height),
+                    imagePaint
+                )
+                canvas.drawRect(
+                    left.toFloat(), (top + cellHeight - 30).toFloat(),
+                    (left + cellWidth).toFloat(), (top + cellHeight).toFloat(), labelBackground
+                )
+                canvas.drawText(
+                    String.format(Locale.US, "%.1fs", timeMs / 1_000f),
+                    left + 10f, top + cellHeight - 9f, labelPaint
+                )
+            }
+
+            ByteArrayOutputStream().use { output ->
+                if (!contactSheet.compress(Bitmap.CompressFormat.JPEG, 82, output)) return null
+                Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            sampledFrames.forEach { (_, frame) -> runCatching { frame.recycle() } }
+            runCatching { sheet?.recycle() }
+            runCatching { retriever.release() }
         }
     }
 
@@ -119,44 +229,81 @@ object MultimodalKnowledgeExtractor {
      * coordinates from [OcrTextBox] polygons when grounded in OCR text.
      */
     fun findMatchingOcrBboxJson(quote: String, boxes: List<OcrTextBox>): String? {
-        val cleanQuote = quote.trim().lowercase(Locale.ROOT)
-        if (cleanQuote.length < 3 || boxes.isEmpty()) return null
-        val quoteTokens = cleanQuote
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length >= 2 }
-            .toSet()
+        val quoteTokens = tokenizeEvidenceText(quote)
+        if (quoteTokens.isEmpty() || boxes.isEmpty()) return null
 
-        val matchedBoxes = ArrayList<OcrTextBox>()
-        for (box in boxes) {
-            if (!box.isValid) continue
-            val boxText = box.text.trim().lowercase(Locale.ROOT)
-            if (boxText.length < 2) continue
-            if (cleanQuote.contains(boxText) || boxText.contains(cleanQuote)) {
-                matchedBoxes.add(box)
-                continue
-            }
-            if (quoteTokens.isNotEmpty()) {
-                val boxTokens = boxText.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }
-                if (boxTokens.isNotEmpty()) {
-                    val hits = boxTokens.count { it in quoteTokens }
-                    if (hits.toFloat() / boxTokens.size.toFloat() >= 0.6f) {
-                        matchedBoxes.add(box)
-                    }
-                }
-            }
+        data class TokenBox(val token: String, val box: OcrTextBox)
+        val orderedBoxes = boxes
+            .filter { it.isValid }
+            .sortedWith(
+                compareBy<OcrTextBox> { box -> box.points.minOf { it.y } }
+                    .thenBy { box -> box.points.minOf { it.x } }
+            )
+        val sourceTokens = orderedBoxes.flatMap { box ->
+            tokenizeEvidenceText(box.text).map { token -> TokenBox(token, box) }
         }
+        if (sourceTokens.size < quoteTokens.size) return null
+
+        // Require the complete quote as an ordered, contiguous token sequence. Partial word
+        // overlap can point a claim at unrelated text on the same page, so it is not accepted.
+        val matchStart = (0..(sourceTokens.size - quoteTokens.size)).firstOrNull { start ->
+            quoteTokens.indices.all { offset ->
+                sourceTokens[start + offset].token == quoteTokens[offset]
+            }
+        } ?: return null
+
+        val matchedBoxes = sourceTokens
+            .subList(matchStart, matchStart + quoteTokens.size)
+            .map { it.box }
+            .distinct()
         if (matchedBoxes.isEmpty()) return null
 
-        val minX = matchedBoxes.flatMap { it.points }.minOf { it.x }.coerceIn(0f, 1f)
-        val minY = matchedBoxes.flatMap { it.points }.minOf { it.y }.coerceIn(0f, 1f)
-        val maxX = matchedBoxes.flatMap { it.points }.maxOf { it.x }.coerceIn(0f, 1f)
-        val maxY = matchedBoxes.flatMap { it.points }.maxOf { it.y }.coerceIn(0f, 1f)
+        val allPoints = matchedBoxes.flatMap { it.points }
+            .filter { it.x.isFinite() && it.y.isFinite() }
+        if (allPoints.isEmpty()) return null
+        val minX = allPoints.minOf { it.x }.coerceIn(0f, 1f)
+        val minY = allPoints.minOf { it.y }.coerceIn(0f, 1f)
+        val maxX = allPoints.maxOf { it.x }.coerceIn(0f, 1f)
+        val maxY = allPoints.maxOf { it.y }.coerceIn(0f, 1f)
+        if (maxX <= minX || maxY <= minY) return null
+
         return JSONObject().apply {
             put("x1", String.format(Locale.US, "%.4f", minX).toDouble())
             put("y1", String.format(Locale.US, "%.4f", minY).toDouble())
             put("x2", String.format(Locale.US, "%.4f", maxX).toDouble())
             put("y2", String.format(Locale.US, "%.4f", maxY).toDouble())
         }.toString()
+    }
+
+    /**
+     * Verifies an extracted quotation against the source OCR after normalizing only case
+     * and whitespace. It deliberately does not accept paraphrases or unordered token overlap.
+     */
+    fun isQuoteGroundedInText(quote: String, sourceText: String?): Boolean {
+        val normalizedQuote = normalizeEvidenceText(quote)
+        val normalizedSource = normalizeEvidenceText(sourceText.orEmpty())
+        return normalizedQuote.length >= 4 &&
+            normalizedSource.isNotEmpty() &&
+            normalizedSource.contains(normalizedQuote)
+    }
+
+    private fun normalizeEvidenceText(value: String): String =
+        value.trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[\\s\\u00A0]+"), " ")
+
+    private fun tokenizeEvidenceText(value: String): List<String> =
+        normalizeEvidenceText(value)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.isNotBlank() }
+
+    private fun parseIsoDateMillis(value: String?): Long? {
+        val clean = value?.trim().orEmpty()
+        if (clean.isBlank() || clean.equals("null", ignoreCase = true)) return null
+        return runCatching { Instant.parse(clean).toEpochMilli() }.getOrNull()
+            ?: runCatching {
+                LocalDate.parse(clean.take(10)).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+            }.getOrNull()
     }
 
     /**
@@ -180,7 +327,11 @@ object MultimodalKnowledgeExtractor {
 
         return buildString {
             appendLine("You are an evidence-grounded multimodal personal knowledge extractor.")
-            appendLine("Analyze BOTH the image (if attached) AND the layout-preserved OCR text + metadata below.")
+            appendLine("Analyze the attached image or video-frame contact sheet together with layout-preserved OCR and metadata.")
+            if (item.isVideo) {
+                appendLine("Video frames are sampled across the clip and arranged chronologically, left-to-right then top-to-bottom.")
+                appendLine("Describe only what these sampled frames support; do not invent unseen motion, dialogue, or events between frames.")
+            }
             appendLine("Extract ONLY verifiable, high-signal entities and atomic factual claims grounded directly in what is visible or written. Never invent facts.")
             appendLine()
             appendLine("Context metadata:")
@@ -209,7 +360,7 @@ object MultimodalKnowledgeExtractor {
                     {"name": "Canonical Entity Name", "type": "concept|person|place", "aliases": ["Optional Alias"], "quote": "Exact short verbatim OCR phrase or visual cue"}
                   ],
                   "claims": [
-                    {"subject": "Entity Name", "predicate": "short_relation_verb", "object": "Target entity or value", "claim": "Complete atomic factual statement.", "quote": "Exact short verbatim OCR phrase or visual cue"}
+                    {"subject": "Entity Name", "predicate": "short_relation_verb", "object": "Target entity or value", "claim": "Complete atomic factual statement.", "quote": "Exact short verbatim OCR phrase, or a clearly visual cue", "assertion_status": "asserted|negated|uncertain", "valid_from": null, "valid_to": null}
                   ]
                 }
                 """.trimIndent()
@@ -217,7 +368,10 @@ object MultimodalKnowledgeExtractor {
             appendLine("Rules:")
             appendLine("- Extract up to 10 high-signal entities (preserve acronyms like ECG, IAS, MRI, Article 356, dosages, organizations, titles).")
             appendLine("- Extract up to 8 atomic factual claims capturing definitions, key-value facts, dosages, amounts, dates, rules, or relationships.")
-            appendLine("- Every entity and claim MUST include a short grounding quote from the OCR text or concise visual cue.")
+            appendLine("- For text evidence, quote one exact contiguous OCR phrase; never paraphrase or manufacture a quotation.")
+            appendLine("- A visual observation without an OCR quotation is allowed, but must be identified as a visual cue, not quoted text.")
+            appendLine("- Preserve explicit negation and uncertainty in assertion_status. Never convert 'may', 'not', or 'possibly' into an asserted fact.")
+            appendLine("- Only provide valid_from / valid_to when a date or interval is explicitly supported; otherwise use null.")
             appendLine("- Omit generic filler words like Photo, Image, Screenshot, Text, Page.")
         }
     }
@@ -226,11 +380,20 @@ object MultimodalKnowledgeExtractor {
      * Parses a multimodal VLM/LLM extraction JSON response resiliently into a verified
      * [ExtractedKnowledgeBundle].
      */
-    fun parseMultimodalExtractionJson(rawText: String): ExtractedKnowledgeBundle {
+    fun parseMultimodalExtractionJson(
+        rawText: String,
+        sourceOcrText: String? = null
+    ): ExtractedKnowledgeBundle {
         val cleaned = rawText
             .replace(Regex("(?s)<think>.*?</think>"), "")
             .trim()
-        val jsonObj = extractJsonObjectLenient(cleaned) ?: return ExtractedKnowledgeBundle()
+        val jsonObj = extractJsonObjectLenient(cleaned)
+            ?: throw IllegalArgumentException("The multimodal extractor did not return valid JSON.")
+        val hasExtractionSchema = jsonObj.has("category") || jsonObj.has("media_category") ||
+            jsonObj.has("summary") || jsonObj.has("entities") || jsonObj.has("claims")
+        if (!hasExtractionSchema) {
+            throw IllegalArgumentException("The multimodal extractor returned JSON without the required extraction schema.")
+        }
 
         val category = jsonObj.optString("category", "")
             .ifBlank { jsonObj.optString("media_category", "photo") }
@@ -303,9 +466,19 @@ object MultimodalKnowledgeExtractor {
             if (!seenClaimKeys.add(claimKey)) continue
 
             val quote = obj.optString("quote", "").trim().take(240)
-            val conf = obj.optDouble("confidence", if (quote.isNotBlank()) 0.86 else 0.74)
+            val evidenceStatus = when {
+                isQuoteGroundedInText(quote, sourceOcrText) -> EvidenceValidationStatus.VERIFIED_OCR
+                quote.isNotBlank() -> EvidenceValidationStatus.UNVERIFIED_VISUAL
+                else -> EvidenceValidationStatus.UNVERIFIED
+            }
+            val assertionStatus = when (obj.optString("assertion_status", "asserted").trim().lowercase(Locale.ROOT)) {
+                "negated", "false", "denied" -> "negated"
+                "uncertain", "suspected", "possible" -> "uncertain"
+                else -> "asserted"
+            }
+            val conf = obj.optDouble("confidence", if (evidenceStatus == EvidenceValidationStatus.VERIFIED_OCR) 0.86 else 0.60)
                 .toFloat()
-                .coerceIn(0.45f, 0.98f)
+                .coerceIn(0.10f, 0.95f)
 
             claims.add(
                 ExtractedClaim(
@@ -313,7 +486,11 @@ object MultimodalKnowledgeExtractor {
                     predicate = predicate,
                     objectValue = objectVal,
                     claimText = claimText,
-                    quote = quote.ifBlank { claimText },
+                    quote = quote,
+                    assertionStatus = assertionStatus,
+                    validFromMillis = parseIsoDateMillis(obj.optString("valid_from", "")),
+                    validToMillis = parseIsoDateMillis(obj.optString("valid_to", "")),
+                    evidenceStatus = evidenceStatus,
                     confidence = conf
                 )
             )

@@ -988,7 +988,7 @@ class IndexingForegroundService : Service() {
                 },
                 onProgress = { stage, done, itemTotal ->
                     val notifText = if (itemTotal > 0) "$stage ($done/$itemTotal)" else stage
-                    notifyProgress("Knowledge extraction", notifText, done, itemTotal)
+                    refreshNotification(notifText)
                 }
             )
             updateState(

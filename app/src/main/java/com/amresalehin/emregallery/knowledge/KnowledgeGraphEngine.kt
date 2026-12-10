@@ -14,6 +14,7 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.OcrResultStore
+import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.OcrTextBox
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
@@ -629,7 +630,7 @@ object KnowledgeGraphEngine {
                 runCatching { TesseractOcr.readCachedResults(appCtx, Uri.parse(item.uri)) }.getOrDefault(emptyList())
             }
             val ocrText = MultimodalKnowledgeExtractor.formatLayoutPreservedOcr(ocrResults).ifBlank { null }
-            val ocrBoxes = ocrResults.filter { it.isSuccess }.flatMap { it.boxes }
+            val ocrBoxes = ocrResults.filter { it.status == OcrResultStatus.SUCCESS }.flatMap { it.boxes }
             val place = PlaceLocationResolver.getCachedPlace(item.uri)
             val people = buildList {
                 addAll(namedPeopleByUri[item.uri].orEmpty())

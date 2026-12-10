@@ -6,6 +6,7 @@ import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.OcrTextBox
 import org.json.JSONArray
 import org.json.JSONObject
@@ -73,7 +74,7 @@ object MultimodalKnowledgeExtractor {
      */
     fun formatLayoutPreservedOcr(ocrResults: List<OcrLanguageResult>): String {
         val allBoxes = ocrResults
-            .filter { it.isSuccess }
+            .filter { it.status == OcrResultStatus.SUCCESS }
             .flatMap { it.boxes }
             .filter { it.isValid }
 
@@ -108,7 +109,7 @@ object MultimodalKnowledgeExtractor {
         }
 
         return ocrResults
-            .filter { it.isSuccess && it.text.isNotBlank() }
+            .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
             .joinToString("\n") { it.text.trim() }
             .trim()
     }

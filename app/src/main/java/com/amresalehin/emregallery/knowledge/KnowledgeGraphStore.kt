@@ -532,7 +532,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             """.trimIndent(),
             args.toTypedArray()
         ).use { c ->
-            while (c.moveToNext()) candidates.add(cursorToGroundedClaim(c))
+            while (c.moveToNext()) candidates.add(c.toGroundedClaim())
         }
         val scored = ArrayList<Pair<GroundedClaim, Float>>()
         for (gc in candidates) {

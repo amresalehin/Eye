@@ -347,7 +347,7 @@ class AssociativeRecallEngine(
 
         val queryTokens = query.trim()
             .lowercase(Locale.ROOT)
-            .split(Regex("[^\p{L}\p{N}]+"))
+            .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 2 }
             .distinct()
         val groundedClaims = LinkedHashMap<String, GroundedClaim>()
@@ -366,7 +366,7 @@ class AssociativeRecallEngine(
                 appendLine("Grounded factual claims & evidence:")
                 groundedClaims.values.take(8).forEach { gc ->
                     val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
-                        ?.let { " [Evidence: "${it.take(110)}"]" }
+                        ?.let { " [Evidence: \"${it.take(110)}\"]" }
                         .orEmpty()
                     appendLine("- ${gc.claim.claimText}$quote")
                 }

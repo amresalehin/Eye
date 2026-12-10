@@ -10,22 +10,56 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+enum class KnowledgeFieldType(val id: String) {
+    SEARCH_DOC("search_doc"),
+    CAPTION("caption"),
+    OCR("ocr");
+
+    companion object {
+        fun fromId(id: String?): KnowledgeFieldType =
+            entries.firstOrNull { it.id == id } ?: SEARCH_DOC
+    }
+}
+
 data class MediaKnowledgeDocument(
     val mediaUri: String,
     val fullText: String,
     val chunks: List<String>,
-    val contentHash: String
+    val contentHash: String,
+    val captionText: String = "",
+    val ocrChunks: List<String> = emptyList()
 )
 
 /**
  * Synthesizes a unified NotebookLM-style knowledge document for any MediaStore item
  * by combining its temporal, spatial, people, album, folder, EXIF, OCR, and AI Vision
- * signals into clean semantic text + overlapping chunks for dense vector embedding.
+ * signals into clean semantic text + overlapping chunks for dense vector embedding,
+ * while also producing isolated [captionText] and [ocrChunks] channels for noise-free
+ * cross-media knowledge linking.
  */
 object MediaKnowledgeDocumentBuilder {
 
     private const val CHUNK_WORD_LIMIT = 150
     private const val CHUNK_WORD_OVERLAP = 25
+    private const val MAX_OCR_CHANNEL_CHUNKS = 6
+
+    private val GENERIC_FOLDER_SEGMENTS = setOf(
+        "dcim", "camera", "pictures", "photos", "screenshots", "screenshot",
+        "download", "downloads", "movies", "videos", "whatsapp", "whatsapp images",
+        "whatsapp video", "telegram", "instagram", "snapchat", "facebook", "messenger",
+        "media", "images", "storage", "emulated", "0"
+    )
+
+    fun isMeaningfulFolderOrAlbumName(raw: String): Boolean {
+        val cleaned = raw.trim().trim('/')
+        if (cleaned.length < 3) return false
+        val lower = cleaned.lowercase(Locale.ROOT)
+        if (lower in GENERIC_FOLDER_SEGMENTS) return false
+        if (lower.startsWith("img_") || lower.startsWith("pxl_") || lower.startsWith("vid_") || lower.startsWith("dsc_")) {
+            return false
+        }
+        return cleaned.any { it.isLetter() }
+    }
 
     fun build(
         item: MediaItem,
@@ -41,6 +75,14 @@ object MediaKnowledgeDocumentBuilder {
         chunkWordLimit: Int = CHUNK_WORD_LIMIT,
         chunkWordOverlap: Int = CHUNK_WORD_OVERLAP
     ): MediaKnowledgeDocument {
+        val cleanAlbums = albumNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val allTags = buildList {
+            addAll(customTags)
+            if (aiAnalysis != null && aiAnalysis.isCompleted) {
+                addAll(aiAnalysis.tags)
+            }
+        }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
         val header = buildString {
             val mediaKind = when {
                 item.isVideo -> "Video"
@@ -94,17 +136,10 @@ object MediaKnowledgeDocumentBuilder {
                 append(". Faces: ").append(groupLabel)
             }
 
-            val cleanAlbums = albumNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
             if (cleanAlbums.isNotEmpty()) {
                 append(". Albums: ").append(cleanAlbums.joinToString(", "))
             }
 
-            val allTags = buildList {
-                addAll(customTags)
-                if (aiAnalysis != null && aiAnalysis.isCompleted) {
-                    addAll(aiAnalysis.tags)
-                }
-            }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
             if (allTags.isNotEmpty()) {
                 append(". Tags: ").append(allTags.joinToString(", "))
             }
@@ -139,13 +174,78 @@ object MediaKnowledgeDocumentBuilder {
             chunkWordLimit = chunkWordLimit,
             chunkWordOverlap = chunkWordOverlap
         )
-        val hash = sha256Hex(fullText)
+
+        // Isolated CAPTION channel: title, description, tags, collections, meaningful folder/album names
+        // (excludes generic filenames, EXIF camera, dates, and raw person names).
+        val meaningfulFolderSegment = item.relativePath
+            .trim()
+            .trim('/')
+            .split('/')
+            .lastOrNull { isMeaningfulFolderOrAlbumName(it) }
+            ?.replace('_', ' ')
+            ?.replace('-', ' ')
+        val meaningfulAlbums = cleanAlbums.filter { isMeaningfulFolderOrAlbumName(it) }
+        val captionText = buildString {
+            if (aiAnalysis != null && aiAnalysis.isCompleted) {
+                if (aiAnalysis.title.isNotBlank()) append(aiAnalysis.title.trim()).append(". ")
+                if (aiAnalysis.description.isNotBlank()) append(aiAnalysis.description.trim()).append(". ")
+                if (aiAnalysis.suggestedCollections.isNotEmpty()) {
+                    append("Collections: ").append(aiAnalysis.suggestedCollections.joinToString(", ")).append(". ")
+                }
+            }
+            if (allTags.isNotEmpty()) {
+                append("Tags: ").append(allTags.joinToString(", ")).append(". ")
+            }
+            if (meaningfulAlbums.isNotEmpty()) {
+                append("Albums: ").append(meaningfulAlbums.joinToString(", ")).append(". ")
+            }
+            if (!meaningfulFolderSegment.isNullOrBlank()) {
+                append("Folder: ").append(meaningfulFolderSegment).append('.')
+            }
+        }.trim()
+
+        // Isolated OCR channel: pure extracted text chunked without metadata header boilerplate.
+        val ocrChunks = chunkPureText(
+            text = cleanOcr,
+            chunkWordLimit = chunkWordLimit,
+            chunkWordOverlap = chunkWordOverlap,
+            maxChunks = MAX_OCR_CHANNEL_CHUNKS
+        )
+
+        val hash = sha256Hex("v3|$fullText|$captionText")
         return MediaKnowledgeDocument(
             mediaUri = item.uri,
             fullText = fullText,
             chunks = chunks,
-            contentHash = hash
+            contentHash = hash,
+            captionText = captionText,
+            ocrChunks = ocrChunks
         )
+    }
+
+    internal fun chunkPureText(
+        text: String,
+        chunkWordLimit: Int = CHUNK_WORD_LIMIT,
+        chunkWordOverlap: Int = CHUNK_WORD_OVERLAP,
+        maxChunks: Int = MAX_OCR_CHANNEL_CHUNKS
+    ): List<String> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        val limit = chunkWordLimit.coerceAtLeast(60)
+        if (words.size <= limit) return listOf(words.joinToString(" "))
+        val overlap = chunkWordOverlap.coerceIn(0, limit / 2)
+        val step = (limit - overlap).coerceAtLeast(20)
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < words.size && out.size < maxChunks) {
+            val end = minOf(start + limit, words.size)
+            out.add(words.subList(start, end).joinToString(" "))
+            if (end >= words.size) break
+            start += step
+        }
+        return out
     }
 
     internal fun chunkDocument(

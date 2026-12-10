@@ -60,7 +60,7 @@ fun ConnectedKnowledgeSection(
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val store = KnowledgeGraphStore.getInstance(context.applicationContext)
-                AssociativeRecallEngine(store).recallConnectedToMedia(mediaUri, maxRelatedMedia = 8)
+                AssociativeRecallEngine(store, context.applicationContext).recallConnectedToMedia(mediaUri, maxRelatedMedia = 8)
             }.getOrNull()
         }
     }

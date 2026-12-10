@@ -263,6 +263,35 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         return if (hits.size > limit) hits.subList(0, limit) else hits
     }
 
+    /**
+     * Returns an in-memory map of all cached L2-normalized visual embeddings for [modelId].
+     */
+    fun getAllVectors(modelId: String = SemanticSearchConstants.MODEL_ID): Map<String, FloatArray> =
+        loadAllVectors(modelId)
+
+    /**
+     * Finds the top visually similar items to [mediaUri] from the cached embedding index.
+     */
+    fun findSimilarToMedia(
+        mediaUri: String,
+        minSimilarity: Float = SemanticSearchConstants.DEFAULT_MIN_SIMILARITY,
+        limit: Int = 12,
+        modelId: String = SemanticSearchConstants.MODEL_ID
+    ): List<SemanticSearchHit> {
+        val vectors = loadAllVectors(modelId)
+        val queryVec = vectors[mediaUri] ?: return emptyList()
+        val hits = ArrayList<SemanticSearchHit>()
+        for ((uri, vec) in vectors) {
+            if (uri == mediaUri || vec.size != queryVec.size) continue
+            val sim = SemanticVectorMath.dotProduct(queryVec, vec)
+            if (sim >= minSimilarity) {
+                hits.add(SemanticSearchHit(mediaUri = uri, similarity = sim))
+            }
+        }
+        hits.sortByDescending { it.similarity }
+        return if (hits.size > limit) hits.subList(0, limit) else hits
+    }
+
     fun trimCache() {
         vectorCache = null
     }

@@ -2,8 +2,11 @@ package com.amresalehin.emregallery.semantic
 
 import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.CustomAiClient
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.data.MediaItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,5 +116,73 @@ class MediaKnowledgeBaseTest {
 
         assertEquals("The celebration dinner with Mom was in Kolkata on March 14, 2026.", res.answer)
         assertEquals(listOf("content://media/3", "content://media/1"), res.matchingUris)
+    }
+
+    @Test
+    fun documentBuilderIsolatesCaptionAndOcrChannelsAndPersistsSeparately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaKnowledgeStore.resetInstanceForRestore()
+        context.deleteDatabase("emre_media_knowledge.db")
+        val store = MediaKnowledgeStore.getInstance(context)
+
+        val item = MediaItem(
+            id = 77L,
+            uri = "content://media/external/images/media/77",
+            name = "IMG_20261210_110000.jpg",
+            dateAddedSeconds = 1_765_000_000L,
+            dateTakenMillis = 1_765_000_000_000L,
+            mimeType = "image/jpeg",
+            sizeBytes = 1_200_000L,
+            width = 3000,
+            height = 2000,
+            isVideo = false,
+            relativePath = "DCIM/Camera/"
+        )
+        val doc = MediaKnowledgeDocumentBuilder.build(
+            item = item,
+            placeName = "Kolkata",
+            peopleNames = listOf("Jui"),
+            customTags = listOf("Cardiology"),
+            ocrText = "Atrial fibrillation management and anticoagulation.",
+            aiAnalysis = AiMediaAnalysis(
+                mediaUri = item.uri,
+                title = "Cardiology Lecture Slide",
+                description = "ECG rhythm strip and clinical notes",
+                tags = listOf("ECG", "Medicine")
+            )
+        )
+
+        assertTrue(doc.captionText.contains("Cardiology Lecture Slide"))
+        assertTrue(doc.captionText.contains("ECG"))
+        assertFalse("Caption channel must exclude IMG_ filename noise", doc.captionText.contains("IMG_20261210"))
+        assertFalse("Caption channel must exclude generic DCIM/Camera noise", doc.captionText.contains("DCIM"))
+        assertEquals(listOf("Atrial fibrillation management and anticoagulation."), doc.ocrChunks)
+
+        val docVecs = doc.chunks.map { floatArrayOf(1f, 0f, 0f, 0f) }
+        val capVec = floatArrayOf(0f, 1f, 0f, 0f)
+        val ocrVecs = listOf(floatArrayOf(0f, 0f, 1f, 0f))
+        store.saveDocumentWithEmbeddings(
+            doc = doc,
+            chunkEmbeddings = docVecs,
+            modelId = "test-model",
+            captionEmbedding = capVec,
+            ocrEmbeddings = ocrVecs
+        )
+
+        val capMap = store.getChannelVectors("test-model", KnowledgeFieldType.CAPTION)
+        val ocrMap = store.getChannelVectors("test-model", KnowledgeFieldType.OCR)
+        assertEquals(1f, capMap[item.uri]!![1], 0.001f)
+        assertEquals(1f, ocrMap[item.uri]!![2], 0.001f)
+
+        val hits = store.searchSimilar(
+            queryEmbedding = floatArrayOf(1f, 0f, 0f, 0f),
+            minSimilarity = 0.5f,
+            modelId = "test-model"
+        )
+        assertEquals(1, hits.size)
+        assertEquals(item.uri, hits[0].mediaUri)
+
+        MediaKnowledgeStore.resetInstanceForRestore()
+        context.deleteDatabase("emre_media_knowledge.db")
     }
 }

@@ -1132,8 +1132,20 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun deleteEdgesByRelation(relationType: KnowledgeRelationType, db: SQLiteDatabase = writableDatabase) {
-        db.delete(TABLE_EDGES, "relation_type = ?", arrayOf(relationType.id))
+    fun deleteEdgesByRelation(
+        relationType: KnowledgeRelationType,
+        sourcePrefix: String? = null,
+        db: SQLiteDatabase = writableDatabase
+    ) {
+        if (sourcePrefix.isNullOrEmpty()) {
+            db.delete(TABLE_EDGES, "relation_type = ?", arrayOf(relationType.id))
+        } else {
+            db.delete(
+                TABLE_EDGES,
+                "relation_type = ? AND substr(source_id, 1, ?) = ?",
+                arrayOf(relationType.id, sourcePrefix.length.toString(), sourcePrefix)
+            )
+        }
     }
 
     @Synchronized

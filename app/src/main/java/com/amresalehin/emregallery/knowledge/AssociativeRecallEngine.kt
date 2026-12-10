@@ -1,9 +1,13 @@
 package com.amresalehin.emregallery.knowledge
 
+import android.content.Context
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Human-like associative recall via Spreading Activation over [KnowledgeGraphStore].
@@ -14,7 +18,8 @@ import java.util.Locale
  * together with human-readable association explanations.
  */
 class AssociativeRecallEngine(
-    private val store: KnowledgeGraphStore
+    private val store: KnowledgeGraphStore,
+    private val context: Context? = null
 ) {
 
     /**
@@ -264,12 +269,18 @@ class AssociativeRecallEngine(
                 KnowledgeNodeType.NOTE -> notes.add(conn.node)
                 KnowledgeNodeType.MEDIA -> {
                     if (conn.node.id != mediaNodeId) {
-                        val score = conn.edge.effectiveWeight(nowMillis) * 1.4f
+                        val boost = if (conn.edge.relationType == KnowledgeRelationType.EVOLVES_FROM) 1.55f else 1.4f
+                        val score = conn.edge.effectiveWeight(nowMillis) * boost
+                        val fallbackReason = if (conn.edge.relationType == KnowledgeRelationType.EVOLVES_FROM) {
+                            "Evolves across time"
+                        } else {
+                            "Semantically related"
+                        }
                         relatedMediaScores[conn.node.id] = MutableActivation(
                             node = conn.node,
                             score = score,
                             hop = 1,
-                            reason = conn.edge.contextNote.ifBlank { "Semantically related" }
+                            reason = conn.edge.contextNote.ifBlank { fallbackReason }
                         )
                     }
                 }
@@ -303,6 +314,51 @@ class AssociativeRecallEngine(
                     relatedMediaScores[conn.node.id] = MutableActivation(conn.node, propagated, 2, reason)
                 } else {
                     existing.score += propagated * 0.75f
+                }
+            }
+        }
+
+        // Live on-demand visual-temporal lookup: surface visually similar memories >= 24h apart
+        // even before full consolidation has run.
+        val appCtx = context?.applicationContext
+        if (appCtx != null) {
+            val focusNode = store.getNode(mediaNodeId)
+            val focusTs = focusNode?.lastSeenMillis ?: 0L
+            val profile = runCatching { SemanticIndexingSettings.getSelectedProfile(appCtx) }.getOrNull()
+            if (profile != null) {
+                val hits = runCatching {
+                    SemanticEmbeddingStore.getInstance(appCtx).findSimilarToMedia(
+                        mediaUri = mediaUri,
+                        minSimilarity = 0.72f,
+                        limit = 16,
+                        modelId = profile.visionModelId
+                    )
+                }.getOrDefault(emptyList())
+                if (hits.isNotEmpty()) {
+                    val hitIds = hits.map { KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, it.mediaUri) }
+                    val hitNodes = store.getNodesByIds(hitIds)
+                    val oneDayMillis = 86_400_000L
+                    for (hit in hits) {
+                        val hitId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, hit.mediaUri)
+                        if (hitId == mediaNodeId) continue
+                        val hitNode = hitNodes[hitId] ?: continue
+                        val gap = if (focusTs > 0L && hitNode.lastSeenMillis > 0L) abs(focusTs - hitNode.lastSeenMillis) else oneDayMillis
+                        if (gap < oneDayMillis) continue
+                        val days = (gap / oneDayMillis).coerceAtLeast(1L)
+                        val pct = (hit.similarity * 100f).toInt().coerceIn(1, 99)
+                        val score = hit.similarity * 1.45f
+                        val existing = relatedMediaScores[hitId]
+                        if (existing == null) {
+                            relatedMediaScores[hitId] = MutableActivation(
+                                node = hitNode,
+                                score = score,
+                                hop = 1,
+                                reason = "Visually similar · $pct% · ${days}d apart"
+                            )
+                        } else {
+                            existing.score = maxOf(existing.score, score) + 0.15f
+                        }
+                    }
                 }
             }
         }
@@ -417,6 +473,26 @@ class AssociativeRecallEngine(
                     val src = focusMap[edge.sourceId]?.label ?: return@forEach
                     val dst = focusMap[edge.targetId]?.label ?: return@forEach
                     appendLine("- $src <-> $dst (${edge.evidenceCount} shared memories)")
+                }
+            }
+            val evoEdges = store.getTopEdgesByRelation(KnowledgeRelationType.EVOLVES_FROM, limit = 6)
+            if (evoEdges.isNotEmpty()) {
+                val evoIds = evoEdges.flatMap { listOf(it.sourceId, it.targetId) }.toSet()
+                val evoNodes = store.getNodesByIds(evoIds)
+                val relevantEvo = evoEdges.filter { e ->
+                    val srcUri = evoNodes[e.sourceId]?.canonicalKey
+                    val dstUri = evoNodes[e.targetId]?.canonicalKey
+                    srcUri in candidateMediaUris || dstUri in candidateMediaUris ||
+                        e.sourceId in allFocusIds || e.targetId in allFocusIds
+                }
+                if (relevantEvo.isNotEmpty()) {
+                    appendLine("Temporal progression (newer -> older):")
+                    relevantEvo.take(4).forEach { e ->
+                        val s = evoNodes[e.sourceId]?.label ?: return@forEach
+                        val t = evoNodes[e.targetId]?.label ?: return@forEach
+                        val note = if (e.contextNote.isNotBlank()) " [${e.contextNote}]" else ""
+                        appendLine("- $s evolves from $t$note")
+                    }
                 }
             }
             if (recall.relatedInsights.isNotEmpty()) {

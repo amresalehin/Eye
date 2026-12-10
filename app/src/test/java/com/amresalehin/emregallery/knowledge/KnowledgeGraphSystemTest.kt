@@ -871,6 +871,119 @@ class KnowledgeGraphSystemTest {
         assertEquals(0.5f, px.x2, 0.001f)
     }
 
+    @Test
+    fun visualDriftSplitsStaticGpsEpisodesAndLinksRecurringChapters() {
+        val base = 1_760_000_000_000L
+        val m1 = sampleMedia(201L, "IMG_201.jpg", base)
+        val m2 = sampleMedia(202L, "IMG_202.jpg", base + 10 * 60_000L) // same visual scene
+        val m3 = sampleMedia(203L, "IMG_203.jpg", base + 40 * 60_000L) // +30m, sharp visual drift
+        val m4 = sampleMedia(204L, "IMG_204.jpg", base + 45 * 60_000L) // 2nd consecutive drift -> split
+        val m5 = sampleMedia(205L, "IMG_205.jpg", base + 48 * 60 * 60_000L) // +2 days, recurring scene like m1/m2
+        val m6 = sampleMedia(206L, "IMG_206.jpg", base + 48 * 60 * 60_000L + 10 * 60_000L)
+
+        val all = listOf(m1, m2, m3, m4, m5, m6)
+        all.forEach { KnowledgeGraphEngine.ingestMediaItem(store, it, placeName = "Kolkata") }
+
+        val sceneA = floatArrayOf(1f, 0f, 0f, 0f)
+        val sceneB = floatArrayOf(0f, 1f, 0f, 0f)
+        val visualVectors = mapOf(
+            m1.uri to sceneA,
+            m2.uri to sceneA,
+            m3.uri to sceneB,
+            m4.uri to sceneB,
+            m5.uri to sceneA,
+            m6.uri to sceneA
+        )
+
+        val count = KnowledgeGraphEngine.consolidateEpisodes(
+            store = store,
+            media = all,
+            placeLookup = { "Kolkata" },
+            visualVectors = visualVectors
+        )
+        assertEquals("Visual drift should split static-GPS day into 2 episodes plus 1 recurring day", 3, count)
+
+        val epEvo = store.getTopEdgesByRelation(KnowledgeRelationType.EVOLVES_FROM, limit = 10)
+        assertTrue("Recurring visual chapter across days should link via EVOLVES_FROM", epEvo.isNotEmpty())
+    }
+
+    @Test
+    fun multimodalTemporalBridgingSuppressesBurstsAndEmitsEvolvesFromAndOcrBridges() {
+        val base = 1_760_000_000_000L
+        val m1 = sampleMedia(301L, "IMG_301.jpg", base) // older document
+        val m1Burst = sampleMedia(302L, "IMG_302.jpg", base + 30_000L) // +30s burst duplicate
+        val m2 = sampleMedia(303L, "IMG_303.jpg", base + 5L * 24 * 60 * 60_000L) // +5 days updated doc
+        val m3 = sampleMedia(304L, "IMG_304.jpg", base + 10L * 24 * 60 * 60_000L) // +10 days visually diff, same OCR topic
+
+        listOf(m1, m1Burst, m2, m3).forEach {
+            KnowledgeGraphEngine.ingestMediaItem(store, it, placeName = "Kolkata")
+        }
+
+        val docVis = floatArrayOf(1f, 0f, 0f, 0f)
+        val otherVis = floatArrayOf(0f, 1f, 0f, 0f)
+        val ocrTopic = floatArrayOf(0f, 0f, 1f, 0f)
+
+        val created = KnowledgeGraphEngine.linkMultimodalTemporalNeighbors(
+            store = store,
+            media = listOf(m1, m1Burst, m2, m3),
+            visualVectors = mapOf(
+                m1.uri to docVis,
+                m1Burst.uri to docVis,
+                m2.uri to docVis,
+                m3.uri to otherVis
+            ),
+            ocrVectors = mapOf(
+                m1.uri to ocrTopic,
+                m2.uri to ocrTopic,
+                m3.uri to ocrTopic
+            )
+        )
+        assertTrue("Should create cross-day evolution and OCR topic links", created >= 2)
+
+        val evoEdges = store.getTopEdgesByRelation(KnowledgeRelationType.EVOLVES_FROM, limit = 10)
+        val m1Id = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, m1.uri)
+        val m1BurstId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, m1Burst.uri)
+        val m2Id = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, m2.uri)
+
+        assertTrue(
+            "Newer document m2 should evolve from older m1",
+            evoEdges.any { it.sourceId == m2Id && it.targetId == m1Id }
+        )
+        assertFalse(
+            "Burst duplicate m1Burst should be suppressed from graph edges",
+            evoEdges.any { it.sourceId == m1BurstId || it.targetId == m1BurstId }
+        )
+    }
+
+    @Test
+    fun conceptVectorLinkingMergesSynonymsWithoutTouchingPeople() {
+        val m = sampleMedia(401L, "IMG_401.jpg", 1_760_000_000_000L)
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m,
+            peopleNames = listOf("Jui", "Joy"),
+            customTags = listOf("Cardiac", "Heart")
+        )
+        val cardiacId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Cardiac")
+        val heartId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Heart")
+        val juiId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, "Jui")
+        val joyId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, "Joy")
+
+        val linked = KnowledgeGraphEngine.linkSemanticConceptNodes(
+            store = store,
+            conceptVectors = mapOf(
+                cardiacId to floatArrayOf(0.99f, 0.14f, 0f, 0f),
+                heartId to floatArrayOf(1.0f, 0.0f, 0f, 0f),
+                juiId to floatArrayOf(1.0f, 0f, 0f, 0f),
+                joyId to floatArrayOf(1.0f, 0f, 0f, 0f)
+            )
+        )
+        assertEquals("Only CONCEPT nodes should be linked, never PERSON nodes", 1, linked)
+        val cardiacNeighbors = store.getNeighbors(cardiacId).map { it.node.id }
+        assertTrue(heartId in cardiacNeighbors)
+        assertTrue(store.getNeighbors(juiId).none { it.node.id == joyId })
+    }
+
     private fun sampleMedia(id: Long, name: String, dateTakenMillis: Long): MediaItem = MediaItem(
         id = id,
         uri = "content://media/external/images/media/$id",

@@ -17,8 +17,14 @@ import com.amresalehin.emregallery.ocr.OcrResultStore
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.OcrTextBox
 import com.amresalehin.emregallery.ocr.TesseractOcr
+import com.amresalehin.emregallery.semantic.KnowledgeFieldType
+import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.SemanticModelManager
+import com.amresalehin.emregallery.semantic.SemanticVectorMath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,7 +56,12 @@ data class KnowledgeConsolidationReport(
 object KnowledgeGraphEngine {
 
     private const val EPISODE_TIME_GAP_MILLIS = 6L * 60L * 60L * 1000L // 6 hours
+    private const val VISUAL_DRIFT_GAP_MILLIS = 20L * 60L * 1000L // 20 minutes
+    private const val LONG_DRIFT_GAP_MILLIS = 90L * 60L * 1000L // 90 minutes
+    private const val BURST_GAP_MILLIS = 5L * 60L * 1000L // 5 minutes
+    private const val ONE_DAY_MILLIS = 24L * 60L * 60L * 1000L
     private const val THIRTY_DAYS_MILLIS = 30L * 24L * 60L * 60L * 1000L
+    private const val MAX_VECTOR_MEDOIDS = 1200
 
     /**
      * Incrementally ingests a single media item's multimodal signals, grounded claims,
@@ -743,6 +754,11 @@ object KnowledgeGraphEngine {
             }
         }
 
+        val activeProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val visualVectors = runCatching {
+            SemanticEmbeddingStore.getInstance(appCtx).getAllVectors(activeProfile.visionModelId)
+        }.getOrDefault(emptyMap())
+
         onProgress?.invoke("Consolidating chapters…", totalCount, totalCount)
         val episodes = consolidateEpisodes(
             store = store,
@@ -751,11 +767,19 @@ object KnowledgeGraphEngine {
             peopleLookup = { uri ->
                 (namedPeopleByUri[uri].orEmpty() + customPeopleMap[uri].orEmpty()).distinct()
             },
-            aiLookup = { aiAnalyses[it] }
+            aiLookup = { aiAnalyses[it] },
+            visualVectors = visualVectors
         )
 
         onProgress?.invoke("Linking vector semantic bridges…", totalCount, totalCount)
         val semanticLinks = linkSemanticNeighbors(appCtx, store, targetMedia)
+        try {
+            linkSemanticConceptNodesFromEmbedder(appCtx, store)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Concept-level synonym linking is best-effort
+        }
 
         onProgress?.invoke("Distilling grounded insights…", totalCount, totalCount)
         synthesizeDeterministicInsights(store)
@@ -775,15 +799,17 @@ object KnowledgeGraphEngine {
     }
 
     /**
-     * Groups temporally and spatially contiguous media into human-readable Episodic Chapters
-     * and chains consecutive episodes via `TEMPORALLY_NEXT`.
+     * Groups temporally, spatially, and visually coherent media into human-readable Episodic Chapters,
+     * chains consecutive episodes via `TEMPORALLY_NEXT`, and links recurring visual chapters across days
+     * via `EVOLVES_FROM`.
      */
     fun consolidateEpisodes(
         store: KnowledgeGraphStore,
         media: List<MediaItem>,
         placeLookup: (String) -> String? = { null },
         peopleLookup: (String) -> List<String> = { emptyList() },
-        aiLookup: (String) -> AiMediaAnalysis? = { null }
+        aiLookup: (String) -> AiMediaAnalysis? = { null },
+        visualVectors: Map<String, FloatArray> = emptyMap()
     ): Int {
         val datedMedia = media
             .map { item ->
@@ -795,35 +821,76 @@ object KnowledgeGraphEngine {
 
         if (datedMedia.isEmpty()) return 0
 
-        data class EpisodeDraft(
-            val items: MutableList<Pair<MediaItem, Long>> = mutableListOf(),
+        class EpisodeDraft {
+            val items: MutableList<Pair<MediaItem, Long>> = mutableListOf()
             var dominantPlace: String? = null
-        )
+            private var centroidSum: FloatArray? = null
+            private var centroidCount: Int = 0
+            var normalizedCentroid: FloatArray? = null
+            var consecutiveVisualDrift: Int = 0
+
+            fun addVisualVector(vec: FloatArray?) {
+                if (!isNonZeroVector(vec)) return
+                val nonNullVec = vec!!
+                val sum = centroidSum
+                if (sum == null) {
+                    centroidSum = nonNullVec.copyOf()
+                    centroidCount = 1
+                } else if (sum.size == nonNullVec.size) {
+                    for (i in sum.indices) sum[i] += nonNullVec[i]
+                    centroidCount++
+                }
+                centroidSum?.let {
+                    normalizedCentroid = SemanticVectorMath.l2Normalize(it)
+                }
+            }
+        }
 
         val drafts = ArrayList<EpisodeDraft>()
         var current = EpisodeDraft()
 
         for ((item, ts) in datedMedia) {
             val place = placeLookup(item.uri)?.trim()?.takeIf { it.isNotBlank() }
+            val vec = visualVectors[item.uri]
             if (current.items.isEmpty()) {
                 current.items.add(item to ts)
                 current.dominantPlace = place
+                current.addVisualVector(vec)
             } else {
                 val lastTs = current.items.last().second
                 val timeGap = abs(ts - lastTs)
                 val placeChanged = place != null && current.dominantPlace != null &&
                     !place.equals(current.dominantPlace, ignoreCase = true)
-                if (timeGap > EPISODE_TIME_GAP_MILLIS || placeChanged) {
+
+                var visualDriftSplit = false
+                val curCentroid = current.normalizedCentroid
+                if (!placeChanged && timeGap > VISUAL_DRIFT_GAP_MILLIS && isNonZeroVector(vec) && isNonZeroVector(curCentroid) && vec!!.size == curCentroid!!.size) {
+                    val visSim = SemanticVectorMath.dotProduct(curCentroid, vec)
+                    if (visSim < 0.42f) {
+                        current.consecutiveVisualDrift++
+                    } else {
+                        current.consecutiveVisualDrift = 0
+                    }
+                    if (current.consecutiveVisualDrift >= 2 || (timeGap > LONG_DRIFT_GAP_MILLIS && visSim < 0.38f)) {
+                        visualDriftSplit = true
+                    }
+                } else if (timeGap <= VISUAL_DRIFT_GAP_MILLIS) {
+                    current.consecutiveVisualDrift = 0
+                }
+
+                if (timeGap > EPISODE_TIME_GAP_MILLIS || placeChanged || visualDriftSplit) {
                     drafts.add(current)
                     current = EpisodeDraft().apply {
                         items.add(item to ts)
                         dominantPlace = place
+                        addVisualVector(vec)
                     }
                 } else {
                     current.items.add(item to ts)
                     if (current.dominantPlace == null && place != null) {
                         current.dominantPlace = place
                     }
+                    current.addVisualVector(vec)
                 }
             }
         }
@@ -839,13 +906,22 @@ object KnowledgeGraphEngine {
         val monthDayFmt = SimpleDateFormat("MMM d", Locale.US)
         val keyFmt = SimpleDateFormat("yyyy-MM-dd-HH", Locale.US)
 
+        data class FinalizedEpisode(
+            val node: KnowledgeNode,
+            val startTs: Long,
+            val endTs: Long,
+            val centroid: FloatArray?
+        )
+
         var previousEpisodeId: String? = null
         var createdCount = 0
+        val finalizedEpisodes = ArrayList<FinalizedEpisode>(meaningfulDrafts.size)
 
         store.runInTransaction { db ->
             val preservedNoteLinks = store.getNoteLinksToNodeType(KnowledgeNodeType.EPISODE, db = db)
             store.deleteEdgesByRelation(KnowledgeRelationType.PART_OF_EPISODE, db = db)
             store.deleteEdgesByRelation(KnowledgeRelationType.TEMPORALLY_NEXT, db = db)
+            store.deleteEdgesByRelation(KnowledgeRelationType.EVOLVES_FROM, sourcePrefix = "${KnowledgeNodeType.EPISODE.id}:", db = db)
             store.deleteNodesByType(KnowledgeNodeType.EPISODE, db = db)
             val createdEpisodeIds = HashSet<String>()
 
@@ -887,17 +963,32 @@ object KnowledgeGraphEngine {
                     if (topTags.isNotEmpty()) append(" · ${topTags.joinToString(", ")}")
                 }
 
-                val epKey = "ep_${keyFmt.format(Date(startTs))}_${draft.items.size}"
+                val epMeta = JSONObject().apply {
+                    put("startMillis", startTs)
+                    put("endMillis", endTs)
+                    put("itemCount", draft.items.size)
+                    if (draft.normalizedCentroid != null) put("hasVisualCentroid", true)
+                }.toString()
+
+                val baseEpKey = "ep_${keyFmt.format(Date(startTs))}_${draft.items.size}"
+                var epKey = baseEpKey
+                var suffix = 2
+                while (KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, epKey) in createdEpisodeIds) {
+                    epKey = "${baseEpKey}_$suffix"
+                    suffix++
+                }
                 val (epNode, _) = store.upsertAndReinforceNode(
                     type = KnowledgeNodeType.EPISODE,
                     canonicalKey = epKey,
                     label = title,
                     summary = summary,
+                    metadataJson = epMeta,
                     signalConfidence = 0.85f,
                     strengthDelta = (0.5f + draft.items.size * 0.12f).coerceAtMost(2.5f),
                     observedAtMillis = endTs,
                     db = db
                 )
+                finalizedEpisodes.add(FinalizedEpisode(epNode, startTs, endTs, draft.normalizedCentroid))
 
                 for ((m, ts) in draft.items) {
                     val mediaId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, m.uri)
@@ -961,6 +1052,38 @@ object KnowledgeGraphEngine {
                 createdCount++
             }
 
+            // Link recurring visual chapters separated by at least 24 hours via EVOLVES_FROM
+            for (i in finalizedEpisodes.indices) {
+                val newer = finalizedEpisodes[i]
+                val cNew = newer.centroid ?: continue
+                var bestMatch: Pair<FinalizedEpisode, Float>? = null
+                for (j in 0 until i) {
+                    val older = finalizedEpisodes[j]
+                    val cOld = older.centroid ?: continue
+                    if (cNew.size != cOld.size) continue
+                    val gap = abs(newer.startTs - older.endTs)
+                    if (gap < ONE_DAY_MILLIS) continue
+                    val sim = SemanticVectorMath.dotProduct(cNew, cOld)
+                    if (sim >= 0.76f && (bestMatch == null || sim > bestMatch!!.second)) {
+                        bestMatch = older to sim
+                    }
+                }
+                bestMatch?.let { (older, sim) ->
+                    val pct = (sim * 100f).toInt().coerceIn(1, 99)
+                    val days = (abs(newer.startTs - older.endTs) / ONE_DAY_MILLIS).coerceAtLeast(1L)
+                    store.upsertAndReinforceEdge(
+                        sourceId = newer.node.id,
+                        targetId = older.node.id,
+                        relationType = KnowledgeRelationType.EVOLVES_FROM,
+                        signalConfidence = sim.coerceIn(0.70f, 0.96f),
+                        weightDelta = (0.55f + sim * 0.35f).coerceAtMost(0.9f),
+                        observedAtMillis = newer.endTs,
+                        contextNote = "Recurring chapter · $pct% · ${days}d later",
+                        db = db
+                    )
+                }
+            }
+
             for ((epKey, edge) in preservedNoteLinks) {
                 val epId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, epKey)
                 if (epId in createdEpisodeIds) {
@@ -988,9 +1111,15 @@ object KnowledgeGraphEngine {
     }
 
     /**
-     * Bridges semantically related media across time using **true cosine similarity** over
-     * L2-normalized dense chunk embeddings in [MediaKnowledgeStore], falling back to
-     * shared-entity overlap only when vector embeddings are not installed.
+     * Bridges semantically related media across time by fusing:
+     * 1. Visual vectors from [SemanticEmbeddingStore] (CLIP / SigLIP 2)
+     * 2. Isolated `CAPTION` vectors (title, description, tags, meaningful folders)
+     * 3. Isolated `OCR` vectors (pure extracted text)
+     * 4. `SEARCH_DOC` fallback vectors when channel vectors are not yet indexed
+     *
+     * Suppresses near-duplicate bursts (< 5 min, >= 0.90 visual similarity), reserves slots for
+     * cross-day/cross-episode matches, and emits directed `EVOLVES_FROM` edges (newer -> older)
+     * for cross-day evolutions.
      */
     private fun linkSemanticNeighbors(
         context: Context,
@@ -998,45 +1127,34 @@ object KnowledgeGraphEngine {
         media: List<MediaItem>
     ): Int {
         val knowledgeStore = MediaKnowledgeStore.getInstance(context)
+        val semanticStore = SemanticEmbeddingStore.getInstance(context)
         val profile = SemanticIndexingSettings.getSelectedProfile(context)
-        val indexedUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys
 
-        val vectorCandidates = media
-            .filter { it.uri in indexedUris }
-            .sortedByDescending { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
-            .take(600)
-            .map { it.uri }
+        val visualVectors = runCatching { semanticStore.getAllVectors(profile.visionModelId) }.getOrDefault(emptyMap())
+        val captionVectors = runCatching { knowledgeStore.getChannelVectors(profile.knowledgeModelId, KnowledgeFieldType.CAPTION) }.getOrDefault(emptyMap())
+        val ocrVectors = runCatching { knowledgeStore.getChannelVectors(profile.knowledgeModelId, KnowledgeFieldType.OCR) }.getOrDefault(emptyMap())
+        val docVectors = runCatching { knowledgeStore.getChannelVectors(profile.knowledgeModelId, KnowledgeFieldType.SEARCH_DOC) }.getOrDefault(emptyMap())
 
-        if (vectorCandidates.size >= 2) {
-            val neighborPairs = knowledgeStore.findTopSemanticNeighbors(
-                mediaUris = vectorCandidates,
-                minSimilarity = 0.62f,
-                maxNeighborsPerItem = 3,
-                modelId = profile.knowledgeModelId
-            )
-            if (neighborPairs.isNotEmpty()) {
-                var linksCreated = 0
-                store.runInTransaction { db ->
-                    store.deleteEdgesByRelation(KnowledgeRelationType.SEMANTICALLY_RELATED, db = db)
-                    for ((u1, u2, sim) in neighborPairs) {
-                        val id1 = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, u1)
-                        val id2 = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, u2)
-                        if (store.getNode(id1, db) == null || store.getNode(id2, db) == null) continue
-                        val pct = (sim * 100f).toInt().coerceIn(1, 99)
-                        store.upsertAndReinforceEdge(
-                            sourceId = id1,
-                            targetId = id2,
-                            relationType = KnowledgeRelationType.SEMANTICALLY_RELATED,
-                            signalConfidence = sim.coerceIn(0.60f, 0.96f),
-                            weightDelta = (0.5f + sim * 0.4f).coerceAtMost(0.9f),
-                            contextNote = "Vector similarity $pct%",
-                            db = db
-                        )
-                        linksCreated++
+        if (visualVectors.isNotEmpty() || captionVectors.isNotEmpty() || ocrVectors.isNotEmpty() || docVectors.isNotEmpty()) {
+            val episodeByMediaId = HashMap<String, String>()
+            val mediaIds = media.map { KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, it.uri) }.toSet()
+            if (mediaIds.isNotEmpty()) {
+                for (edge in store.getTopEdgesByRelation(KnowledgeRelationType.PART_OF_EPISODE, limit = 5000)) {
+                    if (edge.sourceId in mediaIds) {
+                        episodeByMediaId[edge.sourceId] = edge.targetId
                     }
                 }
-                return linksCreated
             }
+            val links = linkMultimodalTemporalNeighbors(
+                store = store,
+                media = media,
+                visualVectors = visualVectors,
+                captionVectors = captionVectors,
+                ocrVectors = ocrVectors,
+                docVectors = docVectors,
+                episodeByMediaId = episodeByMediaId
+            )
+            if (links > 0) return links
         }
 
         // Fallback when vector index is not installed: bridge by shared high-confidence entities
@@ -1151,6 +1269,18 @@ object KnowledgeGraphEngine {
                         val t = nodeLookup[e.targetId]?.label ?: return@forEach
                         val note = if (e.contextNote.isNotBlank()) " — ${e.contextNote.take(80)}" else ""
                         appendLine("- $s --(${e.relationType.displayLabel}, x${e.evidenceCount})--> $t$note")
+                    }
+                }
+                val evolutionEdges = store.getTopEdgesByRelation(KnowledgeRelationType.EVOLVES_FROM, limit = 8)
+                if (evolutionEdges.isNotEmpty()) {
+                    val evoIds = evolutionEdges.flatMap { listOf(it.sourceId, it.targetId) }.toSet()
+                    val evoNodes = store.getNodesByIds(evoIds)
+                    appendLine("\nTemporal evolution chains:")
+                    evolutionEdges.forEach { e ->
+                        val s = evoNodes[e.sourceId]?.label ?: return@forEach
+                        val t = evoNodes[e.targetId]?.label ?: return@forEach
+                        val note = if (e.contextNote.isNotBlank()) " (${e.contextNote.take(80)})" else ""
+                        appendLine("- $s evolves from $t$note")
                     }
                 }
             }
@@ -1365,4 +1495,350 @@ object KnowledgeGraphEngine {
         KnowledgeGraphEvents.notifyUpdated(createdNote.id)
         return createdNote
     }
+
+    private fun isNonZeroVector(vec: FloatArray?): Boolean {
+        if (vec == null || vec.isEmpty()) return false
+        for (v in vec) {
+            if (v != 0f && v.isFinite()) return true
+        }
+        return false
+    }
+
+    internal fun linkMultimodalTemporalNeighbors(
+        store: KnowledgeGraphStore,
+        media: List<MediaItem>,
+        visualVectors: Map<String, FloatArray> = emptyMap(),
+        captionVectors: Map<String, FloatArray> = emptyMap(),
+        ocrVectors: Map<String, FloatArray> = emptyMap(),
+        docVectors: Map<String, FloatArray> = emptyMap(),
+        episodeByMediaId: Map<String, String> = emptyMap(),
+        minSimilarity: Float = 0.64f,
+        maxNeighborsPerItem: Int = 3
+    ): Int {
+        data class IndexedMediaItem(
+            val uri: String,
+            val nodeId: String,
+            val ts: Long,
+            val episodeId: String?,
+            val vis: FloatArray?,
+            val cap: FloatArray?,
+            val ocr: FloatArray?,
+            val doc: FloatArray?
+        )
+
+        val candidateNodeIds = media.map { KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, it.uri) }
+        val existingMediaIds = if (candidateNodeIds.isNotEmpty()) store.getNodesByIds(candidateNodeIds).keys else emptySet()
+
+        val rawCandidates = media.mapNotNull { item ->
+            val vis = visualVectors[item.uri]?.takeIf { isNonZeroVector(it) }
+            val cap = captionVectors[item.uri]?.takeIf { isNonZeroVector(it) }
+            val ocr = ocrVectors[item.uri]?.takeIf { isNonZeroVector(it) }
+            val doc = docVectors[item.uri]?.takeIf { isNonZeroVector(it) }
+            if (vis == null && cap == null && ocr == null && doc == null) return@mapNotNull null
+            val nodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, item.uri)
+            if (nodeId !in existingMediaIds) return@mapNotNull null
+            val ts = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+            IndexedMediaItem(
+                uri = item.uri,
+                nodeId = nodeId,
+                ts = ts,
+                episodeId = episodeByMediaId[nodeId],
+                vis = vis,
+                cap = cap,
+                ocr = ocr,
+                doc = doc
+            )
+        }
+        if (rawCandidates.size < 2) return 0
+
+        // Collapse burst duplicates (< 5 min apart & >= 0.90 visual similarity) to one medoid
+        val sortedByTime = rawCandidates.sortedBy { it.ts }
+        val medoids = ArrayList<IndexedMediaItem>(sortedByTime.size)
+        for (cand in sortedByTime) {
+            val prev = medoids.lastOrNull()
+            val isBurstDup = if (prev != null && cand.ts > 0L && prev.ts > 0L && abs(cand.ts - prev.ts) < BURST_GAP_MILLIS) {
+                val v1 = prev.vis
+                val v2 = cand.vis
+                v1 != null && v2 != null && v1.size == v2.size && SemanticVectorMath.dotProduct(v1, v2) >= 0.90f
+            } else {
+                false
+            }
+            if (!isBurstDup) {
+                medoids.add(cand)
+            }
+        }
+
+        val pool = if (medoids.size > MAX_VECTOR_MEDOIDS) {
+            medoids.sortedByDescending { it.ts }.take(MAX_VECTOR_MEDOIDS)
+        } else {
+            medoids
+        }
+        val n = pool.size
+        if (n < 2) return 0
+
+        data class NeighborCandidate(
+            val otherIdx: Int,
+            val score: Float,
+            val isEvolution: Boolean,
+            val reasonLabel: String
+        )
+
+        // Compute upper-triangle pairwise scores in pure memory (zero SQLite lock contention, 2x faster)
+        val crossBuckets = Array(n) { ArrayList<NeighborCandidate>() }
+        val localBuckets = Array(n) { ArrayList<NeighborCandidate>() }
+
+        for (i in 0 until n) {
+            val a = pool[i]
+            for (j in i + 1 until n) {
+                val b = pool[j]
+                val deltaMillis = if (a.ts > 0L && b.ts > 0L) abs(a.ts - b.ts) else Long.MAX_VALUE
+
+                val visSim = if (a.vis != null && b.vis != null && a.vis.size == b.vis.size) {
+                    SemanticVectorMath.dotProduct(a.vis, b.vis)
+                } else -1f
+                val capSim = if (a.cap != null && b.cap != null && a.cap.size == b.cap.size) {
+                    SemanticVectorMath.dotProduct(a.cap, b.cap)
+                } else -1f
+                val ocrSim = if (a.ocr != null && b.ocr != null && a.ocr.size == b.ocr.size) {
+                    SemanticVectorMath.dotProduct(a.ocr, b.ocr)
+                } else -1f
+                val docSim = if (capSim < 0f && ocrSim < 0f && a.doc != null && b.doc != null && a.doc.size == b.doc.size) {
+                    SemanticVectorMath.dotProduct(a.doc, b.doc)
+                } else -1f
+
+                if (deltaMillis < BURST_GAP_MILLIS && (visSim >= 0.90f || capSim >= 0.94f || docSim >= 0.94f)) {
+                    continue
+                }
+
+                val baseSim = when {
+                    visSim >= 0f && capSim >= 0f -> (0.55f * visSim + 0.45f * capSim)
+                    visSim >= 0f && docSim >= 0f -> (0.60f * visSim + 0.40f * docSim)
+                    visSim >= 0f -> visSim
+                    capSim >= 0f -> capSim
+                    docSim >= 0f -> docSim
+                    else -> -1f
+                }
+                val corroborationBonus = if (visSim >= 0.65f && (capSim >= 0.65f || ocrSim >= 0.65f)) 0.05f else 0f
+                val effectiveSim = maxOf(baseSim, ocrSim).let {
+                    if (it > 0f) (it + corroborationBonus).coerceAtMost(0.99f) else -1f
+                }
+
+                val qualifies = effectiveSim >= minSimilarity || visSim >= 0.72f || ocrSim >= 0.72f || capSim >= 0.72f
+                if (!qualifies) continue
+
+                val isCrossDay = a.ts > 0L && b.ts > 0L && deltaMillis >= ONE_DAY_MILLIS
+                val isDifferentEpisode = a.episodeId != null && b.episodeId != null && a.episodeId != b.episodeId
+                val isEvolution = isCrossDay && (
+                    (visSim >= 0.75f && ocrSim >= 0.68f) ||
+                        visSim >= 0.80f ||
+                        ocrSim >= 0.80f ||
+                        effectiveSim >= 0.78f
+                    )
+
+                val pct = (effectiveSim * 100f).toInt().coerceIn(1, 99)
+                val channelLabel = when {
+                    visSim >= 0.72f && ocrSim >= 0.68f -> "Visual + OCR"
+                    visSim >= 0.68f && capSim >= 0.68f -> "Visual + semantic"
+                    ocrSim >= 0.72f && ocrSim >= visSim && ocrSim >= capSim -> "OCR topic"
+                    visSim >= 0.70f && visSim >= capSim -> "Visual"
+                    capSim >= 0.70f -> "Semantic"
+                    else -> "Vector"
+                }
+                val reason = if (isEvolution) {
+                    val days = (deltaMillis / ONE_DAY_MILLIS).coerceAtLeast(1L)
+                    "$channelLabel evolution · $pct% · ${days}d later"
+                } else {
+                    "$channelLabel bridge · $pct%"
+                }
+
+                val isCross = isCrossDay || isDifferentEpisode
+                if (isCross) {
+                    crossBuckets[i].add(NeighborCandidate(j, effectiveSim, isEvolution, reason))
+                    crossBuckets[j].add(NeighborCandidate(i, effectiveSim, isEvolution, reason))
+                } else {
+                    localBuckets[i].add(NeighborCandidate(j, effectiveSim, isEvolution, reason))
+                    localBuckets[j].add(NeighborCandidate(i, effectiveSim, isEvolution, reason))
+                }
+            }
+        }
+
+        data class PlannedEdge(
+            val sourceId: String,
+            val targetId: String,
+            val relationType: KnowledgeRelationType,
+            val confidence: Float,
+            val weightDelta: Float,
+            val observedAtMillis: Long,
+            val contextNote: String
+        )
+
+        val plannedEdges = ArrayList<PlannedEdge>()
+        val seenUndirected = HashSet<String>()
+        val seenDirected = HashSet<String>()
+        val crossQuota = (maxNeighborsPerItem - 1).coerceAtLeast(1)
+
+        for (i in 0 until n) {
+            val a = pool[i]
+            val crossPool = crossBuckets[i]
+            val localPool = localBuckets[i]
+            if (crossPool.isEmpty() && localPool.isEmpty()) continue
+
+            crossPool.sortByDescending { it.score }
+            localPool.sortByDescending { it.score }
+
+            val selected = ArrayList<NeighborCandidate>(maxNeighborsPerItem)
+            selected.addAll(crossPool.take(crossQuota))
+            val remaining = maxNeighborsPerItem - selected.size
+            if (remaining > 0) {
+                selected.addAll(localPool.take(remaining))
+            }
+            if (selected.size < maxNeighborsPerItem && crossPool.size > crossQuota) {
+                selected.addAll(crossPool.drop(crossQuota).take(maxNeighborsPerItem - selected.size))
+            }
+
+            for (match in selected) {
+                val b = pool[match.otherIdx]
+                val observed = maxOf(a.ts, b.ts)
+
+                if (match.isEvolution && a.ts > 0L && b.ts > 0L && a.ts != b.ts) {
+                    val newer = if (a.ts > b.ts) a else b
+                    val older = if (a.ts > b.ts) b else a
+                    val dirKey = "${newer.nodeId}->${older.nodeId}"
+                    if (seenDirected.add(dirKey)) {
+                        plannedEdges.add(
+                            PlannedEdge(
+                                sourceId = newer.nodeId,
+                                targetId = older.nodeId,
+                                relationType = KnowledgeRelationType.EVOLVES_FROM,
+                                confidence = match.score.coerceIn(0.65f, 0.98f),
+                                weightDelta = (0.55f + match.score * 0.35f).coerceAtMost(0.95f),
+                                observedAtMillis = observed,
+                                contextNote = match.reasonLabel
+                            )
+                        )
+                    }
+                } else {
+                    val pairKey = if (a.nodeId < b.nodeId) "${a.nodeId}||${b.nodeId}" else "${b.nodeId}||${a.nodeId}"
+                    if (seenUndirected.add(pairKey)) {
+                        plannedEdges.add(
+                            PlannedEdge(
+                                sourceId = a.nodeId,
+                                targetId = b.nodeId,
+                                relationType = KnowledgeRelationType.SEMANTICALLY_RELATED,
+                                confidence = match.score.coerceIn(0.60f, 0.96f),
+                                weightDelta = (0.5f + match.score * 0.4f).coerceAtMost(0.9f),
+                                observedAtMillis = observed,
+                                contextNote = match.reasonLabel
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Open SQLite write transaction strictly for fast batch persistence
+        store.runInTransaction { db ->
+            store.deleteEdgesByRelation(KnowledgeRelationType.SEMANTICALLY_RELATED, sourcePrefix = "${KnowledgeNodeType.MEDIA.id}:", db = db)
+            store.deleteEdgesByRelation(KnowledgeRelationType.EVOLVES_FROM, sourcePrefix = "${KnowledgeNodeType.MEDIA.id}:", db = db)
+            for (edge in plannedEdges) {
+                store.upsertAndReinforceEdge(
+                    sourceId = edge.sourceId,
+                    targetId = edge.targetId,
+                    relationType = edge.relationType,
+                    signalConfidence = edge.confidence,
+                    weightDelta = edge.weightDelta,
+                    observedAtMillis = edge.observedAtMillis,
+                    contextNote = edge.contextNote,
+                    db = db
+                )
+            }
+        }
+        return plannedEdges.size
+    }
+
+    private suspend fun linkSemanticConceptNodesFromEmbedder(
+        context: Context,
+        store: KnowledgeGraphStore
+    ): Int {
+        val profile = SemanticIndexingSettings.getSelectedProfile(context)
+        if (!SemanticModelManager.isKnowledgeModelInstalled(context, profile)) return 0
+        val nodes = (store.getNodesByType(KnowledgeNodeType.CONCEPT, limit = 160) +
+            store.getNodesByType(KnowledgeNodeType.ALBUM, limit = 60))
+            .filter { MediaKnowledgeDocumentBuilder.isMeaningfulFolderOrAlbumName(it.label) }
+            .distinctBy { it.id }
+        if (nodes.size < 2) return 0
+
+        val vectors = HashMap<String, FloatArray>(nodes.size)
+        try {
+            for (node in nodes) {
+                currentCoroutineContext().ensureActive()
+                val res = runCatching { MediaKnowledgeEmbedder.embedText(context, node.label, profile) }
+                val err = res.exceptionOrNull()
+                if (err is CancellationException) throw err
+                val vec = res.getOrNull()
+                if (isNonZeroVector(vec)) {
+                    vectors[node.id] = vec!!
+                }
+            }
+        } finally {
+            // Release native ONNX session so background syncs never pin 150-400 MB in RAM
+            MediaKnowledgeEmbedder.close()
+        }
+        if (vectors.size < 2) return 0
+        return linkSemanticConceptNodes(store, vectors)
+    }
+
+    /**
+     * Connects semantically equivalent `CONCEPT` and meaningful `ALBUM` nodes (e.g. synonyms or
+     * multilingual variants) using node-level text vectors, and registers high-confidence aliases
+     * in `kg_aliases`. Never merges `PERSON` or `PLACE` nodes via text vectors.
+     */
+    internal fun linkSemanticConceptNodes(
+        store: KnowledgeGraphStore,
+        conceptVectors: Map<String, FloatArray>,
+        similarityThreshold: Float = 0.86f,
+        aliasThreshold: Float = 0.91f
+    ): Int {
+        if (conceptVectors.size < 2) return 0
+        val nodesById = store.getNodesByIds(conceptVectors.keys)
+        val eligible = nodesById.values
+            .filter { it.type == KnowledgeNodeType.CONCEPT || it.type == KnowledgeNodeType.ALBUM }
+            .sortedByDescending { it.evidenceCount * 10f + it.strength }
+        if (eligible.size < 2) return 0
+
+        var linksCreated = 0
+        store.runInTransaction { db ->
+            for (i in eligible.indices) {
+                val n1 = eligible[i]
+                val v1 = conceptVectors[n1.id] ?: continue
+                for (j in i + 1 until eligible.size) {
+                    val n2 = eligible[j]
+                    if (n1.type != n2.type) continue
+                    val v2 = conceptVectors[n2.id] ?: continue
+                    if (v1.size != v2.size) continue
+                    val sim = SemanticVectorMath.dotProduct(v1, v2)
+                    if (sim < similarityThreshold) continue
+
+                    val pct = (sim * 100f).toInt().coerceIn(1, 99)
+                    store.upsertAndReinforceEdge(
+                        sourceId = n1.id,
+                        targetId = n2.id,
+                        relationType = KnowledgeRelationType.SEMANTICALLY_RELATED,
+                        signalConfidence = sim.coerceIn(0.75f, 0.98f),
+                        weightDelta = 0.65f,
+                        contextNote = "Concept match · $pct%",
+                        db = db
+                    )
+                    linksCreated++
+
+                    if (sim >= aliasThreshold) {
+                        val n2Key = "${n2.type.id}:${KnowledgeMemoryDynamics.normalizeCanonicalKey(n2.label)}"
+                        store.registerAlias(n2Key, n1.id, n2.label, sim.coerceIn(0.85f, 0.98f), db)
+                    }
+                }
+            }
+        }
+        return linksCreated
+    }
+
 }

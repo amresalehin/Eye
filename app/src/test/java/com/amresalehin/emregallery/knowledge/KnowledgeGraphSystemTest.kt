@@ -631,13 +631,23 @@ class KnowledgeGraphSystemTest {
     @Test
     fun filterMediaByFoldersReturnsEmptyWhenNoFoldersSelected() {
         val m1 = sampleMedia(810L, "IMG_810.jpg", 1_760_000_000_000L)
-        val noneSelected = KnowledgeIndexingConfig(allFolders = false, selectedFolders = emptySet())
+        val noneSelected = KnowledgeIndexingSettings.filterMediaByFolders(
+            media = listOf(m1),
+            allFolders = false,
+            selectedFolders = emptySet(),
+            pathSelector = { it.relativePath }
+        )
         assertTrue(
             "allFolders=false with empty selectedFolders must return empty list",
-            KnowledgeIndexingSettings.filterMediaByFolders(listOf(m1), noneSelected).isEmpty()
+            noneSelected.isEmpty()
         )
-        val allSelected = KnowledgeIndexingConfig(allFolders = true, selectedFolders = emptySet())
-        assertEquals(1, KnowledgeIndexingSettings.filterMediaByFolders(listOf(m1), allSelected).size)
+        val allSelected = KnowledgeIndexingSettings.filterMediaByFolders(
+            media = listOf(m1),
+            allFolders = true,
+            selectedFolders = emptySet(),
+            pathSelector = { it.relativePath }
+        )
+        assertEquals(1, allSelected.size)
     }
 
     @Test

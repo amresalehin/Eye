@@ -21,6 +21,9 @@ import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -650,6 +653,46 @@ class KnowledgeGraphSystemTest {
                 it.node.id == objectId && it.edge.relationType == KnowledgeRelationType.REINFORCES
             }
         )
+    }
+
+    @Test
+    fun legacyEpisodeNoteLinksAreRemappedWithoutLosingStrength() {
+        val base = 1_780_000_000_000L
+        val first = sampleMedia(750L, "IMG_750.jpg", base)
+        val second = sampleMedia(751L, "IMG_751.jpg", base + 10 * 60_000L)
+        val legacyDateKey = SimpleDateFormat("yyyy-MM-dd-HH", Locale.US).format(Date(base))
+        val legacyEpisodeKey = "ep_${legacyDateKey}_2"
+
+        val legacyEpisode = store.upsertAndReinforceNode(
+            type = KnowledgeNodeType.EPISODE,
+            canonicalKey = legacyEpisodeKey,
+            label = "Legacy Chapter"
+        ).first
+        val note = store.upsertAndReinforceNode(
+            type = KnowledgeNodeType.NOTE,
+            canonicalKey = "migration-note",
+            label = "Migration note"
+        ).first
+        val originalLink = store.upsertAndReinforceEdge(
+            sourceId = note.id,
+            targetId = legacyEpisode.id,
+            relationType = KnowledgeRelationType.LINKED_TO,
+            signalConfidence = 0.91f,
+            weightDelta = 0.8f,
+            contextNote = "User-authored chapter link"
+        )
+
+        KnowledgeGraphEngine.consolidateEpisodes(
+            store = store,
+            media = listOf(first, second)
+        )
+
+        val newEpisode = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 10).single()
+        assertFalse("Episode migration should replace the legacy key with a stable membership ID", newEpisode.id == legacyEpisode.id)
+        val restoredLink = store.getNeighbors(note.id).single { it.node.id == newEpisode.id }.edge
+        assertEquals(originalLink.weight, restoredLink.weight, 0.0001f)
+        assertEquals(originalLink.evidenceCount, restoredLink.evidenceCount)
+        assertEquals("User-authored chapter link", restoredLink.contextNote)
     }
 
     @Test

@@ -217,8 +217,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
             // Legacy generic edges collapsed distinct predicates and had no per-claim ownership.
             db.delete(TABLE_EDGES, "relation_type = ?", arrayOf(KnowledgeRelationType.REINFORCES.id))
-            // Re-ingest once to classify existing evidence instead of trusting unverified legacy rows.
-            db.delete(TABLE_INGESTED, null, null)
+            // Retain content hashes so re-ingestion can diff/prune old direct media links, but mark
+            // old extraction modes as legacy. The v3 extractor fingerprint forces a safe refresh.
+            db.execSQL("UPDATE $TABLE_INGESTED SET extraction_mode = 'legacy_v2'")
         }
     }
 

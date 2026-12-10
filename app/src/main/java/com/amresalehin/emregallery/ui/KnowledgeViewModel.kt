@@ -144,16 +144,16 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 val node = store.getNode(id) ?: return@mapNotNull null
                 ActivatedNode(
                     node = node,
-                    score = hit.similarity.coerceIn(0f, 1f),
-                    hop = 0,
+                    activationScore = hit.similarity.coerceIn(0f, 1f),
+                    hopDistance = 0,
                     reason = "Semantic match · ${(hit.similarity * 100f).toInt()}%"
                 )
             }
             val mergedMedia = (graphResult.activatedMedia + semanticMedia)
                 .groupBy { it.node.id }
                 .values
-                .mapNotNull { matches -> matches.maxByOrNull { it.score } }
-                .sortedByDescending { it.score }
+                .mapNotNull { matches -> matches.maxByOrNull { it.activationScore } }
+                .sortedByDescending { it.activationScore }
                 .take(32)
 
             _uiState.update { it.copy(recallResult = graphResult.copy(activatedMedia = mergedMedia)) }

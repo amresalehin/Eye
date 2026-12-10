@@ -955,9 +955,10 @@ object KnowledgeGraphEngine {
                     }
                 }
 
-                if (previousEpisodeId != null) {
+                val priorEpisodeId = previousEpisodeId
+                if (priorEpisodeId != null) {
                     store.upsertAndReinforceEdge(
-                        sourceId = previousEpisodeId,
+                        sourceId = priorEpisodeId,
                         targetId = epNode.id,
                         relationType = KnowledgeRelationType.TEMPORALLY_NEXT,
                         signalConfidence = 0.90f,

@@ -103,6 +103,8 @@ object MultimodalKnowledgeExtractor {
                     .map { (durationMs * it).toLong().coerceIn(0L, durationMs) }.distinct()
             } else listOf(0L)
 
+            val cellWidth = 384
+            val cellHeight = 216
             for (timeMs in sampleTimes) {
                 val decodedFrame = runCatching {
                     retriever.getFrameAtTime(timeMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
@@ -128,8 +130,6 @@ object MultimodalKnowledgeExtractor {
             }
             if (sampledFrames.isEmpty()) return null
 
-            val cellWidth = 384
-            val cellHeight = 216
             val columns = 2
             val rows = (sampledFrames.size + columns - 1) / columns
             val contactSheet = Bitmap.createBitmap(columns * cellWidth, rows * cellHeight, Bitmap.Config.ARGB_8888)

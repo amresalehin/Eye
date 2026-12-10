@@ -280,6 +280,8 @@ fun IndexingStatusScreen(
                 onReindexKnowledge = viewModel::clearAndReindexKnowledge,
                 onRetryFailedKnowledge = viewModel::retryFailedKnowledge,
                 onClearExtractedKnowledge = viewModel::clearExtractedKnowledge,
+                onSelectProvider = viewModel::selectKnowledgeProvider,
+                onDownloadLocalVlm = viewModel::downloadLocalVlmForKnowledge,
                 onOpenAiSettings = onOpenAiSettings,
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->

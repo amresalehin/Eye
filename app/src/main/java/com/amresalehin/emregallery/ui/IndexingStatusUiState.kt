@@ -139,6 +139,12 @@ data class KnowledgeIndexingState(
     val error: String? = null,
     val hasAiProvider: Boolean = false,
     val modelId: String = "",
+    val selectedProviderId: String = "",
+    val configuredProviders: List<AiProviderProfile> = emptyList(),
+    val providersLoaded: Boolean = false,
+    val installedLocalVlmIds: Set<String> = emptySet(),
+    val downloadingLocalVlmId: String? = null,
+    val localVlmDownloadProgress: Float = 0f,
     val isAllFolders: Boolean = true,
     val selectedFolders: Set<String> = emptySet(),
     val scopedTotalMedia: Int = 0

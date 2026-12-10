@@ -569,10 +569,11 @@ object KnowledgeGraphEngine {
     suspend fun syncAndConsolidate(
         context: Context,
         media: List<MediaItem>,
-        useMultimodalAi: Boolean = false,
+        useMultimodalAi: Boolean = true,
         folderScoped: Boolean = false,
         rescanAll: Boolean = false,
         retryFailedOnly: Boolean = false,
+        aiConfigOverride: AiConfig? = null,
         awaitIfPaused: (suspend () -> Unit)? = null,
         onItemProgress: ((processed: Int, total: Int, failed: Int, currentName: String) -> Unit)? = null,
         onProgress: ((String, Int, Int) -> Unit)? = null
@@ -614,9 +615,24 @@ object KnowledgeGraphEngine {
             }
         }
         val aiAnalyses = runCatching { AiMetadataStore.getInstance(appCtx).getAllCompleted() }.getOrDefault(emptyMap())
-        val aiConfig = runCatching { AiPreferencesManager(appCtx).currentConfig() }.getOrDefault(AiConfig())
+        val aiConfig = aiConfigOverride ?: runCatching {
+            KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
+        }.getOrDefault(AiConfig())
         val canRunMultimodal = useMultimodalAi && aiConfig.enabled && aiConfig.isConfigured
-        val aiClient = if (canRunMultimodal) CustomAiClient() else null
+        if (!canRunMultimodal) {
+            return@withContext KnowledgeConsolidationReport(
+                newlyIngestedMedia = 0,
+                multimodalExtractedMedia = 0,
+                failedMediaCount = 0,
+                consolidatedEpisodes = 0,
+                semanticLinksCreated = 0,
+                insightsUpdated = 0,
+                summary = store.getSummary()
+            )
+        }
+        val aiClient = CustomAiClient()
+        val isOnDeviceVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
+        val eligibleMedia = if (isOnDeviceVlm) targetMedia.filterNot { it.isVideo } else targetMedia
 
         val faceStore = FaceClusterStore.getInstance(appCtx)
         val activeFaceEngine = FaceRecognitionSettings.getActiveEngine(appCtx)
@@ -624,7 +640,7 @@ object KnowledgeGraphEngine {
         runCatching {
             val summaries = faceStore.personSummaries(includeHidden = false, engineId = activeFaceEngine)
                 .filter { it.isNamed && it.displayName.isNotBlank() }
-            val index = faceStore.personMediaIndex(activeFaceEngine, targetMedia.filterNot { it.isVideo }.map { it.uri })
+            val index = faceStore.personMediaIndex(activeFaceEngine, eligibleMedia.filterNot { it.isVideo }.map { it.uri })
             for (summary in summaries) {
                 index[summary.id]?.mediaUris?.forEach { uri ->
                     namedPeopleByUri.getOrPut(uri) { mutableListOf() }.add(summary.displayName)
@@ -638,39 +654,28 @@ object KnowledgeGraphEngine {
         val failedUriSet = if (retryFailedOnly) store.getFailedItems().mapTo(HashSet()) { it.first } else emptySet()
 
         val itemsToProcess = if (retryFailedOnly) {
-            targetMedia.filter { it.uri in failedUriSet }
+            eligibleMedia.filter { it.uri in failedUriSet }
         } else {
-            targetMedia
+            eligibleMedia
         }
 
         var newlyIngested = 0
         var multimodalExtracted = 0
         var failedCount = 0
-        var processedCount = 0
-        val totalCount = itemsToProcess.size
-        val scopedTotalCount = targetMedia.size
-        val baseAlreadyProcessed = if (retryFailedOnly) {
-            (scopedTotalCount - totalCount).coerceAtLeast(0)
-        } else {
+        val scopedTotalCount = eligibleMedia.size
+        var completedMultimodalCount = if (rescanAll) {
             0
+        } else {
+            eligibleMedia.count { existingModes[it.uri] == KnowledgeGraphStore.MODE_MULTIMODAL }
         }
+        onItemProgress?.invoke(completedMultimodalCount, scopedTotalCount, failedCount, "")
 
         for ((idx, item) in itemsToProcess.withIndex()) {
             currentCoroutineContext().ensureActive()
             awaitIfPaused?.invoke()
 
             val alreadyMultimodal = existingModes[item.uri] == KnowledgeGraphStore.MODE_MULTIMODAL
-            val shouldRunMultimodal = canRunMultimodal &&
-                (!alreadyMultimodal || rescanAll || retryFailedOnly) &&
-                (!item.isVideo || !com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl))
-
-            // Never overwrite an already multimodal-extracted item with a metadata-only pass
-            if (alreadyMultimodal && !shouldRunMultimodal && !rescanAll && !retryFailedOnly) {
-                processedCount++
-                if (processedCount % 12 == 0 || processedCount == totalCount) {
-                    val reportedDone = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
-                    onItemProgress?.invoke(reportedDone, scopedTotalCount, failedCount, item.name)
-                }
+            if (alreadyMultimodal && !rescanAll && !retryFailedOnly) {
                 continue
             }
 
@@ -690,43 +695,39 @@ object KnowledgeGraphEngine {
             val tags = customTagsMap[item.uri].orEmpty()
             val analysis = aiAnalyses[item.uri]
 
-            var bundle: ExtractedKnowledgeBundle? = null
-            var mode = existingModes[item.uri] ?: KnowledgeGraphStore.MODE_OFFLINE
+            onItemProgress?.invoke(completedMultimodalCount, scopedTotalCount, failedCount, item.name)
+            val extractionResult = MultimodalKnowledgeExtractor.extractWithMultimodalAi(
+                context = appCtx,
+                item = item,
+                aiConfig = aiConfig,
+                ocrResults = ocrResults,
+                placeName = place,
+                peopleNames = people,
+                albumNames = albums,
+                customTags = tags,
+                aiAnalysis = analysis,
+                client = aiClient
+            )
 
-            if (shouldRunMultimodal && aiClient != null) {
-                val reportedBefore = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
-                onItemProgress?.invoke(reportedBefore, scopedTotalCount, failedCount, item.name)
-                val extractionResult = MultimodalKnowledgeExtractor.extractWithMultimodalAi(
-                    context = appCtx,
-                    item = item,
-                    aiConfig = aiConfig,
-                    ocrResults = ocrResults,
-                    placeName = place,
-                    peopleNames = people,
-                    albumNames = albums,
-                    customTags = tags,
-                    aiAnalysis = analysis,
-                    client = aiClient
-                )
-                extractionResult.onSuccess { extracted ->
-                    if (!extracted.isEmpty) {
-                        bundle = extracted
-                    }
-                    // Mark successful VLM inspection as multimodal even if the image had no extractable entities,
-                    // preventing endless re-extraction of blank/texture photos on subsequent syncs.
-                    mode = KnowledgeGraphStore.MODE_MULTIMODAL
-                    multimodalExtracted++
-                    store.clearExtractionFailure(item.uri)
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
-                    failedCount++
-                    store.recordExtractionFailure(item.uri, err.localizedMessage ?: err.javaClass.simpleName)
-                    // Keep gallery metadata (people, places, albums, user tags) up to date unless strictly retrying failed items
-                    mode = KnowledgeGraphStore.MODE_OFFLINE
+            var bundle: ExtractedKnowledgeBundle? = null
+            var extractedOk = false
+            extractionResult.onSuccess { extracted ->
+                if (!extracted.isEmpty) {
+                    bundle = extracted
                 }
+                extractedOk = true
+                multimodalExtracted++
+                if (!alreadyMultimodal || rescanAll) {
+                    completedMultimodalCount = (completedMultimodalCount + 1).coerceAtMost(scopedTotalCount)
+                }
+                store.clearExtractionFailure(item.uri)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                failedCount++
+                store.recordExtractionFailure(item.uri, err.localizedMessage ?: err.javaClass.simpleName)
             }
 
-            if (!(retryFailedOnly && mode != KnowledgeGraphStore.MODE_MULTIMODAL)) {
+            if (extractedOk) {
                 val changed = ingestMediaItem(
                     store = store,
                     item = item,
@@ -740,24 +741,13 @@ object KnowledgeGraphEngine {
                     existingHashes = if (rescanAll || retryFailedOnly) null else existingHashes,
                     extractedBundle = bundle,
                     ocrBoxes = ocrBoxes,
-                    extractionMode = mode
+                    extractionMode = KnowledgeGraphStore.MODE_MULTIMODAL
                 )
                 if (changed) newlyIngested++
             }
 
-            processedCount++
-            if (shouldRunMultimodal || processedCount % 8 == 0 || processedCount == totalCount) {
-                val reportedDone = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
-                onItemProgress?.invoke(reportedDone, scopedTotalCount, failedCount, item.name)
-            }
-            if (idx % 20 == 0 || shouldRunMultimodal) {
-                val stageLabel = if (shouldRunMultimodal) {
-                    "Extracting multimodal knowledge…"
-                } else {
-                    "Integrating memories…"
-                }
-                onProgress?.invoke(stageLabel, processedCount, totalCount)
-            }
+            onItemProgress?.invoke(completedMultimodalCount, scopedTotalCount, failedCount, item.name)
+            onProgress?.invoke("Extracting knowledge…", completedMultimodalCount, scopedTotalCount)
         }
 
         val activeProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
@@ -765,7 +755,7 @@ object KnowledgeGraphEngine {
             SemanticEmbeddingStore.getInstance(appCtx).getAllVectors(activeProfile.visionModelId)
         }.getOrDefault(emptyMap())
 
-        onProgress?.invoke("Consolidating chapters…", totalCount, totalCount)
+        onProgress?.invoke("Consolidating chapters…", scopedTotalCount, scopedTotalCount)
         val episodes = consolidateEpisodes(
             store = store,
             media = targetMedia,
@@ -777,7 +767,7 @@ object KnowledgeGraphEngine {
             visualVectors = visualVectors
         )
 
-        onProgress?.invoke("Linking vector semantic bridges…", totalCount, totalCount)
+        onProgress?.invoke("Linking vector semantic bridges…", scopedTotalCount, scopedTotalCount)
         val semanticLinks = linkSemanticNeighbors(appCtx, store, targetMedia)
         try {
             linkSemanticConceptNodesFromEmbedder(appCtx, store)
@@ -787,7 +777,7 @@ object KnowledgeGraphEngine {
             // Concept-level synonym linking is best-effort
         }
 
-        onProgress?.invoke("Distilling grounded insights…", totalCount, totalCount)
+        onProgress?.invoke("Distilling grounded insights…", scopedTotalCount, scopedTotalCount)
         synthesizeDeterministicInsights(store)
         val insightsCount = store.getInsights(limit = 40)
             .count { it.category == KnowledgeInsightCategory.AI_SYNTHESIS || it.isUserAuthored }

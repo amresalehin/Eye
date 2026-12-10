@@ -1,8 +1,14 @@
 package com.amresalehin.emregallery.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -11,6 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -80,6 +88,8 @@ fun KnowledgeIndexingCard(
     onReindexKnowledge: () -> Unit,
     onRetryFailedKnowledge: () -> Unit,
     onClearExtractedKnowledge: () -> Unit,
+    onSelectProvider: (String) -> Unit = {},
+    onDownloadLocalVlm: (com.amresalehin.emregallery.ocr.vlm.DeepReadModel) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
@@ -97,14 +107,22 @@ fun KnowledgeIndexingCard(
 
     val isRunning = knowledgeState.isRunning && !knowledgeState.isPaused
     val isPaused = knowledgeState.isRunning && knowledgeState.isPaused
-    val multimodalTarget = if (knowledgeState.multimodalEligibleTotal > 0 || countsReady) {
-        knowledgeState.multimodalEligibleTotal
-    } else {
-        scopedTotal
-    }
-    val isCompleted = !knowledgeState.isRunning && scopedTotal > 0 && knowledgeState.processed >= scopedTotal &&
-        knowledgeState.failedCount == 0 &&
-        (!knowledgeState.hasAiProvider || knowledgeState.multimodalCount >= multimodalTarget)
+    val isCompleted = !knowledgeState.isRunning &&
+        knowledgeState.hasAiProvider &&
+        scopedTotal > 0 &&
+        knowledgeState.processed >= scopedTotal &&
+        knowledgeState.failedCount == 0
+
+    val skeletonPulse = rememberInfiniteTransition(label = "knowledge_model_skeleton_pulse")
+    val skeletonAlpha by skeletonPulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "knowledge_model_skeleton_alpha"
+    )
 
     var showActionMenu by remember { mutableStateOf(false) }
 
@@ -117,7 +135,7 @@ fun KnowledgeIndexingCard(
             .testTag("knowledge_indexing_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: Knowledge Icon, Title, Stop button, Dynamic Corner Action Box, Overflow Menu
+            // Header Row: Knowledge Icon, Title, Stop button, Dynamic Corner Action Pill, Overflow Menu
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -136,32 +154,17 @@ fun KnowledgeIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Knowledge",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val modeLabel = if (knowledgeState.hasAiProvider) {
-                        knowledgeState.modelId.takeIf { it.isNotBlank() }?.let { "Multimodal · $it" } ?: "Multimodal AI"
-                    } else {
-                        "Structured Offline"
-                    }
-                    Text(
-                        text = modeLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "Knowledge",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 if (knowledgeState.isRunning) {
                     IconButton(
@@ -184,11 +187,12 @@ fun KnowledgeIndexingCard(
                     Surface(
                         onClick = {
                             when {
+                                !knowledgeState.hasAiProvider -> onOpenAiSettings?.invoke()
                                 isCompleted -> showActionMenu = true
                                 scopedTotal > 0 -> onToggleKnowledge()
                             }
                         },
-                        enabled = scopedTotal > 0,
+                        enabled = if (!knowledgeState.hasAiProvider) onOpenAiSettings != null else scopedTotal > 0,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -214,6 +218,22 @@ fun KnowledgeIndexingCard(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             when {
+                                !knowledgeState.hasAiProvider -> {
+                                    Icon(
+                                        Icons.Default.Key,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Setup",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    )
+                                }
                                 isRunning -> {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(13.dp),
@@ -270,7 +290,7 @@ fun KnowledgeIndexingCard(
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = if (knowledgeState.processed > 0 && percent in 1..99) "Start ($percent%)" else "Start",
+                                        text = if (knowledgeState.processed > 0) "Start ($percent%)" else "Start",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface
@@ -319,7 +339,7 @@ fun KnowledgeIndexingCard(
                                     else "Re-extract Selected Folders"
                                 )
                             },
-                            enabled = scopedTotal > 0,
+                            enabled = knowledgeState.hasAiProvider && scopedTotal > 0,
                             onClick = {
                                 showActionMenu = false
                                 onReindexKnowledge()
@@ -328,7 +348,7 @@ fun KnowledgeIndexingCard(
                         if (knowledgeState.failedCount > 0) {
                             DropdownMenuItem(
                                 text = { Text("Retry Failed (${knowledgeState.failedCount})") },
-                                enabled = !knowledgeState.isRunning,
+                                enabled = !knowledgeState.isRunning && knowledgeState.hasAiProvider,
                                 onClick = {
                                     showActionMenu = false
                                     onRetryFailedKnowledge()
@@ -379,34 +399,13 @@ fun KnowledgeIndexingCard(
                 }
             }
 
-            // Body: Stats summary + Folder selector matching AiIndexingCard & FaceRecognitionCard
+            // Unified Minimal Body: Folders + Model Selector (matching AiIndexingCard)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val statsLine = buildString {
-                    append("${numberFormat.format(knowledgeState.processed)} / ${numberFormat.format(scopedTotal)} indexed")
-                    if (knowledgeState.claimCount > 0 || knowledgeState.evidenceCount > 0) {
-                        append(" · ${numberFormat.format(knowledgeState.claimCount)} claims")
-                        append(" · ${numberFormat.format(knowledgeState.evidenceCount)} evidence")
-                    }
-                }
-                Text(
-                    text = if (knowledgeState.isRunning && knowledgeState.currentItemName.isNotBlank()) {
-                        "$statsLine · ${knowledgeState.currentItemName}"
-                    } else {
-                        statsLine
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
                 if (availableFolders.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -450,6 +449,8 @@ fun KnowledgeIndexingCard(
                         }
                     }
 
+                    Spacer(Modifier.height(4.dp))
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -466,6 +467,178 @@ fun KnowledgeIndexingCard(
                                 onClick = { onToggleFolder(folder.path) },
                                 testTag = "knowledge_folder_chip_${folder.path}"
                             )
+                        }
+                    }
+                }
+
+                val unconfiguredLocalVlms = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
+                    .filter { it.id !in knowledgeState.installedLocalVlmIds }
+                if (!knowledgeState.providersLoaded || knowledgeState.configuredProviders.isNotEmpty() || unconfiguredLocalVlms.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Model",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                        ) {
+                            if (!knowledgeState.providersLoaded) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp)
+                                        .testTag("knowledge_model_selector_skeleton"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(76.dp, 94.dp, 68.dp).forEachIndexed { index, width ->
+                                        Box(
+                                            modifier = Modifier
+                                                .width(width)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(
+                                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = skeletonAlpha)
+                                                )
+                                                .testTag("knowledge_model_skeleton_$index")
+                                        )
+                                    }
+                                }
+                            } else {
+                                BoxWithConstraints(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .horizontalScroll(rememberScrollState())
+                                            .widthIn(min = maxWidth),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        knowledgeState.configuredProviders.forEachIndexed { index, provider ->
+                                            if (index > 0) {
+                                                VerticalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                                    modifier = Modifier
+                                                        .fillMaxHeight(0.6f)
+                                                        .width(1.dp)
+                                                )
+                                            }
+                                            val selected = provider.id == knowledgeState.selectedProviderId
+                                            Surface(
+                                                onClick = { onSelectProvider(provider.id) },
+                                                enabled = !knowledgeState.isRunning,
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                                modifier = Modifier
+                                                    .height(38.dp)
+                                                    .widthIn(min = 72.dp, max = 160.dp)
+                                                    .testTag("knowledge_provider_" + provider.id)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(horizontal = 14.dp)
+                                                ) {
+                                                    Text(
+                                                        text = provider.name,
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        unconfiguredLocalVlms.forEachIndexed { localIdx, localModel ->
+                                            if (knowledgeState.configuredProviders.isNotEmpty() || localIdx > 0) {
+                                                VerticalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                                    modifier = Modifier
+                                                        .fillMaxHeight(0.6f)
+                                                        .width(1.dp)
+                                                )
+                                            }
+                                            val isThisDownloading = knowledgeState.downloadingLocalVlmId == localModel.id
+                                            Surface(
+                                                onClick = { onDownloadLocalVlm(localModel) },
+                                                enabled = !knowledgeState.isRunning && knowledgeState.downloadingLocalVlmId == null,
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = Color.Transparent,
+                                                modifier = Modifier
+                                                    .height(38.dp)
+                                                    .widthIn(min = 104.dp, max = 190.dp)
+                                                    .testTag("knowledge_download_${localModel.id}")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier
+                                                        .fillMaxHeight()
+                                                        .padding(horizontal = 12.dp)
+                                                ) {
+                                                    if (isThisDownloading) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(13.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        val dlPct = (knowledgeState.localVlmDownloadProgress * 100f).roundToInt()
+                                                        Text(
+                                                            text = "${localModel.shortName} · $dlPct%",
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Download,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text(
+                                                            text = "${localModel.shortName} (${localModel.approxSizeLabel})",
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Normal,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

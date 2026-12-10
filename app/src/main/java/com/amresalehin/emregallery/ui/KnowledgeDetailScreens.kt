@@ -639,7 +639,8 @@ internal fun KnowledgeUnifiedInsightsScreen(
                             category = insight.category,
                             previewMedia = previewMedia,
                             accentIndex = index,
-                            onClick = { openedInsightId = insight.id }
+                            onClick = { openedInsightId = insight.id },
+                            fallbackCoverUri = insightPreviewUris[insight.id]?.firstOrNull()
                         )
                     }
                 }
@@ -664,7 +665,8 @@ internal fun KnowledgeUnifiedInsightsScreen(
                             node = node,
                             previewMedia = previewMedia,
                             accentIndex = index + syntheses.size,
-                            onClick = { onConceptClick(node) }
+                            onClick = { onConceptClick(node) },
+                            fallbackCoverUri = nodePreviewUris[node.id]?.firstOrNull()
                         )
                     }
                 }
@@ -797,7 +799,8 @@ internal fun KnowledgePeoplePlacesScreen(
                         node = node,
                         previewMedia = previewMedia,
                         accentIndex = index,
-                        onClick = { onNodeClick(node) }
+                        onClick = { onNodeClick(node) },
+                        fallbackCoverUri = nodePreviewUris[node.id]?.firstOrNull()
                     )
                 }
             }
@@ -887,7 +890,8 @@ internal fun KnowledgeTimelineDetailScreen(
                             node = ep,
                             previewMedia = previewMedia,
                             accentIndex = index,
-                            onClick = { onEpisodeClick(ep) }
+                            onClick = { onEpisodeClick(ep) },
+                            fallbackCoverUri = nodePreviewUris[ep.id]?.firstOrNull()
                         )
                     }
                 }
@@ -1050,10 +1054,12 @@ internal fun KnowledgeNodeCollectionDetailScreen(
     cardBackground: Color,
     cardBorder: BorderStroke,
     onNodeClick: (KnowledgeNode) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onAddNote: (() -> Unit)? = null
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val extraBottom = if (onAddNote != null) 92.dp else 28.dp
 
     Box(
         modifier = Modifier
@@ -1067,7 +1073,7 @@ internal fun KnowledgeNodeCollectionDetailScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = statusBarTop + 76.dp,
-                    bottom = navBarBottom + 24.dp
+                    bottom = navBarBottom + extraBottom
                 )
             ) {
                 item(key = "node_collection_empty") {
@@ -1086,7 +1092,7 @@ internal fun KnowledgeNodeCollectionDetailScreen(
                     .padding(start = 12.dp, end = 20.dp),
                 contentPadding = PaddingValues(
                     top = statusBarTop + 74.dp,
-                    bottom = navBarBottom + 28.dp
+                    bottom = navBarBottom + extraBottom
                 ),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1099,7 +1105,8 @@ internal fun KnowledgeNodeCollectionDetailScreen(
                         node = node,
                         previewMedia = previewMedia,
                         accentIndex = index,
-                        onClick = { onNodeClick(node) }
+                        onClick = { onNodeClick(node) },
+                        fallbackCoverUri = nodePreviewUris[node.id]?.firstOrNull()
                     )
                 }
             }
@@ -1109,6 +1116,30 @@ internal fun KnowledgeNodeCollectionDetailScreen(
             title = title,
             onBack = onBack
         )
+
+        if (onAddNote != null) {
+            Surface(
+                onClick = onAddNote,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+                    .size(52.dp)
+                    .testTag("knowledge_add_note_fab")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add knowledge note",
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

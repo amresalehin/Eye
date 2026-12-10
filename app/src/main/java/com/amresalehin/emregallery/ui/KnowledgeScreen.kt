@@ -128,6 +128,18 @@ fun KnowledgeScreen(
                 (it.isPinned && it.category != KnowledgeInsightCategory.NOTE)
         }
     }
+    val overviewReady = uiState.hasLoadedInitialSnapshot || uiState.cachedOverview != null
+    val cached = uiState.cachedOverview
+    val constellationNodeCount = if (uiState.hasLoadedInitialSnapshot) uiState.constellationNodes.size else (cached?.constellationNodeCount ?: 0)
+    val constellationEdgeCount = if (uiState.hasLoadedInitialSnapshot) uiState.constellationEdges.size else (cached?.constellationEdgeCount ?: 0)
+    val conceptCount = if (uiState.hasLoadedInitialSnapshot) uiState.concepts.size else (cached?.conceptCount ?: 0)
+    val synthesisCount = if (uiState.hasLoadedInitialSnapshot) synthesisInsights.size else (cached?.synthesisCount ?: 0)
+    val episodeCount = if (uiState.hasLoadedInitialSnapshot) uiState.episodes.size else (cached?.episodeCount ?: 0)
+    val eventCount = if (uiState.hasLoadedInitialSnapshot) uiState.evolutionEvents.size else (cached?.eventCount ?: 0)
+    val peopleCount = if (uiState.hasLoadedInitialSnapshot) uiState.people.size else (cached?.peopleCount ?: 0)
+    val placeCount = if (uiState.hasLoadedInitialSnapshot) uiState.places.size else (cached?.placeCount ?: 0)
+    val noteCount = if (uiState.hasLoadedInitialSnapshot) uiState.notes.size else (cached?.noteCount ?: 0)
+    val effectiveAiConfigured = if (uiState.hasLoadedInitialSnapshot) uiState.aiConfigured else (cached?.aiConfigured ?: uiState.aiConfigured)
 
     Box(
         modifier = Modifier
@@ -141,51 +153,10 @@ fun KnowledgeScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = statusBarTop + 68.dp,
-                bottom = navBarBottom + 92.dp
+                bottom = navBarBottom + 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Dismissible transient status card matching BackupRestoreScreen
-            if (!statusMsg.isNullOrBlank()) {
-                item(key = "knowledge_status_banner") {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBackground),
-                        border = cardBorder,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = statusMsg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!uiState.isConsolidating) {
-                                IconButton(
-                                    onClick = { viewModel.clearStatusMessage() },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Dismiss",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
                 val recall = uiState.recallResult
                 if (uiState.searchQuery.isNotBlank() && recall != null) {
                     if (recall.activatedConcepts.isEmpty() && recall.activatedMedia.isEmpty()) {
@@ -246,29 +217,29 @@ fun KnowledgeScreen(
                             }
                         }
                     }
-                } else {
+                } else if (overviewReady) {
                     // Constellation Entry Card -> opens dedicated full-screen ConstellationScreen
                     item(key = "constellation_card") {
                         KnowledgeConstellationEntryCard(
-                            nodeCount = uiState.constellationNodes.size,
-                            edgeCount = uiState.constellationEdges.size,
+                            nodeCount = constellationNodeCount,
+                            edgeCount = constellationEdgeCount,
                             cardBackground = cardBackground,
                             cardBorder = cardBorder,
                             onClick = { showConstellationScreen = true }
                         )
                     }
 
-                    // 1. Unified Insights (Concepts + AI Synthesis — zero redundant Themes/Trends/Connections filler)
-                    if (uiState.concepts.isNotEmpty() || synthesisInsights.isNotEmpty() || uiState.aiConfigured) {
+                    // 1. Unified Insights (Concepts + AI Synthesis)
+                    if (conceptCount > 0 || synthesisCount > 0 || effectiveAiConfigured) {
                         val insightSubtitle = buildList {
-                            if (uiState.concepts.isNotEmpty()) {
-                                add("${uiState.concepts.size} ${if (uiState.concepts.size == 1) "concept" else "concepts"}")
+                            if (conceptCount > 0) {
+                                add("$conceptCount ${if (conceptCount == 1) "concept" else "concepts"}")
                             }
-                            if (synthesisInsights.isNotEmpty()) {
-                                add("${synthesisInsights.size} ${if (synthesisInsights.size == 1) "synthesis" else "syntheses"}")
+                            if (synthesisCount > 0) {
+                                add("$synthesisCount ${if (synthesisCount == 1) "synthesis" else "syntheses"}")
                             } else if (uiState.isSynthesizingAi) {
                                 add("Synthesizing…")
-                            } else if (uiState.aiConfigured && uiState.concepts.isEmpty()) {
+                            } else if (effectiveAiConfigured && conceptCount == 0) {
                                 add("Ready to synthesize")
                             }
                         }.joinToString(" · ").ifBlank { "Empty" }
@@ -286,13 +257,13 @@ fun KnowledgeScreen(
                     }
 
                     // 2. Unified Timeline (Chronological Chapters/Episodes + Activity Log)
-                    if (uiState.episodes.isNotEmpty() || uiState.evolutionEvents.isNotEmpty()) {
+                    if (episodeCount > 0 || eventCount > 0) {
                         val timelineSubtitle = buildList {
-                            if (uiState.episodes.isNotEmpty()) {
-                                add("${uiState.episodes.size} ${if (uiState.episodes.size == 1) "chapter" else "chapters"}")
+                            if (episodeCount > 0) {
+                                add("$episodeCount ${if (episodeCount == 1) "chapter" else "chapters"}")
                             }
-                            if (uiState.evolutionEvents.isNotEmpty()) {
-                                add("${uiState.evolutionEvents.size} ${if (uiState.evolutionEvents.size == 1) "event" else "events"}")
+                            if (eventCount > 0) {
+                                add("$eventCount ${if (eventCount == 1) "event" else "events"}")
                             }
                         }.joinToString(" · ")
 
@@ -309,13 +280,13 @@ fun KnowledgeScreen(
                     }
 
                     // 3. People & Places (merged knowledge hubs)
-                    if (uiState.people.isNotEmpty() || uiState.places.isNotEmpty()) {
+                    if (peopleCount > 0 || placeCount > 0) {
                         val ppSubtitle = buildList {
-                            if (uiState.people.isNotEmpty()) {
-                                add("${uiState.people.size} ${if (uiState.people.size == 1) "person" else "people"}")
+                            if (peopleCount > 0) {
+                                add("$peopleCount ${if (peopleCount == 1) "person" else "people"}")
                             }
-                            if (uiState.places.isNotEmpty()) {
-                                add("${uiState.places.size} ${if (uiState.places.size == 1) "place" else "places"}")
+                            if (placeCount > 0) {
+                                add("$placeCount ${if (placeCount == 1) "place" else "places"}")
                             }
                         }.joinToString(" · ")
 
@@ -333,7 +304,6 @@ fun KnowledgeScreen(
 
                     // 4. Personal Notes
                     item(key = "notes_card") {
-                        val noteCount = uiState.notes.size
                         KnowledgeOverviewEntryCard(
                             icon = Icons.Default.Notes,
                             title = "Notes",
@@ -434,52 +404,92 @@ fun KnowledgeScreen(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { viewModel.syncAndConsolidate(media) },
-                        enabled = !uiState.isConsolidating && media.isNotEmpty(),
+                    val isBusy = uiState.isExtracting || uiState.isConsolidating || uiState.isSynthesizingAi
+                    val pillText = when {
+                        uiState.isExtracting && uiState.extractionPaused -> "Paused"
+                        uiState.isExtracting -> "${uiState.extractionPercent}%"
+                        uiState.isSynthesizingAi -> "Thinking"
+                        uiState.isConsolidating -> "Syncing"
+                        !statusMsg.isNullOrBlank() -> statusMsg
+                        else -> null
+                    }
+                    Surface(
+                        onClick = {
+                            when {
+                                !statusMsg.isNullOrBlank() && !isBusy -> viewModel.clearStatusMessage()
+                                !isBusy && media.isNotEmpty() -> viewModel.syncAndConsolidate(media)
+                            }
+                        },
+                        enabled = (!isBusy && (media.isNotEmpty() || !statusMsg.isNullOrBlank())),
+                        shape = CircleShape,
+                        color = when {
+                            uiState.isExtracting && uiState.extractionPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                            isBusy -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            !pillText.isNullOrBlank() -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                            else -> Color.Transparent
+                        },
                         modifier = Modifier
-                            .size(40.dp)
+                            .padding(end = 4.dp)
+                            .height(36.dp)
+                            .animateContentSize()
                             .testTag("knowledge_sync_pill")
                     ) {
-                        if (uiState.isConsolidating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Evolve knowledge graph",
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = if (pillText != null) 10.dp else 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            when {
+                                uiState.isExtracting && uiState.extractionPaused -> {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Paused",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                isBusy -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                !pillText.isNullOrBlank() -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Status",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Extract knowledge",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (!pillText.isNullOrBlank()) {
+                                Text(
+                                    text = pillText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        uiState.isExtracting && uiState.extractionPaused -> MaterialTheme.colorScheme.secondary
+                                        isBusy -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 112.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
-        }
-
-        // Circular floating Add Note button consistent with app's circular floating controls
-        Surface(
-            onClick = { showAddNoteDialog = true },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.inverseSurface,
-            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            shadowElevation = 8.dp,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(16.dp)
-                .size(52.dp)
-                .testTag("knowledge_add_note_fab")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Add knowledge note",
-                    modifier = Modifier.size(24.dp)
-                )
             }
         }
     }
@@ -571,7 +581,8 @@ fun KnowledgeScreen(
             cardBackground = cardBackground,
             cardBorder = cardBorder,
             onNodeClick = { node -> viewModel.inspectNode(node.id) },
-            onBack = { showNotesScreen = false }
+            onBack = { showNotesScreen = false },
+            onAddNote = { showAddNoteDialog = true }
         )
     }
 

@@ -1362,9 +1362,19 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     ): Map<String, List<String>> {
         val distinct = nodeIds.distinct()
         if (distinct.isEmpty()) return emptyMap()
+        val mutedUris = getMutedMediaUris()
         val result = LinkedHashMap<String, MutableList<String>>(distinct.size)
         distinct.forEach { result[it] = ArrayList(maxPerNode) }
 
+        fun addUri(nodeId: String, uri: String?) {
+            if (uri.isNullOrBlank() || uri in mutedUris) return
+            val bucket = result[nodeId] ?: return
+            if (bucket.size < maxPerNode && uri !in bucket) {
+                bucket.add(uri)
+            }
+        }
+
+        // Pass 1: Direct 1-hop edges to MEDIA nodes
         distinct.chunked(400).forEach { chunk ->
             val ph = chunk.joinToString(",") { "?" }
             val args = (chunk + chunk).toTypedArray()
@@ -1384,11 +1394,101 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 args
             ).use { c ->
                 while (c.moveToNext()) {
-                    val nodeId = c.getString(0) ?: continue
-                    val uri = c.getString(1) ?: continue
-                    val bucket = result[nodeId] ?: continue
-                    if (bucket.size < maxPerNode && uri !in bucket) {
-                        bucket.add(uri)
+                    addUri(c.getString(0) ?: continue, c.getString(1))
+                }
+            }
+        }
+
+        // Pass 2: Grounded claims referencing the node as subject or object (covers multimodal claims without direct MEDIA edge)
+        val needingClaims = distinct.filter { (result[it]?.size ?: 0) < maxPerNode }
+        needingClaims.chunked(400).forEach { chunk ->
+            val ph = chunk.joinToString(",") { "?" }
+            val args = (chunk + chunk).toTypedArray()
+            readableDatabase.rawQuery(
+                """
+                SELECT subject_node_id AS node_id, media_uri, confidence AS score
+                FROM $TABLE_CLAIMS
+                WHERE subject_node_id IN ($ph)
+                UNION ALL
+                SELECT object_node_id AS node_id, media_uri, confidence AS score
+                FROM $TABLE_CLAIMS
+                WHERE object_node_id IN ($ph)
+                ORDER BY score DESC
+                """.trimIndent(),
+                args
+            ).use { c ->
+                while (c.moveToNext()) {
+                    addUri(c.getString(0) ?: continue, c.getString(1))
+                }
+            }
+        }
+
+        // Pass 3: 2-hop neighbor media fallback for nodes still missing any thumbnail (e.g. episodes/clusters/concepts linked via entities)
+        val stillEmpty = distinct.filter { result[it].isNullOrEmpty() }
+        stillEmpty.chunked(200).forEach { chunk ->
+            val ph = chunk.joinToString(",") { "?" }
+            val args = (chunk + chunk).toTypedArray()
+            val neighborsByOrigin = HashMap<String, MutableList<String>>(chunk.size)
+            val allNeighborIds = LinkedHashSet<String>()
+            readableDatabase.rawQuery(
+                """
+                SELECT source_id AS origin_id, target_id AS neighbor_id, weight AS w
+                FROM $TABLE_EDGES
+                WHERE source_id IN ($ph)
+                UNION ALL
+                SELECT target_id AS origin_id, source_id AS neighbor_id, weight AS w
+                FROM $TABLE_EDGES
+                WHERE target_id IN ($ph)
+                ORDER BY w DESC
+                """.trimIndent(),
+                args
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val origin = c.getString(0) ?: continue
+                    val neighbor = c.getString(1) ?: continue
+                    if (neighbor == origin) continue
+                    val list = neighborsByOrigin.getOrPut(origin) { ArrayList(6) }
+                    if (list.size < 6 && neighbor !in list) {
+                        list.add(neighbor)
+                        allNeighborIds.add(neighbor)
+                    }
+                }
+            }
+            if (allNeighborIds.isNotEmpty()) {
+                val neighborMedia = HashMap<String, MutableList<String>>()
+                allNeighborIds.toList().chunked(400).forEach { nChunk ->
+                    val nPh = nChunk.joinToString(",") { "?" }
+                    val nArgs = (nChunk + nChunk).toTypedArray()
+                    readableDatabase.rawQuery(
+                        """
+                        SELECT e.source_id AS node_id, m.canonical_key AS media_uri, e.weight AS w
+                        FROM $TABLE_EDGES e
+                        INNER JOIN $TABLE_NODES m ON m.id = e.target_id AND m.type = '${KnowledgeNodeType.MEDIA.id}'
+                        WHERE e.source_id IN ($nPh)
+                        UNION ALL
+                        SELECT e.target_id AS node_id, m.canonical_key AS media_uri, e.weight AS w
+                        FROM $TABLE_EDGES e
+                        INNER JOIN $TABLE_NODES m ON m.id = e.source_id AND m.type = '${KnowledgeNodeType.MEDIA.id}'
+                        WHERE e.target_id IN ($nPh)
+                        ORDER BY w DESC
+                        """.trimIndent(),
+                        nArgs
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val nid = c.getString(0) ?: continue
+                            val uri = c.getString(1) ?: continue
+                            if (uri in mutedUris) continue
+                            val list = neighborMedia.getOrPut(nid) { ArrayList(maxPerNode) }
+                            if (list.size < maxPerNode && uri !in list) list.add(uri)
+                        }
+                    }
+                }
+                for ((origin, neighbors) in neighborsByOrigin) {
+                    for (neighbor in neighbors) {
+                        for (uri in neighborMedia[neighbor].orEmpty()) {
+                            addUri(origin, uri)
+                        }
+                        if ((result[origin]?.size ?: 0) >= maxPerNode) break
                     }
                 }
             }

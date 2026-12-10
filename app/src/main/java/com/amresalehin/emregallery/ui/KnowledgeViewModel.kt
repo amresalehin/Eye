@@ -1,7 +1,11 @@
 package com.amresalehin.emregallery.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
+import com.amresalehin.emregallery.IndexingForegroundService
+import com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings
+import kotlin.math.roundToInt
 import androidx.lifecycle.viewModelScope
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.preferences.AiConfig
@@ -47,6 +51,58 @@ data class InspectedNodeState(
     val groundedClaims: List<GroundedClaim> = emptyList()
 )
 
+data class KnowledgeOverviewCounts(
+    val constellationNodeCount: Int = 0,
+    val constellationEdgeCount: Int = 0,
+    val conceptCount: Int = 0,
+    val synthesisCount: Int = 0,
+    val episodeCount: Int = 0,
+    val eventCount: Int = 0,
+    val peopleCount: Int = 0,
+    val placeCount: Int = 0,
+    val noteCount: Int = 0,
+    val aiConfigured: Boolean = false
+)
+
+internal object KnowledgeOverviewSnapshotCache {
+    private const val PREFS_NAME = "knowledge_overview_snapshot_cache"
+    private const val KEY_HAS_SNAPSHOT = "has_snapshot"
+
+    fun load(context: Context): KnowledgeOverviewCounts? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_HAS_SNAPSHOT, false)) return null
+        return KnowledgeOverviewCounts(
+            constellationNodeCount = prefs.getInt("constellation_nodes", 0),
+            constellationEdgeCount = prefs.getInt("constellation_edges", 0),
+            conceptCount = prefs.getInt("concepts", 0),
+            synthesisCount = prefs.getInt("syntheses", 0),
+            episodeCount = prefs.getInt("episodes", 0),
+            eventCount = prefs.getInt("events", 0),
+            peopleCount = prefs.getInt("people", 0),
+            placeCount = prefs.getInt("places", 0),
+            noteCount = prefs.getInt("notes", 0),
+            aiConfigured = prefs.getBoolean("ai_configured", false)
+        )
+    }
+
+    fun save(context: Context, counts: KnowledgeOverviewCounts) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HAS_SNAPSHOT, true)
+            .putInt("constellation_nodes", counts.constellationNodeCount)
+            .putInt("constellation_edges", counts.constellationEdgeCount)
+            .putInt("concepts", counts.conceptCount)
+            .putInt("syntheses", counts.synthesisCount)
+            .putInt("episodes", counts.episodeCount)
+            .putInt("events", counts.eventCount)
+            .putInt("people", counts.peopleCount)
+            .putInt("places", counts.placeCount)
+            .putInt("notes", counts.noteCount)
+            .putBoolean("ai_configured", counts.aiConfigured)
+            .apply()
+    }
+}
+
 data class KnowledgeUiState(
     val summary: KnowledgeGraphSummary = KnowledgeGraphSummary(),
     val searchQuery: String = "",
@@ -63,12 +119,16 @@ data class KnowledgeUiState(
     val nodePreviewUris: Map<String, List<String>> = emptyMap(),
     val evolutionEvents: List<KnowledgeEvolutionEvent> = emptyList(),
     val inspectedNode: InspectedNodeState? = null,
+    val isExtracting: Boolean = false,
+    val extractionPercent: Int = 0,
+    val extractionPaused: Boolean = false,
     val isConsolidating: Boolean = false,
     val consolidationStatus: String? = null,
     val isSynthesizingAi: Boolean = false,
     val statusMessage: String? = null,
     val aiConfigured: Boolean = false,
-    val hasLoadedInitialSnapshot: Boolean = false
+    val hasLoadedInitialSnapshot: Boolean = false,
+    val cachedOverview: KnowledgeOverviewCounts? = null
 )
 
 class KnowledgeViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,22 +138,87 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
     private val recallEngine = AssociativeRecallEngine(store)
     private val aiPrefs = AiPreferencesManager(appCtx)
 
-    private val _uiState = MutableStateFlow(KnowledgeUiState())
+    companion object {
+        @Volatile
+        private var lastLoadedState: KnowledgeUiState? = null
+    }
+
+    private fun buildInitialUiState(): KnowledgeUiState {
+        val snap = IndexingForegroundService.taskStates.value[IndexingForegroundService.TASK_KNOWLEDGE]
+        val isExt = snap?.running == true
+        val extPct = if (snap != null && snap.total > 0) {
+            ((snap.processed.toFloat() / snap.total.toFloat()).coerceIn(0f, 1f) * 100f).roundToInt()
+        } else 0
+        val extPaused = snap?.running == true && snap.paused
+
+        val mem = lastLoadedState
+        if (mem != null && mem.hasLoadedInitialSnapshot) {
+            return mem.copy(
+                searchQuery = "",
+                recallResult = null,
+                inspectedNode = null,
+                isExtracting = isExt,
+                extractionPercent = extPct,
+                extractionPaused = extPaused,
+                isConsolidating = false,
+                consolidationStatus = null,
+                isSynthesizingAi = false,
+                statusMessage = null
+            )
+        }
+        val cached = KnowledgeOverviewSnapshotCache.load(appCtx)
+        return KnowledgeUiState(
+            isExtracting = isExt,
+            extractionPercent = extPct,
+            extractionPaused = extPaused,
+            aiConfigured = cached?.aiConfigured ?: false,
+            cachedOverview = cached
+        )
+    }
+
+    private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<KnowledgeUiState> = _uiState.asStateFlow()
 
     private var recallJob: Job? = null
     private var refreshJob: Job? = null
     private var debouncedEventJob: Job? = null
+    private var statusClearJob: Job? = null
     private var latestAiConfig: AiConfig = AiConfig()
 
     init {
         viewModelScope.launch {
-            aiPrefs.aiConfig.collect { cfg ->
+            aiPrefs.aiConfig.collect { _ ->
+                val cfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
                 latestAiConfig = cfg
                 val canSynthesizeText = cfg.enabled &&
                     cfg.isConfigured &&
                     !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(cfg.baseUrl)
                 _uiState.update { it.copy(aiConfigured = canSynthesizeText) }
+            }
+        }
+        viewModelScope.launch {
+            var wasRunning = false
+            IndexingForegroundService.taskStates.collect { snapshots ->
+                val snap = snapshots[IndexingForegroundService.TASK_KNOWLEDGE]
+                val running = snap?.running == true
+                val paused = running && snap.paused
+                val pct = if (snap != null && snap.total > 0) {
+                    ((snap.processed.toFloat() / snap.total.toFloat()).coerceIn(0f, 1f) * 100f).roundToInt()
+                } else 0
+                _uiState.update {
+                    it.copy(
+                        isExtracting = running,
+                        extractionPercent = pct,
+                        extractionPaused = paused
+                    )
+                }
+                if (wasRunning && !running) {
+                    refreshGraphSnapshot()
+                    if (snap?.error.isNullOrBlank()) {
+                        showTransientStatus("Updated")
+                    }
+                }
+                wasRunning = running
             }
         }
         viewModelScope.launch {
@@ -106,6 +231,17 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         refreshGraphSnapshot()
+    }
+
+    private fun showTransientStatus(message: String, durationMs: Long = 3500L) {
+        statusClearJob?.cancel()
+        _uiState.update { it.copy(statusMessage = message) }
+        statusClearJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update { state ->
+                if (state.statusMessage == message) state.copy(statusMessage = null) else state
+            }
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -176,8 +312,26 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val events = store.getRecentEvolutionEvents(limit = 25)
 
+            val synthesisCount = insights.count {
+                it.category == com.amresalehin.emregallery.knowledge.KnowledgeInsightCategory.AI_SYNTHESIS ||
+                    (it.isPinned && it.category != com.amresalehin.emregallery.knowledge.KnowledgeInsightCategory.NOTE)
+            }
+            val overview = KnowledgeOverviewCounts(
+                constellationNodeCount = topNodes.size,
+                constellationEdgeCount = topEdges.size,
+                conceptCount = concepts.size,
+                synthesisCount = synthesisCount,
+                episodeCount = episodes.size,
+                eventCount = events.size,
+                peopleCount = people.size,
+                placeCount = places.size,
+                noteCount = notes.size,
+                aiConfigured = _uiState.value.aiConfigured
+            )
+            KnowledgeOverviewSnapshotCache.save(appCtx, overview)
+
             _uiState.update {
-                it.copy(
+                val next = it.copy(
                     summary = summary,
                     constellationNodes = topNodes,
                     constellationEdges = topEdges,
@@ -190,48 +344,30 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     insightPreviewUris = insightPreviewUris,
                     nodePreviewUris = nodePreviewUris,
                     evolutionEvents = events,
-                    hasLoadedInitialSnapshot = true
+                    hasLoadedInitialSnapshot = true,
+                    cachedOverview = overview
                 )
+                lastLoadedState = next
+                next
             }
         }
     }
 
     fun syncAndConsolidate(media: List<MediaItem>) {
-        if (_uiState.value.isConsolidating) return
+        if (_uiState.value.isExtracting || _uiState.value.isConsolidating) return
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isConsolidating = true,
-                    consolidationStatus = "Quick offline sync…",
-                    statusMessage = null
-                )
+            val cfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
+            latestAiConfig = cfg
+            if (!cfg.enabled || !cfg.isConfigured) {
+                showTransientStatus("Set up AI model")
+                return@launch
             }
-            val result = runCatching {
-                KnowledgeGraphEngine.syncAndConsolidate(appCtx, media, useMultimodalAi = false, folderScoped = true) { stage, _, _ ->
-                    _uiState.update { state -> state.copy(consolidationStatus = stage) }
-                }
+            if (media.isEmpty()) {
+                showTransientStatus("No media")
+                return@launch
             }
-            result.onSuccess { report ->
-                val aiNote = if (latestAiConfig.enabled && latestAiConfig.isConfigured) {
-                    " · Run AI extraction in Indexing Status for VLM deep read"
-                } else ""
-                _uiState.update {
-                    it.copy(
-                        isConsolidating = false,
-                        consolidationStatus = null,
-                        statusMessage = "Synced ${report.summary.totalNodes} nodes · ${report.summary.totalEdges} links · ${report.consolidatedEpisodes} chapters$aiNote"
-                    )
-                }
-                refreshGraphSnapshot()
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isConsolidating = false,
-                        consolidationStatus = null,
-                        statusMessage = err.localizedMessage ?: "Knowledge sync failed"
-                    )
-                }
-            }
+            _uiState.update { it.copy(isExtracting = true, extractionPaused = false, statusMessage = null) }
+            IndexingForegroundService.startKnowledge(appCtx, rescanAll = false, retryFailedOnly = false)
         }
     }
 

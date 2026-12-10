@@ -955,9 +955,20 @@ class IndexingForegroundService : Service() {
             return null
         }
 
-        val config = runCatching { AiPreferencesManager(applicationContext).currentConfig() }.getOrNull()
-        val isOnDeviceVlm = config != null &&
-            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+        val config = runCatching {
+            com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings.resolveKnowledgeAiConfig(applicationContext)
+        }.getOrNull()
+        if (config == null || !config.enabled || !config.isConfigured) {
+            updateState(task = TASK_KNOWLEDGE, running = false, error = "Configure an AI model first")
+            return "Configure an AI model first"
+        }
+        val isOnDeviceVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+        val eligibleMedia = if (isOnDeviceVlm) scopedMedia.filterNot { it.isVideo } else scopedMedia
+        val eligibleTotal = eligibleMedia.size
+        if (eligibleTotal == 0) {
+            updateState(task = TASK_KNOWLEDGE, running = false, processed = 0, total = 0, error = null)
+            return null
+        }
 
         return try {
             val report = KnowledgeGraphEngine.syncAndConsolidate(
@@ -967,6 +978,7 @@ class IndexingForegroundService : Service() {
                 folderScoped = true,
                 rescanAll = rescanAll,
                 retryFailedOnly = retryFailedOnly,
+                aiConfigOverride = config,
                 awaitIfPaused = {
                     val signal = pauseSignalFor(TASK_KNOWLEDGE)
                     if (signal.value) {
@@ -991,17 +1003,21 @@ class IndexingForegroundService : Service() {
                     refreshNotification(notifText)
                 }
             )
+            val actualExtracted = com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
+                .getInstance(applicationContext)
+                .getMultimodalExtractedCount(eligibleMedia.map { it.uri })
+                .coerceIn(0, eligibleTotal)
             updateState(
                 task = TASK_KNOWLEDGE,
                 running = true,
                 paused = false,
-                processed = total,
-                total = total,
+                processed = actualExtracted,
+                total = eligibleTotal,
                 failed = report.failedMediaCount,
                 currentItemName = ""
             )
             if (report.failedMediaCount > 0) {
-                "${report.failedMediaCount} items failed multimodal extraction (metadata only)"
+                "${report.failedMediaCount} items failed extraction"
             } else {
                 null
             }
@@ -1304,11 +1320,7 @@ class IndexingForegroundService : Service() {
             ClipOnnxEngine.closeVisionSession()
             MediaKnowledgeEmbedder.close()
         }
-        if (fatalFailure == null) {
-            runCatching {
-                KnowledgeGraphEngine.syncAndConsolidate(applicationContext, visibleMedia, useMultimodalAi = false, folderScoped = true)
-            }
-        }
+
         return firstError
     }
 

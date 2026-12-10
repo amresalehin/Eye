@@ -92,7 +92,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 selectedProfile = semanticProfile
             ),
             knowledge = KnowledgeIndexingState(
-                processed = cached?.knowledgeProcessed ?: 0,
+                processed = cached?.knowledgeMultimodal ?: 0,
                 multimodalCount = cached?.knowledgeMultimodal ?: 0,
                 claimCount = cached?.knowledgeClaims ?: 0,
                 evidenceCount = cached?.knowledgeEvidence ?: 0,
@@ -168,6 +168,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         startServiceMonitoring()
         viewModelScope.launch {
             aiPrefs.aiConfig.collect { cfg ->
+                val kgCfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
@@ -177,8 +178,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                             selectedProviderId = cfg.providerId
                         ),
                         knowledge = state.knowledge.copy(
-                            hasAiProvider = cfg.enabled && cfg.isConfigured,
-                            modelId = cfg.modelId
+                            hasAiProvider = kgCfg.enabled && kgCfg.isConfigured,
+                            modelId = kgCfg.modelId,
+                            selectedProviderId = kgCfg.providerId
                         )
                     )
                 }
@@ -191,12 +193,22 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         .filter { com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(context, it) }
                         .mapTo(HashSet()) { it.id }
                 }
+                val configured = providers.filter { it.isConfigured }
+                val kgCfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
-                            configuredProviders = providers.filter { it.isConfigured },
+                            configuredProviders = configured,
                             providersLoaded = true,
                             installedLocalVlmIds = installedIds
+                        ),
+                        knowledge = state.knowledge.copy(
+                            configuredProviders = configured,
+                            providersLoaded = true,
+                            installedLocalVlmIds = installedIds,
+                            hasAiProvider = kgCfg.enabled && kgCfg.isConfigured,
+                            modelId = kgCfg.modelId,
+                            selectedProviderId = kgCfg.providerId
                         )
                     )
                 }
@@ -432,12 +444,23 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         }
                         count to isInstalled
                     }
+                    val kgConfigDeferred = async {
+                        KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)
+                    }
                     val kgDeferred = async {
-                        val ingested = kgStore.getIngestedCount(kgMediaUris)
-                        val multimodal = kgStore.getMultimodalExtractedCount(kgMediaUris)
-                        val failed = kgStore.getFailedItems(kgMediaUris).size
+                        val kgConfig = kgConfigDeferred.await()
+                        val eligible = if (
+                            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(kgConfig.baseUrl)
+                        ) {
+                            kgMedia.filterNot { it.isVideo }
+                        } else {
+                            kgMedia
+                        }
+                        val eligibleUris = eligible.map { it.uri }
+                        val multimodal = kgStore.getMultimodalExtractedCount(eligibleUris)
+                        val failed = kgStore.getFailedItems(eligibleUris).size
                         val summary = kgStore.getSummary()
-                        listOf(ingested, multimodal, summary.claimCount, summary.evidenceCount, failed)
+                        Pair(kgConfig, listOf(multimodal, multimodal, eligible.size, summary.claimCount, summary.evidenceCount, failed))
                     }
 
                     val (oCount, oFiles) = ocrDeferred.await()
@@ -446,14 +469,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     val (lProcessed, lLocated) = locDeferred.await()
                     val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
                     val (semanticProcessed, semanticInstalled) = semanticDeferred.await()
-                    val kgStats = kgDeferred.await()
-                    val kgMultimodalEligible = if (
-                        com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
-                    ) {
-                        kgMedia.count { !it.isVideo }
-                    } else {
-                        kgMedia.size
-                    }
+                    val (kgConfig, kgStats) = kgDeferred.await()
+                    val kgMultimodalEligible = kgStats[2]
 
                     FullCountsResult(
                         oCount, oFiles,
@@ -465,7 +482,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         aiProcessed, aiFailedItems.size, aiFailedItems,
                         aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
                         semanticProcessed, semanticInstalled,
-                        kgStats[0], kgStats[1], kgMultimodalEligible, kgStats[2], kgStats[3], kgStats[4]
+                        kgStats[0], kgStats[1], kgMultimodalEligible, kgStats[3], kgStats[4], kgStats[5],
+                        kgConfig.enabled && kgConfig.isConfigured, kgConfig.modelId, kgConfig.providerId
                     )
                 }
             }
@@ -503,17 +521,18 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         selectedProfile = semanticProfile
                     ),
                     knowledge = state.knowledge.copy(
-                        processed = result.knowledgeProcessed.coerceIn(0, kgMedia.size),
-                        multimodalCount = result.knowledgeMultimodal.coerceIn(0, kgMedia.size),
-                        multimodalEligibleTotal = result.knowledgeMultimodalEligible.coerceIn(0, kgMedia.size),
+                        processed = if (state.knowledge.isRunning) state.knowledge.processed else result.knowledgeMultimodal.coerceIn(0, result.knowledgeMultimodalEligible),
+                        multimodalCount = result.knowledgeMultimodal.coerceIn(0, result.knowledgeMultimodalEligible),
+                        multimodalEligibleTotal = result.knowledgeMultimodalEligible,
                         claimCount = result.knowledgeClaims,
                         evidenceCount = result.knowledgeEvidence,
                         failedCount = result.knowledgeFailed,
-                        hasAiProvider = result.aiConfigured,
-                        modelId = result.aiModelId,
+                        hasAiProvider = result.knowledgeAiConfigured,
+                        modelId = result.knowledgeModelId,
+                        selectedProviderId = result.knowledgeProviderId,
                         isAllFolders = kgIsAllFolders,
                         selectedFolders = kgSelectedFolders,
-                        scopedTotalMedia = kgMedia.size
+                        scopedTotalMedia = result.knowledgeMultimodalEligible
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
@@ -574,12 +593,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     enteFailedCount = result.enteFailures,
                     locProcessed = result.locProcessed.coerceIn(0, totalPhotos),
                     locLocated = result.locLocated,
-                    knowledgeProcessed = result.knowledgeProcessed.coerceIn(0, kgMedia.size),
-                    knowledgeMultimodal = result.knowledgeMultimodal.coerceIn(0, kgMedia.size),
+                    knowledgeProcessed = result.knowledgeMultimodal.coerceIn(0, result.knowledgeMultimodalEligible),
+                    knowledgeMultimodal = result.knowledgeMultimodal.coerceIn(0, result.knowledgeMultimodalEligible),
                     knowledgeClaims = result.knowledgeClaims,
                     knowledgeEvidence = result.knowledgeEvidence,
                     knowledgeFailed = result.knowledgeFailed,
-                    knowledgeScopedTotal = kgMedia.size
+                    knowledgeScopedTotal = result.knowledgeMultimodalEligible
                 )
             )
         }
@@ -615,7 +634,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val knowledgeMultimodalEligible: Int,
         val knowledgeClaims: Int,
         val knowledgeEvidence: Int,
-        val knowledgeFailed: Int
+        val knowledgeFailed: Int,
+        val knowledgeAiConfigured: Boolean,
+        val knowledgeModelId: String,
+        val knowledgeProviderId: String
     )
 
     fun retryFailedFaces(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
@@ -1602,9 +1624,84 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         refreshCounts()
     }
 
+    fun selectKnowledgeProvider(providerId: String) {
+        if (_uiState.value.knowledge.isRunning) return
+        KnowledgeIndexingSettings.setSelectedProviderId(context, providerId)
+        viewModelScope.launch {
+            val kgCfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)
+            _uiState.update { state ->
+                state.copy(
+                    knowledge = state.knowledge.copy(
+                        selectedProviderId = kgCfg.providerId,
+                        hasAiProvider = kgCfg.enabled && kgCfg.isConfigured,
+                        modelId = kgCfg.modelId,
+                        error = null
+                    )
+                )
+            }
+            refreshCounts()
+        }
+    }
+
+    fun downloadLocalVlmForKnowledge(
+        model: com.amresalehin.emregallery.ocr.vlm.DeepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+    ) {
+        val kg = _uiState.value.knowledge
+        if (kg.downloadingLocalVlmId != null || model.id in kg.installedLocalVlmIds) return
+        _uiState.update { state ->
+            state.copy(
+                knowledge = state.knowledge.copy(
+                    downloadingLocalVlmId = model.id,
+                    localVlmDownloadProgress = 0f,
+                    error = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.downloadModel(
+                        context = context,
+                        model = model
+                    ) { downloaded, total, _ ->
+                        val prog = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        _uiState.update { state ->
+                            state.copy(knowledge = state.knowledge.copy(localVlmDownloadProgress = prog))
+                        }
+                    }
+                }
+                val providerId = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
+                KnowledgeIndexingSettings.setSelectedProviderId(context, providerId)
+            }.onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        ai = state.ai.copy(installedLocalVlmIds = state.ai.installedLocalVlmIds + model.id),
+                        knowledge = state.knowledge.copy(
+                            installedLocalVlmIds = state.knowledge.installedLocalVlmIds + model.id,
+                            downloadingLocalVlmId = null,
+                            localVlmDownloadProgress = 1f,
+                            error = null
+                        )
+                    )
+                }
+                refreshCounts()
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        knowledge = state.knowledge.copy(
+                            downloadingLocalVlmId = null,
+                            localVlmDownloadProgress = 0f,
+                            error = err.localizedMessage ?: err.message ?: "Failed to download ${model.shortName}."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun toggleKnowledgeIndexing() {
         val state = _uiState.value.knowledge
-        if (state.scopedTotalMedia <= 0) return
+        if (!state.hasAiProvider || state.scopedTotalMedia <= 0) return
         if (state.isRunning) {
             val paused = !state.isPaused
             _uiState.update { it.copy(knowledge = it.knowledge.copy(isPaused = paused)) }
@@ -1635,7 +1732,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearAndReindexKnowledge() {
         val state = _uiState.value.knowledge
-        if (state.scopedTotalMedia <= 0) return
+        if (!state.hasAiProvider || state.scopedTotalMedia <= 0) return
         knowledgeStartTimeMillis = System.currentTimeMillis()
         knowledgeStartProcessed = 0
         _uiState.update {

@@ -422,7 +422,8 @@ internal fun KnowledgeDeckStackCard(
     category: KnowledgeInsightCategory,
     previewMedia: List<MediaItem>,
     accentIndex: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    fallbackCoverUri: String? = null
 ) {
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
@@ -434,7 +435,7 @@ internal fun KnowledgeDeckStackCard(
         val ts = if (insight.updatedAtMillis > 0L) insight.updatedAtMillis else insight.createdAtMillis
         if (ts > 0L) SimpleDateFormat("MMM dd", Locale.US).format(Date(ts)) else ""
     }
-    val coverUri = previewMedia.firstOrNull()?.uri
+    val coverUri = previewMedia.firstOrNull()?.uri ?: fallbackCoverUri
     val cardShape = RoundedCornerShape(22.dp)
 
     Box(
@@ -597,7 +598,8 @@ internal fun KnowledgeNodeDeckCard(
     node: KnowledgeNode,
     previewMedia: List<MediaItem>,
     accentIndex: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    fallbackCoverUri: String? = null
 ) {
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
@@ -609,7 +611,7 @@ internal fun KnowledgeNodeDeckCard(
         val ts = if (node.lastSeenMillis > 0L) node.lastSeenMillis else node.updatedAtMillis
         if (ts > 0L) SimpleDateFormat("MMM dd", Locale.US).format(Date(ts)) else ""
     }
-    val coverUri = previewMedia.firstOrNull()?.uri
+    val coverUri = previewMedia.firstOrNull()?.uri ?: fallbackCoverUri
     val cardShape = RoundedCornerShape(22.dp)
 
     Box(

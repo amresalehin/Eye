@@ -700,7 +700,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 processed = if (snap.total > 0) snap.processed else newAi.processed,
                                 failedCount = if (snap.failed >= 0) snap.failed else newAi.failedCount,
                                 currentItemName = if (snap.running) snap.currentItemName else "",
-                                currentStage = if (snap.running) snap.stage else "",
                                 error = snap.error,
                                 itemsPerMinute = ipm
                             )
@@ -844,6 +843,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 processed = if (snap.total > 0) snap.processed else newKnowledge.processed,
                                 failedCount = if (snap.failed >= 0) snap.failed else newKnowledge.failedCount,
                                 currentItemName = if (snap.running) snap.currentItemName else "",
+                                currentStage = if (snap.running) snap.stage else "",
                                 error = snap.error,
                                 itemsPerMinute = ipm
                             )

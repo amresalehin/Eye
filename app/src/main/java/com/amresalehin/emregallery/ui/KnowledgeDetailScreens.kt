@@ -985,6 +985,7 @@ internal fun KnowledgeTimelineDetailScreen(
                             KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> Icons.Default.CalendarMonth
                             KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> Icons.Default.AutoAwesome
                             KnowledgeEvolutionType.NOTE_RECORDED -> Icons.Default.Notes
+                            KnowledgeEvolutionType.USER_CORRECTION -> Icons.Default.Edit
                         }
 
                         Box(

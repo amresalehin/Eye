@@ -185,7 +185,7 @@ class MemoryConsolidationWorker(
                             FuzzySearchMatcher.score(target.label, candidate.label) >= 88
                         val vectorMatch = if (!variantMatch && !fuzzyMatch && targetVec != null) {
                             val candVec = vectors[candidate.id]
-                            candVec != null && SemanticVectorMath.cosineSimilarity(targetVec, candVec) >= 0.86f
+                            candVec != null && targetVec.size == candVec.size && SemanticVectorMath.dotProduct(targetVec, candVec) >= 0.86f
                         } else {
                             false
                         }

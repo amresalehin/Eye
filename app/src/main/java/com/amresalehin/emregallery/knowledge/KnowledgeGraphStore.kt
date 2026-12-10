@@ -484,9 +484,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                    sn.label AS subject_label, onode.label AS object_label
             FROM $TABLE_CLAIMS c
             LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
-            WHERE e.validation_status IN ('verified_ocr', 'user_provided')
             LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
             LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
+            WHERE e.validation_status IN ('verified_ocr', 'user_provided')
             ORDER BY c.confidence DESC, c.observed_at_millis DESC
             LIMIT ?
             """.trimIndent(),
@@ -1318,6 +1318,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 quote = getString(getColumnIndexOrThrow("quote")),
                 bboxJson = getColumnIndex("bbox_json").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) },
                 extractorVersion = getString(getColumnIndexOrThrow("extractor_version")),
+                extractorId = getColumnIndex("extractor_id").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) }.orEmpty(),
+                validationStatus = getColumnIndex("validation_status").takeIf { it >= 0 && !isNull(it) }?.let { getString(it) }
+                    ?: EvidenceValidationStatus.UNVERIFIED,
                 confidence = getFloat(getColumnIndexOrThrow("ev_conf")),
                 observedAtMillis = getLong(getColumnIndexOrThrow("ev_ts"))
             )

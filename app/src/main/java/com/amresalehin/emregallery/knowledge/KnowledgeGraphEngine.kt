@@ -700,7 +700,6 @@ object KnowledgeGraphEngine {
                 val reportedDone = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
                 onItemProgress?.invoke(reportedDone, scopedTotalCount, failedCount, item.name)
             }
-            onItemProgress?.invoke(processedCount, totalCount, failedCount, item.name)
             if (idx % 20 == 0 || shouldRunMultimodal) {
                 val stageLabel = if (shouldRunMultimodal) {
                     "Extracting multimodal knowledge…"
@@ -714,7 +713,7 @@ object KnowledgeGraphEngine {
         onProgress?.invoke("Consolidating chapters…", totalCount, totalCount)
         val episodes = consolidateEpisodes(
             store = store,
-            media = media,
+            media = targetMedia,
             placeLookup = { PlaceLocationResolver.getCachedPlace(it) },
             peopleLookup = { uri ->
                 (namedPeopleByUri[uri].orEmpty() + customPeopleMap[uri].orEmpty()).distinct()
@@ -723,7 +722,7 @@ object KnowledgeGraphEngine {
         )
 
         onProgress?.invoke("Linking vector semantic bridges…", totalCount, totalCount)
-        val semanticLinks = linkSemanticNeighbors(appCtx, store, media)
+        val semanticLinks = linkSemanticNeighbors(appCtx, store, targetMedia)
 
         onProgress?.invoke("Distilling grounded insights…", totalCount, totalCount)
         val insightsCount = synthesizeDeterministicInsights(store)
@@ -879,11 +878,15 @@ object KnowledgeGraphEngine {
 
                 createdEpisodeIds.add(epNode.id)
                 if (topPlace != null) {
-                    val placeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PLACE, topPlace)
-                    if (store.getNode(placeId, db) != null) {
+                    val resolvedPlace = store.resolveAliasNode(
+                        KnowledgeNodeType.PLACE,
+                        KnowledgeMemoryDynamics.normalizeCanonicalKey(topPlace),
+                        db
+                    ) ?: store.getNode(KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PLACE, topPlace), db)
+                    if (resolvedPlace != null) {
                         store.upsertAndReinforceEdge(
                             sourceId = epNode.id,
-                            targetId = placeId,
+                            targetId = resolvedPlace.id,
                             relationType = KnowledgeRelationType.TAKEN_AT,
                             signalConfidence = 0.85f,
                             observedAtMillis = endTs,
@@ -892,10 +895,14 @@ object KnowledgeGraphEngine {
                     }
                 }
                 for (person in topPeople) {
-                    val personId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, person)
-                    if (store.getNode(personId, db) != null) {
+                    val resolvedPerson = store.resolveAliasNode(
+                        KnowledgeNodeType.PERSON,
+                        KnowledgeMemoryDynamics.normalizeCanonicalKey(person),
+                        db
+                    ) ?: store.getNode(KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, person), db)
+                    if (resolvedPerson != null) {
                         store.upsertAndReinforceEdge(
-                            sourceId = personId,
+                            sourceId = resolvedPerson.id,
                             targetId = epNode.id,
                             relationType = KnowledgeRelationType.APPEARS_IN,
                             signalConfidence = 0.85f,
@@ -962,7 +969,7 @@ object KnowledgeGraphEngine {
         val vectorCandidates = media
             .filter { it.uri in indexedUris }
             .sortedByDescending { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
-            .take(250)
+            .take(600)
             .map { it.uri }
 
         if (vectorCandidates.size >= 2) {
@@ -975,6 +982,7 @@ object KnowledgeGraphEngine {
             if (neighborPairs.isNotEmpty()) {
                 var linksCreated = 0
                 store.runInTransaction { db ->
+                    store.deleteEdgesByRelation(KnowledgeRelationType.SEMANTICALLY_RELATED, db = db)
                     for ((u1, u2, sim) in neighborPairs) {
                         val id1 = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, u1)
                         val id2 = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, u2)
@@ -999,7 +1007,7 @@ object KnowledgeGraphEngine {
         // Fallback when vector index is not installed: bridge by shared high-confidence entities
         val recentMedia = media
             .sortedByDescending { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
-            .take(80)
+            .take(150)
         if (recentMedia.size < 2) return 0
 
         var linksCreated = 0
@@ -1016,6 +1024,7 @@ object KnowledgeGraphEngine {
 
         val uris = mediaConcepts.keys.toList()
         store.runInTransaction { db ->
+            store.deleteEdgesByRelation(KnowledgeRelationType.SEMANTICALLY_RELATED, db = db)
             for (i in 0 until uris.size) {
                 val u1 = uris[i]
                 val c1 = mediaConcepts[u1] ?: continue
@@ -1215,7 +1224,7 @@ object KnowledgeGraphEngine {
         val store = KnowledgeGraphStore.getInstance(context.applicationContext)
         val now = System.currentTimeMillis()
         val topNodes = store.getTopActiveNodes(limit = 28, includeMedia = false, nowMillis = now)
-        val groundedClaims = store.getTopGroundedClaims(limit = 36)
+        val groundedClaims = store.getDiverseGroundedClaims(limit = 36, maxPerMedia = 3)
         if (topNodes.isEmpty() && groundedClaims.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("Extract knowledge first before running AI synthesis."))
         }
@@ -1357,12 +1366,31 @@ object KnowledgeGraphEngine {
         val cleanBody = body.trim()
         val noteKey = "note_${UUID.randomUUID().toString().take(10)}"
 
-        val combinedText = "$cleanTitle $cleanBody".lowercase(Locale.ROOT)
-        val autoMatchedIds = store.getAllNonMediaNodes(limit = 500)
+        val combinedText = "$cleanTitle $cleanBody"
+        val noteTokens = combinedText
+            .lowercase(Locale.ROOT)
+            .split(Regex("[^\p{L}\p{N}]+"))
+            .filter { it.length >= 2 }
+            .distinct()
+        val ftsCandidateMap = store.searchNodeIdsByText(combinedText, noteTokens, limit = 160)
+        val candidateNodes = LinkedHashMap<String, KnowledgeNode>()
+        if (ftsCandidateMap.isNotEmpty()) {
+            store.getNodesByIds(ftsCandidateMap.keys).values.forEach { candidateNodes[it.id] = it }
+        }
+        store.getAllNonMediaNodes(limit = 400).forEach { candidateNodes.putIfAbsent(it.id, it) }
+
+        fun matchesWordBoundary(haystack: String, needle: String): Boolean {
+            if (needle.length < 3) return false
+            val escaped = Regex.escape(needle)
+            return Regex("(?iu)(?<![\p{L}\p{N}])$escaped(?![\p{L}\p{N}])").containsMatchIn(haystack)
+        }
+
+        val autoMatchedIds = candidateNodes.values
             .filter { node ->
-                node.type != KnowledgeNodeType.NOTE &&
-                    node.label.length >= 3 &&
-                    combinedText.contains(node.label.lowercase(Locale.ROOT))
+                if (node.type == KnowledgeNodeType.NOTE) return@filter false
+                val matchedAlias = ftsCandidateMap[node.id].orEmpty()
+                matchesWordBoundary(combinedText, node.label) ||
+                    (matchedAlias.isNotBlank() && matchesWordBoundary(combinedText, matchedAlias))
             }
             .map { it.id }
 

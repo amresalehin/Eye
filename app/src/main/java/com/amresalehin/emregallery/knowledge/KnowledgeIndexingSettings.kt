@@ -50,7 +50,8 @@ object KnowledgeIndexingSettings {
         selectedFolders: Set<String>,
         pathSelector: (T) -> String
     ): List<T> {
-        if (allFolders || selectedFolders.isEmpty()) return media
+        if (allFolders) return media
+        if (selectedFolders.isEmpty()) return emptyList()
         return media.filter { item ->
             normalizeFolderPath(pathSelector(item)) in selectedFolders
         }

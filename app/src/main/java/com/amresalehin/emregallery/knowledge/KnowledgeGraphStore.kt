@@ -119,6 +119,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             """.trimIndent()
         )
         createV2Tables(db)
+        createV3FtsTable(db)
 
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_nodes_type ON $TABLE_NODES(type)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_nodes_key ON $TABLE_NODES(canonical_key)")
@@ -203,6 +204,124 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             db.delete(TABLE_INGESTED, null, null)
             db.delete(TABLE_FAILURES, null, null)
         }
+        if (oldVersion < 3) {
+            createV3FtsTable(db)
+            rebuildFtsIndex(db)
+        }
+    }
+
+    private fun createV3FtsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS $TABLE_FTS USING fts4(
+                entity_id,
+                kind,
+                title,
+                body,
+                notindexed=entity_id,
+                notindexed=kind
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun syncNodeFts(db: SQLiteDatabase, node: KnowledgeNode) {
+        if (node.type == KnowledgeNodeType.MEDIA) return
+        db.delete(TABLE_FTS, "entity_id = ? AND kind = ?", arrayOf(node.id, "node"))
+        val cv = ContentValues().apply {
+            put("entity_id", node.id)
+            put("kind", "node")
+            put("title", node.label)
+            put("body", node.summary)
+        }
+        db.insert(TABLE_FTS, null, cv)
+    }
+
+    private fun syncAliasFts(db: SQLiteDatabase, aliasKey: String, nodeId: String, rawAlias: String) {
+        db.delete(TABLE_FTS, "entity_id = ? AND kind = ?", arrayOf(aliasKey, "alias"))
+        val cv = ContentValues().apply {
+            put("entity_id", aliasKey)
+            put("kind", "alias")
+            put("title", rawAlias)
+            put("body", nodeId)
+        }
+        db.insert(TABLE_FTS, null, cv)
+    }
+
+    private fun syncClaimFts(db: SQLiteDatabase, claim: KnowledgeClaim, quote: String) {
+        db.delete(TABLE_FTS, "entity_id = ? AND kind = ?", arrayOf(claim.id, "claim"))
+        val cv = ContentValues().apply {
+            put("entity_id", claim.id)
+            put("kind", "claim")
+            put("title", claim.claimText)
+            put("body", listOf(claim.objectText, quote).filter { it.isNotBlank() }.joinToString(" "))
+        }
+        db.insert(TABLE_FTS, null, cv)
+    }
+
+    private fun deleteFtsEntries(db: SQLiteDatabase, kind: String, entityIds: Collection<String>) {
+        if (entityIds.isEmpty()) return
+        entityIds.distinct().chunked(400).forEach { chunk ->
+            val ph = chunk.joinToString(",") { "?" }
+            db.delete(TABLE_FTS, "kind = ? AND entity_id IN ($ph)", arrayOf(kind) + chunk.toTypedArray())
+        }
+    }
+
+    private fun rebuildFtsIndex(db: SQLiteDatabase) {
+        db.delete(TABLE_FTS, null, null)
+        db.rawQuery(
+            "SELECT id, label, summary FROM $TABLE_NODES WHERE type != ?",
+            arrayOf(KnowledgeNodeType.MEDIA.id)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cv = ContentValues().apply {
+                    put("entity_id", c.getString(0))
+                    put("kind", "node")
+                    put("title", c.getString(1) ?: "")
+                    put("body", c.getString(2) ?: "")
+                }
+                db.insert(TABLE_FTS, null, cv)
+            }
+        }
+        db.rawQuery("SELECT alias_key, node_id, raw_alias FROM $TABLE_ALIASES", null).use { c ->
+            while (c.moveToNext()) {
+                val cv = ContentValues().apply {
+                    put("entity_id", c.getString(0))
+                    put("kind", "alias")
+                    put("title", c.getString(2) ?: "")
+                    put("body", c.getString(1) ?: "")
+                }
+                db.insert(TABLE_FTS, null, cv)
+            }
+        }
+        db.rawQuery(
+            """
+            SELECT c.id, c.claim_text, c.object_text, COALESCE(e.quote, '')
+            FROM $TABLE_CLAIMS c
+            LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cv = ContentValues().apply {
+                    put("entity_id", c.getString(0))
+                    put("kind", "claim")
+                    put("title", c.getString(1) ?: "")
+                    put("body", listOf(c.getString(2) ?: "", c.getString(3) ?: "").filter { it.isNotBlank() }.joinToString(" "))
+                }
+                db.insert(TABLE_FTS, null, cv)
+            }
+        }
+    }
+
+    private fun buildFtsMatchQuery(tokens: List<String>): String? {
+        val clean = tokens
+            .map { it.replace(Regex("[^\p{L}\p{N}]"), "").trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(6)
+        if (clean.isEmpty()) return null
+        return clean.joinToString(" OR ") { "$it*" }
     }
 
     private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean =
@@ -268,6 +387,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 updatedAtMillis = now
             )
             db.insertWithOnConflict(TABLE_NODES, null, node.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            syncNodeFts(db, node)
             return node to true
         } else {
             val nextEvidence = existing.evidenceCount + 1
@@ -299,6 +419,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 updatedAtMillis = now
             )
             db.insertWithOnConflict(TABLE_NODES, null, updated.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            syncNodeFts(db, updated)
             return updated to false
         }
     }
@@ -365,13 +486,21 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         claims: List<KnowledgeClaim>,
         db: SQLiteDatabase = writableDatabase
     ) {
+        val oldClaimIds = ArrayList<String>()
+        db.rawQuery("SELECT id FROM $TABLE_CLAIMS WHERE media_uri = ?", arrayOf(mediaUri)).use { c ->
+            while (c.moveToNext()) oldClaimIds.add(c.getString(0))
+        }
+        deleteFtsEntries(db, "claim", oldClaimIds)
         db.delete(TABLE_CLAIMS, "media_uri = ?", arrayOf(mediaUri))
         db.delete(TABLE_EVIDENCE, "media_uri = ?", arrayOf(mediaUri))
+        val evidenceQuoteById = HashMap<String, String>(evidenceList.size)
         for (ev in evidenceList) {
             db.insertWithOnConflict(TABLE_EVIDENCE, null, ev.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            evidenceQuoteById[ev.id] = ev.quote
         }
         for (claim in claims) {
             db.insertWithOnConflict(TABLE_CLAIMS, null, claim.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            syncClaimFts(db, claim, evidenceQuoteById[claim.evidenceId].orEmpty())
         }
     }
 
@@ -395,6 +524,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             put("confidence", confidence.coerceIn(0.1f, 1.0f))
         }
         db.insertWithOnConflict(TABLE_ALIASES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        syncAliasFts(db, cleanKey, nodeId, rawAlias.trim())
     }
 
     /**
@@ -489,6 +619,69 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         return list
     }
 
+    /**
+     * Returns top grounded claims diversified across media items so a single dense document
+     * or receipt cannot crowd out the rest of the user's library during AI synthesis.
+     */
+    fun getDiverseGroundedClaims(limit: Int = 36, maxPerMedia: Int = 3): List<GroundedClaim> {
+        val pool = getTopGroundedClaims(limit = (limit * 4).coerceAtLeast(120))
+        if (pool.size <= limit) return pool
+        val perMediaCount = HashMap<String, Int>()
+        val selected = ArrayList<GroundedClaim>(limit)
+        val overflow = ArrayList<GroundedClaim>()
+        for (gc in pool) {
+            val count = perMediaCount[gc.claim.mediaUri] ?: 0
+            if (count < maxPerMedia) {
+                selected.add(gc)
+                perMediaCount[gc.claim.mediaUri] = count + 1
+                if (selected.size >= limit) return selected
+            } else {
+                overflow.add(gc)
+            }
+        }
+        for (gc in overflow) {
+            if (selected.size >= limit) break
+            selected.add(gc)
+        }
+        return selected
+    }
+
+    /**
+     * Searches `kg_fts` across non-media nodes and `kg_aliases` for instant, uncapped
+     * recall seeding. Returns `nodeId -> matchedAliasOrNull` (empty string for direct node match).
+     */
+    fun searchNodeIdsByText(
+        query: String,
+        queryTokens: List<String>,
+        limit: Int = 160
+    ): LinkedHashMap<String, String> {
+        val result = LinkedHashMap<String, String>()
+        val ftsQuery = buildFtsMatchQuery(queryTokens.ifEmpty { listOf(query) }) ?: return result
+        runCatching {
+            readableDatabase.rawQuery(
+                """
+                SELECT entity_id, kind, title, body
+                FROM $TABLE_FTS
+                WHERE $TABLE_FTS MATCH ?
+                LIMIT ?
+                """.trimIndent(),
+                arrayOf(ftsQuery, (limit * 2).toString())
+            ).use { c ->
+                while (c.moveToNext() && result.size < limit) {
+                    val entityId = c.getString(0) ?: continue
+                    val kind = c.getString(1) ?: continue
+                    val title = c.getString(2) ?: ""
+                    val body = c.getString(3) ?: ""
+                    when (kind) {
+                        "node" -> result.putIfAbsent(entityId, "")
+                        "alias" -> if (body.isNotBlank()) result.putIfAbsent(body, title)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     fun searchGroundedClaims(
         query: String,
         queryTokens: List<String>,
@@ -496,43 +689,81 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     ): List<Pair<GroundedClaim, Float>> {
         val qLower = query.trim().lowercase(Locale.ROOT)
         if (qLower.isEmpty()) return emptyList()
-        val searchTerms = buildList {
-            add(qLower)
-            queryTokens.forEach { t ->
-                val clean = t.trim().lowercase(Locale.ROOT)
-                if (clean.length >= 2 && clean !in this) add(clean)
-            }
-        }.take(6)
         val candidates = ArrayList<GroundedClaim>()
-        val whereClauses = ArrayList<String>()
-        val args = ArrayList<String>()
-        for (term in searchTerms) {
-            val escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            val pattern = "%$escaped%"
-            whereClauses.add(
-                "(LOWER(c.claim_text) LIKE ? ESCAPE '\\' OR LOWER(c.object_text) LIKE ? ESCAPE '\\' " +
-                    "OR LOWER(COALESCE(e.quote, '')) LIKE ? ESCAPE '\\' " +
-                    "OR LOWER(COALESCE(sn.label, '')) LIKE ? ESCAPE '\\' " +
-                    "OR LOWER(COALESCE(onode.label, '')) LIKE ? ESCAPE '\\')"
-            )
-            repeat(5) { args.add(pattern) }
+
+        // Fast path: FTS4 lookup on claim text & verbatim evidence quotes
+        val ftsQuery = buildFtsMatchQuery(queryTokens.ifEmpty { listOf(qLower) })
+        if (ftsQuery != null) {
+            val ftsClaimIds = ArrayList<String>()
+            runCatching {
+                readableDatabase.rawQuery(
+                    "SELECT entity_id FROM $TABLE_FTS WHERE kind = 'claim' AND $TABLE_FTS MATCH ? LIMIT 200",
+                    arrayOf(ftsQuery)
+                ).use { c ->
+                    while (c.moveToNext()) ftsClaimIds.add(c.getString(0))
+                }
+            }
+            if (ftsClaimIds.isNotEmpty()) {
+                ftsClaimIds.distinct().chunked(200).forEach { chunk ->
+                    val ph = chunk.joinToString(",") { "?" }
+                    readableDatabase.rawQuery(
+                        """
+                        SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
+                               sn.label AS subject_label, onode.label AS object_label
+                        FROM $TABLE_CLAIMS c
+                        LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
+                        LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
+                        LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
+                        WHERE c.id IN ($ph)
+                        ORDER BY c.confidence DESC, c.observed_at_millis DESC
+                        """.trimIndent(),
+                        chunk.toTypedArray()
+                    ).use { c ->
+                        while (c.moveToNext()) candidates.add(c.toGroundedClaim())
+                    }
+                }
+            }
         }
-        args.add("400")
-        readableDatabase.rawQuery(
-            """
-            SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
-                   sn.label AS subject_label, onode.label AS object_label
-            FROM $TABLE_CLAIMS c
-            LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
-            LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
-            LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
-            WHERE ${whereClauses.joinToString(" OR ")}
-            ORDER BY c.confidence DESC, c.observed_at_millis DESC
-            LIMIT ?
-            """.trimIndent(),
-            args.toTypedArray()
-        ).use { c ->
-            while (c.moveToNext()) candidates.add(c.toGroundedClaim())
+
+        // Fallback LIKE scan only when FTS yields no matches (e.g., symbol/substring queries)
+        if (candidates.isEmpty()) {
+            val searchTerms = buildList {
+                add(qLower)
+                queryTokens.forEach { t ->
+                    val clean = t.trim().lowercase(Locale.ROOT)
+                    if (clean.length >= 2 && clean !in this) add(clean)
+                }
+            }.take(6)
+            val whereClauses = ArrayList<String>()
+            val args = ArrayList<String>()
+            for (term in searchTerms) {
+                val escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                val pattern = "%$escaped%"
+                whereClauses.add(
+                    "(LOWER(c.claim_text) LIKE ? ESCAPE '\\' OR LOWER(c.object_text) LIKE ? ESCAPE '\\' " +
+                        "OR LOWER(COALESCE(e.quote, '')) LIKE ? ESCAPE '\\' " +
+                        "OR LOWER(COALESCE(sn.label, '')) LIKE ? ESCAPE '\\' " +
+                        "OR LOWER(COALESCE(onode.label, '')) LIKE ? ESCAPE '\\')"
+                )
+                repeat(5) { args.add(pattern) }
+            }
+            args.add("250")
+            readableDatabase.rawQuery(
+                """
+                SELECT c.*, e.modality, e.quote, e.bbox_json, e.extractor_version, e.confidence AS ev_conf, e.observed_at_millis AS ev_ts,
+                       sn.label AS subject_label, onode.label AS object_label
+                FROM $TABLE_CLAIMS c
+                LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
+                LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
+                LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
+                WHERE ${whereClauses.joinToString(" OR ")}
+                ORDER BY c.confidence DESC, c.observed_at_millis DESC
+                LIMIT ?
+                """.trimIndent(),
+                args.toTypedArray()
+            ).use { c ->
+                while (c.moveToNext()) candidates.add(c.toGroundedClaim())
+            }
         }
         val scored = ArrayList<Pair<GroundedClaim, Float>>()
         for (gc in candidates) {
@@ -651,7 +882,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                     db.delete(TABLE_EDGES, "source_id IN ($idPh) OR target_id IN ($idPh)", idArr + idArr)
                     db.delete(TABLE_NODES, "id IN ($idPh)", idArr)
                 }
+                pruneOrphanedAutoEntities(db)
             }
+            rebuildFtsIndex(db)
         }
         KnowledgeGraphEvents.notifyUpdated()
     }
@@ -924,6 +1157,290 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Immediately removes deleted or vaulted media items and all associated claims,
+     * verbatim evidence quotes, edges, and newly orphaned auto-extracted entities.
+     */
+    @Synchronized
+    fun deleteMediaBatch(mediaUris: Collection<String>) {
+        val distinct = mediaUris.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinct.isEmpty()) return
+        runInTransaction { db ->
+            deleteMediaRowsInternal(db, distinct)
+            pruneOrphanedAutoEntities(db)
+            rebuildFtsIndex(db)
+        }
+        KnowledgeGraphEvents.notifyUpdated()
+    }
+
+    private fun deleteMediaRowsInternal(db: SQLiteDatabase, uris: List<String>) {
+        uris.chunked(400).forEach { chunk ->
+            val uriPh = chunk.joinToString(",") { "?" }
+            val uriArr = chunk.toTypedArray()
+            db.delete(TABLE_INGESTED, "media_uri IN ($uriPh)", uriArr)
+            db.delete(TABLE_CLAIMS, "media_uri IN ($uriPh)", uriArr)
+            db.delete(TABLE_EVIDENCE, "media_uri IN ($uriPh)", uriArr)
+            db.delete(TABLE_FAILURES, "media_uri IN ($uriPh)", uriArr)
+
+            val nodeIds = chunk.map { KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, it) }
+            val idPh = nodeIds.joinToString(",") { "?" }
+            val idArr = nodeIds.toTypedArray()
+            db.delete(TABLE_EDGES, "source_id IN ($idPh) OR target_id IN ($idPh)", idArr + idArr)
+            db.delete(TABLE_NODES, "id IN ($idPh)", idArr)
+        }
+    }
+
+    /**
+     * Removes auto-extracted entities (concepts, people, places, albums, episodes) that have
+     * zero remaining backing media edges or claims, cleans dangling aliases, and reconciles
+     * `evidence_count` on surviving auto-extracted entities. User `NOTE` nodes are preserved.
+     */
+    private fun pruneOrphanedAutoEntities(db: SQLiteDatabase) {
+        val orphanIds = ArrayList<String>()
+        db.rawQuery(
+            """
+            SELECT n.id
+            FROM $TABLE_NODES n
+            WHERE n.type NOT IN (?, ?)
+              AND NOT EXISTS (
+                  SELECT 1 FROM $TABLE_EDGES e
+                  WHERE (e.source_id = n.id AND e.target_id LIKE 'media:%')
+                     OR (e.target_id = n.id AND e.source_id LIKE 'media:%')
+                     OR (e.source_id = n.id AND e.target_id LIKE 'note:%')
+                     OR (e.target_id = n.id AND e.source_id LIKE 'note:%')
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM $TABLE_CLAIMS c
+                  WHERE c.subject_node_id = n.id OR c.object_node_id = n.id
+              )
+            """.trimIndent(),
+            arrayOf(KnowledgeNodeType.MEDIA.id, KnowledgeNodeType.NOTE.id)
+        ).use { c ->
+            while (c.moveToNext()) orphanIds.add(c.getString(0))
+        }
+        orphanIds.chunked(400).forEach { chunk ->
+            val ph = chunk.joinToString(",") { "?" }
+            val arr = chunk.toTypedArray()
+            db.delete(TABLE_EDGES, "source_id IN ($ph) OR target_id IN ($ph)", arr + arr)
+            db.delete(TABLE_ALIASES, "node_id IN ($ph)", arr)
+            db.delete(TABLE_NODES, "id IN ($ph)", arr)
+        }
+        // Remove any aliases pointing to non-existent nodes
+        db.execSQL("DELETE FROM $TABLE_ALIASES WHERE node_id NOT IN (SELECT id FROM $TABLE_NODES)")
+        // Reconcile inflated evidence_count on surviving auto-extracted nodes
+        db.execSQL(
+            """
+            UPDATE $TABLE_NODES
+            SET evidence_count = MAX(
+                1,
+                (SELECT COUNT(*) FROM $TABLE_EDGES e
+                 WHERE (e.source_id = $TABLE_NODES.id AND e.target_id LIKE 'media:%')
+                    OR (e.target_id = $TABLE_NODES.id AND e.source_id LIKE 'media:%'))
+            )
+            WHERE type NOT IN ('${KnowledgeNodeType.MEDIA.id}', '${KnowledgeNodeType.NOTE.id}')
+              AND evidence_count > (
+                SELECT COUNT(*) FROM $TABLE_EDGES e
+                WHERE (e.source_id = $TABLE_NODES.id AND e.target_id LIKE 'media:%')
+                   OR (e.target_id = $TABLE_NODES.id AND e.source_id LIKE 'media:%')
+              )
+            """.trimIndent()
+        )
+    }
+
+    /**
+     * Batch-fetches up to [maxPerNode] linked media URIs for every requested node ID
+     * in a single SQL query per chunk, eliminating N+1 neighbor lookups on UI refresh.
+     */
+    fun getPreviewMediaUrisForNodes(
+        nodeIds: Collection<String>,
+        maxPerNode: Int = 6
+    ): Map<String, List<String>> {
+        val distinct = nodeIds.distinct()
+        if (distinct.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, MutableList<String>>(distinct.size)
+        distinct.forEach { result[it] = ArrayList(maxPerNode) }
+
+        distinct.chunked(400).forEach { chunk ->
+            val ph = chunk.joinToString(",") { "?" }
+            val args = (chunk + chunk).toTypedArray()
+            readableDatabase.rawQuery(
+                """
+                SELECT e.source_id AS node_id, m.canonical_key AS media_uri, e.weight AS w
+                FROM $TABLE_EDGES e
+                INNER JOIN $TABLE_NODES m ON m.id = e.target_id AND m.type = '${KnowledgeNodeType.MEDIA.id}'
+                WHERE e.source_id IN ($ph)
+                UNION ALL
+                SELECT e.target_id AS node_id, m.canonical_key AS media_uri, e.weight AS w
+                FROM $TABLE_EDGES e
+                INNER JOIN $TABLE_NODES m ON m.id = e.source_id AND m.type = '${KnowledgeNodeType.MEDIA.id}'
+                WHERE e.target_id IN ($ph)
+                ORDER BY w DESC
+                """.trimIndent(),
+                args
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val nodeId = c.getString(0) ?: continue
+                    val uri = c.getString(1) ?: continue
+                    val bucket = result[nodeId] ?: continue
+                    if (bucket.size < maxPerNode && uri !in bucket) {
+                        bucket.add(uri)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Renames a node (and optionally updates its summary). For non-NOTE nodes, registers the
+     * previous label as an alias so future extraction/recall still resolves to this node.
+     */
+    @Synchronized
+    fun renameNode(nodeId: String, newLabel: String, newSummary: String? = null): Boolean {
+        val cleanLabel = newLabel.trim()
+        if (cleanLabel.isEmpty()) return false
+        var updated = false
+        runInTransaction { db ->
+            val existing = getNodeInternal(db, nodeId) ?: return@runInTransaction
+            val now = System.currentTimeMillis()
+            val finalSummary = newSummary?.trim() ?: existing.summary
+            val nextNode = existing.copy(
+                label = cleanLabel,
+                summary = finalSummary,
+                updatedAtMillis = now
+            )
+            db.insertWithOnConflict(TABLE_NODES, null, nextNode.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            syncNodeFts(db, nextNode)
+
+            if (existing.type != KnowledgeNodeType.NOTE && existing.type != KnowledgeNodeType.MEDIA) {
+                for (v in MultimodalKnowledgeExtractor.canonicalAliasVariants(existing.label)) {
+                    registerAlias("${existing.type.id}:$v", nodeId, existing.label, 0.92f, db)
+                }
+                for (v in MultimodalKnowledgeExtractor.canonicalAliasVariants(cleanLabel)) {
+                    registerAlias("${existing.type.id}:$v", nodeId, cleanLabel, 0.96f, db)
+                }
+            }
+            if (existing.type == KnowledgeNodeType.NOTE) {
+                val insightCv = ContentValues().apply {
+                    put("title", cleanLabel)
+                    put("body", finalSummary)
+                    put("updated_at_millis", now)
+                }
+                db.update(TABLE_INSIGHTS, insightCv, "id = ?", arrayOf("user_$nodeId"))
+            }
+            updated = true
+        }
+        if (updated) KnowledgeGraphEvents.notifyUpdated(nodeId)
+        return updated
+    }
+
+    /**
+     * Deletes a node along with all incident edges, aliases, subject claims, and (for NOTE nodes)
+     * its mirrored user insight row.
+     */
+    @Synchronized
+    fun deleteNode(nodeId: String) {
+        runInTransaction { db ->
+            val existing = getNodeInternal(db, nodeId)
+            db.delete(TABLE_EDGES, "source_id = ? OR target_id = ?", arrayOf(nodeId, nodeId))
+            db.delete(TABLE_ALIASES, "node_id = ?", arrayOf(nodeId))
+            db.delete(TABLE_CLAIMS, "subject_node_id = ?", arrayOf(nodeId))
+            val objNullCv = ContentValues().apply { putNull("object_node_id") }
+            db.update(TABLE_CLAIMS, objNullCv, "object_node_id = ?", arrayOf(nodeId))
+            db.delete(TABLE_NODES, "id = ?", arrayOf(nodeId))
+            if (existing?.type == KnowledgeNodeType.NOTE) {
+                db.delete(TABLE_INSIGHTS, "id = ?", arrayOf("user_$nodeId"))
+            }
+            rebuildFtsIndex(db)
+        }
+        KnowledgeGraphEvents.notifyUpdated(nodeId)
+    }
+
+    /**
+     * Merges [sourceNodeId] into [targetNodeId], transferring all edges, claims, aliases, and
+     * accumulated strength/evidence while registering the merged label as an alias of the target.
+     */
+    @Synchronized
+    fun mergeNodes(sourceNodeId: String, targetNodeId: String): Boolean {
+        if (sourceNodeId == targetNodeId) return false
+        var merged = false
+        runInTransaction { db ->
+            val source = getNodeInternal(db, sourceNodeId) ?: return@runInTransaction
+            val target = getNodeInternal(db, targetNodeId) ?: return@runInTransaction
+            if (source.type == KnowledgeNodeType.MEDIA || target.type == KnowledgeNodeType.MEDIA) return@runInTransaction
+            val now = System.currentTimeMillis()
+
+            // Rewire all edges from source to target
+            val sourceEdges = ArrayList<KnowledgeEdge>()
+            db.rawQuery(
+                "SELECT * FROM $TABLE_EDGES WHERE source_id = ? OR target_id = ?",
+                arrayOf(sourceNodeId, sourceNodeId)
+            ).use { c ->
+                while (c.moveToNext()) sourceEdges.add(c.toKnowledgeEdge())
+            }
+            for (edge in sourceEdges) {
+                val newSrc = if (edge.sourceId == sourceNodeId) targetNodeId else edge.sourceId
+                val newDst = if (edge.targetId == sourceNodeId) targetNodeId else edge.targetId
+                if (newSrc != newDst) {
+                    upsertAndReinforceEdge(
+                        sourceId = newSrc,
+                        targetId = newDst,
+                        relationType = edge.relationType,
+                        signalConfidence = edge.confidence,
+                        weightDelta = edge.weight * 0.35f,
+                        observedAtMillis = edge.lastSeenMillis,
+                        contextNote = edge.contextNote,
+                        db = db
+                    )
+                }
+            }
+            db.delete(TABLE_EDGES, "source_id = ? OR target_id = ?", arrayOf(sourceNodeId, sourceNodeId))
+
+            // Rewire claims and aliases
+            val subjCv = ContentValues().apply { put("subject_node_id", targetNodeId) }
+            db.update(TABLE_CLAIMS, subjCv, "subject_node_id = ?", arrayOf(sourceNodeId))
+            val objCv = ContentValues().apply { put("object_node_id", targetNodeId) }
+            db.update(TABLE_CLAIMS, objCv, "object_node_id = ?", arrayOf(sourceNodeId))
+            val aliasCv = ContentValues().apply { put("node_id", targetNodeId) }
+            db.update(TABLE_ALIASES, aliasCv, "node_id = ?", arrayOf(sourceNodeId))
+
+            // Register source label variants as aliases of target
+            for (v in MultimodalKnowledgeExtractor.canonicalAliasVariants(source.label)) {
+                registerAlias("${target.type.id}:$v", targetNodeId, source.label, 0.92f, db)
+            }
+
+            // Combine strength/evidence/timestamps on target
+            val mergedSummary = when {
+                target.summary.isNotBlank() -> target.summary
+                else -> source.summary
+            }
+            val updatedTarget = target.copy(
+                summary = mergedSummary,
+                strength = KnowledgeMemoryDynamics.reinforceStrength(
+                    target.strength,
+                    delta = source.strength * 0.4f,
+                    newEvidenceCount = target.evidenceCount + source.evidenceCount
+                ),
+                confidence = KnowledgeMemoryDynamics.fuseConfidence(target.confidence, source.confidence),
+                evidenceCount = target.evidenceCount + source.evidenceCount,
+                accessCount = target.accessCount + source.accessCount,
+                firstSeenMillis = when {
+                    target.firstSeenMillis > 0L && source.firstSeenMillis > 0L -> min(target.firstSeenMillis, source.firstSeenMillis)
+                    target.firstSeenMillis > 0L -> target.firstSeenMillis
+                    else -> source.firstSeenMillis
+                },
+                lastSeenMillis = max(target.lastSeenMillis, source.lastSeenMillis),
+                updatedAtMillis = now
+            )
+            db.insertWithOnConflict(TABLE_NODES, null, updatedTarget.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            db.delete(TABLE_NODES, "id = ?", arrayOf(sourceNodeId))
+            rebuildFtsIndex(db)
+            merged = true
+        }
+        if (merged) KnowledgeGraphEvents.notifyUpdated(targetNodeId)
+        return merged
+    }
+
     @Synchronized
     fun pruneRemovedMedia(validMediaUris: Set<String>) {
         val tracked = HashSet<String>(getIngestedHashes().keys).apply {
@@ -932,20 +1449,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         val stale = tracked.filter { it !in validMediaUris }
         if (stale.isEmpty()) return
         runInTransaction { db ->
-            stale.chunked(400).forEach { chunk ->
-                val uriPh = chunk.joinToString(",") { "?" }
-                val uriArr = chunk.toTypedArray()
-                db.delete(TABLE_INGESTED, "media_uri IN ($uriPh)", uriArr)
-                db.delete(TABLE_CLAIMS, "media_uri IN ($uriPh)", uriArr)
-                db.delete(TABLE_EVIDENCE, "media_uri IN ($uriPh)", uriArr)
-                db.delete(TABLE_FAILURES, "media_uri IN ($uriPh)", uriArr)
-
-                val nodeIds = chunk.map { KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, it) }
-                val idPh = nodeIds.joinToString(",") { "?" }
-                val idArr = nodeIds.toTypedArray()
-                db.delete(TABLE_EDGES, "source_id IN ($idPh) OR target_id IN ($idPh)", idArr + idArr)
-                db.delete(TABLE_NODES, "id IN ($idPh)", idArr)
-            }
+            deleteMediaRowsInternal(db, stale)
+            pruneOrphanedAutoEntities(db)
+            rebuildFtsIndex(db)
         }
         KnowledgeGraphEvents.notifyUpdated()
     }
@@ -998,7 +1504,16 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
     @Synchronized
     fun deleteInsight(insightId: String) {
-        writableDatabase.delete(TABLE_INSIGHTS, "id = ?", arrayOf(insightId))
+        runInTransaction { db ->
+            db.delete(TABLE_INSIGHTS, "id = ?", arrayOf(insightId))
+            val notePrefix = "user_${KnowledgeNodeType.NOTE.id}:"
+            if (insightId.startsWith(notePrefix)) {
+                val noteNodeId = insightId.removePrefix("user_")
+                db.delete(TABLE_EDGES, "source_id = ? OR target_id = ?", arrayOf(noteNodeId, noteNodeId))
+                db.delete(TABLE_NODES, "id = ? AND type = ?", arrayOf(noteNodeId, KnowledgeNodeType.NOTE.id))
+                db.delete(TABLE_FTS, "entity_id = ? AND kind = ?", arrayOf(noteNodeId, "node"))
+            }
+        }
         KnowledgeGraphEvents.notifyUpdated(insightId)
     }
 
@@ -1107,6 +1622,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             db.delete(TABLE_INSIGHTS, null, null)
             db.delete(TABLE_EVOLUTION, null, null)
             db.delete(TABLE_INGESTED, null, null)
+            db.delete(TABLE_FTS, null, null)
         }
         KnowledgeGraphEvents.notifyUpdated()
     }
@@ -1289,7 +1805,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DB_NAME = "emre_knowledge_graph.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_NODES = "kg_nodes"
         private const val TABLE_EDGES = "kg_edges"
         private const val TABLE_EVIDENCE = "kg_evidence"
@@ -1299,6 +1815,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         private const val TABLE_INSIGHTS = "kg_insights"
         private const val TABLE_EVOLUTION = "kg_evolution_log"
         private const val TABLE_INGESTED = "kg_ingested_media"
+        private const val TABLE_FTS = "kg_fts"
 
         const val MODE_OFFLINE = "offline"
         const val MODE_MULTIMODAL = "multimodal"

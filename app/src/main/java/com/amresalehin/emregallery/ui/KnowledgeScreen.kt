@@ -552,15 +552,36 @@ fun KnowledgeScreen(
         val nodeMedia = remember(inspected.node.id, inspected.linkedMediaUris, mediaByUri) {
             inspected.linkedMediaUris.mapNotNull { mediaByUri[it] }.take(20)
         }
+        val mergeCandidates = remember(inspected.node.id, inspected.node.type, uiState.concepts, uiState.people, uiState.places) {
+            val pool = when (inspected.node.type) {
+                KnowledgeNodeType.CONCEPT -> uiState.concepts
+                KnowledgeNodeType.PERSON -> uiState.people
+                KnowledgeNodeType.PLACE -> uiState.places
+                else -> emptyList()
+            }
+            pool.filter { it.id != inspected.node.id }.take(40)
+        }
         KnowledgeNodeStackDetailScreen(
             state = inspected,
             previewMedia = nodeMedia,
+            mediaByUri = mediaByUri,
+            mergeCandidates = mergeCandidates,
             pageBackground = pageBackground,
             onClose = { viewModel.closeNodeInspector() },
             onJumpToNode = { viewModel.inspectNode(it) },
             onOpenMedia = { item ->
                 viewModel.closeNodeInspector()
-                onOpenMedia(item, nodeMedia)
+                val playlist = if (item in nodeMedia) nodeMedia else listOf(item)
+                onOpenMedia(item, playlist)
+            },
+            onRenameNode = { newLabel, newSummary ->
+                viewModel.renameNode(inspected.node.id, newLabel, newSummary)
+            },
+            onMergeInto = { targetId ->
+                viewModel.mergeNodeInto(inspected.node.id, targetId)
+            },
+            onDeleteNode = {
+                viewModel.deleteNode(inspected.node.id)
             }
         )
     }
@@ -739,9 +760,14 @@ private fun ConstellationScreen(
         }
     }
 
-    val positions = remember(visibleNodes, canvasSize) {
+    val nodeSalience = remember(visibleNodes) {
+        val now = System.currentTimeMillis()
+        visibleNodes.associate { it.id to KnowledgeMemoryDynamics.normalizedSalience(it.effectiveActivation(now)) }
+    }
+    val positions = remember(visibleNodes, visibleEdges, canvasSize) {
         computeConstellationPositions(
             visibleNodes,
+            visibleEdges,
             canvasSize.width.toFloat(),
             canvasSize.height.toFloat()
         )
@@ -831,7 +857,7 @@ private fun ConstellationScreen(
                     for (node in visibleNodes) {
                         val base = positions[node.id] ?: continue
                         val center = toScreen(base)
-                        val salience = KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation())
+                        val salience = nodeSalience[node.id] ?: 0.5f
                         val radius = (10f + salience * 13f) * scale.coerceIn(0.75f, 1.6f)
                         val nodeColor = when (node.type) {
                             KnowledgeNodeType.PERSON -> primaryColor
@@ -974,35 +1000,103 @@ private fun ConstellationScreen(
 
 private fun computeConstellationPositions(
     nodes: List<KnowledgeNode>,
+    edges: List<KnowledgeEdge>,
     width: Float,
     height: Float
 ): Map<String, Offset> {
     if (nodes.isEmpty() || width <= 10f || height <= 10f) return emptyMap()
     val cx = width / 2f
     val cy = height / 2f
-    val maxRx = (width * 0.42f).coerceAtLeast(80f)
-    val maxRy = (height * 0.34f).coerceAtLeast(80f)
+    if (nodes.size == 1) return mapOf(nodes.first().id to Offset(cx, cy))
 
-    val result = LinkedHashMap<String, Offset>(nodes.size)
-    nodes.forEachIndexed { idx, node ->
-        if (idx == 0) {
-            result[node.id] = Offset(cx, cy)
-        } else if (idx <= 6) {
-            val count = minOf(6, nodes.size - 1)
-            val angle = (2.0 * PI * (idx - 1) / count) - PI / 2.0
-            result[node.id] = Offset(
-                cx + (cos(angle) * maxRx * 0.52f).toFloat(),
-                cy + (sin(angle) * maxRy * 0.52f).toFloat()
-            )
+    val padX = (width * 0.12f).coerceAtLeast(44f)
+    val padY = (height * 0.16f).coerceAtLeast(88f)
+    val usableW = (width - padX * 2f).coerceAtLeast(120f)
+    val usableH = (height - padY * 2f).coerceAtLeast(120f)
+    val n = nodes.size
+
+    // Deterministic golden-angle initial placement so layout is stable across recompositions
+    val xs = FloatArray(n)
+    val ys = FloatArray(n)
+    val idToIdx = HashMap<String, Int>(n)
+    val goldenAngle = 2.399963229728653
+    for (i in 0 until n) {
+        idToIdx[nodes[i].id] = i
+        if (i == 0) {
+            xs[i] = cx
+            ys[i] = cy
         } else {
-            val ringIndex = idx - 7
-            val ringCount = maxOf(1, nodes.size - 7)
-            val angle = (2.0 * PI * ringIndex / ringCount) + 0.35
-            result[node.id] = Offset(
-                cx + (cos(angle) * maxRx * 0.94f).toFloat(),
-                cy + (sin(angle) * maxRy * 0.94f).toFloat()
-            )
+            val frac = sqrt(i.toFloat() / n.toFloat())
+            val angle = i * goldenAngle
+            xs[i] = cx + (cos(angle) * usableW * 0.42f * frac).toFloat()
+            ys[i] = cy + (sin(angle) * usableH * 0.42f * frac).toFloat()
         }
+    }
+
+    val edgePairs = edges.mapNotNull { e ->
+        val u = idToIdx[e.sourceId] ?: return@mapNotNull null
+        val v = idToIdx[e.targetId] ?: return@mapNotNull null
+        if (u == v) null else Triple(u, v, (1f + e.weight * 0.25f).coerceAtMost(2.5f))
+    }
+
+    // Fruchterman-Reingold force-directed relaxation (65 iterations)
+    val area = usableW * usableH
+    val k = sqrt(area / n.toFloat()) * 0.85f
+    val kSq = k * k
+    val dxArr = FloatArray(n)
+    val dyArr = FloatArray(n)
+    var temp = minOf(usableW, usableH) * 0.16f
+    val iterations = 65
+
+    repeat(iterations) {
+        dxArr.fill(0f)
+        dyArr.fill(0f)
+
+        // Repulsive forces between all node pairs
+        for (i in 0 until n) {
+            for (j in i + 1 until n) {
+                val dx = xs[i] - xs[j]
+                val dy = ys[i] - ys[j]
+                val dist = hypot(dx, dy).coerceAtLeast(1f)
+                val rep = kSq / dist
+                val fx = (dx / dist) * rep
+                val fy = (dy / dist) * rep
+                dxArr[i] += fx
+                dyArr[i] += fy
+                dxArr[j] -= fx
+                dyArr[j] -= fy
+            }
+        }
+
+        // Attractive forces along graph edges
+        for ((u, v, w) in edgePairs) {
+            val dx = xs[u] - xs[v]
+            val dy = ys[u] - ys[v]
+            val dist = hypot(dx, dy).coerceAtLeast(1f)
+            val att = ((dist * dist) / k) * (0.45f * w)
+            val fx = (dx / dist) * att
+            val fy = (dy / dist) * att
+            dxArr[u] -= fx
+            dyArr[u] -= fy
+            dxArr[v] += fx
+            dyArr[v] += fy
+        }
+
+        // Gentle gravity toward center so disconnected components stay framed
+        for (i in 0 until n) {
+            dxArr[i] += (cx - xs[i]) * 0.08f
+            dyArr[i] += (cy - ys[i]) * 0.08f
+            val disp = hypot(dxArr[i], dyArr[i]).coerceAtLeast(0.001f)
+            val step = minOf(disp, temp)
+            xs[i] = (xs[i] + (dxArr[i] / disp) * step).coerceIn(padX, width - padX)
+            ys[i] = (ys[i] + (dyArr[i] / disp) * step).coerceIn(padY, height - padY)
+        }
+        temp *= 0.94f
+    }
+
+    val result = LinkedHashMap<String, Offset>(n)
+    for (i in 0 until n) {
+        result[nodes[i].id] = Offset(xs[i], ys[i])
     }
     return result
 }
@@ -1380,7 +1474,6 @@ private fun KnowledgeInsightStackDetailScreen(
     onExploreNode: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
     var menuExpanded by remember { mutableStateOf(false) }
     var isDrawerExpanded by remember { mutableStateOf(true) }
@@ -1388,11 +1481,6 @@ private fun KnowledgeInsightStackDetailScreen(
     var currentIndex by remember(insight.id) { mutableIntStateOf(0) }
     val activeIndex = currentIndex.coerceIn(0, (previewMedia.size - 1).coerceAtLeast(0))
     val activeItem = previewMedia.getOrNull(activeIndex)
-
-    val dragOffsetX = remember { Animatable(0f) }
-    val dragOffsetY = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
 
     val formattedDate = remember(insight.updatedAtMillis, insight.createdAtMillis) {
         val ts = if (insight.updatedAtMillis > 0L) insight.updatedAtMillis else insight.createdAtMillis
@@ -1542,160 +1630,12 @@ private fun KnowledgeInsightStackDetailScreen(
                             }
                         }
                     } else {
-                        val maxDepth = 3
-                        val maxVisibleIndex = (activeIndex + maxDepth).coerceAtMost(previewMedia.size - 1)
-                        val dragDistance = sqrt(dragOffsetX.value * dragOffsetX.value + dragOffsetY.value * dragOffsetY.value)
-                        val swipeProgress = (dragDistance / 350f).coerceIn(0f, 1f)
-
-                        for (i in maxVisibleIndex downTo activeIndex) {
-                            val depth = i - activeIndex
-                            val item = previewMedia[i]
-
-                            val cardScale = when (depth) {
-                                0 -> 1.0f
-                                1 -> 0.93f + (1.0f - 0.93f) * swipeProgress
-                                2 -> 0.86f + (0.93f - 0.86f) * swipeProgress
-                                else -> 0.80f + (0.86f - 0.80f) * swipeProgress
-                            }
-                            val cardRotZ = when (depth) {
-                                0 -> dragOffsetX.value * 0.04f
-                                1 -> 3.5f * (1f - swipeProgress)
-                                2 -> -4.5f + (3.5f - -4.5f) * swipeProgress
-                                else -> 5.5f + (-4.5f - 5.5f) * swipeProgress
-                            }
-                            val cardTransX = when (depth) {
-                                0 -> dragOffsetX.value
-                                1 -> (14f * density) * (1f - swipeProgress)
-                                2 -> (-16f * density) + ((14f * density) - (-16f * density)) * swipeProgress
-                                else -> (18f * density) + ((-16f * density) - (18f * density)) * swipeProgress
-                            }
-                            val cardTransY = when (depth) {
-                                0 -> dragOffsetY.value
-                                1 -> (8f * density) * (1f - swipeProgress)
-                                2 -> (16f * density) + ((8f * density) - (16f * density)) * swipeProgress
-                                else -> (24f * density) + ((16f * density) - (24f * density)) * swipeProgress
-                            }
-                            val cardAlpha = when (depth) {
-                                0 -> (1f - swipeProgress * 0.25f).coerceIn(0.75f, 1f)
-                                else -> (0.88f + 0.12f * swipeProgress).coerceIn(0.88f, 1f)
-                            }
-                            val cardElevation = when (depth) {
-                                0 -> 16.dp
-                                1 -> 10.dp
-                                2 -> 6.dp
-                                else -> 3.dp
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = cardScale
-                                        scaleY = cardScale
-                                        rotationZ = cardRotZ
-                                        translationX = cardTransX
-                                        translationY = cardTransY
-                                        alpha = cardAlpha
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val gestureMod = if (depth == 0) {
-                                    Modifier.pointerInput(activeIndex, previewMedia.size) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            var hasMoved = false
-                                            var dragDeltaX = 0f
-                                            var dragDeltaY = 0f
-                                            val touchSlop = viewConfiguration.touchSlop
-
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                if (change.changedToUp()) {
-                                                    change.consume()
-                                                    break
-                                                }
-                                                val posDelta = change.positionChange()
-                                                if (posDelta != Offset.Zero) {
-                                                    dragDeltaX += posDelta.x
-                                                    dragDeltaY += posDelta.y
-                                                    if (sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY) > touchSlop) {
-                                                        hasMoved = true
-                                                    }
-                                                    if (hasMoved) {
-                                                        change.consume()
-                                                        scope.launch {
-                                                            dragOffsetX.snapTo(dragOffsetX.value + posDelta.x)
-                                                            dragOffsetY.snapTo(dragOffsetY.value + posDelta.y)
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            val offsetX = dragOffsetX.value
-                                            val offsetY = dragOffsetY.value
-                                            val totalDrag = sqrt(offsetX * offsetX + offsetY * offsetY)
-
-                                            if (!hasMoved || totalDrag < 45f) {
-                                                onOpenMedia(item)
-                                            } else if ((offsetX < -140f || offsetY < -150f) && activeIndex < previewMedia.size - 1) {
-                                                scope.launch {
-                                                    val exitX = if (abs(offsetX) > 20f) (if (offsetX < 0) -1300f else 1300f) else 0f
-                                                    val exitY = if (abs(offsetY) > 20f) (if (offsetY < 0) -1300f else 1300f) else 0f
-                                                    launch { dragOffsetX.animateTo(exitX, tween(160)) }
-                                                    launch { dragOffsetY.animateTo(exitY, tween(160)) }
-                                                    delay(160)
-                                                    currentIndex = (activeIndex + 1).coerceAtMost(previewMedia.size - 1)
-                                                    dragOffsetX.snapTo(0f)
-                                                    dragOffsetY.snapTo(0f)
-                                                }
-                                            } else if (offsetX > 140f && activeIndex > 0) {
-                                                scope.launch {
-                                                    launch { dragOffsetX.animateTo(1300f, tween(160)) }
-                                                    delay(160)
-                                                    currentIndex = (activeIndex - 1).coerceAtLeast(0)
-                                                    dragOffsetX.snapTo(0f)
-                                                    dragOffsetY.snapTo(0f)
-                                                }
-                                            } else {
-                                                scope.launch {
-                                                    launch { dragOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
-                                                    launch { dragOffsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Modifier.clickable {
-                                        scope.launch {
-                                            dragOffsetX.snapTo(0f)
-                                            dragOffsetY.snapTo(0f)
-                                            currentIndex = i
-                                        }
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(26.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    shadowElevation = cardElevation,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(gestureMod)
-                                ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(item.uri)
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = item.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-                        }
+                        SwipeableMediaStack(
+                            previewMedia = previewMedia,
+                            activeIndex = activeIndex,
+                            onIndexChange = { currentIndex = it },
+                            onOpenMedia = onOpenMedia
+                        )
                     }
                 }
 
@@ -2436,25 +2376,197 @@ private fun KnowledgeNodeDeckCard(
 }
 
 @Composable
-private fun KnowledgeNodeStackDetailScreen(
-    state: InspectedNodeState,
+private fun SwipeableMediaStack(
     previewMedia: List<MediaItem>,
-    pageBackground: Color,
-    onClose: () -> Unit,
-    onJumpToNode: (String) -> Unit,
+    activeIndex: Int,
+    onIndexChange: (Int) -> Unit,
     onOpenMedia: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
-    val node = state.node
-    var isDrawerExpanded by remember(node.id) { mutableStateOf(true) }
-    var currentIndex by remember(node.id) { mutableIntStateOf(0) }
-    val activeIndex = currentIndex.coerceIn(0, (previewMedia.size - 1).coerceAtLeast(0))
-
     val dragOffsetX = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
+
+    val maxDepth = 3
+    val maxVisibleIndex = (activeIndex + maxDepth).coerceAtMost(previewMedia.size - 1)
+    val dragDistance = sqrt(dragOffsetX.value * dragOffsetX.value + dragOffsetY.value * dragOffsetY.value)
+    val swipeProgress = (dragDistance / 350f).coerceIn(0f, 1f)
+
+    for (i in maxVisibleIndex downTo activeIndex) {
+        val depth = i - activeIndex
+        val item = previewMedia[i]
+
+        val cardScale = when (depth) {
+            0 -> 1.0f
+            1 -> 0.93f + (1.0f - 0.93f) * swipeProgress
+            2 -> 0.86f + (0.93f - 0.86f) * swipeProgress
+            else -> 0.80f + (0.86f - 0.80f) * swipeProgress
+        }
+        val cardRotZ = when (depth) {
+            0 -> dragOffsetX.value * 0.04f
+            1 -> 3.5f * (1f - swipeProgress)
+            2 -> -4.5f + (3.5f - -4.5f) * swipeProgress
+            else -> 5.5f + (-4.5f - 5.5f) * swipeProgress
+        }
+        val cardTransX = when (depth) {
+            0 -> dragOffsetX.value
+            1 -> (14f * density) * (1f - swipeProgress)
+            2 -> (-16f * density) + ((14f * density) - (-16f * density)) * swipeProgress
+            else -> (18f * density) + ((-16f * density) - (18f * density)) * swipeProgress
+        }
+        val cardTransY = when (depth) {
+            0 -> dragOffsetY.value
+            1 -> (8f * density) * (1f - swipeProgress)
+            2 -> (16f * density) + ((8f * density) - (16f * density)) * swipeProgress
+            else -> (24f * density) + ((16f * density) - (24f * density)) * swipeProgress
+        }
+        val cardAlpha = when (depth) {
+            0 -> (1f - swipeProgress * 0.25f).coerceIn(0.75f, 1f)
+            else -> (0.88f + 0.12f * swipeProgress).coerceIn(0.88f, 1f)
+        }
+        val cardElevation = when (depth) {
+            0 -> 16.dp
+            1 -> 10.dp
+            2 -> 6.dp
+            else -> 3.dp
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    rotationZ = cardRotZ
+                    translationX = cardTransX
+                    translationY = cardTransY
+                    alpha = cardAlpha
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            val gestureMod = if (depth == 0) {
+                Modifier.pointerInput(activeIndex, previewMedia.size) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var hasMoved = false
+                        var dragDeltaX = 0f
+                        var dragDeltaY = 0f
+                        val touchSlop = viewConfiguration.touchSlop
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.changedToUp()) {
+                                change.consume()
+                                break
+                            }
+                            val posDelta = change.positionChange()
+                            if (posDelta != Offset.Zero) {
+                                dragDeltaX += posDelta.x
+                                dragDeltaY += posDelta.y
+                                if (sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY) > touchSlop) {
+                                    hasMoved = true
+                                }
+                                if (hasMoved) {
+                                    change.consume()
+                                    scope.launch {
+                                        dragOffsetX.snapTo(dragOffsetX.value + posDelta.x)
+                                        dragOffsetY.snapTo(dragOffsetY.value + posDelta.y)
+                                    }
+                                }
+                            }
+                        }
+
+                        val offsetX = dragOffsetX.value
+                        val offsetY = dragOffsetY.value
+                        val totalDrag = sqrt(offsetX * offsetX + offsetY * offsetY)
+
+                        if (!hasMoved || totalDrag < 45f) {
+                            onOpenMedia(item)
+                        } else if ((offsetX < -140f || offsetY < -150f) && activeIndex < previewMedia.size - 1) {
+                            scope.launch {
+                                val exitX = if (abs(offsetX) > 20f) (if (offsetX < 0) -1300f else 1300f) else 0f
+                                val exitY = if (abs(offsetY) > 20f) (if (offsetY < 0) -1300f else 1300f) else 0f
+                                launch { dragOffsetX.animateTo(exitX, tween(160)) }
+                                launch { dragOffsetY.animateTo(exitY, tween(160)) }
+                                delay(160)
+                                onIndexChange((activeIndex + 1).coerceAtMost(previewMedia.size - 1))
+                                dragOffsetX.snapTo(0f)
+                                dragOffsetY.snapTo(0f)
+                            }
+                        } else if (offsetX > 140f && activeIndex > 0) {
+                            scope.launch {
+                                launch { dragOffsetX.animateTo(1300f, tween(160)) }
+                                delay(160)
+                                onIndexChange((activeIndex - 1).coerceAtLeast(0))
+                                dragOffsetX.snapTo(0f)
+                                dragOffsetY.snapTo(0f)
+                            }
+                        } else {
+                            scope.launch {
+                                launch { dragOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
+                                launch { dragOffsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Modifier.clickable {
+                    scope.launch {
+                        dragOffsetX.snapTo(0f)
+                        dragOffsetY.snapTo(0f)
+                        onIndexChange(i)
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shadowElevation = cardElevation,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(gestureMod)
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(item.uri)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeNodeStackDetailScreen(
+    state: InspectedNodeState,
+    previewMedia: List<MediaItem>,
+    mediaByUri: Map<String, MediaItem>,
+    mergeCandidates: List<KnowledgeNode>,
+    pageBackground: Color,
+    onClose: () -> Unit,
+    onJumpToNode: (String) -> Unit,
+    onOpenMedia: (MediaItem) -> Unit,
+    onRenameNode: (String, String?) -> Unit,
+    onMergeInto: (String) -> Unit,
+    onDeleteNode: () -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val node = state.node
+    var isDrawerExpanded by remember(node.id) { mutableStateOf(true) }
+    var currentIndex by remember(node.id) { mutableIntStateOf(0) }
+    var menuExpanded by remember(node.id) { mutableStateOf(false) }
+    var showRenameDialog by remember(node.id) { mutableStateOf(false) }
+    var showMergeDialog by remember(node.id) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(node.id) { mutableStateOf(false) }
+    val activeIndex = currentIndex.coerceIn(0, (previewMedia.size - 1).coerceAtLeast(0))
 
     Box(
         modifier = Modifier
@@ -2466,7 +2578,7 @@ private fun KnowledgeNodeStackDetailScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Top bar matching Saved Library
+            // Top bar matching Saved Library with curation overflow menu
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2513,7 +2625,57 @@ private fun KnowledgeNodeStackDetailScreen(
                     }
                 }
 
-                Spacer(Modifier.size(44.dp))
+                Box {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 3.dp,
+                        tonalElevation = 2.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreHoriz,
+                                contentDescription = "More options",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (node.type == KnowledgeNodeType.NOTE) "Edit note" else "Rename") },
+                            leadingIcon = { Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                showRenameDialog = true
+                            }
+                        )
+                        if (mergeCandidates.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Merge into…") },
+                                leadingIcon = { Icon(Icons.Default.MergeType, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showMergeDialog = true
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Delete") },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuExpanded = false
+                                showDeleteConfirm = true
+                            }
+                        )
+                    }
+                }
             }
 
             // Upper Interactive 3D Swipeable Photo Stack
@@ -2560,160 +2722,12 @@ private fun KnowledgeNodeStackDetailScreen(
                             }
                         }
                     } else {
-                        val maxDepth = 3
-                        val maxVisibleIndex = (activeIndex + maxDepth).coerceAtMost(previewMedia.size - 1)
-                        val dragDistance = sqrt(dragOffsetX.value * dragOffsetX.value + dragOffsetY.value * dragOffsetY.value)
-                        val swipeProgress = (dragDistance / 350f).coerceIn(0f, 1f)
-
-                        for (i in maxVisibleIndex downTo activeIndex) {
-                            val depth = i - activeIndex
-                            val item = previewMedia[i]
-
-                            val cardScale = when (depth) {
-                                0 -> 1.0f
-                                1 -> 0.93f + (1.0f - 0.93f) * swipeProgress
-                                2 -> 0.86f + (0.93f - 0.86f) * swipeProgress
-                                else -> 0.80f + (0.86f - 0.80f) * swipeProgress
-                            }
-                            val cardRotZ = when (depth) {
-                                0 -> dragOffsetX.value * 0.04f
-                                1 -> 3.5f * (1f - swipeProgress)
-                                2 -> -4.5f + (3.5f - -4.5f) * swipeProgress
-                                else -> 5.5f + (-4.5f - 5.5f) * swipeProgress
-                            }
-                            val cardTransX = when (depth) {
-                                0 -> dragOffsetX.value
-                                1 -> (14f * density) * (1f - swipeProgress)
-                                2 -> (-16f * density) + ((14f * density) - (-16f * density)) * swipeProgress
-                                else -> (18f * density) + ((-16f * density) - (18f * density)) * swipeProgress
-                            }
-                            val cardTransY = when (depth) {
-                                0 -> dragOffsetY.value
-                                1 -> (8f * density) * (1f - swipeProgress)
-                                2 -> (16f * density) + ((8f * density) - (16f * density)) * swipeProgress
-                                else -> (24f * density) + ((16f * density) - (24f * density)) * swipeProgress
-                            }
-                            val cardAlpha = when (depth) {
-                                0 -> (1f - swipeProgress * 0.25f).coerceIn(0.75f, 1f)
-                                else -> (0.88f + 0.12f * swipeProgress).coerceIn(0.88f, 1f)
-                            }
-                            val cardElevation = when (depth) {
-                                0 -> 16.dp
-                                1 -> 10.dp
-                                2 -> 6.dp
-                                else -> 3.dp
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = cardScale
-                                        scaleY = cardScale
-                                        rotationZ = cardRotZ
-                                        translationX = cardTransX
-                                        translationY = cardTransY
-                                        alpha = cardAlpha
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val gestureMod = if (depth == 0) {
-                                    Modifier.pointerInput(activeIndex, previewMedia.size) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            var hasMoved = false
-                                            var dragDeltaX = 0f
-                                            var dragDeltaY = 0f
-                                            val touchSlop = viewConfiguration.touchSlop
-
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                if (change.changedToUp()) {
-                                                    change.consume()
-                                                    break
-                                                }
-                                                val posDelta = change.positionChange()
-                                                if (posDelta != Offset.Zero) {
-                                                    dragDeltaX += posDelta.x
-                                                    dragDeltaY += posDelta.y
-                                                    if (sqrt(dragDeltaX * dragDeltaX + dragDeltaY * dragDeltaY) > touchSlop) {
-                                                        hasMoved = true
-                                                    }
-                                                    if (hasMoved) {
-                                                        change.consume()
-                                                        scope.launch {
-                                                            dragOffsetX.snapTo(dragOffsetX.value + posDelta.x)
-                                                            dragOffsetY.snapTo(dragOffsetY.value + posDelta.y)
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            val offsetX = dragOffsetX.value
-                                            val offsetY = dragOffsetY.value
-                                            val totalDrag = sqrt(offsetX * offsetX + offsetY * offsetY)
-
-                                            if (!hasMoved || totalDrag < 45f) {
-                                                onOpenMedia(item)
-                                            } else if ((offsetX < -140f || offsetY < -150f) && activeIndex < previewMedia.size - 1) {
-                                                scope.launch {
-                                                    val exitX = if (abs(offsetX) > 20f) (if (offsetX < 0) -1300f else 1300f) else 0f
-                                                    val exitY = if (abs(offsetY) > 20f) (if (offsetY < 0) -1300f else 1300f) else 0f
-                                                    launch { dragOffsetX.animateTo(exitX, tween(160)) }
-                                                    launch { dragOffsetY.animateTo(exitY, tween(160)) }
-                                                    delay(160)
-                                                    currentIndex = (activeIndex + 1).coerceAtMost(previewMedia.size - 1)
-                                                    dragOffsetX.snapTo(0f)
-                                                    dragOffsetY.snapTo(0f)
-                                                }
-                                            } else if (offsetX > 140f && activeIndex > 0) {
-                                                scope.launch {
-                                                    launch { dragOffsetX.animateTo(1300f, tween(160)) }
-                                                    delay(160)
-                                                    currentIndex = (activeIndex - 1).coerceAtLeast(0)
-                                                    dragOffsetX.snapTo(0f)
-                                                    dragOffsetY.snapTo(0f)
-                                                }
-                                            } else {
-                                                scope.launch {
-                                                    launch { dragOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
-                                                    launch { dragOffsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)) }
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Modifier.clickable {
-                                        scope.launch {
-                                            dragOffsetX.snapTo(0f)
-                                            dragOffsetY.snapTo(0f)
-                                            currentIndex = i
-                                        }
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(26.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    shadowElevation = cardElevation,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(gestureMod)
-                                ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(item.uri)
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = item.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-                        }
+                        SwipeableMediaStack(
+                            previewMedia = previewMedia,
+                            activeIndex = activeIndex,
+                            onIndexChange = { currentIndex = it },
+                            onOpenMedia = onOpenMedia
+                        )
                     }
                 }
 
@@ -2748,7 +2762,7 @@ private fun KnowledgeNodeStackDetailScreen(
                 }
             }
 
-            // Lower Collapsible Drawer Sheet with Grounded Claims & Connected Nodes
+            // Lower Collapsible Drawer Sheet with Grounded Claims, Related Insights & Connected Nodes
             Surface(
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -2757,7 +2771,7 @@ private fun KnowledgeNodeStackDetailScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 380.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -2839,24 +2853,89 @@ private fun KnowledgeNodeStackDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             state.groundedClaims.take(6).forEach { gc ->
+                                val sourceMedia = mediaByUri[gc.claim.mediaUri]
                                 Surface(
+                                    onClick = { sourceMedia?.let(onOpenMedia) },
+                                    enabled = sourceMedia != null,
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(
+                                    Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = gc.claim.claimText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
+                                            if (quote != null) {
+                                                Text(
+                                                    text = "“${quote.take(120)}”",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (sourceMedia != null) {
+                                                Text(
+                                                    text = "Source: ${sourceMedia.name}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (sourceMedia != null) {
+                                            Icon(
+                                                imageVector = Icons.Default.ChevronRight,
+                                                contentDescription = "Open source photo",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.relatedInsights.isNotEmpty()) {
+                            Text(
+                                text = "Related insights",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            state.relatedInsights.take(3).forEach { ins ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = gc.claim.claimText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = ins.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
-                                        if (quote != null) {
+                                        if (ins.body.isNotBlank()) {
                                             Text(
-                                                text = "“${quote.take(120)}”",
+                                                text = ins.body,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 2,
@@ -2913,6 +2992,123 @@ private fun KnowledgeNodeStackDetailScreen(
                 }
             }
         }
+    }
+
+    if (showRenameDialog) {
+        var editedLabel by remember(node.id) { mutableStateOf(node.label) }
+        var editedSummary by remember(node.id) { mutableStateOf(node.summary) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text(if (node.type == KnowledgeNodeType.NOTE) "Edit Note" else "Rename ${node.type.displayLabel.removeSuffix("s")}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editedLabel,
+                        onValueChange = { editedLabel = it },
+                        label = { Text(if (node.type == KnowledgeNodeType.NOTE) "Title" else "Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editedSummary,
+                        onValueChange = { editedSummary = it },
+                        label = { Text(if (node.type == KnowledgeNodeType.NOTE) "Note" else "Summary") },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRenameNode(editedLabel, editedSummary)
+                        showRenameDialog = false
+                    },
+                    enabled = editedLabel.isNotBlank()
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showMergeDialog) {
+        AlertDialog(
+            onDismissRequest = { showMergeDialog = false },
+            title = { Text("Merge "${node.label}" into…") },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(mergeCandidates, key = { it.id }) { candidate ->
+                        Surface(
+                            onClick = {
+                                showMergeDialog = false
+                                onMergeInto(candidate.id)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = candidate.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${candidate.evidenceCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showMergeDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete "${node.label}"?") },
+            text = { Text("This removes the entry and its graph links without affecting your photos.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteNode()
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

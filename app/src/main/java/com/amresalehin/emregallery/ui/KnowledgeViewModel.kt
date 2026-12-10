@@ -19,6 +19,7 @@ import com.amresalehin.emregallery.knowledge.KnowledgeGraphSummary
 import com.amresalehin.emregallery.knowledge.KnowledgeInsight
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
+import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,7 +49,6 @@ data class InspectedNodeState(
 
 data class KnowledgeUiState(
     val summary: KnowledgeGraphSummary = KnowledgeGraphSummary(),
-    val selectedTab: KnowledgeTab = KnowledgeTab.OVERVIEW,
     val searchQuery: String = "",
     val recallResult: AssociativeRecallResult? = null,
     val constellationNodes: List<KnowledgeNode> = emptyList(),
@@ -82,25 +82,30 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<KnowledgeUiState> = _uiState.asStateFlow()
 
     private var recallJob: Job? = null
+    private var refreshJob: Job? = null
+    private var debouncedEventJob: Job? = null
     private var latestAiConfig: AiConfig = AiConfig()
 
     init {
         viewModelScope.launch {
             aiPrefs.aiConfig.collect { cfg ->
                 latestAiConfig = cfg
-                _uiState.update { it.copy(aiConfigured = cfg.enabled && cfg.isConfigured) }
+                val canSynthesizeText = cfg.enabled &&
+                    cfg.isConfigured &&
+                    !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(cfg.baseUrl)
+                _uiState.update { it.copy(aiConfigured = canSynthesizeText) }
             }
         }
         viewModelScope.launch {
             KnowledgeGraphEvents.updates.collect {
-                refreshGraphSnapshot()
+                debouncedEventJob?.cancel()
+                debouncedEventJob = viewModelScope.launch {
+                    delay(120L)
+                    refreshGraphSnapshot()
+                }
             }
         }
         refreshGraphSnapshot()
-    }
-
-    fun selectTab(tab: KnowledgeTab) {
-        _uiState.update { it.copy(selectedTab = tab) }
     }
 
     fun updateSearchQuery(query: String) {
@@ -119,7 +124,8 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshGraphSnapshot() {
-        viewModelScope.launch(Dispatchers.IO) {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val summary = store.getSummary()
             val topNodes = store.getTopActiveNodes(limit = 22, includeMedia = false, nowMillis = now)
@@ -138,20 +144,25 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             val notes = store.getNodesByType(KnowledgeNodeType.NOTE, limit = 100)
                 .sortedByDescending { it.updatedAtMillis }
             val insights = store.getInsights(limit = 40)
-            val previewCache = HashMap<String, List<String>>()
+
+            // Single batched SQL lookup for all node & insight preview media URIs (eliminates N+1 queries)
+            val allCollectionNodes = concepts + episodes + people + places + notes
+            val allPreviewNodeIds = LinkedHashSet<String>(allCollectionNodes.size + insights.size * 2)
+            allCollectionNodes.forEach { allPreviewNodeIds.add(it.id) }
+            insights.forEach { ins ->
+                if (ins.sourceUris.size < 6) {
+                    ins.relatedNodeIds.forEach { allPreviewNodeIds.add(it) }
+                }
+            }
+            val batchedMediaByNode = store.getPreviewMediaUrisForNodes(allPreviewNodeIds, maxPerNode = 6)
+
             val insightPreviewUris = insights.associate { insight ->
                 val uris = LinkedHashSet<String>()
                 insight.sourceUris.forEach { if (uris.size < 6) uris.add(it) }
                 if (uris.size < 6) {
                     for (nodeId in insight.relatedNodeIds) {
                         if (uris.size >= 6) break
-                        val nodeMedia = previewCache.getOrPut(nodeId) {
-                            store.getNeighbors(nodeId, limit = 24)
-                                .filter { it.node.type == KnowledgeNodeType.MEDIA }
-                                .sortedByDescending { it.edge.effectiveWeight(now) }
-                                .map { it.node.canonicalKey }
-                                .take(6)
-                        }
+                        val nodeMedia = batchedMediaByNode[nodeId].orEmpty()
                         for (uri in nodeMedia) {
                             if (uris.size >= 6) break
                             uris.add(uri)
@@ -160,16 +171,8 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 insight.id to uris.toList()
             }
-            val allCollectionNodes = concepts + episodes + people + places + notes
             val nodePreviewUris = allCollectionNodes.associate { node ->
-                val uris = previewCache.getOrPut(node.id) {
-                    store.getNeighbors(node.id, limit = 24)
-                        .filter { it.node.type == KnowledgeNodeType.MEDIA }
-                        .sortedByDescending { it.edge.effectiveWeight(now) }
-                        .map { it.node.canonicalKey }
-                        .take(6)
-                }
-                node.id to uris
+                node.id to batchedMediaByNode[node.id].orEmpty()
             }
             val events = store.getRecentEvolutionEvents(limit = 25)
 
@@ -199,7 +202,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     isConsolidating = true,
-                    consolidationStatus = "Syncing…",
+                    consolidationStatus = "Quick offline sync…",
                     statusMessage = null
                 )
             }
@@ -209,11 +212,14 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             result.onSuccess { report ->
+                val aiNote = if (latestAiConfig.enabled && latestAiConfig.isConfigured) {
+                    " · Run AI extraction in Indexing Status for VLM deep read"
+                } else ""
                 _uiState.update {
                     it.copy(
                         isConsolidating = false,
                         consolidationStatus = null,
-                        statusMessage = "Synced ${report.summary.totalNodes} nodes · ${report.summary.totalEdges} links · ${report.consolidatedEpisodes} chapters"
+                        statusMessage = "Synced ${report.summary.totalNodes} nodes · ${report.summary.totalEdges} links · ${report.consolidatedEpisodes} chapters$aiNote"
                     )
                 }
                 refreshGraphSnapshot()
@@ -234,6 +240,10 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         val cfg = latestAiConfig
         if (!cfg.enabled || !cfg.isConfigured) {
             _uiState.update { it.copy(statusMessage = "Configure an AI provider in AI & API Key settings first.") }
+            return
+        }
+        if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(cfg.baseUrl)) {
+            _uiState.update { it.copy(statusMessage = "AI Synthesis requires a remote or Ollama text LLM (on-device VLM is vision-only).") }
             return
         }
         viewModelScope.launch {
@@ -307,6 +317,51 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update { it.copy(statusMessage = "Note added & linked to your knowledge graph") }
             }
             refreshGraphSnapshot()
+        }
+    }
+
+    fun renameNode(nodeId: String, newLabel: String, newSummary: String? = null) {
+        if (newLabel.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = store.renameNode(nodeId, newLabel, newSummary)
+            if (ok) {
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(statusMessage = "Updated \"${newLabel.trim()}\"") }
+                }
+                if (_uiState.value.inspectedNode?.node?.id == nodeId) {
+                    inspectNode(nodeId)
+                }
+                refreshGraphSnapshot()
+            }
+        }
+    }
+
+    fun deleteNode(nodeId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            store.deleteNode(nodeId)
+            withContext(Dispatchers.Main) {
+                _uiState.update { state ->
+                    state.copy(
+                        inspectedNode = if (state.inspectedNode?.node?.id == nodeId) null else state.inspectedNode,
+                        statusMessage = "Removed item from knowledge graph"
+                    )
+                }
+            }
+            refreshGraphSnapshot()
+        }
+    }
+
+    fun mergeNodeInto(sourceNodeId: String, targetNodeId: String) {
+        if (sourceNodeId == targetNodeId) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = store.mergeNodes(sourceNodeId, targetNodeId)
+            if (ok) {
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(statusMessage = "Merged nodes & preserved aliases") }
+                }
+                inspectNode(targetNodeId)
+                refreshGraphSnapshot()
+            }
         }
     }
 

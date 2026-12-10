@@ -12,6 +12,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -36,7 +40,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Compact, zero-clutter section for ViewerDetailsDrawer displaying the current photo's
- * consolidated chapter, extracted concepts, and associatively connected memories.
+ * consolidated chapter, people, place, notes, extracted concepts, and associatively connected memories.
  * Renders nothing if this media item has not been connected in the knowledge graph yet.
  */
 @Composable
@@ -129,6 +133,33 @@ fun ConnectedKnowledgeSection(
                 }
             }
 
+            // People & Place chips
+            if (data.people.isNotEmpty() || data.place != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    data.place?.let { place ->
+                        KnowledgeEntityChip(
+                            icon = Icons.Default.Place,
+                            label = place.label,
+                            enabled = onOpenTag != null,
+                            onClick = { onOpenTag?.invoke(place.label) }
+                        )
+                    }
+                    data.people.take(5).forEach { person ->
+                        KnowledgeEntityChip(
+                            icon = Icons.Default.Face,
+                            label = person.label,
+                            enabled = onOpenTag != null,
+                            onClick = { onOpenTag?.invoke(person.label) }
+                        )
+                    }
+                }
+            }
+
             if (data.concepts.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -137,29 +168,57 @@ fun ConnectedKnowledgeSection(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     data.concepts.take(6).forEach { concept ->
+                        KnowledgeEntityChip(
+                            icon = Icons.Default.Tag,
+                            label = concept.label,
+                            enabled = onOpenTag != null,
+                            onClick = { onOpenTag?.invoke(concept.label) }
+                        )
+                    }
+                }
+            }
+
+            if (data.notes.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    data.notes.take(3).forEach { note ->
                         Surface(
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.clickable(enabled = onOpenTag != null) {
-                                onOpenTag?.invoke(concept.label)
-                            }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = onOpenTag != null) {
+                                    onOpenTag?.invoke(note.label)
+                                }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    Icons.Default.Tag,
+                                    Icons.Default.Notes,
                                     contentDescription = null,
-                                    modifier = Modifier.size(12.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = concept.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1
-                                )
+                                Spacer(Modifier.width(7.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = note.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (note.summary.isNotBlank()) {
+                                        Text(
+                                            text = note.summary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -202,6 +261,39 @@ fun ConnectedKnowledgeSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeEntityChip(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

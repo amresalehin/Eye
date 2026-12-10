@@ -43,20 +43,52 @@ class AssociativeRecallEngine(
             .filter { it.length >= 2 }
             .distinct()
 
-        val candidateNodes = store.getAllNonMediaNodes(limit = 1200)
         val activations = HashMap<String, MutableActivation>()
 
-        // Step 1: Direct seed matching against non-media knowledge nodes
-        for (node in candidateNodes) {
-            val matchScore = scoreNodeMatch(node, trimmed, queryTokens)
-            if (matchScore > 0f) {
-                val baseActivation = matchScore * (0.65f + 0.35f * KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation(nowMillis)))
-                activations[node.id] = MutableActivation(
-                    node = node,
-                    score = baseActivation,
-                    hop = 0,
-                    reason = "Direct match"
-                )
+        // Step 1a: Uncapped FTS4 + alias seed lookup across kg_nodes and kg_aliases
+        val ftsMatchedMap = store.searchNodeIdsByText(trimmed, queryTokens, limit = 160)
+        val ftsNodes = if (ftsMatchedMap.isNotEmpty()) {
+            store.getNodesByIds(ftsMatchedMap.keys)
+        } else {
+            emptyMap()
+        }
+        for ((nodeId, matchedAlias) in ftsMatchedMap) {
+            val node = ftsNodes[nodeId] ?: continue
+            if (node.type == KnowledgeNodeType.MEDIA) continue
+            val directScore = scoreNodeMatch(node, trimmed, queryTokens)
+            val aliasScore = if (matchedAlias.isNotBlank()) {
+                scoreTextMatch(matchedAlias, trimmed, queryTokens) * 0.96f
+            } else 0f
+            val bestScore = maxOf(directScore, aliasScore, 0.55f)
+            val baseActivation = bestScore * (0.65f + 0.35f * KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation(nowMillis)))
+            val reason = if (matchedAlias.isNotBlank() && aliasScore > directScore) {
+                "Alias match ($matchedAlias)"
+            } else {
+                "Direct match"
+            }
+            activations[node.id] = MutableActivation(
+                node = node,
+                score = baseActivation,
+                hop = 0,
+                reason = reason
+            )
+        }
+
+        // Step 1b: Fuzzy fallback over top active nodes when FTS yields few hits (handles typos)
+        if (activations.size < 8) {
+            val candidateNodes = store.getAllNonMediaNodes(limit = 600)
+            for (node in candidateNodes) {
+                if (node.id in activations) continue
+                val matchScore = scoreNodeMatch(node, trimmed, queryTokens)
+                if (matchScore > 0f) {
+                    val baseActivation = matchScore * (0.65f + 0.35f * KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation(nowMillis)))
+                    activations[node.id] = MutableActivation(
+                        node = node,
+                        score = baseActivation,
+                        hop = 0,
+                        reason = "Direct match"
+                    )
+                }
             }
         }
 
@@ -394,6 +426,20 @@ class AssociativeRecallEngine(
                 }
             }
         }.trim()
+    }
+
+    private fun scoreTextMatch(text: String, rawQuery: String, queryTokens: List<String>): Float {
+        val textLower = text.lowercase(Locale.ROOT)
+        val qLower = rawQuery.lowercase(Locale.ROOT)
+        if (textLower == qLower) return 1.0f
+        if (textLower.startsWith(qLower) || (qLower.contains(textLower) && textLower.length >= 3)) return 0.88f
+        if (textLower.contains(qLower)) return 0.78f
+        val tokenHits = queryTokens.count { textLower.contains(it) }
+        if (tokenHits > 0) {
+            return (0.45f + 0.35f * (tokenHits.toFloat() / queryTokens.size.coerceAtLeast(1))).coerceAtMost(0.82f)
+        }
+        val fuzzy = FuzzySearchMatcher.score(text, rawQuery)
+        return if (fuzzy >= 55) (fuzzy / 130f).coerceIn(0.35f, 0.72f) else 0f
     }
 
     private fun scoreNodeMatch(node: KnowledgeNode, rawQuery: String, queryTokens: List<String>): Float {

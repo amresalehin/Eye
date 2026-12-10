@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -577,6 +578,220 @@ class KnowledgeGraphSystemTest {
         val remainingInsights = store.getInsights()
         assertTrue("Pinned insight must survive reset", remainingInsights.any { it.id == "insight_pinned" })
         assertFalse("Unpinned auto insight should be cleared", remainingInsights.any { it.id == "insight_auto" })
+    }
+
+
+    @Test
+    fun deleteMediaBatchRemovesMediaAndPrunesOrphanedEntitiesPreservingUserNotes() {
+        val m1 = sampleMedia(801L, "IMG_801.jpg", 1_760_000_000_000L)
+        val m2 = sampleMedia(802L, "IMG_802.jpg", 1_760_000_100_000L)
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m1,
+            placeName = "SoloPlace",
+            peopleNames = listOf("SharedPerson"),
+            customTags = listOf("SoloTag")
+        )
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m2,
+            placeName = "OtherPlace",
+            peopleNames = listOf("SharedPerson"),
+            customTags = listOf("OtherTag")
+        )
+        val userNote = KnowledgeGraphEngine.addUserNote(
+            store = store,
+            title = "Standalone User Note",
+            body = "Should never be pruned even with zero edges."
+        )
+
+        store.deleteMediaBatch(listOf(m1.uri))
+
+        val m1Id = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, m1.uri)
+        val soloPlaceId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PLACE, "SoloPlace")
+        val soloTagId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "SoloTag")
+        val sharedPersonId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, "SharedPerson")
+
+        assertNull("Deleted MEDIA node should be removed", store.getNode(m1Id))
+        assertNull("Orphaned PLACE node should be pruned", store.getNode(soloPlaceId))
+        assertNull("Orphaned CONCEPT node should be pruned", store.getNode(soloTagId))
+        assertNotNull("Shared PERSON node should remain", store.getNode(sharedPersonId))
+        assertNotNull("User NOTE node must be preserved", store.getNode(userNote.id))
+        assertFalse("Deleted URI should be removed from ingested hashes", m1.uri in store.getIngestedHashes())
+    }
+
+    @Test
+    fun filterMediaByFoldersReturnsEmptyWhenNoFoldersSelected() {
+        val m1 = sampleMedia(810L, "IMG_810.jpg", 1_760_000_000_000L)
+        val noneSelected = KnowledgeIndexingConfig(allFolders = false, selectedFolders = emptySet())
+        assertTrue(
+            "allFolders=false with empty selectedFolders must return empty list",
+            KnowledgeIndexingSettings.filterMediaByFolders(listOf(m1), noneSelected).isEmpty()
+        )
+        val allSelected = KnowledgeIndexingConfig(allFolders = true, selectedFolders = emptySet())
+        assertEquals(1, KnowledgeIndexingSettings.filterMediaByFolders(listOf(m1), allSelected).size)
+    }
+
+    @Test
+    fun associativeRecallResolvesAliasesAndFtsQueries() {
+        val m1 = sampleMedia(820L, "IMG_820.jpg", 1_760_000_000_000L)
+        val bundle = ExtractedKnowledgeBundle(
+            mediaCategory = "study_note",
+            summary = "Notes on Sarkaria Commission.",
+            entities = listOf(
+                ExtractedEntity(
+                    label = "Sarkaria Commission",
+                    type = KnowledgeNodeType.CONCEPT,
+                    aliases = listOf("Punchhi Predecessor", "CSR Report 1988"),
+                    quote = "Sarkaria Commission",
+                    confidence = 0.92f
+                )
+            ),
+            modality = KnowledgeModality.MULTIMODAL_AI,
+            extractorVersion = "v2-test"
+        )
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m1, extractedBundle = bundle)
+
+        val recalled = recall.recallForQuery("CSR Report 1988")
+        assertTrue(
+            "Query matching an alias should activate canonical Sarkaria Commission node",
+            recalled.activatedConcepts.any { it.node.label.equals("Sarkaria Commission", ignoreCase = true) }
+        )
+        assertTrue(
+            "Alias recall should surface linked media",
+            recalled.activatedMedia.any { it.node.canonicalKey == m1.uri }
+        )
+    }
+
+    @Test
+    fun addUserNoteUsesWordBoundariesAndDeleteInsightRemovesBackingNote() {
+        val m1 = sampleMedia(830L, "IMG_830.jpg", 1_760_000_000_000L)
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m1,
+            customTags = listOf("Art", "Cardiology")
+        )
+        val note = KnowledgeGraphEngine.addUserNote(
+            store = store,
+            title = "Birthday party",
+            body = "Attended a Cardiology party without mentioning painting."
+        )
+        val neighborLabels = store.getNeighbors(note.id).map { it.node.label.lowercase() }.toSet()
+        assertTrue("Exact word 'Cardiology' should link", "cardiology" in neighborLabels)
+        assertFalse("Substring 'Art' inside 'party' must not false-link", "art" in neighborLabels)
+
+        val noteInsightId = "user_note:${note.id}"
+        assertTrue(store.getInsights().any { it.id == noteInsightId })
+
+        store.deleteInsight(noteInsightId)
+        assertNull("Deleting user_note insight should also delete backing NOTE node", store.getNode(note.id))
+        assertFalse(store.getInsights().any { it.id == noteInsightId })
+    }
+
+    @Test
+    fun renameAndMergeNodesTransferEdgesClaimsAndRegisterAliases() {
+        val m1 = sampleMedia(840L, "IMG_840.jpg", 1_760_000_000_000L)
+        val m2 = sampleMedia(841L, "IMG_841.jpg", 1_760_000_500_000L)
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m1, customTags = listOf("Sarkaria"))
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m2, customTags = listOf("Sarkaria Commission"))
+
+        val srcId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Sarkaria")
+        val dstId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Sarkaria Commission")
+
+        assertTrue(store.mergeNodes(srcId, dstId))
+        assertNull("Merged source node should be deleted", store.getNode(srcId))
+        val targetNode = store.getNode(dstId)
+        assertNotNull(targetNode)
+        val resolved = store.resolveAliasNode(KnowledgeNodeType.CONCEPT, KnowledgeMemoryDynamics.normalizeCanonicalKey("Sarkaria"))
+        assertEquals("Old label should resolve as alias to target node", dstId, resolved?.id)
+
+        val previewUris = store.getPreviewMediaUrisForNodes(listOf(dstId), maxPerNode = 6)[dstId].orEmpty()
+        assertTrue("Merged target should link to m1", m1.uri in previewUris)
+        assertTrue("Merged target should link to m2", m2.uri in previewUris)
+
+        assertTrue(store.renameNode(dstId, "Sarkaria Commission (1988)", "Updated summary"))
+        val renamed = store.getNode(dstId)
+        assertEquals("Sarkaria Commission (1988)", renamed?.label)
+        assertEquals("Updated summary", renamed?.summary)
+    }
+
+    @Test
+    fun findMatchingOcrBboxJsonClustersVerticallyWithoutFullPageUnion() {
+        val boxes = listOf(
+            OcrTextBox(
+                text = "HbA1c",
+                points = listOf(OcrPoint(10f, 100f), OcrPoint(110f, 100f), OcrPoint(110f, 125f), OcrPoint(10f, 125f))
+            ),
+            OcrTextBox(
+                text = "5.6%",
+                points = listOf(OcrPoint(130f, 102f), OcrPoint(200f, 102f), OcrPoint(200f, 125f), OcrPoint(130f, 125f))
+            ),
+            // Same token repeated far down in page footer
+            OcrTextBox(
+                text = "HbA1c",
+                points = listOf(OcrPoint(10f, 900f), OcrPoint(110f, 900f), OcrPoint(110f, 925f), OcrPoint(10f, 925f))
+            )
+        )
+        val bboxJson = MultimodalKnowledgeExtractor.findMatchingOcrBboxJson("HbA1c 5.6%", boxes)
+        assertNotNull(bboxJson)
+        val obj = org.json.JSONObject(bboxJson!!)
+        assertTrue(
+            "Bounding box should tightly wrap the top cluster instead of spanning to y=925",
+            obj.getDouble("y2") < 200.0
+        )
+    }
+
+    @Test
+    fun getDiverseGroundedClaimsCapsPerMediaItem() {
+        val m1 = sampleMedia(850L, "IMG_850.jpg", 1_760_000_000_000L)
+        val m2 = sampleMedia(851L, "IMG_851.jpg", 1_760_000_100_000L)
+        val manyClaims = (1..6).map { i ->
+            ExtractedClaim(
+                subject = "Topic $i",
+                predicate = "HAS_FACT",
+                objectValue = "Value $i",
+                claimText = "Claim number $i from media 1",
+                quote = "Quote $i",
+                confidence = 0.90f
+            )
+        }
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m1,
+            extractedBundle = ExtractedKnowledgeBundle(
+                mediaCategory = "study_note",
+                summary = "Dense page",
+                claims = manyClaims,
+                modality = KnowledgeModality.MULTIMODAL_AI,
+                extractorVersion = "v2-test"
+            )
+        )
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m2,
+            extractedBundle = ExtractedKnowledgeBundle(
+                mediaCategory = "study_note",
+                summary = "Second page",
+                claims = listOf(
+                    ExtractedClaim(
+                        subject = "Other Topic",
+                        predicate = "HAS_FACT",
+                        objectValue = "Other Value",
+                        claimText = "Claim from media 2",
+                        quote = "Quote M2",
+                        confidence = 0.85f
+                    )
+                ),
+                modality = KnowledgeModality.MULTIMODAL_AI,
+                extractorVersion = "v2-test"
+            )
+        )
+
+        val diverse = store.getDiverseGroundedClaims(limit = 10, maxPerMedia = 2)
+        val m1Count = diverse.count { it.claim.mediaUri == m1.uri }
+        val m2Count = diverse.count { it.claim.mediaUri == m2.uri }
+        assertEquals("Per-media cap should limit media 1 to 2 claims", 2, m1Count)
+        assertEquals("Media 2 should still be represented", 1, m2Count)
     }
 
     private fun sampleMedia(id: Long, name: String, dateTakenMillis: Long): MediaItem = MediaItem(

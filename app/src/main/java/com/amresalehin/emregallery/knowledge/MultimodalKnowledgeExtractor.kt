@@ -64,7 +64,7 @@ object MultimodalKnowledgeExtractor {
             prompt = prompt,
             config = aiConfig
         ).map { rawResponse ->
-            parseMultimodalExtractionJson(rawResponse)
+            verifyQuotesAgainstOcr(parseMultimodalExtractionJson(rawResponse), layoutOcr)
         }
     }
 
@@ -147,10 +147,36 @@ object MultimodalKnowledgeExtractor {
         }
         if (matchedBoxes.isEmpty()) return null
 
-        val minX = matchedBoxes.flatMap { it.points }.minOf { it.x }.coerceIn(0f, 1f)
-        val minY = matchedBoxes.flatMap { it.points }.minOf { it.y }.coerceIn(0f, 1f)
-        val maxX = matchedBoxes.flatMap { it.points }.maxOf { it.x }.coerceIn(0f, 1f)
-        val maxY = matchedBoxes.flatMap { it.points }.maxOf { it.y }.coerceIn(0f, 1f)
+        // Cluster matched boxes by vertical proximity so a recurring word at top & bottom of a page
+        // doesn't collapse into a single full-page bounding box.
+        data class ScoredBox(val box: OcrTextBox, val centerY: Float, val height: Float, val tokenHits: Int)
+        val scoredBoxes = matchedBoxes.map { box ->
+            val ys = box.points.map { it.y }
+            val minYBox = ys.minOrNull() ?: 0f
+            val maxYBox = ys.maxOrNull() ?: 0f
+            val h = (maxYBox - minYBox).coerceAtLeast(0.01f)
+            val bt = box.text.trim().lowercase(Locale.ROOT)
+            val hits = if (quoteTokens.isEmpty()) 1 else {
+                bt.split(Regex("[^\\p{L}\\p{N}]+")).count { it in quoteTokens }.coerceAtLeast(1)
+            }
+            ScoredBox(box, (minYBox + maxYBox) * 0.5f, h, hits)
+        }.sortedBy { it.centerY }
+
+        val clusters = ArrayList<MutableList<ScoredBox>>()
+        for (sb in scoredBoxes) {
+            val cluster = clusters.lastOrNull { grp ->
+                val ref = grp.last()
+                val tol = maxOf(ref.height, sb.height) * 3.5f
+                abs(sb.centerY - ref.centerY) <= tol
+            }
+            if (cluster != null) cluster.add(sb) else clusters.add(mutableListOf(sb))
+        }
+        val bestCluster = clusters.maxByOrNull { grp -> grp.sumOf { it.tokenHits } }?.map { it.box } ?: matchedBoxes
+
+        val minX = bestCluster.flatMap { it.points }.minOf { it.x }.coerceIn(0f, 1f)
+        val minY = bestCluster.flatMap { it.points }.minOf { it.y }.coerceIn(0f, 1f)
+        val maxX = bestCluster.flatMap { it.points }.maxOf { it.x }.coerceIn(0f, 1f)
+        val maxY = bestCluster.flatMap { it.points }.maxOf { it.y }.coerceIn(0f, 1f)
         return JSONObject().apply {
             put("x1", String.format(Locale.US, "%.4f", minX).toDouble())
             put("y1", String.format(Locale.US, "%.4f", minY).toDouble())
@@ -380,12 +406,16 @@ object MultimodalKnowledgeExtractor {
         if (cleanOcr.length >= 6) {
             val lines = cleanOcr.lines().map { it.trim() }.filter { it.length >= 4 }.take(80)
 
-            // Key: Value or Key - Value atomic facts (receipts, notes, lab reports, definitions)
-            val kvRegex = Regex("^([\\p{L}][\\p{L}\\p{N}\\s./()&-]{1,36})\\s*[:\\-–—]\\s*(.{2,140})$")
+            // Key: Value (or compact Key - Value) atomic facts while rejecting prose sentences
+            val kvColonRegex = Regex("^([\\p{L}][\\p{L}\\p{N}\\s./()&]{1,32})\\s*:\\s*(.{2,140})$")
+            val kvDashRegex = Regex("^([\\p{L}][\\p{L}\\p{N}\\s./()&]{1,26})\\s+[\\-–—]\\s+(.{2,140})$")
             for (line in lines) {
-                val m = kvRegex.find(line) ?: continue
+                val m = kvColonRegex.find(line) ?: kvDashRegex.find(line) ?: continue
                 val keyPart = m.groupValues[1].trim()
                 val valPart = m.groupValues[2].trim()
+                val keyWords = keyPart.split(Regex("\\s+")).filter { it.isNotBlank() }
+                if (keyWords.isEmpty() || keyWords.size > 4) continue
+                if (keyWords.first().lowercase(Locale.ROOT) in PROSE_KEY_LEADERS) continue
                 val cleanSubj = KnowledgeMemoryDynamics.cleanEntityLabel(keyPart) ?: continue
                 if (valPart.length < 2 || valPart.startsWith("http", ignoreCase = true)) continue
                 val claimText = "$cleanSubj: $valPart".take(260)
@@ -444,6 +474,35 @@ object MultimodalKnowledgeExtractor {
                 .forEach { (phrase, _) ->
                     val idx = cleanOcr.indexOf(phrase, ignoreCase = true)
                     addEntity(phrase, if (idx >= 0) extractSurroundingSentence(cleanOcr, idx) else phrase, 0.78f)
+                }
+
+            // ALL-CAPS multi-word headings (e.g., "SARKARIA COMMISSION", "INDIAN POLITY")
+            val allCapsHeadingRegex = Regex("\\b([A-Z]{3,}(?:\\s+[A-Z]{3,}){1,3})\\b")
+            allCapsHeadingRegex.findAll(cleanOcr.take(4000)).take(4).forEach { m ->
+                val rawHeading = m.groupValues[1].trim()
+                val words = rawHeading.split(Regex("\\s+"))
+                if (words.none { it in ACRONYM_STOP_WORDS }) {
+                    val titled = words.joinToString(" ") { w -> w.lowercase(Locale.ROOT).replaceFirstChar { it.titlecase(Locale.ROOT) } }
+                    addEntity(titled, extractSurroundingSentence(cleanOcr, m.range.first), 0.77f)
+                }
+            }
+
+            // Non-cased / non-Latin Unicode terms (e.g., Bengali, Devanagari, CJK study notes)
+            val nonLatinRegex = Regex("[\\p{Lo}]{2,}(?:\\s+[\\p{Lo}]{2,})?")
+            val nonLatinFreq = LinkedHashMap<String, Int>()
+            nonLatinRegex.findAll(cleanOcr.take(4000)).forEach { m ->
+                val term = m.value.trim()
+                if (term.length in 2..36) {
+                    nonLatinFreq[term] = (nonLatinFreq[term] ?: 0) + 1
+                }
+            }
+            nonLatinFreq.entries
+                .filter { it.value >= 2 || nonLatinFreq.size <= 8 }
+                .sortedByDescending { it.value }
+                .take(5)
+                .forEach { (term, _) ->
+                    val idx = cleanOcr.indexOf(term)
+                    addEntity(term, if (idx >= 0) extractSurroundingSentence(cleanOcr, idx) else term, 0.76f)
                 }
         }
 
@@ -572,6 +631,49 @@ object MultimodalKnowledgeExtractor {
             .trim()
         return runCatching { JSONObject(unfenced) }.getOrNull()
     }
+
+    /**
+     * Verifies multimodal VLM quotes against layout-preserved OCR when OCR text is present.
+     * Quotes that match OCR tokens keep high confidence; unverified quotes (visual-only cues
+     * or potential hallucinations) are capped so OCR-verified facts rank higher.
+     */
+    internal fun verifyQuotesAgainstOcr(
+        bundle: ExtractedKnowledgeBundle,
+        layoutOcrText: String
+    ): ExtractedKnowledgeBundle {
+        val cleanOcr = layoutOcrText.trim().lowercase(Locale.ROOT)
+        if (cleanOcr.length < 12 || bundle.isEmpty) return bundle
+        val ocrTokens = cleanOcr.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }.toHashSet()
+        if (ocrTokens.isEmpty()) return bundle
+
+        fun isQuoteGroundedInOcr(quote: String): Boolean {
+            val q = quote.trim().lowercase(Locale.ROOT)
+            if (q.length < 3) return false
+            if (cleanOcr.contains(q)) return true
+            val qTokens = q.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }
+            if (qTokens.isEmpty()) return false
+            val hits = qTokens.count { it in ocrTokens }
+            return hits.toFloat() / qTokens.size.toFloat() >= 0.55f
+        }
+
+        val verifiedEntities = bundle.entities.map { entity ->
+            if (entity.quote.isNotBlank() && !isQuoteGroundedInOcr(entity.quote)) {
+                entity.copy(confidence = entity.confidence.coerceAtMost(0.72f))
+            } else entity
+        }
+        val verifiedClaims = bundle.claims.map { claim ->
+            if (claim.quote.isNotBlank() && !isQuoteGroundedInOcr(claim.quote)) {
+                claim.copy(confidence = claim.confidence.coerceAtMost(0.70f))
+            } else claim
+        }
+        return bundle.copy(entities = verifiedEntities, claims = verifiedClaims)
+    }
+
+    private val PROSE_KEY_LEADERS = setOf(
+        "the", "a", "an", "this", "that", "these", "those", "in", "on", "at", "by", "for",
+        "with", "from", "when", "if", "while", "because", "although", "however", "therefore",
+        "it", "he", "she", "they", "we", "you", "there", "here"
+    )
 
     private val ACRONYM_STOP_WORDS = setOf(
         "THE", "AND", "FOR", "NOT", "BUT", "YOU", "ARE", "ALL", "CAN", "HER", "WAS", "ONE",

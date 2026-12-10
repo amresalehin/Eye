@@ -322,10 +322,10 @@ object MemoryStoryBuilder {
     }
 
     private val ACTIONABLE_REGEX = Regex(
-        "\b(due|deadline|invoice|receipt|total|pay|payment|appointment|follow[ -]?up|prescription|rx|boarding pass|pnr|ticket|warranty|expires?|renew|todo|to-do|reminder)\b"
+        "\\b(due|deadline|invoice|receipt|total|pay|payment|appointment|follow[ -]?up|prescription|rx|boarding pass|pnr|ticket|warranty|expires?|renew|todo|to-do|reminder)\\b"
     )
     private val IMPORTANT_REGEX = Regex(
-        "\b(whiteboard|lecture|ward|neurology|diagnosis|differential|protocol|commission|article|amendment|passport|aadhaar|pan|certificate|contract|syllabus)\b"
+        "\\b(whiteboard|lecture|ward|neurology|diagnosis|differential|protocol|commission|article|amendment|passport|aadhaar|pan|certificate|contract|syllabus)\\b"
     )
     private val IMPORTANT_CATEGORIES = setOf("document", "whiteboard", "receipt", "slide", "notes", "study_note")
 

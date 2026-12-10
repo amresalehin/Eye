@@ -1737,6 +1737,27 @@ private fun ZoomableMediaItem(
                                 )
                             }
 
+                            val activeEvidenceHighlight by KnowledgeEvidenceHighlightBus.activeHighlight.collectAsState()
+                            val matchingEvidence = activeEvidenceHighlight?.takeIf {
+                                !isVideo && isCurrentPage && it.mediaUri == item.uri
+                            }
+                            LaunchedEffect(matchingEvidence?.requestedAtMillis, item.uri, isCurrentPage) {
+                                if (matchingEvidence != null) {
+                                    kotlinx.coroutines.delay(5_000L)
+                                    if (KnowledgeEvidenceHighlightBus.activeHighlight.value?.requestedAtMillis == matchingEvidence.requestedAtMillis) {
+                                        KnowledgeEvidenceHighlightBus.clear()
+                                    }
+                                }
+                            }
+                            if (matchingEvidence != null && !isTextSelectionActive) {
+                                KnowledgeEvidenceHighlightOverlay(
+                                    bboxJson = matchingEvidence.bboxJson,
+                                    intrinsicWidth = intrinsicWidth,
+                                    intrinsicHeight = intrinsicHeight,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
                             if (isGif && !isVideo) {
                                 ViewerGifPlayer(
                                     uri = item.uri,

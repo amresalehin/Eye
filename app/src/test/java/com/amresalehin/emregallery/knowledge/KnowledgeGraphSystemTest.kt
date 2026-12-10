@@ -165,7 +165,7 @@ class KnowledgeGraphSystemTest {
         assertEquals("Should consolidate 2 distinct episodes (Kolkata & Darjeeling)", 2, episodeCount)
 
         val insightsCount = KnowledgeGraphEngine.synthesizeDeterministicInsights(store, nowMillis = baseTime + 48 * 60 * 60_000L)
-        assertTrue("Should synthesize longitudinal insights", insightsCount >= 2)
+        assertEquals("Boilerplate deterministic insights should not be generated", 0, insightsCount)
 
         // Spreading activation recall from "Kolkata" should surface Jui, episodes, and connected media
         val recalled = recall.recallForQuery("Kolkata", nowMillis = baseTime + 48 * 60 * 60_000L)
@@ -688,7 +688,7 @@ class KnowledgeGraphSystemTest {
         assertTrue("Exact word 'Cardiology' should link", "cardiology" in neighborLabels)
         assertFalse("Substring 'Art' inside 'party' must not false-link", "art" in neighborLabels)
 
-        val noteInsightId = "user_note:${note.id}"
+        val noteInsightId = "user_${note.id}"
         assertTrue(store.getInsights().any { it.id == noteInsightId })
 
         store.deleteInsight(noteInsightId)
@@ -800,6 +800,65 @@ class KnowledgeGraphSystemTest {
         val m2Count = diverse.count { it.claim.mediaUri == m2.uri }
         assertEquals("Per-media cap should limit media 1 to 2 claims", 2, m1Count)
         assertEquals("Media 2 should still be represented", 1, m2Count)
+    }
+
+
+    @Test
+    fun constellationProjectsTwoHopCoOccurrenceEdgesWhenFilteredToSingleType() {
+        val edges = listOf(
+            KnowledgeEdge(
+                sourceId = "media:1",
+                targetId = "concept:a",
+                relationType = KnowledgeRelationType.ABOUT,
+                weight = 2.0f
+            ),
+            KnowledgeEdge(
+                sourceId = "media:1",
+                targetId = "concept:b",
+                relationType = KnowledgeRelationType.ABOUT,
+                weight = 2.0f
+            ),
+            KnowledgeEdge(
+                sourceId = "media:2",
+                targetId = "concept:c",
+                relationType = KnowledgeRelationType.ABOUT,
+                weight = 1.5f
+            )
+        )
+        val visibleConcepts = setOf("concept:a", "concept:b", "concept:c")
+        val withoutProjection = com.amresalehin.emregallery.ui.buildVisibleConstellationEdges(
+            allEdges = edges,
+            visibleNodeIds = visibleConcepts,
+            includeTwoHopProjection = false
+        )
+        assertTrue("Direct-only filter should have no concept-to-concept edges", withoutProjection.isEmpty())
+
+        val withProjection = com.amresalehin.emregallery.ui.buildVisibleConstellationEdges(
+            allEdges = edges,
+            visibleNodeIds = visibleConcepts,
+            includeTwoHopProjection = true
+        )
+        assertEquals("Should project 1 co-occurrence edge between concept:a and concept:b", 1, withProjection.size)
+        assertEquals(com.amresalehin.emregallery.ui.PROJECTED_TWO_HOP_MARKER, withProjection[0].contextNote)
+    }
+
+    @Test
+    fun parseEvidenceBboxNormalizedHandlesNormalizedAndPixelCoordinates() {
+        val norm = com.amresalehin.emregallery.ui.parseEvidenceBboxNormalized(
+            """{"x1":0.1,"y1":0.2,"x2":0.6,"y2":0.4}"""
+        )
+        assertNotNull(norm)
+        assertEquals(0.1f, norm!!.x1, 0.001f)
+        assertEquals(0.6f, norm.x2, 0.001f)
+
+        val px = com.amresalehin.emregallery.ui.parseEvidenceBboxNormalized(
+            """{"x1":100,"y1":200,"x2":500,"y2":400}""",
+            intrinsicWidth = 1000,
+            intrinsicHeight = 1000
+        )
+        assertNotNull(px)
+        assertEquals(0.1f, px!!.x1, 0.001f)
+        assertEquals(0.5f, px.x2, 0.001f)
     }
 
     private fun sampleMedia(id: Long, name: String, dateTakenMillis: Long): MediaItem = MediaItem(

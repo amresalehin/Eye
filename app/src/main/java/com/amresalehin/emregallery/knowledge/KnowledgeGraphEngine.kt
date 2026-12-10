@@ -758,7 +758,9 @@ object KnowledgeGraphEngine {
         val semanticLinks = linkSemanticNeighbors(appCtx, store, targetMedia)
 
         onProgress?.invoke("Distilling grounded insights…", totalCount, totalCount)
-        val insightsCount = synthesizeDeterministicInsights(store)
+        synthesizeDeterministicInsights(store)
+        val insightsCount = store.getInsights(limit = 40)
+            .count { it.category == KnowledgeInsightCategory.AI_SYNTHESIS || it.isUserAuthored }
 
         KnowledgeGraphEvents.notifyUpdated()
         KnowledgeConsolidationReport(
@@ -1091,158 +1093,24 @@ object KnowledgeGraphEngine {
     }
 
     /**
-     * Deterministically distills evolving longitudinal insights offline from entities,
-     * grounded claims, and episodic chapters.
+     * Cleans up legacy unpinned deterministic boilerplate insights (THEME, CHAPTER, CONNECTION, TREND)
+     * that merely rephrased existing CONCEPT/EPISODE nodes and edges. Real insights come from
+     * grounded AI Synthesis (`synthesizeWithAi`) and user-authored notes.
      */
     fun synthesizeDeterministicInsights(
         store: KnowledgeGraphStore,
         nowMillis: Long = System.currentTimeMillis()
     ): Int {
-        val concepts = store.getNodesByType(KnowledgeNodeType.CONCEPT, limit = 200)
-        val people = store.getNodesByType(KnowledgeNodeType.PERSON, limit = 100)
-        val places = store.getNodesByType(KnowledgeNodeType.PLACE, limit = 100)
-        val episodes = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 100)
-        val coEdges = store.getTopEdgesByRelation(KnowledgeRelationType.CO_OCCURS_WITH, limit = 20)
-        val topClaims = store.getTopGroundedClaims(limit = 12)
-
-        val generated = ArrayList<KnowledgeInsight>()
-
-        // 1. Core recurring themes
-        val topThemes = concepts
-            .filter { it.evidenceCount >= 2 }
-            .sortedByDescending { it.effectiveActivation(nowMillis) }
-            .take(5)
-        if (topThemes.isNotEmpty()) {
-            val labels = topThemes.joinToString(", ") { it.label }
-            val totalSightings = topThemes.sumOf { it.evidenceCount }
-            generated.add(
-                KnowledgeInsight(
-                    id = "auto_core_themes",
-                    title = "Recurring Themes in Your Memory",
-                    body = "Your strongest interconnected topics right now are $labels ($totalSightings combined appearances across your library).",
-                    category = KnowledgeInsightCategory.THEME,
-                    confidence = 0.86f,
-                    relatedNodeIds = topThemes.map { it.id },
-                    createdAtMillis = nowMillis,
-                    updatedAtMillis = nowMillis
-                )
-            )
-        }
-
-        // 2. Grounded Knowledge Highlights (backed by verbatim extracted claims)
-        if (topClaims.isNotEmpty()) {
-            val highlights = topClaims.take(3)
-            val body = highlights.joinToString(" · ") { it.claim.claimText.take(110) }
-            generated.add(
-                KnowledgeInsight(
-                    id = "auto_grounded_claims",
-                    title = "Grounded Facts Extracted",
-                    body = body,
-                    category = KnowledgeInsightCategory.THEME,
-                    confidence = highlights.map { it.claim.confidence }.average().toFloat().coerceIn(0.65f, 0.95f),
-                    relatedNodeIds = highlights.map { it.claim.subjectNodeId }.distinct(),
-                    sourceUris = highlights.map { it.claim.mediaUri }.distinct(),
-                    createdAtMillis = nowMillis,
-                    updatedAtMillis = nowMillis
-                )
-            )
-        }
-
-        // 3. Strongest recurring association
-        val topCoEdge = coEdges.firstOrNull { it.evidenceCount >= 2 }
-        if (topCoEdge != null) {
-            val n1 = store.getNode(topCoEdge.sourceId)
-            val n2 = store.getNode(topCoEdge.targetId)
-            if (n1 != null && n2 != null) {
-                generated.add(
-                    KnowledgeInsight(
-                        id = "auto_top_connection",
-                        title = "${n1.label} & ${n2.label}",
-                        body = "${n1.label} and ${n2.label} frequently appear together across ${topCoEdge.evidenceCount} connected memories, forming one of your strongest associative links.",
-                        category = KnowledgeInsightCategory.CONNECTION,
-                        confidence = topCoEdge.confidence,
-                        relatedNodeIds = listOf(n1.id, n2.id),
-                        createdAtMillis = nowMillis,
-                        updatedAtMillis = nowMillis
-                    )
-                )
-            }
-        }
-
-        // 4. Emerging recent interests (first seen within last 30 days & appearing >= 2 times)
-        val emerging = concepts
-            .filter { it.firstSeenMillis > 0L && (nowMillis - it.firstSeenMillis) <= THIRTY_DAYS_MILLIS && it.evidenceCount >= 2 }
-            .sortedByDescending { it.evidenceCount }
-            .take(3)
-        if (emerging.isNotEmpty()) {
-            generated.add(
-                KnowledgeInsight(
-                    id = "auto_emerging_interests",
-                    title = "Emerging Focus Areas",
-                    body = "Recently rising topics in your library: ${emerging.joinToString(", ") { "${it.label} (${it.evidenceCount})" }}.",
-                    category = KnowledgeInsightCategory.TREND,
-                    confidence = 0.78f,
-                    relatedNodeIds = emerging.map { it.id },
-                    createdAtMillis = nowMillis,
-                    updatedAtMillis = nowMillis
-                )
-            )
-        }
-
-        // 5. Latest life chapter
-        val latestEpisode = episodes.maxByOrNull { it.lastSeenMillis }
-        if (latestEpisode != null) {
-            generated.add(
-                KnowledgeInsight(
-                    id = "auto_latest_chapter",
-                    title = "Latest Chapter: ${latestEpisode.label}",
-                    body = latestEpisode.summary.ifBlank { "Recently consolidated episodic memory chapter." },
-                    category = KnowledgeInsightCategory.CHAPTER,
-                    confidence = 0.85f,
-                    relatedNodeIds = listOf(latestEpisode.id),
-                    createdAtMillis = nowMillis,
-                    updatedAtMillis = nowMillis
-                )
-            )
-        }
-
-        // 6. People & Places pulse
-        if (people.isNotEmpty() || places.isNotEmpty()) {
-            val topPerson = people.maxByOrNull { it.effectiveActivation(nowMillis) }
-            val topPlace = places.maxByOrNull { it.effectiveActivation(nowMillis) }
-            val parts = buildList {
-                topPerson?.let { add("${it.label} (${it.evidenceCount} memories)") }
-                topPlace?.let { add("${it.label} (${it.evidenceCount} memories)") }
-            }
-            if (parts.isNotEmpty()) {
-                generated.add(
-                    KnowledgeInsight(
-                        id = "auto_anchors",
-                        title = "Key Memory Anchors",
-                        body = "Most active anchors in your graph: ${parts.joinToString(" · ")}.",
-                        category = KnowledgeInsightCategory.CONNECTION,
-                        confidence = 0.82f,
-                        relatedNodeIds = listOfNotNull(topPerson?.id, topPlace?.id),
-                        createdAtMillis = nowMillis,
-                        updatedAtMillis = nowMillis
-                    )
-                )
-            }
-        }
-
-        store.runInTransaction { db ->
-            store.clearAutoInsights(
-                setOf(
-                    KnowledgeInsightCategory.THEME,
-                    KnowledgeInsightCategory.CONNECTION,
-                    KnowledgeInsightCategory.TREND,
-                    KnowledgeInsightCategory.CHAPTER
-                ),
-                db = db
-            )
-            generated.forEach { store.upsertInsight(it, db = db) }
-        }
-        return generated.size
+        val redundantCategories = setOf(
+            KnowledgeInsightCategory.THEME,
+            KnowledgeInsightCategory.CHAPTER,
+            KnowledgeInsightCategory.CONNECTION,
+            KnowledgeInsightCategory.TREND
+        )
+        store.getInsights(limit = 200)
+            .filter { !it.isPinned && !it.isUserAuthored && it.category in redundantCategories }
+            .forEach { store.deleteInsight(it.id) }
+        return 0
     }
 
     /**

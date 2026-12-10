@@ -624,24 +624,17 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
      * or receipt cannot crowd out the rest of the user's library during AI synthesis.
      */
     fun getDiverseGroundedClaims(limit: Int = 36, maxPerMedia: Int = 3): List<GroundedClaim> {
+        val cap = maxPerMedia.coerceAtLeast(1)
         val pool = getTopGroundedClaims(limit = (limit * 4).coerceAtLeast(120))
-        if (pool.size <= limit) return pool
         val perMediaCount = HashMap<String, Int>()
         val selected = ArrayList<GroundedClaim>(limit)
-        val overflow = ArrayList<GroundedClaim>()
         for (gc in pool) {
             val count = perMediaCount[gc.claim.mediaUri] ?: 0
-            if (count < maxPerMedia) {
+            if (count < cap) {
                 selected.add(gc)
                 perMediaCount[gc.claim.mediaUri] = count + 1
-                if (selected.size >= limit) return selected
-            } else {
-                overflow.add(gc)
+                if (selected.size >= limit) break
             }
-        }
-        for (gc in overflow) {
-            if (selected.size >= limit) break
-            selected.add(gc)
         }
         return selected
     }

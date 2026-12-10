@@ -471,7 +471,7 @@ class KnowledgeGraphSystemTest {
         KnowledgeGraphEngine.ingestMediaItem(store = store, item = m2, extractedBundle = bundle2)
 
         val canonicalId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Sarkaria Commission")
-        val resolvedAlias = store.resolveAliasNode(KnowledgeNodeType.CONCEPT, KnowledgeMemoryDynamics.normalizeKey("Sarkaria Report"))
+        val resolvedAlias = store.resolveAliasNode(KnowledgeNodeType.CONCEPT, KnowledgeMemoryDynamics.normalizeKeyForType("Sarkaria Report"))
         assertEquals("Alias should resolve to canonical Sarkaria Commission node", canonicalId, resolvedAlias)
 
         val node = store.getNode(canonicalId)

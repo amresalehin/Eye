@@ -83,6 +83,8 @@ fun KnowledgeScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var showConstellationScreen by remember { mutableStateOf(false) }
+    var openedInsightCategory by remember { mutableStateOf<KnowledgeInsightCategory?>(null) }
+    var showTimelineScreen by remember { mutableStateOf(false) }
 
     val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
@@ -280,83 +282,44 @@ fun KnowledgeScreen(
                             } else {
                                 groupedInsights.forEach { (category, categoryInsights) ->
                                     item(key = "insight_section_${category.id}") {
-                                        KnowledgeCategorySectionCard(
-                                            category = category,
-                                            insights = categoryInsights,
-                                            insightPreviewUris = uiState.insightPreviewUris,
-                                            mediaByUri = mediaByUri,
+                                        KnowledgeOverviewEntryCard(
+                                            icon = sectionIconForInsightCategory(category),
+                                            title = sectionTitleForInsightCategory(category),
+                                            subtitle = "${categoryInsights.size} ${if (categoryInsights.size == 1) "item" else "items"}",
                                             cardBackground = cardBackground,
                                             cardBorder = cardBorder,
-                                            showSynthesizeAction = category == KnowledgeInsightCategory.AI_SYNTHESIS && uiState.aiConfigured,
-                                            isSynthesizingAi = uiState.isSynthesizingAi,
-                                            onSynthesizeAi = { viewModel.synthesizeWithAi() },
-                                            onTogglePin = { viewModel.toggleInsightPin(it) },
-                                            onDelete = { viewModel.deleteInsight(it) },
-                                            onInspectFirstNode = { insight ->
-                                                insight.relatedNodeIds.firstOrNull()?.let { viewModel.inspectNode(it) }
-                                            },
-                                            onOpenMedia = onOpenMedia
+                                            onClick = { openedInsightCategory = category }
                                         )
                                     }
                                 }
 
-                                // Compact Synthesis card when AI is configured and no synthesis exists yet
+                                // Entry card for AI Synthesis when AI is configured and no synthesis exists yet
                                 if (uiState.aiConfigured && !hasSynthesisSection) {
                                     item(key = "insight_section_synthesis_empty") {
-                                        KnowledgeCategorySectionCard(
-                                            category = KnowledgeInsightCategory.AI_SYNTHESIS,
-                                            insights = emptyList(),
-                                            insightPreviewUris = uiState.insightPreviewUris,
-                                            mediaByUri = mediaByUri,
+                                        KnowledgeOverviewEntryCard(
+                                            icon = sectionIconForInsightCategory(KnowledgeInsightCategory.AI_SYNTHESIS),
+                                            title = sectionTitleForInsightCategory(KnowledgeInsightCategory.AI_SYNTHESIS),
+                                            subtitle = if (uiState.isSynthesizingAi) "Synthesizing…" else "Ready to synthesize",
                                             cardBackground = cardBackground,
                                             cardBorder = cardBorder,
-                                            showSynthesizeAction = true,
-                                            isSynthesizingAi = uiState.isSynthesizingAi,
-                                            onSynthesizeAi = { viewModel.synthesizeWithAi() },
-                                            onTogglePin = {},
-                                            onDelete = {},
-                                            onInspectFirstNode = {},
-                                            onOpenMedia = onOpenMedia
+                                            onClick = { openedInsightCategory = KnowledgeInsightCategory.AI_SYNTHESIS }
                                         )
                                     }
                                 }
                             }
 
-                            // Threaded Vertical Timeline Card (Header + icon inside the outline)
+                            // Timeline Entry Card -> opens dedicated full-screen Timeline screen
                             if (uiState.evolutionEvents.isNotEmpty()) {
-                                val timelineItems = uiState.evolutionEvents.take(10)
+                                val eventCount = uiState.evolutionEvents.size
                                 item(key = "timeline_card") {
-                                    Card(
-                                        shape = RoundedCornerShape(26.dp),
-                                        colors = CardDefaults.cardColors(containerColor = cardBackground),
-                                        border = cardBorder,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            KnowledgeCardHeader(
-                                                icon = Icons.Default.History,
-                                                title = "Timeline",
-                                                subtitle = "${timelineItems.size} ${if (timelineItems.size == 1) "event" else "events"}"
-                                            )
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(horizontal = 18.dp),
-                                                thickness = 1.dp,
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                            )
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
-                                            ) {
-                                                timelineItems.forEachIndexed { idx, ev ->
-                                                    EvolutionEventRow(
-                                                        event = ev,
-                                                        isFirst = idx == 0,
-                                                        isLast = idx == timelineItems.lastIndex,
-                                                        onClick = { ev.nodeId?.let { viewModel.inspectNode(it) } }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    KnowledgeOverviewEntryCard(
+                                        icon = Icons.Default.History,
+                                        title = "Timeline",
+                                        subtitle = "$eventCount ${if (eventCount == 1) "event" else "events"}",
+                                        cardBackground = cardBackground,
+                                        cardBorder = cardBorder,
+                                        onClick = { showTimelineScreen = true }
+                                    )
                                 }
                             }
                         }
@@ -566,6 +529,45 @@ fun KnowledgeScreen(
         )
     }
 
+    // Dedicated full-screen Insight Category Screen
+    val activeCategory = openedInsightCategory
+    if (activeCategory != null) {
+        BackHandler { openedInsightCategory = null }
+        val categoryInsights = uiState.insights.filter { it.category == activeCategory }
+        KnowledgeCategoryDetailScreen(
+            category = activeCategory,
+            insights = categoryInsights,
+            insightPreviewUris = uiState.insightPreviewUris,
+            mediaByUri = mediaByUri,
+            pageBackground = pageBackground,
+            cardBackground = cardBackground,
+            cardBorder = cardBorder,
+            showSynthesizeAction = activeCategory == KnowledgeInsightCategory.AI_SYNTHESIS && uiState.aiConfigured,
+            isSynthesizingAi = uiState.isSynthesizingAi,
+            onSynthesizeAi = { viewModel.synthesizeWithAi() },
+            onTogglePin = { viewModel.toggleInsightPin(it) },
+            onDelete = { viewModel.deleteInsight(it) },
+            onInspectFirstNode = { insight ->
+                insight.relatedNodeIds.firstOrNull()?.let { viewModel.inspectNode(it) }
+            },
+            onOpenMedia = onOpenMedia,
+            onBack = { openedInsightCategory = null }
+        )
+    }
+
+    // Dedicated full-screen Timeline Screen
+    if (showTimelineScreen) {
+        BackHandler { showTimelineScreen = false }
+        KnowledgeTimelineDetailScreen(
+            events = uiState.evolutionEvents,
+            pageBackground = pageBackground,
+            cardBackground = cardBackground,
+            cardBorder = cardBorder,
+            onEventClick = { ev -> ev.nodeId?.let { viewModel.inspectNode(it) } },
+            onBack = { showTimelineScreen = false }
+        )
+    }
+
     // Node Inspector Bottom Sheet
     val inspected = uiState.inspectedNode
     if (inspected != null) {
@@ -662,21 +664,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.nodeListSection(
 }
 
 @Composable
-private fun KnowledgeConstellationEntryCard(
-    nodeCount: Int,
-    edgeCount: Int,
+private fun KnowledgeOverviewEntryCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
     cardBackground: Color,
     cardBorder: BorderStroke,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = cardBackground),
         border = cardBorder,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("knowledge_constellation_entry_card")
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -691,7 +693,7 @@ private fun KnowledgeConstellationEntryCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.AutoAwesome,
+                        imageVector = icon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(22.dp)
@@ -701,7 +703,7 @@ private fun KnowledgeConstellationEntryCard(
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Constellation",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -711,7 +713,7 @@ private fun KnowledgeConstellationEntryCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (nodeCount > 0) "$nodeCount nodes · $edgeCount links" else "Empty",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -726,6 +728,25 @@ private fun KnowledgeConstellationEntryCard(
             )
         }
     }
+}
+
+@Composable
+private fun KnowledgeConstellationEntryCard(
+    nodeCount: Int,
+    edgeCount: Int,
+    cardBackground: Color,
+    cardBorder: BorderStroke,
+    onClick: () -> Unit
+) {
+    KnowledgeOverviewEntryCard(
+        icon = Icons.Default.AutoAwesome,
+        title = "Constellation",
+        subtitle = if (nodeCount > 0) "$nodeCount nodes · $edgeCount links" else "Empty",
+        cardBackground = cardBackground,
+        cardBorder = cardBorder,
+        onClick = onClick,
+        modifier = Modifier.testTag("knowledge_constellation_entry_card")
+    )
 }
 
 @Composable
@@ -1188,6 +1209,238 @@ private fun sectionIconForInsightCategory(category: KnowledgeInsightCategory): I
     KnowledgeInsightCategory.TREND -> Icons.Default.Bolt
     KnowledgeInsightCategory.AI_SYNTHESIS -> Icons.Default.AutoAwesome
     KnowledgeInsightCategory.NOTE -> Icons.Default.Notes
+}
+
+@Composable
+private fun KnowledgeDetailFloatingTopBar(
+    title: String,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.height(44.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (trailing != null) {
+            trailing()
+        } else {
+            Spacer(Modifier.size(44.dp))
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeCategoryDetailScreen(
+    category: KnowledgeInsightCategory,
+    insights: List<KnowledgeInsight>,
+    insightPreviewUris: Map<String, List<String>>,
+    mediaByUri: Map<String, MediaItem>,
+    pageBackground: Color,
+    cardBackground: Color,
+    cardBorder: BorderStroke,
+    showSynthesizeAction: Boolean,
+    isSynthesizingAi: Boolean,
+    onSynthesizeAi: () -> Unit,
+    onTogglePin: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onInspectFirstNode: (KnowledgeInsight) -> Unit,
+    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
+    onBack: () -> Unit
+) {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBackground)
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = statusBarTop + 72.dp,
+                bottom = navBarBottom + 24.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (insights.isEmpty()) {
+                item(key = "category_empty") {
+                    EmptyKnowledgeCard(
+                        title = if (category == KnowledgeInsightCategory.AI_SYNTHESIS) {
+                            "Tap Synthesize to generate grounded AI insights"
+                        } else {
+                            "No items in ${sectionTitleForInsightCategory(category)}"
+                        },
+                        cardBackground = cardBackground,
+                        cardBorder = cardBorder
+                    )
+                }
+            } else {
+                item(key = "category_insights_card") {
+                    Card(
+                        shape = RoundedCornerShape(26.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBackground),
+                        border = cardBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            insights.forEachIndexed { idx, insight ->
+                                val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
+                                    (insightPreviewUris[insight.id] ?: insight.sourceUris)
+                                        .mapNotNull { mediaByUri[it] }
+                                        .take(6)
+                                }
+                                KnowledgeInsightRow(
+                                    insight = insight,
+                                    previewMedia = previewMedia,
+                                    onTogglePin = { onTogglePin(insight.id) },
+                                    onDelete = { onDelete(insight.id) },
+                                    onInspectFirstNode = { onInspectFirstNode(insight) },
+                                    onOpenMedia = onOpenMedia
+                                )
+                                if (idx < insights.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        KnowledgeDetailFloatingTopBar(
+            title = sectionTitleForInsightCategory(category),
+            onBack = onBack,
+            trailing = if (showSynthesizeAction) {
+                {
+                    SynthesizePillButton(
+                        isSynthesizing = isSynthesizingAi,
+                        cardBorder = cardBorder,
+                        onClick = onSynthesizeAi
+                    )
+                }
+            } else null
+        )
+    }
+}
+
+@Composable
+private fun KnowledgeTimelineDetailScreen(
+    events: List<KnowledgeEvolutionEvent>,
+    pageBackground: Color,
+    cardBackground: Color,
+    cardBorder: BorderStroke,
+    onEventClick: (KnowledgeEvolutionEvent) -> Unit,
+    onBack: () -> Unit
+) {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBackground)
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = statusBarTop + 72.dp,
+                bottom = navBarBottom + 24.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (events.isEmpty()) {
+                item(key = "timeline_empty") {
+                    EmptyKnowledgeCard(
+                        title = "No timeline events yet",
+                        cardBackground = cardBackground,
+                        cardBorder = cardBorder
+                    )
+                }
+            } else {
+                item(key = "timeline_events_card") {
+                    Card(
+                        shape = RoundedCornerShape(26.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBackground),
+                        border = cardBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                        ) {
+                            events.forEachIndexed { idx, ev ->
+                                EvolutionEventRow(
+                                    event = ev,
+                                    isFirst = idx == 0,
+                                    isLast = idx == events.lastIndex,
+                                    onClick = { onEventClick(ev) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        KnowledgeDetailFloatingTopBar(
+            title = "Timeline",
+            onBack = onBack
+        )
+    }
 }
 
 @Composable

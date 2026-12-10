@@ -402,6 +402,13 @@ object KnowledgeGraphEngine {
                 val objectNode = if (objKey.isNotBlank()) resolvedEntityByLower[objKey] else null
 
                 val quote = claim.quote.trim().take(240)
+                // Canonicalize predicates at the persistence boundary so model output and
+                // programmatic/offline callers produce the same stable relation key.
+                val normalizedPredicate = claim.predicate.trim()
+                    .lowercase(Locale.ROOT)
+                    .replace(Regex("[^\\p{L}\\p{N}_]+"), "_")
+                    .trim('_')
+                    .ifBlank { "related_to" }
                 val evidenceStatus = when {
                     MultimodalKnowledgeExtractor.isQuoteGroundedInText(quote, ocrText) ->
                         EvidenceValidationStatus.VERIFIED_OCR
@@ -436,7 +443,7 @@ object KnowledgeGraphEngine {
                         id = claimId,
                         mediaUri = item.uri,
                         subjectNodeId = subjectNode.id,
-                        predicate = claim.predicate,
+                        predicate = normalizedPredicate,
                         objectNodeId = objectNode?.id,
                         objectText = claim.objectValue.take(180),
                         claimText = claim.claimText.take(320),

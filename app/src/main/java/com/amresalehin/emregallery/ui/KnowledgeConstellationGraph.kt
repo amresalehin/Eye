@@ -84,6 +84,7 @@ import com.amresalehin.emregallery.knowledge.KnowledgeInsightCategory
 import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
+import com.amresalehin.emregallery.knowledge.KnowledgeRelationType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

@@ -95,132 +95,6 @@ import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun KnowledgeCategoryDetailScreen(
-    category: KnowledgeInsightCategory,
-    insights: List<KnowledgeInsight>,
-    insightPreviewUris: Map<String, List<String>>,
-    mediaByUri: Map<String, MediaItem>,
-    pageBackground: Color,
-    cardBackground: Color,
-    cardBorder: BorderStroke,
-    showSynthesizeAction: Boolean,
-    isSynthesizingAi: Boolean,
-    onSynthesizeAi: () -> Unit,
-    onTogglePin: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onInspectFirstNode: (KnowledgeInsight) -> Unit,
-    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
-    onBack: () -> Unit
-) {
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    var selectedInsightId by remember { mutableStateOf<String?>(null) }
-    val selectedInsight = remember(selectedInsightId, insights) {
-        insights.firstOrNull { it.id == selectedInsightId }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(pageBackground)
-    ) {
-        if (insights.isEmpty()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = statusBarTop + 76.dp,
-                    bottom = navBarBottom + 24.dp
-                )
-            ) {
-                item(key = "category_empty") {
-                    EmptyKnowledgeCard(
-                        title = if (category == KnowledgeInsightCategory.AI_SYNTHESIS) {
-                            "Tap Synthesize to generate grounded AI insights"
-                        } else {
-                            "No items in ${sectionTitleForInsightCategory(category)}"
-                        },
-                        cardBackground = cardBackground,
-                        cardBorder = cardBorder
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 12.dp, end = 20.dp),
-                contentPadding = PaddingValues(
-                    top = statusBarTop + 74.dp,
-                    bottom = navBarBottom + 28.dp
-                ),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                itemsIndexed(insights, key = { _, ins -> ins.id }) { index, insight ->
-                    val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
-                        (insightPreviewUris[insight.id] ?: insight.sourceUris)
-                            .mapNotNull { mediaByUri[it] }
-                            .take(6)
-                    }
-                    KnowledgeDeckStackCard(
-                        insight = insight,
-                        category = category,
-                        previewMedia = previewMedia,
-                        accentIndex = index,
-                        onClick = { selectedInsightId = insight.id }
-                    )
-                }
-            }
-        }
-
-        KnowledgeDetailFloatingTopBar(
-            title = sectionTitleForInsightCategory(category),
-            onBack = onBack,
-            trailing = if (showSynthesizeAction) {
-                {
-                    SynthesizePillButton(
-                        isSynthesizing = isSynthesizingAi,
-                        cardBorder = cardBorder,
-                        onClick = onSynthesizeAi
-                    )
-                }
-            } else null
-        )
-    }
-
-    if (selectedInsight != null) {
-        BackHandler { selectedInsightId = null }
-        val previewMedia = remember(selectedInsight.id, insightPreviewUris, mediaByUri) {
-            (insightPreviewUris[selectedInsight.id] ?: selectedInsight.sourceUris)
-                .mapNotNull { mediaByUri[it] }
-                .take(16)
-        }
-        KnowledgeInsightStackDetailScreen(
-            insight = selectedInsight,
-            category = category,
-            previewMedia = previewMedia,
-            pageBackground = pageBackground,
-            onClose = { selectedInsightId = null },
-            onOpenMedia = { item -> onOpenMedia(item, previewMedia) },
-            onTogglePin = { onTogglePin(selectedInsight.id) },
-            onExploreNode = {
-                val target = selectedInsight
-                selectedInsightId = null
-                onInspectFirstNode(target)
-            },
-            onDelete = {
-                val idToDelete = selectedInsight.id
-                selectedInsightId = null
-                onDelete(idToDelete)
-            }
-        )
-    }
-}
-
-@Composable
 internal fun KnowledgeInsightStackDetailScreen(
     insight: KnowledgeInsight,
     category: KnowledgeInsightCategory,
@@ -691,6 +565,7 @@ internal fun KnowledgeUnifiedInsightsScreen(
                         }
                         KnowledgeDeckStackCard(
                             insight = insight,
+                            category = insight.category,
                             previewMedia = previewMedia,
                             accentIndex = index,
                             onClick = { openedInsightId = insight.id }
@@ -728,10 +603,11 @@ internal fun KnowledgeUnifiedInsightsScreen(
         KnowledgeDetailFloatingTopBar(
             title = "Insights",
             onBack = onBack,
-            trailingAction = if (showSynthesizeAction) {
+            trailing = if (showSynthesizeAction) {
                 {
                     SynthesizePillButton(
                         isSynthesizing = isSynthesizingAi,
+                        cardBorder = cardBorder,
                         onClick = onSynthesizeAi
                     )
                 }
@@ -746,21 +622,22 @@ internal fun KnowledgeUnifiedInsightsScreen(
             }
             KnowledgeInsightStackDetailScreen(
                 insight = openedInsight,
+                category = openedInsight.category,
                 previewMedia = previewMedia,
                 pageBackground = pageBackground,
-                onBack = { openedInsightId = null },
-                onTogglePin = { onTogglePin(openedInsight.id) },
-                onDelete = {
-                    openedInsightId = null
-                    onDeleteInsight(openedInsight.id)
-                },
-                onInspectFirstNode = {
-                    openedInsightId = null
-                    onInspectFirstNode(openedInsight)
-                },
+                onClose = { openedInsightId = null },
                 onOpenMedia = { item ->
                     val playlist = if (previewMedia.isNotEmpty()) previewMedia else listOf(item)
                     onOpenMedia(item, playlist)
+                },
+                onTogglePin = { onTogglePin(openedInsight.id) },
+                onExploreNode = {
+                    openedInsightId = null
+                    onInspectFirstNode(openedInsight)
+                },
+                onDelete = {
+                    openedInsightId = null
+                    onDeleteInsight(openedInsight.id)
                 }
             )
         }
@@ -1836,7 +1713,7 @@ internal fun KnowledgeNodeStackDetailScreen(
     if (showMergeDialog) {
         AlertDialog(
             onDismissRequest = { showMergeDialog = false },
-            title = { Text("Merge "${node.label}" into…") },
+            title = { Text("Merge \"${node.label}\" into…") },
             text = {
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 280.dp),
@@ -1886,7 +1763,7 @@ internal fun KnowledgeNodeStackDetailScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete "${node.label}"?") },
+            title = { Text("Delete \"${node.label}\"?") },
             text = { Text("This removes the entry and its graph links without affecting your photos.") },
             confirmButton = {
                 Button(

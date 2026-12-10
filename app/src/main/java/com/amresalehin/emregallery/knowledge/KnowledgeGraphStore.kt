@@ -316,8 +316,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
     private fun buildFtsMatchQuery(tokens: List<String>): String? {
         val clean = tokens
-            .map { it.replace(Regex("[^\\p{L}\\p{N}]"), "").trim() }
-            .filter { it.length >= 2 }
+            .flatMap { it.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")) }
+            .filter { it.length >= 2 && it !in FTS_RESERVED_OPERATORS }
             .distinct()
             .take(6)
         if (clean.isEmpty()) return null
@@ -662,7 +662,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 """
                 SELECT entity_id, kind, title, body
                 FROM $TABLE_FTS
-                WHERE $TABLE_FTS MATCH ?
+                WHERE kind IN ('node', 'alias') AND $TABLE_FTS MATCH ?
                 LIMIT ?
                 """.trimIndent(),
                 arrayOf(ftsQuery, (limit * 2).toString())
@@ -1816,6 +1816,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         private const val TABLE_EVOLUTION = "kg_evolution_log"
         private const val TABLE_INGESTED = "kg_ingested_media"
         private const val TABLE_FTS = "kg_fts"
+        private val FTS_RESERVED_OPERATORS = setOf("and", "or", "not", "near")
 
         const val MODE_OFFLINE = "offline"
         const val MODE_MULTIMODAL = "multimodal"

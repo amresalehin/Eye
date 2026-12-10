@@ -236,7 +236,10 @@ fun KnowledgeScreen(
                                             modifier = Modifier
                                                 .size(96.dp)
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .clickable { onOpenMedia(item, matchedMediaItems) }
+                                                .clickable {
+                                                    KnowledgeEvidenceHighlightBus.clear()
+                                                    onOpenMedia(item, matchedMediaItems)
+                                                }
                                         )
                                     }
                                 }

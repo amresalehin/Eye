@@ -253,7 +253,7 @@ internal fun KnowledgeInsightStackDetailScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 28.dp, vertical = 8.dp),
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (previewMedia.isEmpty()) {
@@ -333,7 +333,9 @@ internal fun KnowledgeInsightStackDetailScreen(
                 tonalElevation = 6.dp,
                 shadowElevation = 20.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -1290,24 +1292,52 @@ internal fun SwipeableMediaStack(
                 }
             }
 
+            val cardShape = RoundedCornerShape(32.dp)
+            val innerShape = RoundedCornerShape(24.dp)
+            val itemIsGif = com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
+            val sharpRequest = remember(item.uri, item.isVideo, itemIsGif) {
+                ThumbnailUtils.buildViewerRequest(
+                    context = context,
+                    uri = item.uri,
+                    isVideo = item.isVideo,
+                    isGif = itemIsGif
+                )
+            }
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = cardShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                tonalElevation = 8.dp,
                 shadowElevation = cardElevation,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                border = BorderStroke(
+                    width = 2.dp,
+                    color = if (isSystemInDarkTheme()) {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    } else {
+                        Color.White.copy(alpha = 0.95f)
+                    }
+                ),
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth(0.82f)
+                    .fillMaxHeight(0.94f)
+                    .clip(cardShape)
                     .then(gestureMod)
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(item.uri)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = sharpRequest,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp)
+                            .clip(innerShape)
+                    )
+                }
             }
         }
     }
@@ -1459,7 +1489,7 @@ internal fun KnowledgeNodeStackDetailScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 28.dp, vertical = 8.dp),
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (previewMedia.isEmpty()) {
@@ -1540,7 +1570,7 @@ internal fun KnowledgeNodeStackDetailScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 340.dp)
             ) {
                 Column(
                     modifier = Modifier

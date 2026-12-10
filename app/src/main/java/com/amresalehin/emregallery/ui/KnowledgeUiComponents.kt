@@ -484,11 +484,19 @@ internal fun KnowledgeDeckStackCard(
                         .background(layerColors[0].copy(alpha = if (isDark) 0.55f else 0.72f))
                 ) {
                     if (coverUri != null) {
+                        val coverRequest = remember(coverUri) {
+                            ImageRequest.Builder(context)
+                                .data(android.net.Uri.parse(coverUri))
+                                .size(1080, 1080)
+                                .precision(coil.size.Precision.INEXACT)
+                                .placeholderMemoryCacheKey(ThumbnailUtils.mediaThumbnailKey(coverUri))
+                                .diskCacheKey("${coverUri}:kg-card-cover")
+                                .memoryCacheKey("${coverUri}:kg-card-cover")
+                                .crossfade(false)
+                                .build()
+                        }
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(coverUri)
-                                .crossfade(true)
-                                .build(),
+                            model = coverRequest,
                             contentDescription = insight.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -655,11 +663,19 @@ internal fun KnowledgeNodeDeckCard(
                     contentAlignment = Alignment.Center
                 ) {
                     if (coverUri != null) {
+                        val coverRequest = remember(coverUri) {
+                            ImageRequest.Builder(context)
+                                .data(android.net.Uri.parse(coverUri))
+                                .size(1080, 1080)
+                                .precision(coil.size.Precision.INEXACT)
+                                .placeholderMemoryCacheKey(ThumbnailUtils.mediaThumbnailKey(coverUri))
+                                .diskCacheKey("${coverUri}:kg-card-cover")
+                                .memoryCacheKey("${coverUri}:kg-card-cover")
+                                .crossfade(false)
+                                .build()
+                        }
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(coverUri)
-                                .crossfade(true)
-                                .build(),
+                            model = coverRequest,
                             contentDescription = node.label,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

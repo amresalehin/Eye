@@ -136,6 +136,7 @@ data class KnowledgeIndexingState(
     val isPaused: Boolean = false,
     val itemsPerMinute: Int = 0,
     val currentItemName: String = "",
+    val currentStage: String = "",
     val error: String? = null,
     val hasAiProvider: Boolean = false,
     val modelId: String = "",

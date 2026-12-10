@@ -122,6 +122,7 @@ data class KnowledgeUiState(
     val isExtracting: Boolean = false,
     val extractionPercent: Int = 0,
     val extractionPaused: Boolean = false,
+    val extractionStage: String = "",
     val isConsolidating: Boolean = false,
     val consolidationStatus: String? = null,
     val isSynthesizingAi: Boolean = false,
@@ -150,6 +151,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             ((snap.processed.toFloat() / snap.total.toFloat()).coerceIn(0f, 1f) * 100f).roundToInt()
         } else 0
         val extPaused = snap?.running == true && snap.paused
+        val extStage = if (isExt) snap?.stage.orEmpty() else ""
 
         val mem = lastLoadedState
         if (mem != null && mem.hasLoadedInitialSnapshot) {
@@ -160,6 +162,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 isExtracting = isExt,
                 extractionPercent = extPct,
                 extractionPaused = extPaused,
+                extractionStage = extStage,
                 isConsolidating = false,
                 consolidationStatus = null,
                 isSynthesizingAi = false,
@@ -171,6 +174,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             isExtracting = isExt,
             extractionPercent = extPct,
             extractionPaused = extPaused,
+            extractionStage = extStage,
             aiConfigured = cached?.aiConfigured ?: false,
             cachedOverview = cached
         )
@@ -209,7 +213,8 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isExtracting = running,
                         extractionPercent = pct,
-                        extractionPaused = paused
+                        extractionPaused = paused,
+                        extractionStage = if (running) snap?.stage.orEmpty() else ""
                     )
                 }
                 if (wasRunning && !running) {

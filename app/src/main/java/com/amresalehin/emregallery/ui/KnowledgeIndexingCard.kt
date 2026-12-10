@@ -241,12 +241,16 @@ fun KnowledgeIndexingCard(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Spacer(Modifier.width(6.dp))
+                                    val stageLabel = knowledgeState.currentStage
+                                        .takeIf { it.isNotBlank() && !it.equals("Extracting", ignoreCase = true) }
                                     Text(
-                                        text = "$percent% · Pause",
+                                        text = if (stageLabel != null) "$stageLabel · Pause" else "$percent% · Pause",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
-                                        )
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 isPaused -> {

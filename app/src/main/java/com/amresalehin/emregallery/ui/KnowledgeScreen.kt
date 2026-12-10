@@ -405,8 +405,11 @@ fun KnowledgeScreen(
                         }
                     }
                     val isBusy = uiState.isExtracting || uiState.isConsolidating || uiState.isSynthesizingAi
+                    val activeStage = uiState.extractionStage
+                        .takeIf { it.isNotBlank() && !it.equals("Extracting", ignoreCase = true) }
                     val pillText = when {
                         uiState.isExtracting && uiState.extractionPaused -> "Paused"
+                        uiState.isExtracting && activeStage != null -> activeStage
                         uiState.isExtracting -> "${uiState.extractionPercent}%"
                         uiState.isSynthesizingAi -> "Thinking"
                         uiState.isConsolidating -> "Syncing"

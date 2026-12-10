@@ -262,7 +262,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     isRunning = kgSnap?.running ?: state.knowledge.isRunning,
                     isPaused = if (kgSnap?.running == true) kgSnap.paused else false,
                     processed = if (kgSnap != null && kgSnap.total > 0) kgSnap.processed else state.knowledge.processed,
-                    failedCount = if (kgSnap != null && kgSnap.failed >= 0) kgSnap.failed else state.knowledge.failedCount
+                    failedCount = if (kgSnap != null && kgSnap.failed >= 0) kgSnap.failed else state.knowledge.failedCount,
+                    currentStage = if (kgSnap?.running == true) kgSnap.stage else ""
                 ),
                 faceFinding = if (faceSnap != null && faceSnap.engineId != EnteFaceConstants.ENGINE_ID) {
                     state.faceFinding.copy(
@@ -699,6 +700,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 processed = if (snap.total > 0) snap.processed else newAi.processed,
                                 failedCount = if (snap.failed >= 0) snap.failed else newAi.failedCount,
                                 currentItemName = if (snap.running) snap.currentItemName else "",
+                                currentStage = if (snap.running) snap.stage else "",
                                 error = snap.error,
                                 itemsPerMinute = ipm
                             )

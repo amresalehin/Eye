@@ -999,6 +999,20 @@ class IndexingForegroundService : Service() {
                     )
                 },
                 onProgress = { stage, done, itemTotal ->
+                    val shortStage = when {
+                        stage.startsWith("Gathering", ignoreCase = true) -> "Preparing"
+                        stage.startsWith("Extracting", ignoreCase = true) -> "Extracting"
+                        stage.startsWith("Consolidating", ignoreCase = true) -> "Chapters"
+                        stage.startsWith("Linking", ignoreCase = true) -> "Linking"
+                        stage.startsWith("Distilling", ignoreCase = true) -> "Insights"
+                        else -> stage.removeSuffix("…").trim()
+                    }
+                    updateState(
+                        task = TASK_KNOWLEDGE,
+                        running = true,
+                        paused = pauseSignalFor(TASK_KNOWLEDGE).value,
+                        stage = shortStage
+                    )
                     val notifText = if (itemTotal > 0) "$stage ($done/$itemTotal)" else stage
                     refreshNotification(notifText)
                 }
@@ -1014,6 +1028,7 @@ class IndexingForegroundService : Service() {
                 processed = actualExtracted,
                 total = eligibleTotal,
                 failed = report.failedMediaCount,
+                stage = "",
                 currentItemName = ""
             )
             if (report.failedMediaCount > 0) {

@@ -1,10 +1,14 @@
 package com.amresalehin.emregallery.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +33,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -48,7 +55,9 @@ import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.KnowledgeEdge
 import com.amresalehin.emregallery.knowledge.KnowledgeEvolutionEvent
+import com.amresalehin.emregallery.knowledge.KnowledgeEvolutionType
 import com.amresalehin.emregallery.knowledge.KnowledgeInsight
+import com.amresalehin.emregallery.knowledge.KnowledgeInsightCategory
 import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
@@ -73,6 +82,7 @@ fun KnowledgeScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var showAddNoteDialog by remember { mutableStateOf(false) }
+    var showConstellationScreen by remember { mutableStateOf(false) }
 
     // Auto-bootstrap once when opening Knowledge for the first time with an empty graph
     LaunchedEffect(media.size, uiState.hasLoadedInitialSnapshot) {
@@ -185,8 +195,7 @@ fun KnowledgeScreen(
                     if (recall.activatedConcepts.isEmpty() && recall.activatedMedia.isEmpty()) {
                         item {
                             EmptyKnowledgeCard(
-                                title = "No associative matches yet",
-                                subtitle = "Try another topic, person, place, or tap Evolve to integrate new memories.",
+                                title = "No matches",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder
                             )
@@ -195,7 +204,7 @@ fun KnowledgeScreen(
                         if (recall.activatedConcepts.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "Activated concepts & associations",
+                                    text = "Concepts",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -216,7 +225,7 @@ fun KnowledgeScreen(
                         if (matchedMediaItems.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "Recalled memories (${matchedMediaItems.size})",
+                                    text = "Memories (${matchedMediaItems.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -241,117 +250,117 @@ fun KnowledgeScreen(
                 } else {
                     when (uiState.selectedTab) {
                         KnowledgeTab.OVERVIEW -> {
-                            // Interactive Constellation Graph Card
+                            // Constellation Entry Card -> opens dedicated full-screen ConstellationScreen
                             item {
-                                KnowledgeConstellationCard(
-                                    nodes = uiState.constellationNodes,
-                                    edges = uiState.constellationEdges,
+                                KnowledgeConstellationEntryCard(
+                                    nodeCount = uiState.constellationNodes.size,
+                                    edgeCount = uiState.constellationEdges.size,
                                     cardBackground = cardBackground,
                                     cardBorder = cardBorder,
-                                    onNodeTap = { viewModel.inspectNode(it.id) }
+                                    onClick = { showConstellationScreen = true }
                                 )
                             }
 
-                            // Evolving Insights Header + Optional AI Synthesis Pill
-                            item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Evolving Insights",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (uiState.aiConfigured) {
-                                        Surface(
-                                            onClick = { viewModel.synthesizeWithAi() },
-                                            enabled = !uiState.isSynthesizingAi,
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            border = cardBorder
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                if (uiState.isSynthesizingAi) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(12.dp),
-                                                        strokeWidth = 2.dp
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        Icons.Outlined.AutoAwesome,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                                Spacer(Modifier.width(5.dp))
-                                                Text(
-                                                    text = if (uiState.isSynthesizingAi) "Synthesizing…" else "AI Synthesize",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                            // Grouped Overview cards: header + Constellation-style icon inside the card outline, with inline image previews
+                            val categoryOrder = listOf(
+                                KnowledgeInsightCategory.THEME,
+                                KnowledgeInsightCategory.CHAPTER,
+                                KnowledgeInsightCategory.CONNECTION,
+                                KnowledgeInsightCategory.TREND,
+                                KnowledgeInsightCategory.AI_SYNTHESIS,
+                                KnowledgeInsightCategory.NOTE
+                            )
+                            val groupedInsights = categoryOrder.mapNotNull { category ->
+                                val matching = uiState.insights.filter { it.category == category }
+                                if (matching.isEmpty()) null else category to matching
                             }
+                            val hasSynthesisSection = groupedInsights.any { it.first == KnowledgeInsightCategory.AI_SYNTHESIS }
 
-                            if (uiState.insights.isEmpty()) {
-                                item {
+                            if (groupedInsights.isEmpty() && !uiState.aiConfigured) {
+                                item(key = "empty_overview_insights") {
                                     EmptyKnowledgeCard(
-                                        title = "Your understanding builds over time",
-                                        subtitle = "Tap Evolve to connect your photos, OCR text, people, places, and AI insights into an interconnected knowledge graph.",
+                                        title = "No clusters or chapters yet",
                                         cardBackground = cardBackground,
                                         cardBorder = cardBorder
                                     )
                                 }
                             } else {
-                                items(uiState.insights, key = { it.id }) { insight ->
-                                    KnowledgeInsightCard(
-                                        insight = insight,
-                                        cardBackground = cardBackground,
-                                        cardBorder = cardBorder,
-                                        onTogglePin = { viewModel.toggleInsightPin(insight.id) },
-                                        onDelete = { viewModel.deleteInsight(insight.id) },
-                                        onInspectFirstNode = {
-                                            insight.relatedNodeIds.firstOrNull()?.let { viewModel.inspectNode(it) }
-                                        }
-                                    )
+                                groupedInsights.forEach { (category, categoryInsights) ->
+                                    item(key = "insight_section_${category.id}") {
+                                        KnowledgeCategorySectionCard(
+                                            category = category,
+                                            insights = categoryInsights,
+                                            insightPreviewUris = uiState.insightPreviewUris,
+                                            mediaByUri = mediaByUri,
+                                            cardBackground = cardBackground,
+                                            cardBorder = cardBorder,
+                                            showSynthesizeAction = category == KnowledgeInsightCategory.AI_SYNTHESIS && uiState.aiConfigured,
+                                            isSynthesizingAi = uiState.isSynthesizingAi,
+                                            onSynthesizeAi = { viewModel.synthesizeWithAi() },
+                                            onTogglePin = { viewModel.toggleInsightPin(it) },
+                                            onDelete = { viewModel.deleteInsight(it) },
+                                            onInspectFirstNode = { insight ->
+                                                insight.relatedNodeIds.firstOrNull()?.let { viewModel.inspectNode(it) }
+                                            },
+                                            onOpenMedia = onOpenMedia
+                                        )
+                                    }
+                                }
+
+                                // Compact Synthesis card when AI is configured and no synthesis exists yet
+                                if (uiState.aiConfigured && !hasSynthesisSection) {
+                                    item(key = "insight_section_synthesis_empty") {
+                                        KnowledgeCategorySectionCard(
+                                            category = KnowledgeInsightCategory.AI_SYNTHESIS,
+                                            insights = emptyList(),
+                                            insightPreviewUris = uiState.insightPreviewUris,
+                                            mediaByUri = mediaByUri,
+                                            cardBackground = cardBackground,
+                                            cardBorder = cardBorder,
+                                            showSynthesizeAction = true,
+                                            isSynthesizingAi = uiState.isSynthesizingAi,
+                                            onSynthesizeAi = { viewModel.synthesizeWithAi() },
+                                            onTogglePin = {},
+                                            onDelete = {},
+                                            onInspectFirstNode = {},
+                                            onOpenMedia = onOpenMedia
+                                        )
+                                    }
                                 }
                             }
 
-                            // Evolution Timeline
+                            // Threaded Vertical Timeline Card (Header + icon inside the outline)
                             if (uiState.evolutionEvents.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        text = "Evolution Timeline",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
-                                }
-                                item {
+                                val timelineItems = uiState.evolutionEvents.take(10)
+                                item(key = "timeline_card") {
                                     Card(
                                         shape = RoundedCornerShape(26.dp),
                                         colors = CardDefaults.cardColors(containerColor = cardBackground),
                                         border = cardBorder,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            uiState.evolutionEvents.take(10).forEach { ev ->
-                                                EvolutionEventRow(
-                                                    event = ev,
-                                                    onClick = { ev.nodeId?.let { viewModel.inspectNode(it) } }
-                                                )
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            KnowledgeCardHeader(
+                                                icon = Icons.Default.History,
+                                                title = "Timeline",
+                                                subtitle = "${timelineItems.size} ${if (timelineItems.size == 1) "event" else "events"}"
+                                            )
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(horizontal = 18.dp),
+                                                thickness = 1.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                            )
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                                            ) {
+                                                timelineItems.forEachIndexed { idx, ev ->
+                                                    EvolutionEventRow(
+                                                        event = ev,
+                                                        isFirst = idx == 0,
+                                                        isLast = idx == timelineItems.lastIndex,
+                                                        onClick = { ev.nodeId?.let { viewModel.inspectNode(it) } }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -363,7 +372,6 @@ fun KnowledgeScreen(
                             nodeListSection(
                                 nodes = uiState.concepts,
                                 emptyTitle = "No concepts yet",
-                                emptySubtitle = "Run Evolve after OCR, AI Vision, or tagging to extract interconnected concepts.",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
                                 onClick = { viewModel.inspectNode(it.id) }
@@ -373,8 +381,7 @@ fun KnowledgeScreen(
                         KnowledgeTab.EPISODES -> {
                             nodeListSection(
                                 nodes = uiState.episodes,
-                                emptyTitle = "No life chapters yet",
-                                emptySubtitle = "Tap Evolve to group temporally and spatially coherent memories into chapters.",
+                                emptyTitle = "No chapters yet",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
                                 onClick = { viewModel.inspectNode(it.id) }
@@ -384,8 +391,7 @@ fun KnowledgeScreen(
                         KnowledgeTab.PEOPLE -> {
                             nodeListSection(
                                 nodes = uiState.people,
-                                emptyTitle = "No people linked yet",
-                                emptySubtitle = "Named people from face clustering or manual tags appear here with their connections.",
+                                emptyTitle = "No people yet",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
                                 onClick = { viewModel.inspectNode(it.id) }
@@ -395,8 +401,7 @@ fun KnowledgeScreen(
                         KnowledgeTab.PLACES -> {
                             nodeListSection(
                                 nodes = uiState.places,
-                                emptyTitle = "No places mapped yet",
-                                emptySubtitle = "Photos with resolved locations build spatial clusters in your knowledge graph.",
+                                emptyTitle = "No places yet",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
                                 onClick = { viewModel.inspectNode(it.id) }
@@ -406,8 +411,7 @@ fun KnowledgeScreen(
                         KnowledgeTab.NOTES -> {
                             nodeListSection(
                                 nodes = uiState.notes,
-                                emptyTitle = "No personal notes yet",
-                                emptySubtitle = "Tap + to record reflections or ideas — they automatically link to matching people, places, and concepts.",
+                                emptyTitle = "No notes yet",
                                 cardBackground = cardBackground,
                                 cardBorder = cardBorder,
                                 onClick = { viewModel.inspectNode(it.id) }
@@ -555,6 +559,20 @@ fun KnowledgeScreen(
         }
     }
 
+    // Dedicated full-screen Constellation Screen
+    if (showConstellationScreen) {
+        BackHandler { showConstellationScreen = false }
+        ConstellationScreen(
+            nodes = uiState.constellationNodes,
+            edges = uiState.constellationEdges,
+            pageBackground = pageBackground,
+            cardBackground = cardBackground,
+            cardBorder = cardBorder,
+            onNodeTap = { viewModel.inspectNode(it.id) },
+            onBack = { showConstellationScreen = false }
+        )
+    }
+
     // Node Inspector Bottom Sheet
     val inspected = uiState.inspectedNode
     if (inspected != null) {
@@ -582,7 +600,7 @@ fun KnowledgeScreen(
         var noteBody by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddNoteDialog = false },
-            title = { Text("Add Knowledge Note") },
+            title = { Text("New Note") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -595,7 +613,7 @@ fun KnowledgeScreen(
                     OutlinedTextField(
                         value = noteBody,
                         onValueChange = { noteBody = it },
-                        label = { Text("Thought, reflection, or connection…") },
+                        label = { Text("Note") },
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
@@ -610,7 +628,7 @@ fun KnowledgeScreen(
                     },
                     enabled = noteTitle.isNotBlank() || noteBody.isNotBlank()
                 ) {
-                    Text("Save & Link")
+                    Text("Save")
                 }
             },
             dismissButton = {
@@ -625,7 +643,6 @@ fun KnowledgeScreen(
 private fun androidx.compose.foundation.lazy.LazyListScope.nodeListSection(
     nodes: List<KnowledgeNode>,
     emptyTitle: String,
-    emptySubtitle: String,
     cardBackground: Color,
     cardBorder: BorderStroke,
     onClick: (KnowledgeNode) -> Unit
@@ -634,7 +651,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.nodeListSection(
         item {
             EmptyKnowledgeCard(
                 title = emptyTitle,
-                subtitle = emptySubtitle,
                 cardBackground = cardBackground,
                 cardBorder = cardBorder
             )
@@ -653,156 +669,341 @@ private fun androidx.compose.foundation.lazy.LazyListScope.nodeListSection(
 }
 
 @Composable
-private fun KnowledgeConstellationCard(
-    nodes: List<KnowledgeNode>,
-    edges: List<KnowledgeEdge>,
+private fun KnowledgeConstellationEntryCard(
+    nodeCount: Int,
+    edgeCount: Int,
     cardBackground: Color,
     cardBorder: BorderStroke,
-    onNodeTap: (KnowledgeNode) -> Unit
+    onClick: () -> Unit
 ) {
     Card(
+        onClick = onClick,
         shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = cardBackground),
         border = cardBorder,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("knowledge_constellation_entry_card")
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(46.dp)
             ) {
-                Icon(
-                    Icons.Default.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(8.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Living Knowledge Constellation",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+                    text = "Constellation",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Tap any node",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (nodeCount > 0) "$nodeCount nodes · $edgeCount links" else "Empty",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConstellationScreen(
+    nodes: List<KnowledgeNode>,
+    edges: List<KnowledgeEdge>,
+    pageBackground: Color,
+    cardBackground: Color,
+    cardBorder: BorderStroke,
+    onNodeTap: (KnowledgeNode) -> Unit,
+    onBack: () -> Unit
+) {
+    var selectedTypeFilter by remember { mutableStateOf<KnowledgeNodeType?>(null) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val visibleNodes = remember(nodes, selectedTypeFilter) {
+        val filter = selectedTypeFilter
+        if (filter == null) nodes else nodes.filter { it.type == filter }
+    }
+    val visibleNodeIds = remember(visibleNodes) { visibleNodes.mapTo(HashSet(visibleNodes.size)) { it.id } }
+    val visibleEdges = remember(edges, visibleNodeIds) {
+        edges.filter { it.sourceId in visibleNodeIds && it.targetId in visibleNodeIds }
+    }
+
+    val density = LocalDensity.current
+    val tapRadiusPx = with(density) { 32.dp.toPx() }
+    val labelTextSizePx = with(density) { 11.5.sp.toPx() }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val labelColorArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+
+    val labelPaint = remember(labelColorArgb, labelTextSizePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = labelColorArgb
+            textSize = labelTextSizePx
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+    }
+
+    val positions = remember(visibleNodes, canvasSize) {
+        computeConstellationPositions(
+            visibleNodes,
+            canvasSize.width.toFloat(),
+            canvasSize.height.toFloat()
+        )
+    }
+
+    val typeFilters = remember {
+        listOf(
+            null to "All",
+            KnowledgeNodeType.PERSON to "People",
+            KnowledgeNodeType.PLACE to "Places",
+            KnowledgeNodeType.CONCEPT to "Concepts",
+            KnowledgeNodeType.EPISODE to "Chapters",
+            KnowledgeNodeType.NOTE to "Notes"
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBackground)
+    ) {
+        if (visibleNodes.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No nodes",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.height(10.dp))
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { canvasSize = it }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(0.55f, 3.5f)
+                            panOffset += pan
+                        }
+                    }
+                    .pointerInput(visibleNodes, positions, scale, panOffset, canvasSize) {
+                        detectTapGestures { tap ->
+                            val cx = canvasSize.width / 2f
+                            val cy = canvasSize.height / 2f
+                            val graphX = (tap.x - cx - panOffset.x) / scale + cx
+                            val graphY = (tap.y - cy - panOffset.y) / scale + cy
+                            val hit = visibleNodes.minByOrNull { n ->
+                                val p = positions[n.id] ?: Offset(-10_000f, -10_000f)
+                                hypot(p.x - graphX, p.y - graphY)
+                            }
+                            if (hit != null) {
+                                val p = positions[hit.id]
+                                val threshold = tapRadiusPx / scale.coerceAtLeast(0.75f)
+                                if (p != null && hypot(p.x - graphX, p.y - graphY) <= threshold) {
+                                    onNodeTap(hit)
+                                }
+                            }
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
 
-            if (nodes.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No interconnected nodes yet",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fun toScreen(pt: Offset): Offset = Offset(
+                        x = (pt.x - cx) * scale + cx + panOffset.x,
+                        y = (pt.y - cy) * scale + cy + panOffset.y
+                    )
+
+                    // Draw associative edges first
+                    for (edge in visibleEdges) {
+                        val p1 = positions[edge.sourceId] ?: continue
+                        val p2 = positions[edge.targetId] ?: continue
+                        val alpha = (0.20f + (edge.weight / 8f).coerceAtMost(0.55f))
+                        drawLine(
+                            color = outlineColor.copy(alpha = alpha),
+                            start = toScreen(p1),
+                            end = toScreen(p2),
+                            strokeWidth = (1.2f + edge.evidenceCount * 0.25f).coerceAtMost(3.2f)
+                        )
+                    }
+
+                    // Draw nodes with readable labels underneath
+                    for (node in visibleNodes) {
+                        val base = positions[node.id] ?: continue
+                        val center = toScreen(base)
+                        val salience = KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation())
+                        val radius = (10f + salience * 13f) * scale.coerceIn(0.75f, 1.6f)
+                        val nodeColor = when (node.type) {
+                            KnowledgeNodeType.PERSON -> primaryColor
+                            KnowledgeNodeType.PLACE -> tertiaryColor
+                            KnowledgeNodeType.EPISODE -> secondaryColor
+                            KnowledgeNodeType.NOTE -> Color(0xFFD97706)
+                            else -> primaryColor.copy(alpha = 0.80f)
+                        }
+                        drawCircle(
+                            color = nodeColor.copy(alpha = 0.20f),
+                            radius = radius + 6f,
+                            center = center
+                        )
+                        drawCircle(
+                            color = nodeColor,
+                            radius = radius,
+                            center = center
+                        )
+
+                        val label = if (node.label.length > 16) node.label.take(15) + "…" else node.label
+                        drawContext.canvas.nativeCanvas.drawText(
+                            label,
+                            center.x,
+                            center.y + radius + labelTextSizePx + 6f,
+                            labelPaint
+                        )
+                    }
+                }
+            }
+        }
+
+        // Floating Top Bar: Back, Title Pill, Reset View (matching IndexingStatusScreen & BackupRestoreScreen)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-            } else {
-                var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-                val tapRadiusPx = with(LocalDensity.current) { 28.dp.toPx() }
-                val primaryColor = MaterialTheme.colorScheme.primary
-                val secondaryColor = MaterialTheme.colorScheme.secondary
-                val tertiaryColor = MaterialTheme.colorScheme.tertiary
-                val outlineColor = MaterialTheme.colorScheme.outlineVariant
+            }
 
-                val positions = remember(nodes, canvasSize) {
-                    computeConstellationPositions(nodes, canvasSize.width.toFloat(), canvasSize.height.toFloat())
-                }
-
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.height(44.dp)
+            ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(210.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f))
-                        .onSizeChanged { canvasSize = it }
-                        .pointerInput(nodes, positions) {
-                            detectTapGestures { offset ->
-                                val hit = nodes.minByOrNull { n ->
-                                    val p = positions[n.id] ?: Offset(-1000f, -1000f)
-                                    hypot(p.x - offset.x, p.y - offset.y)
-                                }
-                                if (hit != null) {
-                                    val p = positions[hit.id]
-                                    if (p != null && hypot(p.x - offset.x, p.y - offset.y) <= tapRadiusPx) {
-                                        onNodeTap(hit)
-                                    }
-                                }
-                            }
-                        }
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        // Draw associative edges first
-                        for (edge in edges) {
-                            val p1 = positions[edge.sourceId] ?: continue
-                            val p2 = positions[edge.targetId] ?: continue
-                            val alpha = (0.18f + (edge.weight / 8f).coerceAtMost(0.55f))
-                            drawLine(
-                                color = outlineColor.copy(alpha = alpha),
-                                start = p1,
-                                end = p2,
-                                strokeWidth = (1.1f + edge.evidenceCount * 0.25f).coerceAtMost(3.2f)
-                            )
-                        }
-                        // Draw nodes scaled by memory salience
-                        for (node in nodes) {
-                            val center = positions[node.id] ?: continue
-                            val salience = KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation())
-                            val radius = 7f + salience * 11f
-                            val nodeColor = when (node.type) {
-                                KnowledgeNodeType.PERSON -> primaryColor
-                                KnowledgeNodeType.PLACE -> tertiaryColor
-                                KnowledgeNodeType.EPISODE -> secondaryColor
-                                KnowledgeNodeType.NOTE -> Color(0xFFD97706)
-                                else -> primaryColor.copy(alpha = 0.78f)
-                            }
-                            drawCircle(
-                                color = nodeColor.copy(alpha = 0.22f),
-                                radius = radius + 4.5f,
-                                center = center
-                            )
-                            drawCircle(
-                                color = nodeColor,
-                                radius = radius,
-                                center = center
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Constellation",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
 
-                    // Crisp floating chips for top 6 hubs so the constellation is immediately readable
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        nodes.take(6).forEach { node ->
-                            Surface(
-                                onClick = { onNodeTap(node) },
-                                shape = CircleShape,
-                                color = cardBackground.copy(alpha = 0.92f),
-                                border = cardBorder
-                            ) {
-                                Text(
-                                    text = node.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
+            Surface(
+                onClick = {
+                    scale = 1f
+                    panOffset = Offset.Zero
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Reset view",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Bottom Floating Type Filter Pills (matching app's inverseSurface pill style)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            typeFilters.forEach { (type, label) ->
+                val selected = selectedTypeFilter == type
+                Surface(
+                    onClick = {
+                        selectedTypeFilter = type
+                        scale = 1f
+                        panOffset = Offset.Zero
+                    },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else cardBackground.copy(alpha = 0.94f),
+                    border = if (selected) null else cardBorder,
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
                 }
             }
         }
@@ -816,22 +1017,29 @@ private fun computeConstellationPositions(
 ): Map<String, Offset> {
     if (nodes.isEmpty() || width <= 10f || height <= 10f) return emptyMap()
     val cx = width / 2f
-    val cy = (height - 32f) / 2f
-    val maxRx = (width * 0.41f).coerceAtLeast(30f)
-    val maxRy = (height * 0.36f).coerceAtLeast(30f)
+    val cy = height / 2f
+    val maxRx = (width * 0.42f).coerceAtLeast(80f)
+    val maxRy = (height * 0.34f).coerceAtLeast(80f)
 
     val result = LinkedHashMap<String, Offset>(nodes.size)
     nodes.forEachIndexed { idx, node ->
         if (idx == 0) {
             result[node.id] = Offset(cx, cy)
+        } else if (idx <= 6) {
+            val count = minOf(6, nodes.size - 1)
+            val angle = (2.0 * PI * (idx - 1) / count) - PI / 2.0
+            result[node.id] = Offset(
+                cx + (cos(angle) * maxRx * 0.52f).toFloat(),
+                cy + (sin(angle) * maxRy * 0.52f).toFloat()
+            )
         } else {
-            val ring = if (idx <= 7) 0.54f else 0.92f
-            val ringIndex = if (idx <= 7) idx - 1 else idx - 8
-            val ringCount = if (idx <= 7) minOf(7, nodes.size - 1) else maxOf(1, nodes.size - 8)
-            val angle = (2.0 * PI * ringIndex / ringCount) + (if (idx > 7) 0.35 else 0.0)
-            val x = cx + (cos(angle) * maxRx * ring).toFloat()
-            val y = cy + (sin(angle) * maxRy * ring).toFloat()
-            result[node.id] = Offset(x, y)
+            val ringIndex = idx - 7
+            val ringCount = maxOf(1, nodes.size - 7)
+            val angle = (2.0 * PI * ringIndex / ringCount) + 0.35
+            result[node.id] = Offset(
+                cx + (cos(angle) * maxRx * 0.94f).toFloat(),
+                cy + (sin(angle) * maxRy * 0.94f).toFloat()
+            )
         }
     }
     return result
@@ -933,60 +1141,238 @@ private fun KnowledgeNodeRowCard(
 }
 
 @Composable
-private fun KnowledgeInsightCard(
-    insight: KnowledgeInsight,
+private fun SynthesizePillButton(
+    isSynthesizing: Boolean,
+    cardBorder: BorderStroke,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = !isSynthesizing,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = cardBorder
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isSynthesizing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Icon(
+                    Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = if (isSynthesizing) "Synthesizing…" else "Synthesize",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+private fun sectionTitleForInsightCategory(category: KnowledgeInsightCategory): String = when (category) {
+    KnowledgeInsightCategory.THEME -> "Clusters"
+    KnowledgeInsightCategory.CHAPTER -> "Chapters"
+    KnowledgeInsightCategory.CONNECTION -> "Connections"
+    KnowledgeInsightCategory.TREND -> "Trends"
+    KnowledgeInsightCategory.AI_SYNTHESIS -> "Synthesis"
+    KnowledgeInsightCategory.NOTE -> "Notes"
+}
+
+private fun sectionIconForInsightCategory(category: KnowledgeInsightCategory): ImageVector = when (category) {
+    KnowledgeInsightCategory.THEME -> Icons.Default.GridView
+    KnowledgeInsightCategory.CHAPTER -> Icons.Default.CalendarMonth
+    KnowledgeInsightCategory.CONNECTION -> Icons.Default.Explore
+    KnowledgeInsightCategory.TREND -> Icons.Default.Bolt
+    KnowledgeInsightCategory.AI_SYNTHESIS -> Icons.Default.AutoAwesome
+    KnowledgeInsightCategory.NOTE -> Icons.Default.Notes
+}
+
+@Composable
+private fun KnowledgeCardHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(10.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeCategorySectionCard(
+    category: KnowledgeInsightCategory,
+    insights: List<KnowledgeInsight>,
+    insightPreviewUris: Map<String, List<String>>,
+    mediaByUri: Map<String, MediaItem>,
     cardBackground: Color,
     cardBorder: BorderStroke,
-    onTogglePin: () -> Unit,
-    onDelete: () -> Unit,
-    onInspectFirstNode: () -> Unit
+    showSynthesizeAction: Boolean,
+    isSynthesizingAi: Boolean,
+    onSynthesizeAi: () -> Unit,
+    onTogglePin: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onInspectFirstNode: (KnowledgeInsight) -> Unit,
+    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
 ) {
+    val subtitle = if (insights.isNotEmpty()) {
+        "${insights.size} ${if (insights.size == 1) "item" else "items"}"
+    } else null
+
     Card(
-        onClick = onInspectFirstNode,
         shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = cardBackground),
         border = cardBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = insight.category.displayLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            KnowledgeCardHeader(
+                icon = sectionIconForInsightCategory(category),
+                title = sectionTitleForInsightCategory(category),
+                subtitle = subtitle,
+                trailing = if (showSynthesizeAction) {
+                    {
+                        SynthesizePillButton(
+                            isSynthesizing = isSynthesizingAi,
+                            cardBorder = cardBorder,
+                            onClick = onSynthesizeAi
+                        )
+                    }
+                } else null
+            )
+
+            if (insights.isNotEmpty()) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
+
+                insights.forEachIndexed { idx, insight ->
+                    val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
+                        (insightPreviewUris[insight.id] ?: insight.sourceUris)
+                            .mapNotNull { mediaByUri[it] }
+                            .take(6)
+                    }
+                    KnowledgeInsightRow(
+                        insight = insight,
+                        previewMedia = previewMedia,
+                        onTogglePin = { onTogglePin(insight.id) },
+                        onDelete = { onDelete(insight.id) },
+                        onInspectFirstNode = { onInspectFirstNode(insight) },
+                        onOpenMedia = onOpenMedia
                     )
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
-                    Icon(
-                        Icons.Default.PushPin,
-                        contentDescription = if (insight.isPinned) "Unpin" else "Pin",
-                        tint = if (insight.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                if (insight.isUserAuthored) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Delete note",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                    if (idx < insights.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeInsightRow(
+    insight: KnowledgeInsight,
+    previewMedia: List<MediaItem>,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+    onInspectFirstNode: () -> Unit,
+    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onInspectFirstNode)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = insight.title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+            IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    Icons.Default.PushPin,
+                    contentDescription = if (insight.isPinned) "Unpin" else "Pin",
+                    tint = if (insight.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            if (insight.isUserAuthored) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete note",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        if (insight.body.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = insight.body,
@@ -995,41 +1381,131 @@ private fun KnowledgeInsightCard(
                 lineHeight = 19.sp
             )
         }
+        if (previewMedia.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(previewMedia, key = { it.uri }) { item ->
+                    AsyncImage(
+                        model = item.uri,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onOpenMedia(item, previewMedia) }
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun EvolutionEventRow(
     event: KnowledgeEvolutionEvent,
+    isFirst: Boolean,
+    isLast: Boolean,
     onClick: () -> Unit
 ) {
     val dateFmt = remember { SimpleDateFormat("MMM d", Locale.US) }
+    val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val nodeColor = when (event.eventType) {
+        KnowledgeEvolutionType.CONCEPT_EMERGED -> MaterialTheme.colorScheme.primary
+        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> MaterialTheme.colorScheme.secondary
+        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> MaterialTheme.colorScheme.tertiary
+        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> MaterialTheme.colorScheme.primary
+        KnowledgeEvolutionType.NOTE_RECORDED -> Color(0xFFD97706)
+    }
+    val typeTag = when (event.eventType) {
+        KnowledgeEvolutionType.CONCEPT_EMERGED -> "Concept"
+        KnowledgeEvolutionType.EPISODE_CONSOLIDATED -> "Chapter"
+        KnowledgeEvolutionType.CONNECTION_STRENGTHENED -> "Link"
+        KnowledgeEvolutionType.INSIGHT_SYNTHESIZED -> "Synthesis"
+        KnowledgeEvolutionType.NOTE_RECORDED -> "Note"
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = event.nodeId != null, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically
+            .height(IntrinsicSize.Min)
+            .clickable(enabled = event.nodeId != null, onClick = onClick)
     ) {
-        Icon(
-            Icons.Default.History,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = event.summary,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (event.timestampMillis > 0L) {
-            Spacer(Modifier.width(8.dp))
+        // Continuous vertical thread rail + glowing node dot
+        Column(
+            modifier = Modifier
+                .width(20.dp)
+                .fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(4.dp)
+                    .background(if (isFirst) Color.Transparent else railColor)
+            )
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(nodeColor.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(nodeColor)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .weight(1f)
+                    .background(if (isLast) Color.Transparent else railColor)
+            )
+        }
+
+        // Right-hand threaded content column
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp, bottom = if (isLast) 0.dp else 18.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (event.timestampMillis > 0L) {
+                    Text(
+                        text = dateFmt.format(Date(event.timestampMillis)),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = typeTag,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = nodeColor
+                )
+            }
+            Spacer(Modifier.height(3.dp))
             Text(
-                text = dateFmt.format(Date(event.timestampMillis)),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = event.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                lineHeight = 19.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1095,7 +1571,7 @@ private fun NodeInspectorContent(
 
         if (state.neighbors.isNotEmpty()) {
             Text(
-                text = "Connected in your knowledge graph",
+                text = "Connected",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1130,7 +1606,7 @@ private fun NodeInspectorContent(
 
         if (linkedMedia.isNotEmpty()) {
             Text(
-                text = "Grounded memories (${linkedMedia.size})",
+                text = "Memories (${linkedMedia.size})",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1155,7 +1631,6 @@ private fun NodeInspectorContent(
 @Composable
 private fun EmptyKnowledgeCard(
     title: String,
-    subtitle: String,
     cardBackground: Color,
     cardBorder: BorderStroke
 ) {
@@ -1165,18 +1640,14 @@ private fun EmptyKnowledgeCard(
         border = cardBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

@@ -319,7 +319,7 @@ fun BackupRestoreScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.Download,
+                                    imageVector = Icons.Default.CloudDownload,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(22.dp)
@@ -356,7 +356,7 @@ fun BackupRestoreScreen(
 
                         BackupActionCornerPill(
                             label = if (isExporting) "${(exportProgress * 100f).roundToInt()}%" else "Export",
-                            icon = Icons.Default.Download,
+                            icon = Icons.Default.CloudDownload,
                             isActive = isExporting,
                             enabled = canExport,
                             onClick = {
@@ -459,8 +459,8 @@ fun BackupRestoreScreen(
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            BackupCategory.entries.forEach { category ->
+                        Column {
+                            BackupCategory.entries.forEachIndexed { index, category ->
                                 val checked = category in selectedExportCategories
                                 val catBytes = summary?.databaseSizeByCategory?.get(category) ?: 0L
                                 val detailText = remember(summary, category) {
@@ -514,6 +514,13 @@ fun BackupRestoreScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                }
+                                if (index < BackupCategory.entries.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
+                                        thickness = 1.dp,
+                                        modifier = Modifier.padding(start = 36.dp)
+                                    )
                                 }
                             }
                         }

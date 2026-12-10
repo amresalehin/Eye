@@ -57,6 +57,7 @@ data class KnowledgeUiState(
     val places: List<KnowledgeNode> = emptyList(),
     val notes: List<KnowledgeNode> = emptyList(),
     val insights: List<KnowledgeInsight> = emptyList(),
+    val insightPreviewUris: Map<String, List<String>> = emptyMap(),
     val evolutionEvents: List<KnowledgeEvolutionEvent> = emptyList(),
     val inspectedNode: InspectedNodeState? = null,
     val isConsolidating: Boolean = false,
@@ -134,6 +135,28 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             val notes = store.getNodesByType(KnowledgeNodeType.NOTE, limit = 100)
                 .sortedByDescending { it.updatedAtMillis }
             val insights = store.getInsights(limit = 40)
+            val previewCache = HashMap<String, List<String>>()
+            val insightPreviewUris = insights.associate { insight ->
+                val uris = LinkedHashSet<String>()
+                insight.sourceUris.forEach { if (uris.size < 6) uris.add(it) }
+                if (uris.size < 6) {
+                    for (nodeId in insight.relatedNodeIds) {
+                        if (uris.size >= 6) break
+                        val nodeMedia = previewCache.getOrPut(nodeId) {
+                            store.getNeighbors(nodeId, limit = 24)
+                                .filter { it.node.type == KnowledgeNodeType.MEDIA }
+                                .sortedByDescending { it.edge.effectiveWeight(now) }
+                                .map { it.node.canonicalKey }
+                                .take(6)
+                        }
+                        for (uri in nodeMedia) {
+                            if (uris.size >= 6) break
+                            uris.add(uri)
+                        }
+                    }
+                }
+                insight.id to uris.toList()
+            }
             val events = store.getRecentEvolutionEvents(limit = 25)
 
             _uiState.update {
@@ -147,6 +170,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     places = places,
                     notes = notes,
                     insights = insights,
+                    insightPreviewUris = insightPreviewUris,
                     evolutionEvents = events,
                     hasLoadedInitialSnapshot = true
                 )

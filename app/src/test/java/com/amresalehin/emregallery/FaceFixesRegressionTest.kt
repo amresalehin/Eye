@@ -268,7 +268,7 @@ class FaceFixesRegressionTest {
     @Test
     fun testFaceStoreEventsNotification() {
         var notifiedUri: String? = null
-        val job = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
             FaceStoreEvents.mediaUpdates.collect { uri ->
                 notifiedUri = uri
             }

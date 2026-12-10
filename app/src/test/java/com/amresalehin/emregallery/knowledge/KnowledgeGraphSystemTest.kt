@@ -374,7 +374,7 @@ class KnowledgeGraphSystemTest {
         assertEquals("Sarkaria Commission", bundle.entities[0].label)
         assertTrue("Sarkaria Report" in bundle.entities[0].aliases)
         assertEquals(1, bundle.claims.size)
-        assertEquals("RECOMMENDS", bundle.claims[0].predicate)
+        assertEquals("recommends", bundle.claims[0].predicate)
         assertTrue(bundle.claims[0].claimText.contains("last resort"))
     }
 
@@ -472,7 +472,7 @@ class KnowledgeGraphSystemTest {
 
         val canonicalId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Sarkaria Commission")
         val resolvedAlias = store.resolveAliasNode(KnowledgeNodeType.CONCEPT, KnowledgeMemoryDynamics.normalizeCanonicalKey("Sarkaria Report"))
-        assertEquals("Alias should resolve to canonical Sarkaria Commission node", canonicalId, resolvedAlias)
+        assertEquals("Alias should resolve to canonical Sarkaria Commission node", canonicalId, resolvedAlias?.id)
 
         val node = store.getNode(canonicalId)
         assertNotNull(node)

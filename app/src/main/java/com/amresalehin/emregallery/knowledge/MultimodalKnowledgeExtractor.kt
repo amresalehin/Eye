@@ -115,8 +115,8 @@ object MultimodalKnowledgeExtractor {
     }
 
     /**
-     * Matches an extracted evidence quote back to normalized `[x1, y1, x2, y2]` coordinates
-     * from [OcrTextBox] polygons when grounded in OCR text.
+     * Matches an extracted evidence quote back to normalized `{"x1", "y1", "x2", "y2"}`
+     * coordinates from [OcrTextBox] polygons when grounded in OCR text.
      */
     fun findMatchingOcrBboxJson(quote: String, boxes: List<OcrTextBox>): String? {
         val cleanQuote = quote.trim().lowercase(Locale.ROOT)
@@ -151,11 +151,11 @@ object MultimodalKnowledgeExtractor {
         val minY = matchedBoxes.flatMap { it.points }.minOf { it.y }.coerceIn(0f, 1f)
         val maxX = matchedBoxes.flatMap { it.points }.maxOf { it.x }.coerceIn(0f, 1f)
         val maxY = matchedBoxes.flatMap { it.points }.maxOf { it.y }.coerceIn(0f, 1f)
-        return JSONArray().apply {
-            put(String.format(Locale.US, "%.4f", minX).toDouble())
-            put(String.format(Locale.US, "%.4f", minY).toDouble())
-            put(String.format(Locale.US, "%.4f", maxX).toDouble())
-            put(String.format(Locale.US, "%.4f", maxY).toDouble())
+        return JSONObject().apply {
+            put("x1", String.format(Locale.US, "%.4f", minX).toDouble())
+            put("y1", String.format(Locale.US, "%.4f", minY).toDouble())
+            put("x2", String.format(Locale.US, "%.4f", maxX).toDouble())
+            put("y2", String.format(Locale.US, "%.4f", maxY).toDouble())
         }.toString()
     }
 
@@ -232,7 +232,8 @@ object MultimodalKnowledgeExtractor {
             .trim()
         val jsonObj = extractJsonObjectLenient(cleaned) ?: return ExtractedKnowledgeBundle()
 
-        val category = jsonObj.optString("category", "photo")
+        val category = jsonObj.optString("category", "")
+            .ifBlank { jsonObj.optString("media_category", "photo") }
             .trim()
             .lowercase(Locale.ROOT)
             .ifBlank { "photo" }
@@ -290,6 +291,7 @@ object MultimodalKnowledgeExtractor {
             val predicate = normalizePredicate(obj.optString("predicate", "related_to"))
             val objectVal = obj.optString("object", "").trim().take(180)
             val claimText = obj.optString("claim", "")
+                .ifBlank { obj.optString("claim_text", "") }
                 .trim()
                 .ifBlank {
                     if (objectVal.isNotBlank()) "$subject ${predicate.replace('_', ' ')} $objectVal" else ""

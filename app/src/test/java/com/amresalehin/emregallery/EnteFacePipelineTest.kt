@@ -194,7 +194,7 @@ class EnteFacePipelineTest {
         val now=System.currentTimeMillis()
         store.writableDatabase.execSQL(
             "INSERT INTO people (id,name,is_hidden,engine_id,created_at,updated_at) VALUES (?,'',0,?,?,?)",
-            arrayOf("legacy-empty-person",engineId,now,now)
+            arrayOf<Any>("legacy-empty-person",engineId,now,now)
         )
         progress.clear()
         EnteFaceClusteringStrategy.reclusterChronologically(store,maxDistance=0.40f,onProgress={d,t->progress.add(d to t)})

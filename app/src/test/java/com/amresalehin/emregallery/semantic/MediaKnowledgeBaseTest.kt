@@ -148,7 +148,8 @@ class MediaKnowledgeBaseTest {
                 mediaUri = item.uri,
                 title = "Cardiology Lecture Slide",
                 description = "ECG rhythm strip and clinical notes",
-                tags = listOf("ECG", "Medicine")
+                tags = listOf("ECG", "Medicine"),
+                suggestedCollection = "Medical Studies"
             )
         )
 

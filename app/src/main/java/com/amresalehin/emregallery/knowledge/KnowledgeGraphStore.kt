@@ -316,7 +316,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
     private fun buildFtsMatchQuery(tokens: List<String>): String? {
         val clean = tokens
-            .map { it.replace(Regex("[^\p{L}\p{N}]"), "").trim() }
+            .map { it.replace(Regex("[^\\p{L}\\p{N}]"), "").trim() }
             .filter { it.length >= 2 }
             .distinct()
             .take(6)

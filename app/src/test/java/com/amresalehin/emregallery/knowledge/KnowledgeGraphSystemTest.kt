@@ -412,15 +412,23 @@ class KnowledgeGraphSystemTest {
     }
 
     @Test
-    fun structuredOfflineExtractorExtractsKeyValueClaimsAcronymsAndArticles() {
-        val bundle = MultimodalKnowledgeExtractor.extractStructuredOffline(
-            ocrText = "Article 356: President's Rule in States\nSarkaria Commission: Submitted report in 1988\nECG shows NSR",
-            aiTitle = "Constitutional Notes",
-            aiDescription = "Study page on Centre-State relations",
-            aiTags = listOf("Constitutional Law")
+    fun ingestWithoutMultimodalBundleDoesNotRunNoisyOfflineOcrExtraction() {
+        val m1 = sampleMedia(700L, "IMG_700.jpg", 1_760_000_000_000L)
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m1,
+            placeName = "Kolkata",
+            customTags = listOf("Constitutional Law"),
+            ocrText = "Article 356: President's Rule in States\nSarkaria Commission: Submitted report in 1988\nECG shows NSR"
         )
-        assertTrue("Should extract Article 356", bundle.entities.any { it.label.equals("Article 356", ignoreCase = true) })
-        assertTrue("Should extract key-value claims", bundle.claims.any { it.subject.contains("Article 356", ignoreCase = true) || it.subject.contains("Sarkaria", ignoreCase = true) })
+        val claims = store.getGroundedClaimsForMedia(m1.uri)
+        assertTrue("Noisy offline OCR claims must not be generated without multimodal AI", claims.isEmpty())
+
+        val connected = recall.recallConnectedToMedia(m1.uri)
+        val conceptLabels = connected.concepts.map { it.label }.toSet()
+        assertTrue("Explicit user tag should still be linked", "Constitutional Law" in conceptLabels)
+        assertFalse("Noisy OCR regex entity must not be auto-extracted offline", "Article 356" in conceptLabels)
+        assertFalse("Noisy OCR acronym must not be auto-extracted offline", "NSR" in conceptLabels)
     }
 
     @Test

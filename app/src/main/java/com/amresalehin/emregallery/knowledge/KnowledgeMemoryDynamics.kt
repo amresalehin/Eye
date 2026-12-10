@@ -144,151 +144,12 @@ object KnowledgeMemoryDynamics {
             .toFloat()
             .coerceIn(0.08f, 1.0f)
 
-    /**
-     * Extracts clean, deduplicated concepts (display label + confidence) from multi-modal media
-     * metadata without polluting the graph with boilerplate words or filenames.
-     */
-    fun extractConcepts(
-        aiTitle: String? = null,
-        aiDescription: String? = null,
-        aiTags: Collection<String> = emptyList(),
-        suggestedCollections: Collection<String> = emptyList(),
-        customTags: Collection<String> = emptyList(),
-        ocrText: String? = null,
-        folderPath: String? = null,
-        maxConcepts: Int = 14
-    ): List<Pair<String, Float>> {
-        val scored = LinkedHashMap<String, Pair<String, Float>>()
-
-        fun addCandidate(raw: String, confidence: Float) {
-            val cleaned = cleanConceptLabel(raw) ?: return
-            val key = normalizeCanonicalKey(cleaned)
-            if (key.length < 2 || key in STOP_WORDS || isNoiseToken(key)) return
-            val existing = scored[key]
-            if (existing == null) {
-                scored[key] = cleaned to confidence
-            } else {
-                scored[key] = existing.first to fuseConfidence(existing.second, confidence)
-            }
-        }
-
-        // Highest signal: explicit user tags & AI structured tags / collections
-        customTags.forEach { addCandidate(it, 0.92f) }
-        aiTags.forEach { addCandidate(it, 0.85f) }
-        suggestedCollections.forEach { addCandidate(it, 0.78f) }
-
-        // Meaningful folder name (skip generic device camera/system folders)
-        val leafFolder = folderPath?.trim()?.trim('/')?.substringAfterLast('/')?.trim().orEmpty()
-        if (leafFolder.isNotBlank() && normalizeCanonicalKey(leafFolder) !in GENERIC_FOLDERS) {
-            addCandidate(leafFolder.replace('_', ' ').replace('-', ' '), 0.65f)
-        }
-
-        // AI Title & Description key phrases
-        if (!aiTitle.isNullOrBlank()) {
-            extractSalientTerms(aiTitle, limit = 4).forEach { addCandidate(it, 0.76f) }
-        }
-        if (!aiDescription.isNullOrBlank()) {
-            extractSalientTerms(aiDescription, limit = 5).forEach { addCandidate(it, 0.68f) }
-        }
-
-        // OCR text: extract high-frequency domain terms / capitalized entities (handles study notes, receipts, books)
-        if (!ocrText.isNullOrBlank()) {
-            extractSalientOcrConcepts(ocrText, limit = 5).forEach { addCandidate(it, 0.70f) }
-        }
-
-        return scored.values
-            .sortedByDescending { it.second }
-            .take(maxConcepts)
-    }
-
-    /**
-     * Extracts salient keywords from short text (titles, descriptions, notes).
-     */
-    fun extractSalientTerms(text: String, limit: Int = 6): List<String> {
-        val words = text
-            .replace(Regex("[^\\p{L}\\p{N}\\s-]"), " ")
-            .split(Regex("\\s+"))
-            .map { it.trim('-') }
-            .filter { it.length >= 3 }
-
-        val counts = LinkedHashMap<String, Pair<String, Int>>()
-        for (word in words) {
-            val lower = word.lowercase(Locale.ROOT)
-            if (lower in STOP_WORDS || isNoiseToken(lower)) continue
-            val prev = counts[lower]
-            val display = if (word.first().isUpperCase()) word else word.replaceFirstChar { it.titlecase(Locale.ROOT) }
-            counts[lower] = (prev?.first ?: display) to ((prev?.second ?: 0) + 1)
-        }
-
-        return counts.values
-            .sortedByDescending { it.second }
-            .take(limit)
-            .map { it.first }
-    }
-
-    /**
-     * Extracts high-signal concepts from longer OCR text (documents, textbooks, receipts, notes)
-     * by prioritizing repeated meaningful terms and multi-word capitalized headings/entities.
-     */
-    fun extractSalientOcrConcepts(ocrText: String, limit: Int = 5): List<String> {
-        val trimmed = ocrText.trim()
-        if (trimmed.length < 8) return emptyList()
-
-        val phraseScores = LinkedHashMap<String, Pair<String, Float>>()
-
-        // 1. Capitalized 2-word proper noun / heading phrases (e.g., "Indian Constitution", "Sarkaria Commission")
-        val bigramRegex = Regex("\\b([\\p{Lu}][\\p{Ll}]{2,})\\s+([\\p{Lu}][\\p{Ll}]{2,})\\b")
-        bigramRegex.findAll(trimmed.take(2500)).forEach { match ->
-            val phrase = "${match.groupValues[1]} ${match.groupValues[2]}"
-            val key = normalizeCanonicalKey(phrase)
-            val w1 = match.groupValues[1].lowercase(Locale.ROOT)
-            val w2 = match.groupValues[2].lowercase(Locale.ROOT)
-            if (w1 !in STOP_WORDS && w2 !in STOP_WORDS) {
-                val prev = phraseScores[key]
-                phraseScores[key] = (prev?.first ?: phrase) to ((prev?.second ?: 0f) + 2.2f)
-            }
-        }
-
-        // 2. High-frequency meaningful single words (>= 4 chars)
-        val tokens = trimmed.take(3000)
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 4 }
-
-        val freq = HashMap<String, Pair<String, Int>>()
-        for (tok in tokens) {
-            val lower = tok.lowercase(Locale.ROOT)
-            if (lower in STOP_WORDS || isNoiseToken(lower)) continue
-            val prev = freq[lower]
-            val display = tok.replaceFirstChar { it.titlecase(Locale.ROOT) }
-            freq[lower] = (prev?.first ?: display) to ((prev?.second ?: 0) + 1)
-        }
-
-        for ((key, pair) in freq) {
-            val (display, count) = pair
-            // Require >= 2 occurrences in longer documents, or >= 1 if short text
-            if (count >= 2 || tokens.size <= 18) {
-                val score = count.toFloat() + min(1.5f, key.length / 10f)
-                val prev = phraseScores[key]
-                phraseScores[key] = (prev?.first ?: display) to max(prev?.second ?: 0f, score)
-            }
-        }
-
-        return phraseScores.values
-            .sortedByDescending { it.second }
-            .take(limit)
-            .map { it.first }
-    }
-
     fun cleanEntityLabel(raw: String): String? {
         val cleaned = cleanConceptLabel(raw) ?: return null
         val key = normalizeCanonicalKey(cleaned)
         if (key.length < 2 || key in STOP_WORDS || isNoiseToken(key)) return null
         return cleaned
     }
-
-    fun isGenericFolder(folderName: String): Boolean =
-        normalizeCanonicalKey(folderName) in GENERIC_FOLDERS
 
     private fun cleanConceptLabel(raw: String): String? {
         val compact = raw
@@ -320,12 +181,6 @@ object KnowledgeMemoryDynamics {
         val bytes = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
-
-    private val GENERIC_FOLDERS = setOf(
-        "camera", "dcim", "pictures", "photos", "screenshots", "download", "downloads",
-        "whatsapp images", "whatsapp video", "telegram", "instagram", "movies",
-        "internal storage", "emulated", "media", "images", "videos", "restored", "other"
-    )
 
     private val STOP_WORDS = setOf(
         "the", "and", "for", "that", "this", "with", "from", "have", "were", "been",

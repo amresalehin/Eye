@@ -1001,7 +1001,7 @@ class IndexingForegroundService : Service() {
                 currentItemName = ""
             )
             if (report.failedMediaCount > 0) {
-                "${report.failedMediaCount} items fell back to offline extraction"
+                "${report.failedMediaCount} items failed multimodal extraction (metadata only)"
             } else {
                 null
             }

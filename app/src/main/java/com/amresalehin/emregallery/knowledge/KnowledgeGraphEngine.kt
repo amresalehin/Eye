@@ -84,14 +84,11 @@ object KnowledgeGraphEngine {
         val completedAi = aiAnalysis?.takeIf { it.isCompleted }
 
         val effectiveBundle = extractedBundle?.takeUnless { it.isEmpty }
-            ?: MultimodalKnowledgeExtractor.extractStructuredOffline(
-                ocrText = ocrText,
-                aiTitle = completedAi?.title,
-                aiDescription = completedAi?.description,
-                aiTags = completedAi?.tags.orEmpty(),
-                suggestedCollections = completedAi?.suggestedCollections.orEmpty(),
-                customTags = cleanCustomTags,
-                folderPath = item.relativePath
+            ?: ExtractedKnowledgeBundle(
+                mediaCategory = if (item.isVideo) "video" else "photo",
+                summary = completedAi?.description?.trim().orEmpty(),
+                modality = KnowledgeModality.USER_TAG,
+                extractorVersion = "metadata_only"
             )
 
         val fingerprint = buildString {
@@ -314,7 +311,43 @@ object KnowledgeGraphEngine {
                 }
             }
 
-            // 4. Link Extracted Entities (multimodal or structured offline) with canonical alias resolution
+            // 3b. Link explicit user-authored custom tags (no noisy offline OCR/regex extraction)
+            for (rawTag in cleanCustomTags) {
+                val cleanTag = KnowledgeMemoryDynamics.cleanEntityLabel(rawTag) ?: continue
+                val (tagNode, created) = resolveOrUpsertEntity(
+                    type = KnowledgeNodeType.CONCEPT,
+                    rawLabel = cleanTag,
+                    signalConfidence = 0.92f,
+                    strengthDelta = 0.60f
+                )
+                val alreadyLinked = tagNode.id in previouslyLinkedIds
+                desiredDirectEdges.add(Triple(mediaNode.id, tagNode.id, KnowledgeRelationType.ABOUT))
+                if (!alreadyLinked) {
+                    store.upsertAndReinforceEdge(
+                        sourceId = mediaNode.id,
+                        targetId = tagNode.id,
+                        relationType = KnowledgeRelationType.ABOUT,
+                        signalConfidence = 0.92f,
+                        observedAtMillis = observedAt,
+                        contextNote = "User tag: $cleanTag",
+                        db = db
+                    )
+                }
+                if (coOccurringEntityIds.size < 8) {
+                    coOccurringEntityIds.add(tagNode.id)
+                }
+                if (created) {
+                    store.recordEvolutionEvent(
+                        eventType = KnowledgeEvolutionType.CONCEPT_EMERGED,
+                        summary = "Added tag ${tagNode.label} to your knowledge graph",
+                        nodeId = tagNode.id,
+                        timestampMillis = observedAt,
+                        db = db
+                    )
+                }
+            }
+
+            // 4. Link Multimodal AI Extracted Entities with canonical alias resolution
             for (entity in effectiveBundle.entities) {
                 val (entityNode, created) = resolveOrUpsertEntity(
                     type = entity.type,
@@ -515,7 +548,7 @@ object KnowledgeGraphEngine {
      * Full incremental sync + multimodal extraction + sleep-like memory consolidation:
      * 1. Prunes deleted/hidden media nodes.
      * 2. Whenever an AI provider is configured, runs full multimodal VLM/LLM extraction on every
-     *    unextracted item (plus structured offline extraction for fallback / unconfigured setups).
+     *    unextracted item (metadata-only sync when AI is unconfigured).
      * 3. Consolidates temporally/spatially coherent Episodes & chains them chronologically.
      * 4. Bridges semantically similar items using real dense vector cosine similarity in [MediaKnowledgeStore].
      * 5. Synthesizes deterministic longitudinal insights grounded in entities and claims.
@@ -614,7 +647,7 @@ object KnowledgeGraphEngine {
                 (!alreadyMultimodal || rescanAll || retryFailedOnly) &&
                 (!item.isVideo || !com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl))
 
-            // Never overwrite an already multimodal-extracted item with offline extraction
+            // Never overwrite an already multimodal-extracted item with a metadata-only pass
             if (alreadyMultimodal && !shouldRunMultimodal && !rescanAll && !retryFailedOnly) {
                 processedCount++
                 if (processedCount % 12 == 0 || processedCount == totalCount) {
@@ -671,7 +704,7 @@ object KnowledgeGraphEngine {
                     if (err is CancellationException) throw err
                     failedCount++
                     store.recordExtractionFailure(item.uri, err.localizedMessage ?: err.javaClass.simpleName)
-                    // Still keep offline structured extraction up to date unless strictly retrying failed items
+                    // Keep gallery metadata (people, places, albums, user tags) up to date unless strictly retrying failed items
                     mode = KnowledgeGraphStore.MODE_OFFLINE
                 }
             }
@@ -1369,7 +1402,7 @@ object KnowledgeGraphEngine {
         val combinedText = "$cleanTitle $cleanBody"
         val noteTokens = combinedText
             .lowercase(Locale.ROOT)
-            .split(Regex("[^\p{L}\p{N}]+"))
+            .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 2 }
             .distinct()
         val ftsCandidateMap = store.searchNodeIdsByText(combinedText, noteTokens, limit = 160)
@@ -1382,7 +1415,7 @@ object KnowledgeGraphEngine {
         fun matchesWordBoundary(haystack: String, needle: String): Boolean {
             if (needle.length < 3) return false
             val escaped = Regex.escape(needle)
-            return Regex("(?iu)(?<![\p{L}\p{N}])$escaped(?![\p{L}\p{N}])").containsMatchIn(haystack)
+            return Regex("(?iu)(?<![\\p{L}\\p{N}])$escaped(?![\\p{L}\\p{N}])").containsMatchIn(haystack)
         }
 
         val autoMatchedIds = candidateNodes.values
@@ -1394,7 +1427,6 @@ object KnowledgeGraphEngine {
             }
             .map { it.id }
 
-        val extractedConcepts = KnowledgeMemoryDynamics.extractSalientTerms("$cleanTitle $cleanBody", limit = 4)
         val allTargetIds = (explicitLinkedNodeIds + autoMatchedIds).distinct()
 
         lateinit var createdNote: KnowledgeNode
@@ -1436,25 +1468,6 @@ object KnowledgeGraphEngine {
                     )
                 }
             }
-            for (term in extractedConcepts) {
-                val (conceptNode, _) = store.upsertAndReinforceNode(
-                    type = KnowledgeNodeType.CONCEPT,
-                    canonicalKey = term,
-                    label = term,
-                    signalConfidence = 0.85f,
-                    strengthDelta = 0.7f,
-                    observedAtMillis = nowMillis,
-                    db = db
-                )
-                store.upsertAndReinforceEdge(
-                    sourceId = noteNode.id,
-                    targetId = conceptNode.id,
-                    relationType = KnowledgeRelationType.ABOUT,
-                    signalConfidence = 0.85f,
-                    observedAtMillis = nowMillis,
-                    db = db
-                )
-            }
 
             store.upsertInsight(
                 KnowledgeInsight(
@@ -1475,7 +1488,7 @@ object KnowledgeGraphEngine {
 
             store.recordEvolutionEvent(
                 eventType = KnowledgeEvolutionType.NOTE_RECORDED,
-                summary = "Recorded note \"$cleanTitle\" linked to ${allTargetIds.size + extractedConcepts.size} concepts",
+                summary = "Recorded note \"$cleanTitle\" linked to ${allTargetIds.size} entities",
                 nodeId = noteNode.id,
                 timestampMillis = nowMillis,
                 db = db

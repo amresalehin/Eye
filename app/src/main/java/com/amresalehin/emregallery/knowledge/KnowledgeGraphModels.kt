@@ -207,7 +207,7 @@ data class KnowledgeEntityAlias(
 )
 
 /**
- * Structured entity emitted by multimodal VLM/LLM or structured offline extraction.
+ * Structured entity emitted by multimodal VLM/LLM extraction.
  */
 data class ExtractedEntity(
     val label: String,
@@ -219,7 +219,7 @@ data class ExtractedEntity(
 )
 
 /**
- * Structured atomic claim emitted by multimodal VLM/LLM or structured offline extraction.
+ * Structured atomic claim emitted by multimodal VLM/LLM extraction.
  */
 data class ExtractedClaim(
     val subject: String,

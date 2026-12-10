@@ -146,6 +146,37 @@ object LocalVlmVisionAnalyzer {
         ).trim()
     }
 
+    fun extractMultimodalKnowledge(
+        context: Context,
+        mediaUri: String,
+        prompt: String,
+        config: AiConfig,
+        backend: DeepReadBackend = LlamaCppBridge
+    ): String {
+        val model = resolveModel(config.baseUrl, config.modelId)
+        require(model.supportsGeneralVision) {
+            "${model.shortName} is an OCR-only model. Download a general-vision model (e.g. LFM2.5-VL 450M) for on-device multimodal knowledge extraction."
+        }
+        require(DeepReadModelManager.isModelInstalled(context, model)) {
+            "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
+        }
+        require(backend.isAvailable()) {
+            "On-device llama.cpp runtime is not bundled in this APK."
+        }
+        val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
+        val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
+        return runVisionPrompt(
+            context = context,
+            mediaUri = mediaUri,
+            modelPath = modelPath,
+            mmprojPath = mmprojPath,
+            prompt = prompt,
+            maxDimension = QA_IMAGE_MAX_DIM,
+            maxTokens = 640,
+            backend = backend
+        ).trim()
+    }
+
     internal fun buildFocusedVisionPrompt(customInstructions: String = ""): String = buildString {
         append(
             """

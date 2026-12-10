@@ -354,6 +354,65 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Computes true cosine-similarity semantic neighbors across indexed media items
+     * using cached L2-normalized chunk embeddings.
+     */
+    fun findTopSemanticNeighbors(
+        mediaUris: List<String>,
+        minSimilarity: Float = 0.62f,
+        maxNeighborsPerItem: Int = 3,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): List<Triple<String, String, Float>> {
+        if (mediaUris.size < 2) return emptyList()
+        val chunksByUri = loadAllChunkVectors(modelId)
+        if (chunksByUri.size < 2) return emptyList()
+
+        // Compute one L2-normalized mean document vector per requested URI for fast O(N*M) comparison
+        val docVecs = ArrayList<Pair<String, FloatArray>>(mediaUris.size)
+        for (uri in mediaUris) {
+            val chunks = chunksByUri[uri] ?: continue
+            if (chunks.isEmpty()) continue
+            val dim = chunks.first().embedding.size
+            if (dim <= 0) continue
+            val mean = FloatArray(dim)
+            var count = 0
+            for (c in chunks) {
+                if (c.embedding.size != dim) continue
+                for (k in 0 until dim) mean[k] += c.embedding[k]
+                count++
+            }
+            if (count > 0) {
+                docVecs.add(uri to SemanticVectorMath.l2Normalize(mean))
+            }
+        }
+        if (docVecs.size < 2) return emptyList()
+
+        val seenPairs = HashSet<String>()
+        val results = ArrayList<Triple<String, String, Float>>()
+        for (i in 0 until docVecs.size) {
+            val (u1, v1) = docVecs[i]
+            val bestForItem = ArrayList<Pair<String, Float>>()
+            for (j in 0 until docVecs.size) {
+                if (i == j) continue
+                val (u2, v2) = docVecs[j]
+                if (v1.size != v2.size) continue
+                val sim = SemanticVectorMath.dotProduct(v1, v2)
+                if (sim >= minSimilarity) {
+                    bestForItem.add(u2 to sim)
+                }
+            }
+            bestForItem.sortByDescending { it.second }
+            for ((u2, sim) in bestForItem.take(maxNeighborsPerItem)) {
+                val pairKey = if (u1 < u2) "$u1||$u2" else "$u2||$u1"
+                if (seenPairs.add(pairKey)) {
+                    results.add(Triple(u1, u2, sim))
+                }
+            }
+        }
+        return results
+    }
+
     fun trimCache() {
         chunkCache = null
     }

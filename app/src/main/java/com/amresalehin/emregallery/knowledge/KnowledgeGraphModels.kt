@@ -20,7 +20,7 @@ enum class KnowledgeNodeType(val id: String, val displayLabel: String) {
 
     companion object {
         fun fromId(id: String): KnowledgeNodeType =
-            entries.firstOrNull { it.id == id } ?: CONCEPT
+            entries.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) } ?: CONCEPT
     }
 }
 
@@ -43,6 +43,26 @@ enum class KnowledgeRelationType(val id: String, val displayLabel: String) {
     companion object {
         fun fromId(id: String): KnowledgeRelationType =
             entries.firstOrNull { it.id == id } ?: LINKED_TO
+    }
+}
+
+/**
+ * Source modality that produced a grounded piece of evidence.
+ */
+enum class KnowledgeModality(val id: String, val displayLabel: String) {
+    MULTIMODAL_AI("multimodal_ai", "Multimodal AI"),
+    OCR("ocr", "OCR"),
+    VISION("vision", "Vision"),
+    FACE("face", "Face"),
+    LOCATION("location", "Location"),
+    EXIF("exif", "EXIF"),
+    USER_TAG("user_tag", "User Tag"),
+    USER_NOTE("user_note", "Personal Note"),
+    VECTOR_BRIDGE("vector_bridge", "Vector Bridge");
+
+    companion object {
+        fun fromId(id: String): KnowledgeModality =
+            entries.firstOrNull { it.id == id } ?: MULTIMODAL_AI
     }
 }
 
@@ -132,6 +152,96 @@ data class KnowledgeEdge(
             lastSeenMillis = lastSeenMillis,
             nowMillis = nowMillis
         )
+}
+
+/**
+ * First-class verifiable provenance record tying an extracted claim or entity back to
+ * an exact media item, modality, verbatim quote/cue, and optional normalized OCR bounding box.
+ */
+data class KnowledgeEvidence(
+    val id: String,
+    val mediaUri: String,
+    val modality: KnowledgeModality,
+    val quote: String,
+    val bboxJson: String? = null,
+    val extractorVersion: String = "v2",
+    val confidence: Float = 0.75f,
+    val observedAtMillis: Long = 0L
+)
+
+/**
+ * An atomic, evidence-grounded factual claim or relation extracted from a media item.
+ */
+data class KnowledgeClaim(
+    val id: String,
+    val mediaUri: String,
+    val subjectNodeId: String,
+    val predicate: String,
+    val objectNodeId: String? = null,
+    val objectText: String = "",
+    val claimText: String,
+    val evidenceId: String,
+    val confidence: Float = 0.75f,
+    val observedAtMillis: Long = 0L
+)
+
+/**
+ * A claim hydrated with its backing [KnowledgeEvidence] for grounded reasoning & Q&A.
+ */
+data class GroundedClaim(
+    val claim: KnowledgeClaim,
+    val evidence: KnowledgeEvidence?,
+    val subjectLabel: String = "",
+    val objectLabel: String = ""
+)
+
+/**
+ * Canonical entity alias mapping surface forms (abbreviations, synonyms, formatting variants)
+ * onto a single canonical [KnowledgeNode].
+ */
+data class KnowledgeEntityAlias(
+    val aliasKey: String,
+    val nodeId: String,
+    val rawAlias: String,
+    val confidence: Float = 0.85f
+)
+
+/**
+ * Structured entity emitted by multimodal VLM/LLM or structured offline extraction.
+ */
+data class ExtractedEntity(
+    val label: String,
+    val type: KnowledgeNodeType = KnowledgeNodeType.CONCEPT,
+    val aliases: List<String> = emptyList(),
+    val summary: String = "",
+    val quote: String = "",
+    val confidence: Float = 0.82f
+)
+
+/**
+ * Structured atomic claim emitted by multimodal VLM/LLM or structured offline extraction.
+ */
+data class ExtractedClaim(
+    val subject: String,
+    val predicate: String,
+    val objectValue: String,
+    val claimText: String,
+    val quote: String = "",
+    val confidence: Float = 0.82f
+)
+
+/**
+ * Complete evidence-grounded extraction result for a single media item.
+ */
+data class ExtractedKnowledgeBundle(
+    val mediaCategory: String = "photo",
+    val summary: String = "",
+    val entities: List<ExtractedEntity> = emptyList(),
+    val claims: List<ExtractedClaim> = emptyList(),
+    val modality: KnowledgeModality = KnowledgeModality.MULTIMODAL_AI,
+    val extractorVersion: String = "multimodal_v2"
+) {
+    val isEmpty: Boolean get() = summary.isBlank() && entities.isEmpty() && claims.isEmpty()
 }
 
 /**
@@ -225,6 +335,8 @@ data class KnowledgeGraphSummary(
     val placeCount: Int = 0,
     val noteCount: Int = 0,
     val insightCount: Int = 0,
+    val claimCount: Int = 0,
+    val evidenceCount: Int = 0,
     val lastUpdatedMillis: Long = 0L
 )
 

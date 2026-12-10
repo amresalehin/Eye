@@ -60,7 +60,55 @@ class AssociativeRecallEngine(
             }
         }
 
+        // Step 1b: Grounded claim & verbatim evidence matching
+        val matchedClaims = store.searchGroundedClaims(trimmed, queryTokens, limit = 16)
+        if (matchedClaims.isNotEmpty()) {
+            val claimNodeIds = matchedClaims.flatMap { (gc, _) ->
+                listOfNotNull(
+                    gc.claim.subjectNodeId,
+                    gc.claim.objectNodeId,
+                    KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, gc.claim.mediaUri)
+                )
+            }.distinct()
+            val claimNodes = store.getNodesByIds(claimNodeIds)
+            for ((gc, claimScore) in matchedClaims) {
+                val reason = "Grounded fact: ${gc.claim.claimText.take(70)}"
+                val subj = claimNodes[gc.claim.subjectNodeId]
+                if (subj != null) {
+                    val existing = activations[subj.id]
+                    val boost = claimScore * 0.92f
+                    if (existing == null) {
+                        activations[subj.id] = MutableActivation(subj, boost, 0, reason)
+                    } else {
+                        existing.score += boost * 0.6f
+                    }
+                }
+                val obj = gc.claim.objectNodeId?.let { claimNodes[it] }
+                if (obj != null) {
+                    val existing = activations[obj.id]
+                    val boost = claimScore * 0.80f
+                    if (existing == null) {
+                        activations[obj.id] = MutableActivation(obj, boost, 1, reason)
+                    } else {
+                        existing.score += boost * 0.5f
+                    }
+                }
+                val mediaId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, gc.claim.mediaUri)
+                val mediaNode = claimNodes[mediaId]
+                if (mediaNode != null) {
+                    val existing = activations[mediaNode.id]
+                    val boost = claimScore * 0.95f
+                    if (existing == null) {
+                        activations[mediaNode.id] = MutableActivation(mediaNode, boost, 0, reason)
+                    } else {
+                        existing.score += boost * 0.65f
+                    }
+                }
+            }
+        }
+
         val seedEntries = activations.values
+            .filter { it.node.type != KnowledgeNodeType.MEDIA }
             .sortedByDescending { it.score }
             .take(10)
 
@@ -297,7 +345,32 @@ class AssociativeRecallEngine(
         val focusMap = connectedEpisodes + connectedPeople + connectedPlaces + connectedConcepts
         val dateFmt = SimpleDateFormat("MMM yyyy", Locale.US)
 
+        val queryTokens = query.trim()
+            .lowercase(Locale.ROOT)
+            .split(Regex("[^\p{L}\p{N}]+"))
+            .filter { it.length >= 2 }
+            .distinct()
+        val groundedClaims = LinkedHashMap<String, GroundedClaim>()
+        store.searchGroundedClaims(query, queryTokens, limit = 6).forEach { (gc, _) ->
+            groundedClaims.putIfAbsent(gc.claim.id, gc)
+        }
+        for (uri in candidateMediaUris.take(6)) {
+            if (groundedClaims.size >= 10) break
+            store.getGroundedClaimsForMedia(uri, limit = 3).forEach { gc ->
+                if (groundedClaims.size < 10) groundedClaims.putIfAbsent(gc.claim.id, gc)
+            }
+        }
+
         return buildString {
+            if (groundedClaims.isNotEmpty()) {
+                appendLine("Grounded factual claims & evidence:")
+                groundedClaims.values.take(8).forEach { gc ->
+                    val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
+                        ?.let { " [Evidence: "${it.take(110)}"]" }
+                        .orEmpty()
+                    appendLine("- ${gc.claim.claimText}$quote")
+                }
+            }
             if (connectedEpisodes.isNotEmpty()) {
                 appendLine("Related life chapters / episodes:")
                 connectedEpisodes.values.take(4).forEach { ep ->

@@ -267,6 +267,41 @@ fun IndexingStatusScreen(
                 }
             )
 
+            // 1d. Evidence-Grounded Multimodal Knowledge Extraction Card
+            KnowledgeIndexingCard(
+                totalPhotos = uiState.totalPhotos,
+                knowledgeState = uiState.knowledge,
+                countsReady = uiState.countsReady,
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat,
+                onToggleKnowledge = viewModel::toggleKnowledgeIndexing,
+                onStopKnowledge = viewModel::stopKnowledgeIndexing,
+                onReindexKnowledge = viewModel::clearAndReindexKnowledge,
+                onRetryFailedKnowledge = viewModel::retryFailedKnowledge,
+                onClearExtractedKnowledge = viewModel::clearExtractedKnowledge,
+                onOpenAiSettings = onOpenAiSettings,
+                availableFolders = availableFolders,
+                onToggleFolder = { folderPath ->
+                    val isAll = uiState.knowledge.isAllFolders
+                    val currentSelected = uiState.knowledge.selectedFolders
+                    if (isAll) {
+                        viewModel.setKnowledgeIndexingFolders(allFolders = false, folders = setOf(folderPath))
+                    } else {
+                        val next = if (folderPath in currentSelected) currentSelected - folderPath
+                            else currentSelected + folderPath
+                        if (next.isEmpty() || next.size >= availableFolders.size) {
+                            viewModel.setKnowledgeIndexingFolders(allFolders = true, folders = emptySet())
+                        } else {
+                            viewModel.setKnowledgeIndexingFolders(allFolders = false, folders = next)
+                        }
+                    }
+                },
+                onSelectAllFolders = {
+                    viewModel.setKnowledgeIndexingFolders(allFolders = true, folders = emptySet())
+                }
+            )
+
             // 2. Face Recognition (Finding & Clustering) Card
             FaceRecognitionCard(
                 totalPhotos = uiState.totalPhotos,

@@ -27,6 +27,8 @@ import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.ocr.OcrIndexingSettings
+import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
+import com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
@@ -56,6 +58,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
     private val semanticStore = SemanticEmbeddingStore.getInstance(context.applicationContext)
     private val knowledgeStore = MediaKnowledgeStore.getInstance(context.applicationContext)
+    private val kgStore = KnowledgeGraphStore.getInstance(context.applicationContext)
     private val aiPrefs = AiPreferencesManager(context.applicationContext)
 
     private val _uiState = MutableStateFlow(buildInitialUiState(application.applicationContext))
@@ -87,6 +90,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 selectedFolders = SemanticIndexingSettings.getSelectedFolders(appContext),
                 scopedTotalPhotos = cached?.semanticScopedTotal ?: 0,
                 selectedProfile = semanticProfile
+            ),
+            knowledge = KnowledgeIndexingState(
+                processed = cached?.knowledgeProcessed ?: 0,
+                multimodalCount = cached?.knowledgeMultimodal ?: 0,
+                claimCount = cached?.knowledgeClaims ?: 0,
+                evidenceCount = cached?.knowledgeEvidence ?: 0,
+                failedCount = cached?.knowledgeFailed ?: 0,
+                isAllFolders = KnowledgeIndexingSettings.isIndexAllFolders(appContext),
+                selectedFolders = KnowledgeIndexingSettings.getSelectedFolders(appContext),
+                scopedTotalMedia = cached?.knowledgeScopedTotal ?: 0
             ),
             faceFinding = FaceFindingState(
                 processed = cached?.buffaloProcessed ?: 0,
@@ -146,6 +159,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var locationStartProcessed: Int = 0
     private var aiStartTimeMillis: Long = 0L
     private var aiStartProcessed: Int = 0
+    private var knowledgeStartTimeMillis: Long = 0L
+    private var knowledgeStartProcessed: Int = 0
     private val optimisticGuardUntilByTask = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
@@ -160,6 +175,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                             modelId = cfg.modelId,
                             endpointLabel = cfg.endpointHost,
                             selectedProviderId = cfg.providerId
+                        ),
+                        knowledge = state.knowledge.copy(
+                            hasAiProvider = cfg.enabled && cfg.isConfigured,
+                            modelId = cfg.modelId
                         )
                     )
                 }
@@ -204,6 +223,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val semanticSnap = snapshots[IndexingForegroundService.TASK_SEMANTIC]
             val semanticModelSnap = snapshots[IndexingForegroundService.TASK_SEMANTIC_MODEL]
             val faceSnap = snapshots[IndexingForegroundService.TASK_FACE]
+            val kgSnap = snapshots[IndexingForegroundService.TASK_KNOWLEDGE]
             state.copy(
                 totalPhotos = photosCount,
                 ocr = state.ocr.copy(
@@ -225,6 +245,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     isPaused = if (semanticSnap?.running == true) semanticSnap.paused else false,
                     isDownloadingModel = semanticModelSnap?.running ?: state.semantic.isDownloadingModel,
                     processed = if (semanticSnap != null && semanticSnap.total > 0) semanticSnap.processed else state.semantic.processed
+                ),
+                knowledge = state.knowledge.copy(
+                    isRunning = kgSnap?.running ?: state.knowledge.isRunning,
+                    isPaused = if (kgSnap?.running == true) kgSnap.paused else false,
+                    processed = if (kgSnap != null && kgSnap.total > 0) kgSnap.processed else state.knowledge.processed,
+                    failedCount = if (kgSnap != null && kgSnap.failed >= 0) kgSnap.failed else state.knowledge.failedCount
                 ),
                 faceFinding = if (faceSnap != null && faceSnap.engineId != EnteFaceConstants.ENGINE_ID) {
                     state.faceFinding.copy(
@@ -363,6 +389,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
             val semanticMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, currentAllMedia.ifEmpty { photos }) { it.relativePath }
 
+            val kgIsAllFolders = KnowledgeIndexingSettings.isIndexAllFolders(context)
+            val kgSelectedFolders = KnowledgeIndexingSettings.getSelectedFolders(context)
+            val kgMedia = KnowledgeIndexingSettings.filterMediaForKnowledgeIndexing(context, currentAllMedia.ifEmpty { photos }) { it.relativePath }
+            val kgMediaUris = kgMedia.map { it.uri }
+
             val result = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val ocrDeferred = async {
@@ -401,6 +432,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         }
                         count to isInstalled
                     }
+                    val kgDeferred = async {
+                        val ingested = kgStore.getIngestedCount(kgMediaUris)
+                        val multimodal = kgStore.getMultimodalExtractedCount(kgMediaUris)
+                        val failed = kgStore.getFailedItems(kgMediaUris).size
+                        val summary = kgStore.getSummary()
+                        listOf(ingested, multimodal, summary.claimCount, summary.evidenceCount, failed)
+                    }
 
                     val (oCount, oFiles) = ocrDeferred.await()
                     val (buffaloSnap, bSummaries) = buffaloDeferred.await()
@@ -408,6 +446,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     val (lProcessed, lLocated) = locDeferred.await()
                     val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
                     val (semanticProcessed, semanticInstalled) = semanticDeferred.await()
+                    val kgStats = kgDeferred.await()
 
                     FullCountsResult(
                         oCount, oFiles,
@@ -418,7 +457,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         lProcessed, lLocated,
                         aiProcessed, aiFailedItems.size, aiFailedItems,
                         aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
-                        semanticProcessed, semanticInstalled
+                        semanticProcessed, semanticInstalled,
+                        kgStats[0], kgStats[1], kgStats[2], kgStats[3], kgStats[4]
                     )
                 }
             }
@@ -454,6 +494,18 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         selectedFolders = semanticSelectedFolders,
                         scopedTotalPhotos = semanticMedia.size,
                         selectedProfile = semanticProfile
+                    ),
+                    knowledge = state.knowledge.copy(
+                        processed = result.knowledgeProcessed.coerceIn(0, kgMedia.size),
+                        multimodalCount = result.knowledgeMultimodal.coerceIn(0, kgMedia.size),
+                        claimCount = result.knowledgeClaims,
+                        evidenceCount = result.knowledgeEvidence,
+                        failedCount = result.knowledgeFailed,
+                        hasAiProvider = result.aiConfigured,
+                        modelId = result.aiModelId,
+                        isAllFolders = kgIsAllFolders,
+                        selectedFolders = kgSelectedFolders,
+                        scopedTotalMedia = kgMedia.size
                     ),
                     faceFinding = state.faceFinding.copy(
                         processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
@@ -513,7 +565,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     enteDetected = result.enteDetected,
                     enteFailedCount = result.enteFailures,
                     locProcessed = result.locProcessed.coerceIn(0, totalPhotos),
-                    locLocated = result.locLocated
+                    locLocated = result.locLocated,
+                    knowledgeProcessed = result.knowledgeProcessed.coerceIn(0, kgMedia.size),
+                    knowledgeMultimodal = result.knowledgeMultimodal.coerceIn(0, kgMedia.size),
+                    knowledgeClaims = result.knowledgeClaims,
+                    knowledgeEvidence = result.knowledgeEvidence,
+                    knowledgeFailed = result.knowledgeFailed,
+                    knowledgeScopedTotal = kgMedia.size
                 )
             )
         }
@@ -543,7 +601,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val aiModelId: String,
         val aiEndpointLabel: String,
         val semanticProcessed: Int,
-        val semanticInstalled: Boolean
+        val semanticInstalled: Boolean,
+        val knowledgeProcessed: Int,
+        val knowledgeMultimodal: Int,
+        val knowledgeClaims: Int,
+        val knowledgeEvidence: Int,
+        val knowledgeFailed: Int
     )
 
     fun retryFailedFaces(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
@@ -573,6 +636,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     var newOcr = state.ocr
                     var newAi = state.ai
                     var newSemantic = state.semantic
+                    var newKnowledge = state.knowledge
                     var newFace = state.faceFinding
                     var newEnteFace = state.enteFaceFinding
                     var newLocation = state.location
@@ -737,10 +801,29 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         prevRunningByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] = snap.running
                     }
 
+                    snapshots[IndexingForegroundService.TASK_KNOWLEDGE]?.let { snap ->
+                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_KNOWLEDGE] ?: 0L)
+                        if (snap.running || !guarded) {
+                            val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - knowledgeStartProcessed, knowledgeStartTimeMillis) else 0
+                            newKnowledge = newKnowledge.copy(
+                                isRunning = snap.running,
+                                isPaused = if (snap.running) snap.paused else false,
+                                processed = if (snap.total > 0) snap.processed else newKnowledge.processed,
+                                failedCount = if (snap.failed >= 0) snap.failed else newKnowledge.failedCount,
+                                currentItemName = if (snap.running) snap.currentItemName else "",
+                                error = snap.error,
+                                itemsPerMinute = ipm
+                            )
+                        }
+                        if (prevRunningByTask[IndexingForegroundService.TASK_KNOWLEDGE] == true && !snap.running) anyFinished = true
+                        prevRunningByTask[IndexingForegroundService.TASK_KNOWLEDGE] = snap.running
+                    }
+
                     state.copy(
                         ocr = newOcr,
                         ai = newAi,
                         semantic = newSemantic,
+                        knowledge = newKnowledge,
                         faceFinding = newFace,
                         enteFaceFinding = newEnteFace,
                         location = newLocation,
@@ -1497,6 +1580,86 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         stopSemanticIndexing()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { SemanticModelManager.deleteModel(context, profile) }
+            refreshCounts()
+        }
+    }
+
+    // --- Knowledge Extraction Actions ---
+
+    fun setKnowledgeIndexingFolders(allFolders: Boolean, folders: Set<String>) {
+        if (_uiState.value.knowledge.isRunning) return
+        KnowledgeIndexingSettings.setIndexAllFolders(context, allFolders)
+        KnowledgeIndexingSettings.setSelectedFolders(context, folders)
+        refreshCounts()
+    }
+
+    fun toggleKnowledgeIndexing() {
+        val state = _uiState.value.knowledge
+        if (state.scopedTotalMedia <= 0) return
+        if (state.isRunning) {
+            val paused = !state.isPaused
+            _uiState.update { it.copy(knowledge = it.knowledge.copy(isPaused = paused)) }
+            if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_KNOWLEDGE)
+            else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_KNOWLEDGE)
+            return
+        }
+        knowledgeStartTimeMillis = System.currentTimeMillis()
+        knowledgeStartProcessed = state.processed
+        _uiState.update { it.copy(knowledge = it.knowledge.copy(isRunning = true, isPaused = false, error = null)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_KNOWLEDGE] = System.currentTimeMillis() + 1_500L
+        IndexingForegroundService.startKnowledge(context, rescanAll = false, retryFailedOnly = false)
+    }
+
+    fun stopKnowledgeIndexing() {
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_KNOWLEDGE)
+        _uiState.update {
+            it.copy(
+                knowledge = it.knowledge.copy(
+                    isRunning = false,
+                    isPaused = false,
+                    itemsPerMinute = 0,
+                    currentItemName = ""
+                )
+            )
+        }
+    }
+
+    fun clearAndReindexKnowledge() {
+        val state = _uiState.value.knowledge
+        if (state.scopedTotalMedia <= 0) return
+        knowledgeStartTimeMillis = System.currentTimeMillis()
+        knowledgeStartProcessed = 0
+        _uiState.update {
+            it.copy(
+                knowledge = it.knowledge.copy(
+                    isRunning = true,
+                    isPaused = false,
+                    processed = 0,
+                    failedCount = 0,
+                    error = null
+                )
+            )
+        }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_KNOWLEDGE] = System.currentTimeMillis() + 1_500L
+        IndexingForegroundService.startKnowledge(context, rescanAll = true, retryFailedOnly = false)
+    }
+
+    fun retryFailedKnowledge() {
+        val state = _uiState.value.knowledge
+        if (state.isRunning || state.failedCount <= 0) return
+        knowledgeStartTimeMillis = System.currentTimeMillis()
+        knowledgeStartProcessed = state.processed
+        _uiState.update { it.copy(knowledge = it.knowledge.copy(isRunning = true, isPaused = false, error = null)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_KNOWLEDGE] = System.currentTimeMillis() + 1_500L
+        IndexingForegroundService.startKnowledge(context, rescanAll = false, retryFailedOnly = true)
+    }
+
+    fun clearExtractedKnowledge() {
+        if (_uiState.value.knowledge.isRunning) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                kgStore.resetAutoExtractedData(null)
+            }
             refreshCounts()
         }
     }

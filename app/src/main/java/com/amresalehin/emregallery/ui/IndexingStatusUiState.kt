@@ -125,12 +125,31 @@ data class SemanticSearchIndexingState(
     val selectedProfile: SemanticModelProfile = SemanticModelProfile.ACCURATE_MULTILINGUAL
 )
 
+data class KnowledgeIndexingState(
+    val processed: Int = 0,
+    val multimodalCount: Int = 0,
+    val claimCount: Int = 0,
+    val evidenceCount: Int = 0,
+    val failedCount: Int = 0,
+    val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
+    val itemsPerMinute: Int = 0,
+    val currentItemName: String = "",
+    val error: String? = null,
+    val hasAiProvider: Boolean = false,
+    val modelId: String = "",
+    val isAllFolders: Boolean = true,
+    val selectedFolders: Set<String> = emptySet(),
+    val scopedTotalMedia: Int = 0
+)
+
 data class IndexingStatusUiState(
     val totalPhotos: Int = 0,
     val countsReady: Boolean = false,
     val ocr: OcrState = OcrState(),
     val ai: AiIndexingState = AiIndexingState(),
     val semantic: SemanticSearchIndexingState = SemanticSearchIndexingState(),
+    val knowledge: KnowledgeIndexingState = KnowledgeIndexingState(),
     val faceFinding: FaceFindingState = FaceFindingState(),
     val location: LocationIndexingState = LocationIndexingState(),
     val modelDownload: ModelDownloadState = ModelDownloadState(),
@@ -162,7 +181,13 @@ internal data class CachedIndexingCounts(
     val enteDetected: Int,
     val enteFailedCount: Int,
     val locProcessed: Int,
-    val locLocated: Int
+    val locLocated: Int,
+    val knowledgeProcessed: Int = 0,
+    val knowledgeMultimodal: Int = 0,
+    val knowledgeClaims: Int = 0,
+    val knowledgeEvidence: Int = 0,
+    val knowledgeFailed: Int = 0,
+    val knowledgeScopedTotal: Int = 0
 )
 
 /**
@@ -197,7 +222,13 @@ object IndexingStatusCountsCache {
             enteDetected = prefs.getInt("ente_detected", 0),
             enteFailedCount = prefs.getInt("ente_failed_count", 0),
             locProcessed = prefs.getInt("loc_processed", 0),
-            locLocated = prefs.getInt("loc_located", 0)
+            locLocated = prefs.getInt("loc_located", 0),
+            knowledgeProcessed = prefs.getInt("knowledge_processed", 0),
+            knowledgeMultimodal = prefs.getInt("knowledge_multimodal", 0),
+            knowledgeClaims = prefs.getInt("knowledge_claims", 0),
+            knowledgeEvidence = prefs.getInt("knowledge_evidence", 0),
+            knowledgeFailed = prefs.getInt("knowledge_failed", 0),
+            knowledgeScopedTotal = prefs.getInt("knowledge_scoped_total", 0)
         )
     }
 
@@ -226,6 +257,12 @@ object IndexingStatusCountsCache {
             .putInt("ente_failed_count", snapshot.enteFailedCount)
             .putInt("loc_processed", snapshot.locProcessed)
             .putInt("loc_located", snapshot.locLocated)
+            .putInt("knowledge_processed", snapshot.knowledgeProcessed)
+            .putInt("knowledge_multimodal", snapshot.knowledgeMultimodal)
+            .putInt("knowledge_claims", snapshot.knowledgeClaims)
+            .putInt("knowledge_evidence", snapshot.knowledgeEvidence)
+            .putInt("knowledge_failed", snapshot.knowledgeFailed)
+            .putInt("knowledge_scoped_total", snapshot.knowledgeScopedTotal)
             .apply()
     }
 

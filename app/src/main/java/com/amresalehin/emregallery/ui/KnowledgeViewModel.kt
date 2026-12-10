@@ -189,7 +189,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             val result = runCatching {
-                KnowledgeGraphEngine.syncAndConsolidate(appCtx, media) { stage, _, _ ->
+                KnowledgeGraphEngine.syncAndConsolidate(appCtx, media, useMultimodalAi = false, folderScoped = true) { stage, _, _ ->
                     _uiState.update { state -> state.copy(consolidationStatus = stage) }
                 }
             }

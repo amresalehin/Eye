@@ -280,6 +280,16 @@ object KnowledgeMemoryDynamics {
             .map { it.first }
     }
 
+    fun cleanEntityLabel(raw: String): String? {
+        val cleaned = cleanConceptLabel(raw) ?: return null
+        val key = normalizeCanonicalKey(cleaned)
+        if (key.length < 2 || key in STOP_WORDS || isNoiseToken(key)) return null
+        return cleaned
+    }
+
+    fun isGenericFolder(folderName: String): Boolean =
+        normalizeCanonicalKey(folderName) in GENERIC_FOLDERS
+
     private fun cleanConceptLabel(raw: String): String? {
         val compact = raw
             .replace(Regex("[#*_`\\[\\](){}]"), " ")

@@ -10,13 +10,18 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PlaceLocationResolver
 import com.amresalehin.emregallery.data.PreferencesRepository
 import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.ocr.OcrResultStore
+import com.amresalehin.emregallery.ocr.OcrTextBox
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -28,6 +33,8 @@ import kotlin.math.abs
 
 data class KnowledgeConsolidationReport(
     val newlyIngestedMedia: Int,
+    val multimodalExtractedMedia: Int = 0,
+    val failedMediaCount: Int = 0,
     val consolidatedEpisodes: Int,
     val semanticLinksCreated: Int,
     val insightsUpdated: Int,
@@ -35,9 +42,9 @@ data class KnowledgeConsolidationReport(
 )
 
 /**
- * Orchestrates incremental ingestion, episodic memory consolidation, co-occurrence learning,
- * semantic bridge linking, longitudinal insight synthesis, and user-authored notes over
- * [KnowledgeGraphStore].
+ * Orchestrates evidence-grounded multimodal knowledge extraction, canonical entity resolution,
+ * episodic memory consolidation, vector-backed semantic bridging, grounded reasoning/synthesis,
+ * and user-authored notes over [KnowledgeGraphStore].
  */
 object KnowledgeGraphEngine {
 
@@ -45,7 +52,8 @@ object KnowledgeGraphEngine {
     private const val THIRTY_DAYS_MILLIS = 30L * 24L * 60L * 60L * 1000L
 
     /**
-     * Incrementally ingests a single media item's multi-modal signals into the knowledge graph.
+     * Incrementally ingests a single media item's multimodal signals, grounded claims,
+     * verifiable evidence spans, and canonical entity aliases into the knowledge graph.
      * Purely additive and idempotent via content hashing.
      */
     fun ingestMediaItem(
@@ -58,7 +66,14 @@ object KnowledgeGraphEngine {
         isFavorite: Boolean = false,
         ocrText: String? = null,
         aiAnalysis: AiMediaAnalysis? = null,
-        existingHashes: Map<String, String>? = null
+        existingHashes: Map<String, String>? = null,
+        extractedBundle: ExtractedKnowledgeBundle? = null,
+        ocrBoxes: List<OcrTextBox> = emptyList(),
+        extractionMode: String = if (extractedBundle?.modality == KnowledgeModality.MULTIMODAL_AI) {
+            KnowledgeGraphStore.MODE_MULTIMODAL
+        } else {
+            KnowledgeGraphStore.MODE_OFFLINE
+        }
     ): Boolean {
         val cleanPeople = peopleNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val cleanAlbums = albumNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -66,6 +81,17 @@ object KnowledgeGraphEngine {
         val cleanPlace = placeName?.trim().orEmpty()
         val cleanOcr = ocrText?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         val completedAi = aiAnalysis?.takeIf { it.isCompleted }
+
+        val effectiveBundle = extractedBundle?.takeUnless { it.isEmpty }
+            ?: MultimodalKnowledgeExtractor.extractStructuredOffline(
+                ocrText = ocrText,
+                aiTitle = completedAi?.title,
+                aiDescription = completedAi?.description,
+                aiTags = completedAi?.tags.orEmpty(),
+                suggestedCollections = completedAi?.suggestedCollections.orEmpty(),
+                customTags = cleanCustomTags,
+                folderPath = item.relativePath
+            )
 
         val fingerprint = buildString {
             append(item.uri).append('|')
@@ -79,7 +105,9 @@ object KnowledgeGraphEngine {
             append(completedAi?.title.orEmpty()).append('|')
             append(completedAi?.description.orEmpty()).append('|')
             append(completedAi?.tags?.sorted()?.joinToString(",").orEmpty()).append('|')
-            append(cleanOcr.take(600))
+            append(cleanOcr.take(1200)).append('|')
+            append(extractionMode).append('|')
+            append(effectiveBundle.extractorVersion)
         }
         val hash = KnowledgeMemoryDynamics.sha256Hex(fingerprint)
         val priorHash = existingHashes?.get(item.uri)
@@ -91,29 +119,20 @@ object KnowledgeGraphEngine {
             else -> System.currentTimeMillis()
         }
 
-        val extractedConcepts = KnowledgeMemoryDynamics.extractConcepts(
-            aiTitle = completedAi?.title,
-            aiDescription = completedAi?.description,
-            aiTags = completedAi?.tags.orEmpty(),
-            suggestedCollections = completedAi?.suggestedCollections.orEmpty(),
-            customTags = cleanCustomTags,
-            ocrText = cleanOcr,
-            folderPath = item.relativePath
-        )
-
         val mediaLabel = completedAi?.title?.takeIf { it.isNotBlank() } ?: item.name
-        val mediaSummary = buildString {
-            if (!completedAi?.description.isNullOrBlank()) {
-                append(completedAi!!.description.trim())
-            } else if (cleanOcr.isNotBlank()) {
-                append(cleanOcr.take(220))
-            }
+        val mediaSummary = when {
+            effectiveBundle.summary.isNotBlank() -> effectiveBundle.summary.trim()
+            !completedAi?.description.isNullOrBlank() -> completedAi!!.description.trim()
+            cleanOcr.isNotBlank() -> cleanOcr.take(260)
+            else -> ""
         }
         val mediaMetadata = JSONObject().apply {
             put("uri", item.uri)
             put("isVideo", item.isVideo)
             put("isFavorite", isFavorite)
             put("folder", item.relativePath)
+            put("category", effectiveBundle.mediaCategory)
+            put("extractionMode", extractionMode)
         }.toString()
 
         store.runInTransaction { db ->
@@ -133,7 +152,11 @@ object KnowledgeGraphEngine {
                 label = mediaLabel,
                 summary = mediaSummary,
                 metadataJson = mediaMetadata,
-                signalConfidence = if (completedAi != null || cleanOcr.isNotBlank()) 0.85f else 0.65f,
+                signalConfidence = when {
+                    extractionMode == KnowledgeGraphStore.MODE_MULTIMODAL -> 0.92f
+                    completedAi != null || cleanOcr.isNotBlank() -> 0.85f
+                    else -> 0.65f
+                },
                 strengthDelta = if (priorHash != null) 0.05f else if (isFavorite) 1.2f else 0.5f,
                 observedAtMillis = observedAt,
                 db = db
@@ -141,24 +164,70 @@ object KnowledgeGraphEngine {
 
             val desiredDirectEdges = HashSet<Triple<String, String, KnowledgeRelationType>>()
             val coOccurringEntityIds = ArrayList<String>()
+            val resolvedEntityByLower = HashMap<String, KnowledgeNode>()
+            val evidenceList = ArrayList<KnowledgeEvidence>()
+            val claimList = ArrayList<KnowledgeClaim>()
 
-            // Link People
-            for (personName in cleanPeople) {
-                val targetId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PERSON, personName)
+            fun resolveOrUpsertEntity(
+                type: KnowledgeNodeType,
+                rawLabel: String,
+                summary: String = "",
+                aliases: Collection<String> = emptyList(),
+                signalConfidence: Float = 0.80f,
+                strengthDelta: Float = 0.55f
+            ): Pair<KnowledgeNode, Boolean> {
+                val variants = MultimodalKnowledgeExtractor.canonicalAliasVariants(rawLabel)
+                var resolved: KnowledgeNode? = null
+                for (v in variants) {
+                    val found = store.resolveAliasNode(type, v, db)
+                    if (found != null) {
+                        resolved = found
+                        break
+                    }
+                }
+                val canonicalKey = resolved?.canonicalKey ?: rawLabel
+                val targetId = resolved?.id ?: KnowledgeMemoryDynamics.canonicalNodeId(type, rawLabel)
                 val alreadyLinked = targetId in previouslyLinkedIds
-                val (personNode, created) = if (alreadyLinked && store.getNode(targetId, db) != null) {
+
+                val (node, created) = if (alreadyLinked && store.getNode(targetId, db) != null) {
                     store.getNode(targetId, db)!! to false
                 } else {
                     store.upsertAndReinforceNode(
-                        type = KnowledgeNodeType.PERSON,
-                        canonicalKey = personName,
-                        label = personName,
-                        signalConfidence = 0.88f,
-                        strengthDelta = 0.7f,
+                        type = type,
+                        canonicalKey = canonicalKey,
+                        label = resolved?.label ?: rawLabel,
+                        summary = summary,
+                        signalConfidence = signalConfidence,
+                        strengthDelta = strengthDelta,
                         observedAtMillis = observedAt,
                         db = db
                     )
                 }
+
+                // Register canonical variants and extracted aliases for future resolution
+                for (v in variants) {
+                    store.registerAlias("${type.id}:$v", node.id, rawLabel, signalConfidence, db)
+                }
+                for (alias in aliases) {
+                    for (av in MultimodalKnowledgeExtractor.canonicalAliasVariants(alias)) {
+                        store.registerAlias("${type.id}:$av", node.id, alias, signalConfidence * 0.9f, db)
+                    }
+                    resolvedEntityByLower[KnowledgeMemoryDynamics.normalizeCanonicalKey(alias)] = node
+                }
+                resolvedEntityByLower[KnowledgeMemoryDynamics.normalizeCanonicalKey(rawLabel)] = node
+                resolvedEntityByLower[KnowledgeMemoryDynamics.normalizeCanonicalKey(node.label)] = node
+                return node to created
+            }
+
+            // 1. Link People (face recognition + custom people)
+            for (personName in cleanPeople) {
+                val (personNode, created) = resolveOrUpsertEntity(
+                    type = KnowledgeNodeType.PERSON,
+                    rawLabel = personName,
+                    signalConfidence = 0.88f,
+                    strengthDelta = 0.7f
+                )
+                val alreadyLinked = personNode.id in previouslyLinkedIds
                 desiredDirectEdges.add(Triple(personNode.id, mediaNode.id, KnowledgeRelationType.APPEARS_IN))
                 if (!alreadyLinked) {
                     store.upsertAndReinforceEdge(
@@ -174,7 +243,7 @@ object KnowledgeGraphEngine {
                 if (created) {
                     store.recordEvolutionEvent(
                         eventType = KnowledgeEvolutionType.CONCEPT_EMERGED,
-                        summary = "Added $personName to your knowledge graph",
+                        summary = "Added ${personNode.label} to your knowledge graph",
                         nodeId = personNode.id,
                         timestampMillis = observedAt,
                         db = db
@@ -182,23 +251,15 @@ object KnowledgeGraphEngine {
                 }
             }
 
-            // Link Place
+            // 2. Link Place
             if (cleanPlace.isNotBlank()) {
-                val targetId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PLACE, cleanPlace)
-                val alreadyLinked = targetId in previouslyLinkedIds
-                val (placeNode, created) = if (alreadyLinked && store.getNode(targetId, db) != null) {
-                    store.getNode(targetId, db)!! to false
-                } else {
-                    store.upsertAndReinforceNode(
-                        type = KnowledgeNodeType.PLACE,
-                        canonicalKey = cleanPlace,
-                        label = cleanPlace,
-                        signalConfidence = 0.85f,
-                        strengthDelta = 0.65f,
-                        observedAtMillis = observedAt,
-                        db = db
-                    )
-                }
+                val (placeNode, created) = resolveOrUpsertEntity(
+                    type = KnowledgeNodeType.PLACE,
+                    rawLabel = cleanPlace,
+                    signalConfidence = 0.85f,
+                    strengthDelta = 0.65f
+                )
+                val alreadyLinked = placeNode.id in previouslyLinkedIds
                 desiredDirectEdges.add(Triple(mediaNode.id, placeNode.id, KnowledgeRelationType.TAKEN_AT))
                 if (!alreadyLinked) {
                     store.upsertAndReinforceEdge(
@@ -214,7 +275,7 @@ object KnowledgeGraphEngine {
                 if (created) {
                     store.recordEvolutionEvent(
                         eventType = KnowledgeEvolutionType.CONCEPT_EMERGED,
-                        summary = "Mapped memories in $cleanPlace",
+                        summary = "Mapped memories in ${placeNode.label}",
                         nodeId = placeNode.id,
                         timestampMillis = observedAt,
                         db = db
@@ -222,7 +283,7 @@ object KnowledgeGraphEngine {
                 }
             }
 
-            // Link Albums
+            // 3. Link Albums
             for (albumName in cleanAlbums) {
                 val targetId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.ALBUM, albumName)
                 val alreadyLinked = targetId in previouslyLinkedIds
@@ -252,49 +313,154 @@ object KnowledgeGraphEngine {
                 }
             }
 
-            // Link Concepts (from AI tags, descriptions, custom tags, OCR, meaningful folders)
-            for ((conceptLabel, confidence) in extractedConcepts) {
-                val targetId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, conceptLabel)
-                val alreadyLinked = targetId in previouslyLinkedIds
-                val (conceptNode, created) = if (alreadyLinked && store.getNode(targetId, db) != null) {
-                    store.getNode(targetId, db)!! to false
-                } else {
-                    store.upsertAndReinforceNode(
-                        type = KnowledgeNodeType.CONCEPT,
-                        canonicalKey = conceptLabel,
-                        label = conceptLabel,
-                        signalConfidence = confidence,
-                        strengthDelta = 0.55f,
-                        observedAtMillis = observedAt,
-                        db = db
-                    )
+            // 4. Link Extracted Entities (multimodal or structured offline) with canonical alias resolution
+            for (entity in effectiveBundle.entities) {
+                val (entityNode, created) = resolveOrUpsertEntity(
+                    type = entity.type,
+                    rawLabel = entity.label,
+                    summary = entity.summary,
+                    aliases = entity.aliases,
+                    signalConfidence = entity.confidence,
+                    strengthDelta = 0.58f
+                )
+                val rel = when (entity.type) {
+                    KnowledgeNodeType.PERSON -> KnowledgeRelationType.APPEARS_IN
+                    KnowledgeNodeType.PLACE -> KnowledgeRelationType.TAKEN_AT
+                    else -> KnowledgeRelationType.ABOUT
                 }
-                desiredDirectEdges.add(Triple(mediaNode.id, conceptNode.id, KnowledgeRelationType.ABOUT))
+                val srcId = if (rel == KnowledgeRelationType.APPEARS_IN) entityNode.id else mediaNode.id
+                val dstId = if (rel == KnowledgeRelationType.APPEARS_IN) mediaNode.id else entityNode.id
+                val alreadyLinked = entityNode.id in previouslyLinkedIds
+                desiredDirectEdges.add(Triple(srcId, dstId, rel))
                 if (!alreadyLinked) {
                     store.upsertAndReinforceEdge(
-                        sourceId = mediaNode.id,
-                        targetId = conceptNode.id,
-                        relationType = KnowledgeRelationType.ABOUT,
-                        signalConfidence = confidence,
+                        sourceId = srcId,
+                        targetId = dstId,
+                        relationType = rel,
+                        signalConfidence = entity.confidence,
                         observedAtMillis = observedAt,
+                        contextNote = entity.quote.take(120),
                         db = db
                     )
                 }
                 if (coOccurringEntityIds.size < 8) {
-                    coOccurringEntityIds.add(conceptNode.id)
+                    coOccurringEntityIds.add(entityNode.id)
                 }
-                if (created && confidence >= 0.80f) {
+                if (created && entity.confidence >= 0.80f) {
                     store.recordEvolutionEvent(
                         eventType = KnowledgeEvolutionType.CONCEPT_EMERGED,
-                        summary = "Learned new concept: $conceptLabel",
-                        nodeId = conceptNode.id,
+                        summary = "Learned new ${entity.type.displayLabel.lowercase(Locale.ROOT).removeSuffix("s")}: ${entityNode.label}",
+                        nodeId = entityNode.id,
                         timestampMillis = observedAt,
                         db = db
                     )
                 }
             }
 
-            // Prune stale direct edges removed since previous ingestion
+            // 5. Persist First-Class Grounded Evidence & Atomic Claims + Typed Entity Relations
+            val mediaHashPrefix = KnowledgeMemoryDynamics.sha256Hex(item.uri).take(12)
+            for ((idx, claim) in effectiveBundle.claims.withIndex()) {
+                val subjKey = KnowledgeMemoryDynamics.normalizeCanonicalKey(claim.subject)
+                val subjectNode = resolvedEntityByLower[subjKey]
+                    ?: resolveOrUpsertEntity(
+                        type = KnowledgeNodeType.CONCEPT,
+                        rawLabel = claim.subject,
+                        signalConfidence = claim.confidence,
+                        strengthDelta = 0.45f
+                    ).first.also { node ->
+                        desiredDirectEdges.add(Triple(mediaNode.id, node.id, KnowledgeRelationType.ABOUT))
+                        if (node.id !in previouslyLinkedIds) {
+                            store.upsertAndReinforceEdge(
+                                sourceId = mediaNode.id,
+                                targetId = node.id,
+                                relationType = KnowledgeRelationType.ABOUT,
+                                signalConfidence = claim.confidence,
+                                observedAtMillis = observedAt,
+                                contextNote = claim.claimText.take(120),
+                                db = db
+                            )
+                        }
+                    }
+
+                val objKey = KnowledgeMemoryDynamics.normalizeCanonicalKey(claim.objectValue)
+                val objectNode = if (objKey.isNotBlank()) resolvedEntityByLower[objKey] else null
+
+                val quote = claim.quote.ifBlank { claim.claimText }.take(240)
+                val bboxJson = if (ocrBoxes.isNotEmpty()) {
+                    MultimodalKnowledgeExtractor.findMatchingOcrBboxJson(quote, ocrBoxes)
+                } else null
+
+                val evidenceId = "ev_${mediaHashPrefix}_$idx"
+                val claimId = "cl_${mediaHashPrefix}_$idx"
+                evidenceList.add(
+                    KnowledgeEvidence(
+                        id = evidenceId,
+                        mediaUri = item.uri,
+                        modality = effectiveBundle.modality,
+                        quote = quote,
+                        bboxJson = bboxJson,
+                        extractorVersion = effectiveBundle.extractorVersion,
+                        confidence = claim.confidence,
+                        observedAtMillis = observedAt
+                    )
+                )
+                claimList.add(
+                    KnowledgeClaim(
+                        id = claimId,
+                        mediaUri = item.uri,
+                        subjectNodeId = subjectNode.id,
+                        predicate = claim.predicate,
+                        objectNodeId = objectNode?.id,
+                        objectText = claim.objectValue.take(180),
+                        claimText = claim.claimText.take(320),
+                        evidenceId = evidenceId,
+                        confidence = claim.confidence,
+                        observedAtMillis = observedAt
+                    )
+                )
+
+                // Wire explicit grounded relation edge between subject and object entities
+                if (objectNode != null && objectNode.id != subjectNode.id) {
+                    store.upsertAndReinforceEdge(
+                        sourceId = subjectNode.id,
+                        targetId = objectNode.id,
+                        relationType = KnowledgeRelationType.REINFORCES,
+                        signalConfidence = claim.confidence,
+                        weightDelta = 0.7f,
+                        observedAtMillis = observedAt,
+                        contextNote = "${claim.predicate.replace('_', ' ')}: ${claim.claimText.take(90)}",
+                        db = db
+                    )
+                }
+            }
+
+            // Record at least one media-level evidence span when a grounded summary exists without explicit claims
+            if (evidenceList.isEmpty() && mediaSummary.isNotBlank()) {
+                val bboxJson = if (ocrBoxes.isNotEmpty()) {
+                    MultimodalKnowledgeExtractor.findMatchingOcrBboxJson(mediaSummary.take(120), ocrBoxes)
+                } else null
+                evidenceList.add(
+                    KnowledgeEvidence(
+                        id = "ev_${mediaHashPrefix}_summary",
+                        mediaUri = item.uri,
+                        modality = effectiveBundle.modality,
+                        quote = mediaSummary.take(240),
+                        bboxJson = bboxJson,
+                        extractorVersion = effectiveBundle.extractorVersion,
+                        confidence = if (extractionMode == KnowledgeGraphStore.MODE_MULTIMODAL) 0.90f else 0.75f,
+                        observedAtMillis = observedAt
+                    )
+                )
+            }
+
+            store.replaceMediaEvidenceAndClaims(
+                mediaUri = item.uri,
+                evidenceList = evidenceList,
+                claims = claimList,
+                db = db
+            )
+
+            // 6. Prune stale direct edges removed since previous ingestion
             for (oldEdge in existingDirectEdges) {
                 val key = Triple(oldEdge.sourceId, oldEdge.targetId, oldEdge.relationType)
                 if (key !in desiredDirectEdges) {
@@ -302,8 +468,8 @@ object KnowledgeGraphEngine {
                 }
             }
 
-            // Hebbian co-occurrence wiring: only wire pairs where at least one entity is newly attached to this item
-            val distinctEntities = coOccurringEntityIds.distinct().sorted()
+            // 7. Focused Hebbian co-occurrence wiring (capped tightly to avoid noisy cliques)
+            val distinctEntities = coOccurringEntityIds.distinct().take(6).sorted()
             for (i in 0 until distinctEntities.size) {
                 for (j in i + 1 until distinctEntities.size) {
                     val e1 = distinctEntities[i]
@@ -314,7 +480,7 @@ object KnowledgeGraphEngine {
                         targetId = e2,
                         relationType = KnowledgeRelationType.CO_OCCURS_WITH,
                         signalConfidence = 0.72f,
-                        weightDelta = 0.5f,
+                        weightDelta = 0.45f,
                         observedAtMillis = observedAt,
                         db = db
                     )
@@ -334,22 +500,34 @@ object KnowledgeGraphEngine {
                 }
             }
 
-            store.markMediaIngested(item.uri, hash, db = db)
+            store.markMediaIngested(
+                mediaUri = item.uri,
+                contentHash = hash,
+                extractionMode = extractionMode,
+                db = db
+            )
         }
         return true
     }
 
     /**
-     * Full incremental sync + sleep-like memory consolidation across the library:
+     * Full incremental sync + multimodal extraction + sleep-like memory consolidation:
      * 1. Prunes deleted/hidden media nodes.
-     * 2. Incrementally ingests new or updated media items across all intelligence pipelines.
+     * 2. Whenever an AI provider is configured, runs full multimodal VLM/LLM extraction on every
+     *    unextracted item (plus structured offline extraction for fallback / unconfigured setups).
      * 3. Consolidates temporally/spatially coherent Episodes & chains them chronologically.
-     * 4. Bridges semantically similar items across time using dense vector embeddings (when installed).
-     * 5. Synthesizes evolving longitudinal insights (core themes, connections, emerging interests).
+     * 4. Bridges semantically similar items using real dense vector cosine similarity in [MediaKnowledgeStore].
+     * 5. Synthesizes deterministic longitudinal insights grounded in entities and claims.
      */
     suspend fun syncAndConsolidate(
         context: Context,
         media: List<MediaItem>,
+        useMultimodalAi: Boolean = false,
+        folderScoped: Boolean = false,
+        rescanAll: Boolean = false,
+        retryFailedOnly: Boolean = false,
+        awaitIfPaused: (suspend () -> Unit)? = null,
+        onItemProgress: ((processed: Int, total: Int, failed: Int, currentName: String) -> Unit)? = null,
         onProgress: ((String, Int, Int) -> Unit)? = null
     ): KnowledgeConsolidationReport = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
@@ -358,7 +536,21 @@ object KnowledgeGraphEngine {
         val validUris = media.mapTo(HashSet(media.size)) { it.uri }
         store.pruneRemovedMedia(validUris)
 
-        onProgress?.invoke("Gathering intelligence signals…", 0, media.size)
+        val targetMedia = if (folderScoped) {
+            KnowledgeIndexingSettings.filterMediaForKnowledgeIndexing(appCtx, media) { it.relativePath }
+        } else {
+            media
+        }
+
+        if (rescanAll) {
+            if (folderScoped && !KnowledgeIndexingSettings.isIndexAllFolders(appCtx)) {
+                store.resetAutoExtractedData(targetMedia.map { it.uri })
+            } else {
+                store.resetAutoExtractedData(null)
+            }
+        }
+
+        onProgress?.invoke("Gathering intelligence signals…", 0, targetMedia.size)
         val prefsRepo = PreferencesRepository.getInstance(appCtx)
         val favourites = runCatching { prefsRepo.favourites.first() }.getOrDefault(emptySet())
         val customTagsMap = runCatching { prefsRepo.customTagsMap.first() }.getOrDefault(emptyMap())
@@ -371,13 +563,17 @@ object KnowledgeGraphEngine {
             }
         }
         val aiAnalyses = runCatching { AiMetadataStore.getInstance(appCtx).getAllCompleted() }.getOrDefault(emptyMap())
+        val aiConfig = runCatching { AiPreferencesManager(appCtx).currentConfig() }.getOrDefault(AiConfig())
+        val canRunMultimodal = useMultimodalAi && aiConfig.enabled && aiConfig.isConfigured
+        val aiClient = if (canRunMultimodal) CustomAiClient() else null
+
         val faceStore = FaceClusterStore.getInstance(appCtx)
         val activeFaceEngine = FaceRecognitionSettings.getActiveEngine(appCtx)
         val namedPeopleByUri = HashMap<String, MutableList<String>>()
         runCatching {
             val summaries = faceStore.personSummaries(includeHidden = false, engineId = activeFaceEngine)
                 .filter { it.isNamed && it.displayName.isNotBlank() }
-            val index = faceStore.personMediaIndex(activeFaceEngine, media.filterNot { it.isVideo }.map { it.uri })
+            val index = faceStore.personMediaIndex(activeFaceEngine, targetMedia.filterNot { it.isVideo }.map { it.uri })
             for (summary in summaries) {
                 index[summary.id]?.mediaUris?.forEach { uri ->
                     namedPeopleByUri.getOrPut(uri) { mutableListOf() }.add(summary.displayName)
@@ -386,35 +582,135 @@ object KnowledgeGraphEngine {
         }
 
         val ocrCachedUris = runCatching { OcrResultStore.get(appCtx).cachedMediaUris() }.getOrDefault(emptySet())
-        val existingHashes = store.getIngestedHashes()
+        val existingHashes = if (rescanAll) emptyMap() else store.getIngestedHashes()
+        val existingModes = if (rescanAll) emptyMap() else store.getExtractionModes()
+        val failedUriSet = if (retryFailedOnly) store.getFailedItems().mapTo(HashSet()) { it.first } else emptySet()
+
+        val itemsToProcess = if (retryFailedOnly) {
+            targetMedia.filter { it.uri in failedUriSet }
+        } else {
+            targetMedia
+        }
+
         var newlyIngested = 0
-        for ((idx, item) in media.withIndex()) {
-            val ocrText = if (item.isVideo || item.uri !in ocrCachedUris) null else runCatching {
-                TesseractOcr.readCachedResult(appCtx, Uri.parse(item.uri))
-            }.getOrNull()
+        var multimodalExtracted = 0
+        var failedCount = 0
+        var processedCount = 0
+        val totalCount = itemsToProcess.size
+        val scopedTotalCount = targetMedia.size
+        val baseAlreadyProcessed = if (retryFailedOnly) {
+            (scopedTotalCount - totalCount).coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        for ((idx, item) in itemsToProcess.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            awaitIfPaused?.invoke()
+
+            val alreadyMultimodal = existingModes[item.uri] == KnowledgeGraphStore.MODE_MULTIMODAL
+            val shouldRunMultimodal = canRunMultimodal &&
+                (!alreadyMultimodal || rescanAll || retryFailedOnly) &&
+                (!item.isVideo || !com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl))
+
+            // Never overwrite an already multimodal-extracted item with offline extraction
+            if (alreadyMultimodal && !shouldRunMultimodal && !rescanAll && !retryFailedOnly) {
+                processedCount++
+                if (processedCount % 12 == 0 || processedCount == totalCount) {
+                    val reportedDone = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
+                    onItemProgress?.invoke(reportedDone, scopedTotalCount, failedCount, item.name)
+                }
+                continue
+            }
+
+            val ocrResults = if (item.isVideo || item.uri !in ocrCachedUris) {
+                emptyList()
+            } else {
+                runCatching { TesseractOcr.readCachedResults(appCtx, Uri.parse(item.uri)) }.getOrDefault(emptyList())
+            }
+            val ocrText = MultimodalKnowledgeExtractor.formatLayoutPreservedOcr(ocrResults).ifBlank { null }
+            val ocrBoxes = ocrResults.filter { it.isSuccess }.flatMap { it.boxes }
+            val place = PlaceLocationResolver.getCachedPlace(item.uri)
             val people = buildList {
                 addAll(namedPeopleByUri[item.uri].orEmpty())
                 addAll(customPeopleMap[item.uri].orEmpty())
             }
-            val changed = ingestMediaItem(
-                store = store,
-                item = item,
-                placeName = PlaceLocationResolver.getCachedPlace(item.uri),
-                peopleNames = people,
-                albumNames = albumsByUri[item.uri].orEmpty(),
-                customTags = customTagsMap[item.uri].orEmpty(),
-                isFavorite = item.uri in favourites,
-                ocrText = ocrText,
-                aiAnalysis = aiAnalyses[item.uri],
-                existingHashes = existingHashes
-            )
-            if (changed) newlyIngested++
-            if (idx % 40 == 0) {
-                onProgress?.invoke("Integrating memories…", idx + 1, media.size)
+            val albums = albumsByUri[item.uri].orEmpty()
+            val tags = customTagsMap[item.uri].orEmpty()
+            val analysis = aiAnalyses[item.uri]
+
+            var bundle: ExtractedKnowledgeBundle? = null
+            var mode = existingModes[item.uri] ?: KnowledgeGraphStore.MODE_OFFLINE
+
+            if (shouldRunMultimodal && aiClient != null) {
+                val reportedBefore = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
+                onItemProgress?.invoke(reportedBefore, scopedTotalCount, failedCount, item.name)
+                val extractionResult = MultimodalKnowledgeExtractor.extractWithMultimodalAi(
+                    context = appCtx,
+                    item = item,
+                    aiConfig = aiConfig,
+                    ocrResults = ocrResults,
+                    placeName = place,
+                    peopleNames = people,
+                    albumNames = albums,
+                    customTags = tags,
+                    aiAnalysis = analysis,
+                    client = aiClient
+                )
+                extractionResult.onSuccess { extracted ->
+                    if (!extracted.isEmpty) {
+                        bundle = extracted
+                    }
+                    // Mark successful VLM inspection as multimodal even if the image had no extractable entities,
+                    // preventing endless re-extraction of blank/texture photos on subsequent syncs.
+                    mode = KnowledgeGraphStore.MODE_MULTIMODAL
+                    multimodalExtracted++
+                    store.clearExtractionFailure(item.uri)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    failedCount++
+                    store.recordExtractionFailure(item.uri, err.localizedMessage ?: err.javaClass.simpleName)
+                    // Still keep offline structured extraction up to date unless strictly retrying failed items
+                    mode = KnowledgeGraphStore.MODE_OFFLINE
+                }
+            }
+
+            if (!(retryFailedOnly && mode != KnowledgeGraphStore.MODE_MULTIMODAL)) {
+                val changed = ingestMediaItem(
+                    store = store,
+                    item = item,
+                    placeName = place,
+                    peopleNames = people,
+                    albumNames = albums,
+                    customTags = tags,
+                    isFavorite = item.uri in favourites,
+                    ocrText = ocrText,
+                    aiAnalysis = analysis,
+                    existingHashes = if (rescanAll || retryFailedOnly) null else existingHashes,
+                    extractedBundle = bundle,
+                    ocrBoxes = ocrBoxes,
+                    extractionMode = mode
+                )
+                if (changed) newlyIngested++
+            }
+
+            processedCount++
+            if (shouldRunMultimodal || processedCount % 8 == 0 || processedCount == totalCount) {
+                val reportedDone = (baseAlreadyProcessed + processedCount).coerceAtMost(scopedTotalCount)
+                onItemProgress?.invoke(reportedDone, scopedTotalCount, failedCount, item.name)
+            }
+            onItemProgress?.invoke(processedCount, totalCount, failedCount, item.name)
+            if (idx % 20 == 0 || shouldRunMultimodal) {
+                val stageLabel = if (shouldRunMultimodal) {
+                    "Extracting multimodal knowledge…"
+                } else {
+                    "Integrating memories…"
+                }
+                onProgress?.invoke(stageLabel, processedCount, totalCount)
             }
         }
 
-        onProgress?.invoke("Consolidating chapters…", media.size, media.size)
+        onProgress?.invoke("Consolidating chapters…", totalCount, totalCount)
         val episodes = consolidateEpisodes(
             store = store,
             media = media,
@@ -425,15 +721,17 @@ object KnowledgeGraphEngine {
             aiLookup = { aiAnalyses[it] }
         )
 
-        onProgress?.invoke("Linking semantic bridges…", media.size, media.size)
+        onProgress?.invoke("Linking vector semantic bridges…", totalCount, totalCount)
         val semanticLinks = linkSemanticNeighbors(appCtx, store, media)
 
-        onProgress?.invoke("Distilling evolving insights…", media.size, media.size)
+        onProgress?.invoke("Distilling grounded insights…", totalCount, totalCount)
         val insightsCount = synthesizeDeterministicInsights(store)
 
         KnowledgeGraphEvents.notifyUpdated()
         KnowledgeConsolidationReport(
             newlyIngestedMedia = newlyIngested,
+            multimodalExtractedMedia = multimodalExtracted,
+            failedMediaCount = failedCount,
             consolidatedEpisodes = episodes,
             semanticLinksCreated = semanticLinks,
             insightsUpdated = insightsCount,
@@ -579,7 +877,6 @@ object KnowledgeGraphEngine {
                 }
 
                 createdEpisodeIds.add(epNode.id)
-                // Wire episode to its dominant place and people
                 if (topPlace != null) {
                     val placeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.PLACE, topPlace)
                     if (store.getNode(placeId, db) != null) {
@@ -621,7 +918,6 @@ object KnowledgeGraphEngine {
                 createdCount++
             }
 
-            // Reattach any user-authored NOTE links whose target episode still exists
             for ((epKey, edge) in preservedNoteLinks) {
                 val epId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.EPISODE, epKey)
                 if (epId in createdEpisodeIds) {
@@ -649,8 +945,9 @@ object KnowledgeGraphEngine {
     }
 
     /**
-     * Bridges semantically related media across time using already-indexed vectors in
-     * [MediaKnowledgeStore] (if available), without requiring any extra model inference.
+     * Bridges semantically related media across time using **true cosine similarity** over
+     * L2-normalized dense chunk embeddings in [MediaKnowledgeStore], falling back to
+     * shared-entity overlap only when vector embeddings are not installed.
      */
     private fun linkSemanticNeighbors(
         context: Context,
@@ -660,20 +957,53 @@ object KnowledgeGraphEngine {
         val knowledgeStore = MediaKnowledgeStore.getInstance(context)
         val profile = SemanticIndexingSettings.getSelectedProfile(context)
         val indexedUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys
-        if (indexedUris.size < 2) return 0
 
-        // Sample up to 60 most recent indexed media items to keep consolidation fast on-device
-        val recentIndexed = media
+        val vectorCandidates = media
             .filter { it.uri in indexedUris }
             .sortedByDescending { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
-            .take(60)
-        if (recentIndexed.size < 2) return 0
+            .take(250)
+            .map { it.uri }
 
-        // Use shared strong concept/person overlap to create high-confidence semantic bridges
-        // when vector query embeddings aren't directly exposed in batch, keeping execution instant.
+        if (vectorCandidates.size >= 2) {
+            val neighborPairs = knowledgeStore.findTopSemanticNeighbors(
+                mediaUris = vectorCandidates,
+                minSimilarity = 0.62f,
+                maxNeighborsPerItem = 3,
+                modelId = profile.knowledgeModelId
+            )
+            if (neighborPairs.isNotEmpty()) {
+                var linksCreated = 0
+                store.runInTransaction { db ->
+                    for ((u1, u2, sim) in neighborPairs) {
+                        val id1 = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, u1)
+                        val id2 = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, u2)
+                        if (store.getNode(id1, db) == null || store.getNode(id2, db) == null) continue
+                        val pct = (sim * 100f).toInt().coerceIn(1, 99)
+                        store.upsertAndReinforceEdge(
+                            sourceId = id1,
+                            targetId = id2,
+                            relationType = KnowledgeRelationType.SEMANTICALLY_RELATED,
+                            signalConfidence = sim.coerceIn(0.60f, 0.96f),
+                            weightDelta = (0.5f + sim * 0.4f).coerceAtMost(0.9f),
+                            contextNote = "Vector similarity $pct%",
+                            db = db
+                        )
+                        linksCreated++
+                    }
+                }
+                return linksCreated
+            }
+        }
+
+        // Fallback when vector index is not installed: bridge by shared high-confidence entities
+        val recentMedia = media
+            .sortedByDescending { if (it.dateTakenMillis > 0L) it.dateTakenMillis else it.dateAddedSeconds * 1000L }
+            .take(80)
+        if (recentMedia.size < 2) return 0
+
         var linksCreated = 0
-        val mediaConcepts = HashMap<String, Set<String>>(recentIndexed.size)
-        for (item in recentIndexed) {
+        val mediaConcepts = HashMap<String, Set<String>>(recentMedia.size)
+        for (item in recentMedia) {
             val id = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, item.uri)
             val conceptIds = store.getNeighbors(id, limit = 30)
                 .filter { it.node.type == KnowledgeNodeType.CONCEPT || it.node.type == KnowledgeNodeType.PERSON }
@@ -705,7 +1035,7 @@ object KnowledgeGraphEngine {
                             relationType = KnowledgeRelationType.SEMANTICALLY_RELATED,
                             signalConfidence = (0.65f + jaccard * 0.3f).coerceAtMost(0.95f),
                             weightDelta = 0.6f,
-                            contextNote = "${shared.size} shared concepts",
+                            contextNote = "${shared.size} shared entities",
                             db = db
                         )
                         perItemLinks++
@@ -718,10 +1048,8 @@ object KnowledgeGraphEngine {
     }
 
     /**
-     * Deterministically distills evolving longitudinal insights offline:
-     * - Core Themes (strongest recurring concepts across your library)
-     * - Strongest Connections (highest-evidence co-occurrences)
-     * - Emerging Interests (concepts whose first appearance is recent and rising quickly)
+     * Deterministically distills evolving longitudinal insights offline from entities,
+     * grounded claims, and episodic chapters.
      */
     fun synthesizeDeterministicInsights(
         store: KnowledgeGraphStore,
@@ -732,6 +1060,7 @@ object KnowledgeGraphEngine {
         val places = store.getNodesByType(KnowledgeNodeType.PLACE, limit = 100)
         val episodes = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 100)
         val coEdges = store.getTopEdgesByRelation(KnowledgeRelationType.CO_OCCURS_WITH, limit = 20)
+        val topClaims = store.getTopGroundedClaims(limit = 12)
 
         val generated = ArrayList<KnowledgeInsight>()
 
@@ -757,7 +1086,26 @@ object KnowledgeGraphEngine {
             )
         }
 
-        // 2. Strongest recurring association
+        // 2. Grounded Knowledge Highlights (backed by verbatim extracted claims)
+        if (topClaims.isNotEmpty()) {
+            val highlights = topClaims.take(3)
+            val body = highlights.joinToString(" · ") { it.claim.claimText.take(110) }
+            generated.add(
+                KnowledgeInsight(
+                    id = "auto_grounded_claims",
+                    title = "Grounded Facts Extracted",
+                    body = body,
+                    category = KnowledgeInsightCategory.THEME,
+                    confidence = highlights.map { it.claim.confidence }.average().toFloat().coerceIn(0.65f, 0.95f),
+                    relatedNodeIds = highlights.map { it.claim.subjectNodeId }.distinct(),
+                    sourceUris = highlights.map { it.claim.mediaUri }.distinct(),
+                    createdAtMillis = nowMillis,
+                    updatedAtMillis = nowMillis
+                )
+            )
+        }
+
+        // 3. Strongest recurring association
         val topCoEdge = coEdges.firstOrNull { it.evidenceCount >= 2 }
         if (topCoEdge != null) {
             val n1 = store.getNode(topCoEdge.sourceId)
@@ -778,7 +1126,7 @@ object KnowledgeGraphEngine {
             }
         }
 
-        // 3. Emerging recent interests (first seen within last 30 days & appearing >= 2 times)
+        // 4. Emerging recent interests (first seen within last 30 days & appearing >= 2 times)
         val emerging = concepts
             .filter { it.firstSeenMillis > 0L && (nowMillis - it.firstSeenMillis) <= THIRTY_DAYS_MILLIS && it.evidenceCount >= 2 }
             .sortedByDescending { it.evidenceCount }
@@ -798,7 +1146,7 @@ object KnowledgeGraphEngine {
             )
         }
 
-        // 4. Latest life chapter
+        // 5. Latest life chapter
         val latestEpisode = episodes.maxByOrNull { it.lastSeenMillis }
         if (latestEpisode != null) {
             generated.add(
@@ -815,7 +1163,7 @@ object KnowledgeGraphEngine {
             )
         }
 
-        // 5. People & Places pulse
+        // 6. People & Places pulse
         if (people.isNotEmpty() || places.isNotEmpty()) {
             val topPerson = people.maxByOrNull { it.effectiveActivation(nowMillis) }
             val topPlace = places.maxByOrNull { it.effectiveActivation(nowMillis) }
@@ -855,8 +1203,9 @@ object KnowledgeGraphEngine {
     }
 
     /**
-     * Optional LLM-powered deep synthesis over the user's evolving knowledge graph.
-     * Distills higher-order patterns, longitudinal arcs, and cross-topic connections.
+     * Evidence-grounded LLM synthesis over extracted factual claims, verbatim evidence spans,
+     * and active graph relationships. Programmatically verifies every cited evidence index
+     * so insights attach exact `sourceUris` and `relatedNodeIds`.
      */
     suspend fun synthesizeWithAi(
         context: Context,
@@ -864,15 +1213,86 @@ object KnowledgeGraphEngine {
     ): Result<List<KnowledgeInsight>> = withContext(Dispatchers.IO) {
         val store = KnowledgeGraphStore.getInstance(context.applicationContext)
         val now = System.currentTimeMillis()
-        val topNodes = store.getTopActiveNodes(limit = 32, includeMedia = false, nowMillis = now)
-        if (topNodes.isEmpty()) {
-            return@withContext Result.failure(IllegalStateException("Sync your knowledge graph first before running AI synthesis."))
+        val topNodes = store.getTopActiveNodes(limit = 28, includeMedia = false, nowMillis = now)
+        val groundedClaims = store.getTopGroundedClaims(limit = 36)
+        if (topNodes.isEmpty() && groundedClaims.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("Extract knowledge first before running AI synthesis."))
         }
+
+        val client = CustomAiClient()
+        if (groundedClaims.isNotEmpty()) {
+            val topEdges = store.getEdgesAmong(topNodes.mapTo(HashSet()) { it.id })
+                .sortedByDescending { it.effectiveWeight(now) }
+                .take(20)
+            val nodeLookup = topNodes.associateBy { it.id }
+
+            val evidenceBrief = buildString {
+                appendLine("Grounded factual claims & verbatim evidence:")
+                groundedClaims.forEachIndexed { idx, gc ->
+                    val quotePart = gc.evidence?.quote?.takeIf { it.isNotBlank() }?.let { " | Evidence: \"${it.take(140)}\"" }.orEmpty()
+                    val mod = gc.evidence?.modality?.displayLabel ?: "Extracted"
+                    appendLine("[E$idx] ($mod) ${gc.claim.claimText}$quotePart")
+                }
+                if (topEdges.isNotEmpty()) {
+                    appendLine("\nKey graph connections:")
+                    topEdges.forEach { e ->
+                        val s = nodeLookup[e.sourceId]?.label ?: return@forEach
+                        val t = nodeLookup[e.targetId]?.label ?: return@forEach
+                        val note = if (e.contextNote.isNotBlank()) " — ${e.contextNote.take(80)}" else ""
+                        appendLine("- $s --(${e.relationType.displayLabel}, x${e.evidenceCount})--> $t$note")
+                    }
+                }
+            }
+
+            return@withContext client.synthesizeGroundedKnowledgeInsights(evidenceBrief, aiConfig).map { synthesized ->
+                val insights = synthesized.mapIndexedNotNull { idx, item ->
+                    val validClaims = item.evidenceIndices.mapNotNull { groundedClaims.getOrNull(it) }
+                    val citedUris = validClaims.map { it.claim.mediaUri }.distinct()
+                    val citedNodeIds = validClaims
+                        .flatMap { listOfNotNull(it.claim.subjectNodeId, it.claim.objectNodeId) }
+                        .distinct()
+                        .ifEmpty { topNodes.take(3).map { it.id } }
+                    val groundedConf = if (validClaims.isNotEmpty()) {
+                        validClaims.map { it.claim.confidence }.average().toFloat().coerceIn(0.70f, 0.96f)
+                    } else {
+                        0.72f
+                    }
+                    KnowledgeInsight(
+                        id = "ai_synthesis_${now}_$idx",
+                        title = item.title,
+                        body = item.body,
+                        category = KnowledgeInsightCategory.AI_SYNTHESIS,
+                        confidence = groundedConf,
+                        relatedNodeIds = citedNodeIds,
+                        sourceUris = citedUris,
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                        isPinned = false,
+                        isUserAuthored = false
+                    )
+                }
+                store.runInTransaction { db ->
+                    store.clearAutoInsights(setOf(KnowledgeInsightCategory.AI_SYNTHESIS), db = db)
+                    insights.forEach { store.upsertInsight(it, db = db) }
+                    if (insights.isNotEmpty()) {
+                        store.recordEvolutionEvent(
+                            eventType = KnowledgeEvolutionType.INSIGHT_SYNTHESIZED,
+                            summary = "AI synthesized ${insights.size} evidence-grounded insights from ${groundedClaims.size} claims",
+                            timestampMillis = now,
+                            db = db
+                        )
+                    }
+                }
+                KnowledgeGraphEvents.notifyUpdated()
+                insights
+            }
+        }
+
+        // Legacy fallback only when no structured claims exist yet
         val topEdges = store.getEdgesAmong(topNodes.mapTo(HashSet()) { it.id })
             .sortedByDescending { it.effectiveWeight(now) }
             .take(30)
         val nodeLookup = topNodes.associateBy { it.id }
-
         val graphDigest = buildString {
             appendLine("Top active knowledge nodes:")
             topNodes.forEach { n ->
@@ -888,17 +1308,14 @@ object KnowledgeGraphEngine {
                 }
             }
         }
-
-        val client = CustomAiClient()
-        val result = client.synthesizeEvolvingKnowledgeInsights(graphDigest, aiConfig)
-        result.map { synthesized ->
+        client.synthesizeEvolvingKnowledgeInsights(graphDigest, aiConfig).map { synthesized ->
             val insights = synthesized.mapIndexed { idx, pair ->
                 KnowledgeInsight(
                     id = "ai_synthesis_${now}_$idx",
                     title = pair.first,
                     body = pair.second,
                     category = KnowledgeInsightCategory.AI_SYNTHESIS,
-                    confidence = 0.85f,
+                    confidence = 0.80f,
                     relatedNodeIds = topNodes.take(5).map { it.id },
                     createdAtMillis = now,
                     updatedAtMillis = now,
@@ -939,7 +1356,6 @@ object KnowledgeGraphEngine {
         val cleanBody = body.trim()
         val noteKey = "note_${UUID.randomUUID().toString().take(10)}"
 
-        // Auto-discover existing nodes mentioned in the note text
         val combinedText = "$cleanTitle $cleanBody".lowercase(Locale.ROOT)
         val autoMatchedIds = store.getAllNonMediaNodes(limit = 500)
             .filter { node ->

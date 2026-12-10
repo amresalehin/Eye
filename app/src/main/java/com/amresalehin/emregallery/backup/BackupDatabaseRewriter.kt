@@ -343,6 +343,24 @@ internal object BackupDatabaseRewriter {
             remapTableColumn(db, "kg_evolution_log", "node_id", nodeIdMap, isPrimaryKeyColumn = false)
         }
 
+        if (tableExists(db, "kg_evidence")) {
+            remapTableColumn(db, "kg_evidence", "media_uri", uriMap, isPrimaryKeyColumn = false)
+        }
+
+        if (tableExists(db, "kg_claims")) {
+            remapTableColumn(db, "kg_claims", "media_uri", uriMap, isPrimaryKeyColumn = false)
+            remapTableColumn(db, "kg_claims", "subject_node_id", nodeIdMap, isPrimaryKeyColumn = false)
+            remapTableColumn(db, "kg_claims", "object_node_id", nodeIdMap, isPrimaryKeyColumn = false)
+        }
+
+        if (tableExists(db, "kg_aliases")) {
+            remapTableColumn(db, "kg_aliases", "node_id", nodeIdMap, isPrimaryKeyColumn = false)
+        }
+
+        if (tableExists(db, "kg_extraction_failures")) {
+            remapTableColumn(db, "kg_extraction_failures", "media_uri", uriMap, isPrimaryKeyColumn = true)
+        }
+
         if (tableExists(db, "kg_insights")) {
             val updates = ArrayList<Triple<String, String, String>>()
             db.rawQuery(

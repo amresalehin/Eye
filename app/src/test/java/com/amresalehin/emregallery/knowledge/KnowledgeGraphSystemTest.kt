@@ -6,6 +6,10 @@ import com.amresalehin.emregallery.ai.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.backup.BackupDatabaseRewriter
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrPoint
+import com.amresalehin.emregallery.ocr.OcrResultStatus
+import com.amresalehin.emregallery.ocr.OcrTextBox
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -323,6 +327,256 @@ class KnowledgeGraphSystemTest {
         assertTrue(newUri in reopened.getIngestedHashes())
         val insights = reopened.getInsights()
         assertTrue(insights.any { newUri in it.sourceUris && remappedMediaId in it.relatedNodeIds })
+    }
+
+
+    @Test
+    fun parsesMultimodalExtractionJsonWithEntitiesClaimsAndAliases() {
+        val raw = """
+            ```json
+            {
+              "media_category": "study_note",
+              "summary": "Constitutional law summary of Sarkaria Commission recommendations on Article 356.",
+              "entities": [
+                {
+                  "label": "Sarkaria Commission",
+                  "type": "CONCEPT",
+                  "aliases": ["Sarkaria Report"],
+                  "quote": "Sarkaria Commission (1988) on Article 356",
+                  "confidence": 0.92
+                },
+                {
+                  "label": "Article 356",
+                  "type": "CONCEPT",
+                  "aliases": ["Art. 356"],
+                  "quote": "Article 356 should be used sparingly",
+                  "confidence": 0.90
+                }
+              ],
+              "claims": [
+                {
+                  "subject": "Sarkaria Commission",
+                  "predicate": "RECOMMENDS",
+                  "object": "Article 356",
+                  "claim_text": "Sarkaria Commission recommended that Article 356 be used only as a last resort.",
+                  "quote": "Article 356 should be used sparingly as a measure of last resort",
+                  "confidence": 0.91
+                }
+              ],
+              "events": []
+            }
+            ```
+        """.trimIndent()
+
+        val bundle = MultimodalKnowledgeExtractor.parseMultimodalExtractionJson(raw)
+        assertEquals("study_note", bundle.mediaCategory)
+        assertEquals(2, bundle.entities.size)
+        assertEquals("Sarkaria Commission", bundle.entities[0].label)
+        assertTrue("Sarkaria Report" in bundle.entities[0].aliases)
+        assertEquals(1, bundle.claims.size)
+        assertEquals("RECOMMENDS", bundle.claims[0].predicate)
+        assertTrue(bundle.claims[0].claimText.contains("last resort"))
+    }
+
+    @Test
+    fun layoutPreservedOcrAndBoundingBoxMatchingGroundsQuotes() {
+        val boxes = listOf(
+            OcrTextBox(
+                text = "HbA1c",
+                points = listOf(OcrPoint(10f, 100f), OcrPoint(110f, 100f), OcrPoint(110f, 130f), OcrPoint(10f, 130f))
+            ),
+            OcrTextBox(
+                text = "5.6%",
+                points = listOf(OcrPoint(260f, 102f), OcrPoint(340f, 102f), OcrPoint(340f, 130f), OcrPoint(260f, 130f))
+            ),
+            OcrTextBox(
+                text = "Normal range",
+                points = listOf(OcrPoint(10f, 200f), OcrPoint(180f, 200f), OcrPoint(180f, 230f), OcrPoint(10f, 230f))
+            )
+        )
+        val result = OcrLanguageResult(
+            languageCode = "en",
+            languageName = "English",
+            engine = "test",
+            status = OcrResultStatus.SUCCESS,
+            text = "HbA1c 5.6% Normal range",
+            boxes = boxes
+        )
+        val layoutText = MultimodalKnowledgeExtractor.formatLayoutPreservedOcr(listOf(result))
+        assertTrue("Row columns should stay together on the same line", layoutText.contains("HbA1c") && layoutText.contains("5.6%"))
+
+        val bboxJson = MultimodalKnowledgeExtractor.findMatchingOcrBboxJson("HbA1c 5.6%", boxes)
+        assertNotNull("Matching quote should return grounded bounding box JSON", bboxJson)
+        assertTrue(bboxJson!!.contains("x1") && bboxJson.contains("y1"))
+    }
+
+    @Test
+    fun structuredOfflineExtractorExtractsKeyValueClaimsAcronymsAndArticles() {
+        val bundle = MultimodalKnowledgeExtractor.extractStructuredOffline(
+            ocrText = "Article 356: President's Rule in States\nSarkaria Commission: Submitted report in 1988\nECG shows NSR",
+            aiTitle = "Constitutional Notes",
+            aiDescription = "Study page on Centre-State relations",
+            aiTags = listOf("Constitutional Law")
+        )
+        assertTrue("Should extract Article 356", bundle.entities.any { it.label.equals("Article 356", ignoreCase = true) })
+        assertTrue("Should extract key-value claims", bundle.claims.any { it.subject.contains("Article 356", ignoreCase = true) || it.subject.contains("Sarkaria", ignoreCase = true) })
+    }
+
+    @Test
+    fun canonicalAliasResolutionMergesVariantsIntoSingleNode() {
+        val m1 = sampleMedia(701L, "IMG_701.jpg", 1_760_000_000_000L)
+        val m2 = sampleMedia(702L, "IMG_702.jpg", 1_760_000_600_000L)
+
+        val bundle1 = ExtractedKnowledgeBundle(
+            mediaCategory = "study_note",
+            summary = "Notes on Sarkaria Commission.",
+            entities = listOf(
+                ExtractedEntity(
+                    label = "Sarkaria Commission",
+                    type = KnowledgeNodeType.CONCEPT,
+                    aliases = listOf("Sarkaria Report"),
+                    quote = "Sarkaria Commission",
+                    confidence = 0.90f
+                )
+            ),
+            claims = listOf(
+                ExtractedClaim(
+                    subject = "Sarkaria Commission",
+                    predicate = "STUDIED",
+                    objectValue = "Centre-State Relations",
+                    claimText = "Sarkaria Commission examined Centre-State relations.",
+                    quote = "Sarkaria Commission examined Centre-State relations",
+                    confidence = 0.88f
+                )
+            ),
+            modality = KnowledgeModality.MULTIMODAL_AI,
+            extractorVersion = "v2-test"
+        )
+        val bundle2 = ExtractedKnowledgeBundle(
+            mediaCategory = "study_note",
+            summary = "Follow-up on Sarkaria Report.",
+            entities = listOf(
+                ExtractedEntity(
+                    label = "Sarkaria Report",
+                    type = KnowledgeNodeType.CONCEPT,
+                    quote = "Sarkaria Report",
+                    confidence = 0.86f
+                )
+            ),
+            modality = KnowledgeModality.MULTIMODAL_AI,
+            extractorVersion = "v2-test"
+        )
+
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m1, extractedBundle = bundle1)
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m2, extractedBundle = bundle2)
+
+        val canonicalId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Sarkaria Commission")
+        val resolvedAlias = store.resolveAliasNode(KnowledgeNodeType.CONCEPT, KnowledgeMemoryDynamics.normalizeKey("Sarkaria Report"))
+        assertEquals("Alias should resolve to canonical Sarkaria Commission node", canonicalId, resolvedAlias)
+
+        val node = store.getNode(canonicalId)
+        assertNotNull(node)
+        assertTrue("Merged entity should accumulate evidence across both items", node!!.evidenceCount >= 2)
+    }
+
+    @Test
+    fun groundedClaimsSurfaceInRecallAndGraphContext() {
+        val m1 = sampleMedia(710L, "IMG_710.jpg", 1_760_000_000_000L)
+        val bundle = ExtractedKnowledgeBundle(
+            mediaCategory = "receipt",
+            summary = "Bookstore receipt for Indian Polity.",
+            entities = listOf(
+                ExtractedEntity(label = "Indian Polity", type = KnowledgeNodeType.CONCEPT, quote = "Indian Polity", confidence = 0.90f)
+            ),
+            claims = listOf(
+                ExtractedClaim(
+                    subject = "Indian Polity",
+                    predicate = "COST",
+                    objectValue = "Rs 795",
+                    claimText = "Indian Polity textbook purchased for Rs 795.",
+                    quote = "Indian Polity - Rs 795",
+                    confidence = 0.91f
+                )
+            ),
+            modality = KnowledgeModality.MULTIMODAL_AI,
+            extractorVersion = "v2-test"
+        )
+        KnowledgeGraphEngine.ingestMediaItem(store = store, item = m1, extractedBundle = bundle)
+
+        val claims = store.getGroundedClaimsForMedia(m1.uri)
+        assertEquals(1, claims.size)
+        assertEquals("Indian Polity - Rs 795", claims[0].evidence?.quote)
+
+        val contextBrief = recall.buildGroundedGraphContext("Indian Polity", listOf(m1.uri))
+        assertTrue("Graph context should include grounded claims section", contextBrief.contains("Grounded factual claims"))
+        assertTrue("Graph context should include claim text", contextBrief.contains("Rs 795"))
+    }
+
+    @Test
+    fun parsesGroundedAiSynthesizedInsightsWithCitations() {
+        val client = CustomAiClient()
+        val raw = """
+            {
+              "insights": [
+                {
+                  "title": "Constitutional Law Focus",
+                  "body": "Multiple study notes connect Sarkaria Commission recommendations with Article 356.",
+                  "evidence_indices": [0, 3]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = client.parseGroundedInsightsJson(raw)
+        assertEquals(1, parsed.size)
+        assertEquals("Constitutional Law Focus", parsed[0].title)
+        assertEquals(listOf(0, 3), parsed[0].evidenceIndices)
+    }
+
+    @Test
+    fun resetAutoExtractedDataPreservesUserNotesAndPinnedInsights() {
+        val m1 = sampleMedia(720L, "IMG_720.jpg", 1_760_000_000_000L)
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = m1,
+            placeName = "Kolkata",
+            customTags = listOf("Cardiology")
+        )
+        val note = KnowledgeGraphEngine.addUserNote(
+            store = store,
+            title = "Keep This Note",
+            body = "Important cardiology exam reminder"
+        )
+        store.upsertInsight(
+            KnowledgeInsight(
+                id = "insight_pinned",
+                title = "Pinned Insight",
+                body = "User pinned synthesis",
+                category = KnowledgeInsightCategory.THEME,
+                isPinned = true,
+                createdAtMillis = 1_760_000_000_000L,
+                updatedAtMillis = 1_760_000_000_000L
+            )
+        )
+        store.upsertInsight(
+            KnowledgeInsight(
+                id = "insight_auto",
+                title = "Auto Insight",
+                body = "Auto generated",
+                category = KnowledgeInsightCategory.THEME,
+                isPinned = false,
+                isUserAuthored = false,
+                createdAtMillis = 1_760_000_000_000L,
+                updatedAtMillis = 1_760_000_000_000L
+            )
+        )
+
+        store.resetAutoExtractedData()
+
+        assertNotNull("User NOTE node must survive reset", store.getNode(note.id))
+        assertEquals("Ingested media hashes should be cleared", 0, store.getIngestedHashes().size)
+        val remainingInsights = store.getInsights()
+        assertTrue("Pinned insight must survive reset", remainingInsights.any { it.id == "insight_pinned" })
+        assertFalse("Unpinned auto insight should be cleared", remainingInsights.any { it.id == "insight_auto" })
     }
 
     private fun sampleMedia(id: Long, name: String, dateTakenMillis: Long): MediaItem = MediaItem(

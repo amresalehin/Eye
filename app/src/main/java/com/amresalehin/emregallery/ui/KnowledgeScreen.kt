@@ -84,13 +84,6 @@ fun KnowledgeScreen(
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var showConstellationScreen by remember { mutableStateOf(false) }
 
-    // Auto-bootstrap once when opening Knowledge for the first time with an empty graph
-    LaunchedEffect(media.size, uiState.hasLoadedInitialSnapshot) {
-        if (uiState.hasLoadedInitialSnapshot && media.isNotEmpty() && uiState.summary.totalNodes == 0 && !uiState.isConsolidating) {
-            viewModel.syncAndConsolidate(media)
-        }
-    }
-
     val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
     val cardBackground = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer

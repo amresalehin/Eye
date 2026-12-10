@@ -120,6 +120,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         )
         createV2Tables(db)
         createV3FtsTable(db)
+        createV4OverrideSchema(db)
 
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_nodes_type ON $TABLE_NODES(type)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_nodes_key ON $TABLE_NODES(canonical_key)")
@@ -208,6 +209,49 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             createV3FtsTable(db)
             rebuildFtsIndex(db)
         }
+        if (oldVersion < 4) {
+            createV4OverrideSchema(db)
+        }
+    }
+
+    private fun createV4OverrideSchema(db: SQLiteDatabase) {
+        if (!hasColumn(db, TABLE_NODES, "source")) {
+            db.execSQL("ALTER TABLE $TABLE_NODES ADD COLUMN source TEXT NOT NULL DEFAULT 'auto_extracted'")
+        }
+        if (!hasColumn(db, TABLE_NODES, "is_pinned")) {
+            db.execSQL("ALTER TABLE $TABLE_NODES ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
+        }
+        if (!hasColumn(db, TABLE_NODES, "is_muted")) {
+            db.execSQL("ALTER TABLE $TABLE_NODES ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0")
+        }
+        if (!hasColumn(db, TABLE_CLAIMS, "source")) {
+            db.execSQL("ALTER TABLE $TABLE_CLAIMS ADD COLUMN source TEXT NOT NULL DEFAULT 'auto_extracted'")
+        }
+        if (!hasColumn(db, TABLE_INSIGHTS, "source")) {
+            db.execSQL("ALTER TABLE $TABLE_INSIGHTS ADD COLUMN source TEXT NOT NULL DEFAULT 'auto_extracted'")
+        }
+        if (!hasColumn(db, TABLE_INSIGHTS, "is_muted")) {
+            db.execSQL("ALTER TABLE $TABLE_INSIGHTS ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0")
+        }
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_FACT_OVERRIDES (
+                id TEXT PRIMARY KEY,
+                target_kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'user_verified',
+                override_label TEXT,
+                override_body TEXT,
+                reason TEXT NOT NULL DEFAULT '',
+                created_at_millis INTEGER NOT NULL DEFAULT 0,
+                updated_at_millis INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_kg_overrides_target ON $TABLE_FACT_OVERRIDES(target_kind, target_id, action)"
+        )
     }
 
     private fun createV3FtsTable(db: SQLiteDatabase) {
@@ -407,12 +451,26 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 else -> existing.summary
             }
             val mergedMetadata = if (metadataJson != "{}" && metadataJson.isNotBlank()) metadataJson else existing.metadataJson
+            // Never overwrite USER_VERIFIED label/summary during automated re-indexing.
+            val isUserVerified = existing.source == KnowledgeSource.USER_VERIFIED
+            val finalLabel = if (isUserVerified) {
+                existing.label
+            } else if (label.isNotBlank()) {
+                label.trim()
+            } else {
+                existing.label
+            }
+            val finalSummary = if (isUserVerified && existing.summary.isNotBlank()) {
+                existing.summary
+            } else {
+                mergedSummary
+            }
             val updated = existing.copy(
-                label = if (label.isNotBlank()) label.trim() else existing.label,
-                summary = mergedSummary,
+                label = finalLabel,
+                summary = finalSummary,
                 metadataJson = mergedMetadata,
                 strength = nextStrength,
-                confidence = nextConfidence,
+                confidence = if (isUserVerified) max(existing.confidence, 0.98f) else nextConfidence,
                 evidenceCount = nextEvidence,
                 firstSeenMillis = if (existing.firstSeenMillis > 0L) min(existing.firstSeenMillis, effectiveSeen) else effectiveSeen,
                 lastSeenMillis = max(existing.lastSeenMillis, effectiveSeen),
@@ -487,12 +545,23 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         db: SQLiteDatabase = writableDatabase
     ) {
         val oldClaimIds = ArrayList<String>()
-        db.rawQuery("SELECT id FROM $TABLE_CLAIMS WHERE media_uri = ?", arrayOf(mediaUri)).use { c ->
+        db.rawQuery(
+            "SELECT id FROM $TABLE_CLAIMS WHERE media_uri = ? AND source != ?",
+            arrayOf(mediaUri, KnowledgeSource.USER_VERIFIED.id)
+        ).use { c ->
             while (c.moveToNext()) oldClaimIds.add(c.getString(0))
         }
         deleteFtsEntries(db, "claim", oldClaimIds)
-        db.delete(TABLE_CLAIMS, "media_uri = ?", arrayOf(mediaUri))
-        db.delete(TABLE_EVIDENCE, "media_uri = ?", arrayOf(mediaUri))
+        db.delete(
+            TABLE_CLAIMS,
+            "media_uri = ? AND source != ?",
+            arrayOf(mediaUri, KnowledgeSource.USER_VERIFIED.id)
+        )
+        db.delete(
+            TABLE_EVIDENCE,
+            "media_uri = ? AND id NOT IN (SELECT evidence_id FROM $TABLE_CLAIMS WHERE media_uri = ? AND source = ?)",
+            arrayOf(mediaUri, mediaUri, KnowledgeSource.USER_VERIFIED.id)
+        )
         val evidenceQuoteById = HashMap<String, String>(evidenceList.size)
         for (ev in evidenceList) {
             db.insertWithOnConflict(TABLE_EVIDENCE, null, ev.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
@@ -849,31 +918,55 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     fun resetAutoExtractedData(scopedUris: Collection<String>? = null) {
         runInTransaction { db ->
             if (scopedUris == null) {
-                db.delete(TABLE_CLAIMS, null, null)
-                db.delete(TABLE_EVIDENCE, null, null)
+                db.delete(TABLE_CLAIMS, "source != ?", arrayOf(KnowledgeSource.USER_VERIFIED.id))
+                db.delete(
+                    TABLE_EVIDENCE,
+                    "id NOT IN (SELECT evidence_id FROM $TABLE_CLAIMS WHERE source = ?)",
+                    arrayOf(KnowledgeSource.USER_VERIFIED.id)
+                )
                 db.delete(TABLE_ALIASES, null, null)
                 db.delete(TABLE_FAILURES, null, null)
                 db.delete(TABLE_INGESTED, null, null)
-                db.delete(TABLE_NODES, "type != ?", arrayOf(KnowledgeNodeType.NOTE.id))
+                db.delete(
+                    TABLE_NODES,
+                    "type != ? AND source != ? AND is_pinned = 0",
+                    arrayOf(KnowledgeNodeType.NOTE.id, KnowledgeSource.USER_VERIFIED.id)
+                )
                 db.delete(
                     TABLE_EDGES,
-                    "source_id NOT IN (SELECT id FROM $TABLE_NODES WHERE type = ?) AND target_id NOT IN (SELECT id FROM $TABLE_NODES WHERE type = ?)",
-                    arrayOf(KnowledgeNodeType.NOTE.id, KnowledgeNodeType.NOTE.id)
+                    "source_id NOT IN (SELECT id FROM $TABLE_NODES) OR target_id NOT IN (SELECT id FROM $TABLE_NODES)",
+                    null
                 )
-                db.delete(TABLE_INSIGHTS, "is_user_authored = 0 AND is_pinned = 0", null)
+                db.delete(
+                    TABLE_INSIGHTS,
+                    "is_user_authored = 0 AND is_pinned = 0 AND source != ?",
+                    arrayOf(KnowledgeSource.USER_VERIFIED.id)
+                )
             } else {
                 scopedUris.distinct().chunked(400).forEach { chunk ->
                     val ph = chunk.joinToString(",") { "?" }
                     val arr = chunk.toTypedArray()
-                    db.delete(TABLE_CLAIMS, "media_uri IN ($ph)", arr)
-                    db.delete(TABLE_EVIDENCE, "media_uri IN ($ph)", arr)
+                    db.delete(
+                        TABLE_CLAIMS,
+                        "media_uri IN ($ph) AND source != ?",
+                        arr + arrayOf(KnowledgeSource.USER_VERIFIED.id)
+                    )
+                    db.delete(
+                        TABLE_EVIDENCE,
+                        "media_uri IN ($ph) AND id NOT IN (SELECT evidence_id FROM $TABLE_CLAIMS WHERE source = ?)",
+                        arr + arrayOf(KnowledgeSource.USER_VERIFIED.id)
+                    )
                     db.delete(TABLE_FAILURES, "media_uri IN ($ph)", arr)
                     db.delete(TABLE_INGESTED, "media_uri IN ($ph)", arr)
                     val nodeIds = chunk.map { KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, it) }
                     val idPh = nodeIds.joinToString(",") { "?" }
                     val idArr = nodeIds.toTypedArray()
                     db.delete(TABLE_EDGES, "source_id IN ($idPh) OR target_id IN ($idPh)", idArr + idArr)
-                    db.delete(TABLE_NODES, "id IN ($idPh)", idArr)
+                    db.delete(
+                        TABLE_NODES,
+                        "id IN ($idPh) AND source != ? AND is_pinned = 0",
+                        idArr + arrayOf(KnowledgeSource.USER_VERIFIED.id)
+                    )
                 }
                 pruneOrphanedAutoEntities(db)
             }
@@ -997,10 +1090,15 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         return result
     }
 
-    fun getNodesByType(type: KnowledgeNodeType, limit: Int = 500): List<KnowledgeNode> {
+    fun getNodesByType(
+        type: KnowledgeNodeType,
+        limit: Int = 500,
+        includeMuted: Boolean = false
+    ): List<KnowledgeNode> {
         val list = ArrayList<KnowledgeNode>()
+        val mutedClause = if (includeMuted) "" else "AND is_muted = 0"
         readableDatabase.rawQuery(
-            "SELECT * FROM $TABLE_NODES WHERE type = ? ORDER BY strength DESC, last_seen_millis DESC LIMIT ?",
+            "SELECT * FROM $TABLE_NODES WHERE type = ? $mutedClause ORDER BY is_pinned DESC, strength DESC, last_seen_millis DESC LIMIT ?",
             arrayOf(type.id, limit.toString())
         ).use { c ->
             while (c.moveToNext()) list.add(c.toKnowledgeNode())
@@ -1011,7 +1109,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
     fun getAllNonMediaNodes(limit: Int = 1500): List<KnowledgeNode> {
         val list = ArrayList<KnowledgeNode>()
         readableDatabase.rawQuery(
-            "SELECT * FROM $TABLE_NODES WHERE type != ? ORDER BY strength DESC, last_seen_millis DESC LIMIT ?",
+            "SELECT * FROM $TABLE_NODES WHERE type != ? AND is_muted = 0 ORDER BY is_pinned DESC, strength DESC, last_seen_millis DESC LIMIT ?",
             arrayOf(KnowledgeNodeType.MEDIA.id, limit.toString())
         ).use { c ->
             while (c.moveToNext()) list.add(c.toKnowledgeNode())
@@ -1027,7 +1125,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         val candidates = if (includeMedia) {
             val all = ArrayList<KnowledgeNode>()
             readableDatabase.rawQuery(
-                "SELECT * FROM $TABLE_NODES ORDER BY strength DESC, last_seen_millis DESC LIMIT ?",
+                "SELECT * FROM $TABLE_NODES WHERE is_muted = 0 ORDER BY is_pinned DESC, strength DESC, last_seen_millis DESC LIMIT ?",
                 arrayOf((limit * 4).toString())
             ).use { c -> while (c.moveToNext()) all.add(c.toKnowledgeNode()) }
             all
@@ -1207,6 +1305,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             SELECT n.id
             FROM $TABLE_NODES n
             WHERE n.type NOT IN (?, ?)
+              AND n.source != '${KnowledgeSource.USER_VERIFIED.id}'
+              AND n.is_pinned = 0
               AND NOT EXISTS (
                   SELECT 1 FROM $TABLE_EDGES e
                   WHERE (e.source_id = n.id AND e.target_id LIKE 'media:%')
@@ -1312,6 +1412,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             val nextNode = existing.copy(
                 label = cleanLabel,
                 summary = finalSummary,
+                source = KnowledgeSource.USER_VERIFIED,
+                confidence = max(existing.confidence, 0.98f),
                 updatedAtMillis = now
             )
             db.insertWithOnConflict(TABLE_NODES, null, nextNode.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
@@ -1419,6 +1521,13 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 target.summary.isNotBlank() -> target.summary
                 else -> source.summary
             }
+            val mergedSource = if (target.source == KnowledgeSource.USER_VERIFIED ||
+                source.source == KnowledgeSource.USER_VERIFIED
+            ) {
+                KnowledgeSource.USER_VERIFIED
+            } else {
+                KnowledgeSource.AUTO_EXTRACTED
+            }
             val updatedTarget = target.copy(
                 summary = mergedSummary,
                 strength = KnowledgeMemoryDynamics.reinforceStrength(
@@ -1435,9 +1544,33 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                     else -> source.firstSeenMillis
                 },
                 lastSeenMillis = max(target.lastSeenMillis, source.lastSeenMillis),
-                updatedAtMillis = now
+                updatedAtMillis = now,
+                source = mergedSource,
+                isPinned = target.isPinned || source.isPinned
             )
             db.insertWithOnConflict(TABLE_NODES, null, updatedTarget.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+
+            // Rewrite any kg_insights.related_node_ids_json references from sourceNodeId -> targetNodeId
+            val insightRewrites = ArrayList<Pair<String, String>>()
+            db.rawQuery(
+                "SELECT id, related_node_ids_json FROM $TABLE_INSIGHTS WHERE related_node_ids_json LIKE ?",
+                arrayOf("%$sourceNodeId%")
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val insId = c.getString(0) ?: continue
+                    val rawJson = c.getString(1) ?: continue
+                    val ids = parseJsonStringList(rawJson)
+                    if (sourceNodeId in ids) {
+                        val rewritten = ids.map { if (it == sourceNodeId) targetNodeId else it }.distinct()
+                        insightRewrites.add(insId to JSONArray(rewritten).toString())
+                    }
+                }
+            }
+            for ((insId, newJson) in insightRewrites) {
+                val insCv = ContentValues().apply { put("related_node_ids_json", newJson) }
+                db.update(TABLE_INSIGHTS, insCv, "id = ?", arrayOf(insId))
+            }
+
             db.delete(TABLE_NODES, "id = ?", arrayOf(sourceNodeId))
             rebuildFtsIndex(db)
             merged = true
@@ -1475,6 +1608,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             put("updated_at_millis", insight.updatedAtMillis)
             put("is_pinned", if (insight.isPinned) 1 else 0)
             put("is_user_authored", if (insight.isUserAuthored) 1 else 0)
+            put("source", insight.source.id)
+            put("is_muted", if (insight.isMuted) 1 else 0)
         }
         db.insertWithOnConflict(TABLE_INSIGHTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -1484,6 +1619,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         readableDatabase.rawQuery(
             """
             SELECT * FROM $TABLE_INSIGHTS
+            WHERE is_muted = 0
             ORDER BY is_pinned DESC, is_user_authored DESC, updated_at_millis DESC
             LIMIT ?
             """.trimIndent(),
@@ -1492,6 +1628,439 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             while (c.moveToNext()) list.add(c.toKnowledgeInsight())
         }
         return list
+    }
+
+    // -------------------------------------------------------------------------
+    // Human-in-the-Loop FactOverride / PinnedMemory & Background Pruning APIs
+    // -------------------------------------------------------------------------
+
+    @Synchronized
+    fun applyFactOverride(override: FactOverride): Boolean {
+        val now = System.currentTimeMillis()
+        var applied = false
+        runInTransaction { db ->
+            val cv = ContentValues().apply {
+                put("id", override.id)
+                put("target_kind", override.targetKind)
+                put("target_id", override.targetId)
+                put("action", override.action.id)
+                put("source", KnowledgeSource.USER_VERIFIED.id)
+                put("override_label", override.overrideLabel)
+                put("override_body", override.overrideBody)
+                put("reason", override.reason)
+                put("created_at_millis", if (override.createdAtMillis > 0L) override.createdAtMillis else now)
+                put("updated_at_millis", now)
+            }
+            db.insertWithOnConflict(TABLE_FACT_OVERRIDES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+
+            when (override.targetKind.lowercase(Locale.ROOT)) {
+                "media" -> {
+                    val mediaNodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, override.targetId)
+                    when (override.action) {
+                        FactOverrideAction.MUTE -> {
+                            deleteMediaRowsInternal(db, listOf(override.targetId))
+                            pruneOrphanedAutoEntities(db)
+                            rebuildFtsIndex(db)
+                            applied = true
+                        }
+                        FactOverrideAction.PIN -> {
+                            val existing = getNodeInternal(db, mediaNodeId)
+                            if (existing != null) {
+                                val updated = existing.copy(
+                                    source = KnowledgeSource.USER_VERIFIED,
+                                    isPinned = true,
+                                    updatedAtMillis = now
+                                )
+                                db.insertWithOnConflict(TABLE_NODES, null, updated.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+                            }
+                            applied = true
+                        }
+                        FactOverrideAction.EDIT -> {
+                            val label = override.overrideLabel?.trim().orEmpty()
+                            val body = override.overrideBody?.trim().orEmpty()
+                            val existing = getNodeInternal(db, mediaNodeId)
+                            val mediaNode = if (existing != null) {
+                                existing.copy(
+                                    label = label.ifBlank { existing.label },
+                                    summary = body.ifBlank { existing.summary },
+                                    source = KnowledgeSource.USER_VERIFIED,
+                                    confidence = max(existing.confidence, 0.99f),
+                                    updatedAtMillis = now
+                                )
+                            } else {
+                                KnowledgeNode(
+                                    id = mediaNodeId,
+                                    type = KnowledgeNodeType.MEDIA,
+                                    canonicalKey = override.targetId,
+                                    label = label.ifBlank { override.targetId.substringAfterLast('/') },
+                                    summary = body,
+                                    strength = 2.0f,
+                                    confidence = 0.99f,
+                                    evidenceCount = 1,
+                                    firstSeenMillis = now,
+                                    lastSeenMillis = now,
+                                    updatedAtMillis = now,
+                                    source = KnowledgeSource.USER_VERIFIED
+                                )
+                            }
+                            db.insertWithOnConflict(TABLE_NODES, null, mediaNode.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+                            applied = true
+                        }
+                    }
+                }
+                "node" -> {
+                    val existing = getNodeInternal(db, override.targetId)
+                    if (existing != null) {
+                        val updated = when (override.action) {
+                            FactOverrideAction.EDIT -> existing.copy(
+                                label = override.overrideLabel?.trim()?.takeIf { it.isNotBlank() } ?: existing.label,
+                                summary = override.overrideBody?.trim() ?: existing.summary,
+                                source = KnowledgeSource.USER_VERIFIED,
+                                confidence = max(existing.confidence, 0.99f),
+                                updatedAtMillis = now
+                            )
+                            FactOverrideAction.PIN -> existing.copy(
+                                source = KnowledgeSource.USER_VERIFIED,
+                                isPinned = true,
+                                updatedAtMillis = now
+                            )
+                            FactOverrideAction.MUTE -> existing.copy(
+                                source = KnowledgeSource.USER_VERIFIED,
+                                isMuted = true,
+                                isPinned = false,
+                                updatedAtMillis = now
+                            )
+                        }
+                        db.insertWithOnConflict(TABLE_NODES, null, updated.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+                        syncNodeFts(db, updated)
+                        applied = true
+                    }
+                }
+                "insight" -> {
+                    val upd = ContentValues().apply {
+                        put("source", KnowledgeSource.USER_VERIFIED.id)
+                        put("updated_at_millis", now)
+                        when (override.action) {
+                            FactOverrideAction.EDIT -> {
+                                override.overrideLabel?.trim()?.takeIf { it.isNotBlank() }?.let { put("title", it) }
+                                override.overrideBody?.trim()?.let { put("body", it) }
+                            }
+                            FactOverrideAction.PIN -> put("is_pinned", 1)
+                            FactOverrideAction.MUTE -> {
+                                put("is_muted", 1)
+                                put("is_pinned", 0)
+                            }
+                        }
+                    }
+                    applied = db.update(TABLE_INSIGHTS, upd, "id = ?", arrayOf(override.targetId)) > 0
+                }
+                "claim" -> {
+                    val upd = ContentValues().apply {
+                        put("source", KnowledgeSource.USER_VERIFIED.id)
+                        override.overrideBody?.trim()?.takeIf { it.isNotBlank() }?.let { put("claim_text", it) }
+                    }
+                    applied = if (override.action == FactOverrideAction.MUTE) {
+                        db.delete(TABLE_CLAIMS, "id = ?", arrayOf(override.targetId)) > 0
+                    } else {
+                        db.update(TABLE_CLAIMS, upd, "id = ?", arrayOf(override.targetId)) > 0
+                    }
+                }
+            }
+
+            if (applied) {
+                recordEvolutionEvent(
+                    eventType = KnowledgeEvolutionType.USER_CORRECTION,
+                    summary = override.reason.ifBlank {
+                        "User verified ${override.action.id} on ${override.targetKind}"
+                    },
+                    nodeId = override.targetId.takeIf { override.targetKind == "node" },
+                    timestampMillis = now,
+                    db = db
+                )
+            }
+        }
+        if (applied) KnowledgeGraphEvents.notifyUpdated(override.targetId)
+        return applied
+    }
+
+    /**
+     * Records a user-verified fact directly on a media item (e.g., "This whiteboard is from Neurology ward"),
+     * ensuring it is protected from automated re-indexing overwrites and optionally pinned.
+     */
+    @Synchronized
+    fun upsertUserVerifiedFactForMedia(
+        mediaUri: String,
+        factText: String,
+        conceptLabel: String? = null,
+        pin: Boolean = false
+    ): KnowledgeClaim {
+        val cleanFact = factText.trim()
+        val now = System.currentTimeMillis()
+        val hash = KnowledgeMemoryDynamics.sha256Hex("$mediaUri|$cleanFact").take(12)
+        val evidenceId = "ev_user_$hash"
+        val claimId = "cl_user_$hash"
+        val mediaNodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, mediaUri)
+
+        var createdClaim: KnowledgeClaim? = null
+        runInTransaction { db ->
+            val existingMedia = getNodeInternal(db, mediaNodeId)
+            val mediaNode = if (existingMedia != null) {
+                existingMedia.copy(
+                    summary = cleanFact,
+                    source = KnowledgeSource.USER_VERIFIED,
+                    isPinned = existingMedia.isPinned || pin,
+                    confidence = 0.99f,
+                    updatedAtMillis = now
+                )
+            } else {
+                KnowledgeNode(
+                    id = mediaNodeId,
+                    type = KnowledgeNodeType.MEDIA,
+                    canonicalKey = mediaUri,
+                    label = conceptLabel?.trim()?.takeIf { it.isNotBlank() } ?: mediaUri.substringAfterLast('/'),
+                    summary = cleanFact,
+                    strength = 2.0f,
+                    confidence = 0.99f,
+                    evidenceCount = 1,
+                    firstSeenMillis = now,
+                    lastSeenMillis = now,
+                    updatedAtMillis = now,
+                    source = KnowledgeSource.USER_VERIFIED,
+                    isPinned = pin
+                )
+            }
+            db.insertWithOnConflict(TABLE_NODES, null, mediaNode.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+
+            var subjectNodeId = mediaNodeId
+            val cleanConcept = conceptLabel?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanConcept != null) {
+                val conceptId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, cleanConcept)
+                val existingConcept = getNodeInternal(db, conceptId)
+                val conceptNode = (existingConcept ?: KnowledgeNode(
+                    id = conceptId,
+                    type = KnowledgeNodeType.CONCEPT,
+                    canonicalKey = KnowledgeMemoryDynamics.normalizeCanonicalKey(cleanConcept),
+                    label = cleanConcept,
+                    summary = cleanFact,
+                    strength = 2.5f,
+                    confidence = 0.99f,
+                    evidenceCount = 1,
+                    firstSeenMillis = now,
+                    lastSeenMillis = now,
+                    updatedAtMillis = now
+                )).copy(
+                    label = cleanConcept,
+                    summary = cleanFact,
+                    source = KnowledgeSource.USER_VERIFIED,
+                    isPinned = (existingConcept?.isPinned == true) || pin,
+                    confidence = 0.99f,
+                    updatedAtMillis = now
+                )
+                db.insertWithOnConflict(TABLE_NODES, null, conceptNode.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+                syncNodeFts(db, conceptNode)
+                upsertAndReinforceEdge(
+                    sourceId = mediaNodeId,
+                    targetId = conceptNode.id,
+                    relationType = KnowledgeRelationType.ABOUT,
+                    signalConfidence = 0.99f,
+                    weightDelta = 1.2f,
+                    observedAtMillis = now,
+                    contextNote = cleanFact.take(120),
+                    db = db
+                )
+                subjectNodeId = conceptNode.id
+            }
+
+            val evidence = KnowledgeEvidence(
+                id = evidenceId,
+                mediaUri = mediaUri,
+                modality = KnowledgeModality.USER_NOTE,
+                quote = cleanFact.take(240),
+                extractorVersion = "user_verified",
+                confidence = 0.99f,
+                observedAtMillis = now
+            )
+            val claim = KnowledgeClaim(
+                id = claimId,
+                mediaUri = mediaUri,
+                subjectNodeId = subjectNodeId,
+                predicate = "user_verified_context",
+                objectNodeId = null,
+                objectText = cleanConcept.orEmpty(),
+                claimText = cleanFact.take(320),
+                evidenceId = evidenceId,
+                confidence = 0.99f,
+                observedAtMillis = now,
+                source = KnowledgeSource.USER_VERIFIED
+            )
+            db.insertWithOnConflict(TABLE_EVIDENCE, null, evidence.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            db.insertWithOnConflict(TABLE_CLAIMS, null, claim.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+            syncClaimFts(db, claim, evidence.quote)
+
+            val ovCv = ContentValues().apply {
+                put("id", "ov_edit_media_$hash")
+                put("target_kind", "media")
+                put("target_id", mediaUri)
+                put("action", FactOverrideAction.EDIT.id)
+                put("source", KnowledgeSource.USER_VERIFIED.id)
+                put("override_label", cleanConcept)
+                put("override_body", cleanFact)
+                put("reason", cleanFact)
+                put("created_at_millis", now)
+                put("updated_at_millis", now)
+            }
+            db.insertWithOnConflict(TABLE_FACT_OVERRIDES, null, ovCv, SQLiteDatabase.CONFLICT_REPLACE)
+            createdClaim = claim
+        }
+        KnowledgeGraphEvents.notifyUpdated(mediaUri)
+        return createdClaim!!
+    }
+
+    fun getFactOverrides(targetKind: String? = null, targetId: String? = null): List<FactOverride> {
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (!targetKind.isNullOrBlank()) {
+            clauses.add("target_kind = ?")
+            args.add(targetKind)
+        }
+        if (!targetId.isNullOrBlank()) {
+            clauses.add("target_id = ?")
+            args.add(targetId)
+        }
+        val where = if (clauses.isEmpty()) "" else "WHERE ${clauses.joinToString(" AND ")}"
+        val list = ArrayList<FactOverride>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM $TABLE_FACT_OVERRIDES $where ORDER BY updated_at_millis DESC",
+            if (args.isEmpty()) null else args.toTypedArray()
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    FactOverride(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        targetKind = c.getString(c.getColumnIndexOrThrow("target_kind")),
+                        targetId = c.getString(c.getColumnIndexOrThrow("target_id")),
+                        action = FactOverrideAction.fromId(c.getString(c.getColumnIndexOrThrow("action"))),
+                        source = KnowledgeSource.fromId(c.getString(c.getColumnIndexOrThrow("source"))),
+                        overrideLabel = c.getColumnIndex("override_label").takeIf { it >= 0 && !c.isNull(it) }?.let { c.getString(it) },
+                        overrideBody = c.getColumnIndex("override_body").takeIf { it >= 0 && !c.isNull(it) }?.let { c.getString(it) },
+                        reason = c.getString(c.getColumnIndexOrThrow("reason")),
+                        createdAtMillis = c.getLong(c.getColumnIndexOrThrow("created_at_millis")),
+                        updatedAtMillis = c.getLong(c.getColumnIndexOrThrow("updated_at_millis"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getMutedMediaUris(): Set<String> {
+        val set = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT target_id FROM $TABLE_FACT_OVERRIDES WHERE target_kind = 'media' AND action = ?",
+            arrayOf(FactOverrideAction.MUTE.id)
+        ).use { c ->
+            while (c.moveToNext()) set.add(c.getString(0))
+        }
+        return set
+    }
+
+    fun isMediaMuted(mediaUri: String): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM $TABLE_FACT_OVERRIDES WHERE target_kind = 'media' AND target_id = ? AND action = ? LIMIT 1",
+            arrayOf(mediaUri, FactOverrideAction.MUTE.id)
+        ).use { c -> return c.moveToFirst() }
+    }
+
+    @Synchronized
+    fun unmuteMedia(mediaUri: String) {
+        runInTransaction { db ->
+            db.delete(
+                TABLE_FACT_OVERRIDES,
+                "target_kind = 'media' AND target_id = ? AND action = ?",
+                arrayOf(mediaUri, FactOverrideAction.MUTE.id)
+            )
+        }
+        KnowledgeGraphEvents.notifyUpdated(mediaUri)
+    }
+
+    @Synchronized
+    fun updateInsight(insightId: String, newTitle: String, newBody: String): Boolean =
+        applyFactOverride(
+            FactOverride(
+                id = "ov_edit_insight_$insightId",
+                targetKind = "insight",
+                targetId = insightId,
+                action = FactOverrideAction.EDIT,
+                overrideLabel = newTitle.trim(),
+                overrideBody = newBody.trim(),
+                reason = "Edited insight"
+            )
+        )
+
+    @Synchronized
+    fun muteInsight(insightId: String): Boolean =
+        applyFactOverride(
+            FactOverride(
+                id = "ov_mute_insight_$insightId",
+                targetKind = "insight",
+                targetId = insightId,
+                action = FactOverrideAction.MUTE,
+                reason = "Muted insight from knowledge graph"
+            )
+        )
+
+    @Synchronized
+    fun toggleNodePinned(nodeId: String): Boolean {
+        var nextPinned = false
+        runInTransaction { db ->
+            val existing = getNodeInternal(db, nodeId) ?: return@runInTransaction
+            nextPinned = !existing.isPinned
+            val updated = existing.copy(
+                isPinned = nextPinned,
+                source = KnowledgeSource.USER_VERIFIED,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            db.insertWithOnConflict(TABLE_NODES, null, updated.toContentValues(), SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        KnowledgeGraphEvents.notifyUpdated(nodeId)
+        return nextPinned
+    }
+
+    /**
+     * Background synaptic pruning: removes unreinforced one-off noise nodes that have decayed
+     * below [minActivation] after [minAgeDays]. Never deletes USER_VERIFIED, pinned, MEDIA, or NOTE nodes.
+     */
+    @Synchronized
+    fun pruneDecayedNoiseNodes(
+        minActivation: Float = 0.38f,
+        minAgeDays: Long = 30L,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        val candidates = ArrayList<String>()
+        runInTransaction { db ->
+            db.rawQuery(
+                "SELECT * FROM $TABLE_NODES WHERE type NOT IN (?, ?) AND source != ? AND is_pinned = 0 AND evidence_count <= 1 AND access_count = 0",
+                arrayOf(KnowledgeNodeType.MEDIA.id, KnowledgeNodeType.NOTE.id, KnowledgeSource.USER_VERIFIED.id)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val node = c.toKnowledgeNode()
+                    if (KnowledgeMemoryDynamics.isPrunableNoise(node, minActivation, minAgeDays, nowMillis)) {
+                        candidates.add(node.id)
+                    }
+                }
+            }
+            if (candidates.isNotEmpty()) {
+                candidates.chunked(400).forEach { chunk ->
+                    val ph = chunk.joinToString(",") { "?" }
+                    val arr = chunk.toTypedArray()
+                    db.delete(TABLE_EDGES, "source_id IN ($ph) OR target_id IN ($ph)", arr + arr)
+                    db.delete(TABLE_ALIASES, "node_id IN ($ph)", arr)
+                    db.delete(TABLE_NODES, "id IN ($ph)", arr)
+                }
+                rebuildFtsIndex(db)
+            }
+        }
+        return candidates.size
     }
 
     @Synchronized
@@ -1667,6 +2236,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         put("last_seen_millis", lastSeenMillis)
         put("last_accessed_millis", lastAccessedMillis)
         put("updated_at_millis", updatedAtMillis)
+        put("source", source.id)
+        put("is_pinned", if (isPinned) 1 else 0)
+        put("is_muted", if (isMuted) 1 else 0)
     }
 
     private fun KnowledgeEdge.toContentValues(): ContentValues = ContentValues().apply {
@@ -1703,6 +2275,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         put("evidence_id", evidenceId)
         put("confidence", confidence)
         put("observed_at_millis", observedAtMillis)
+        put("source", source.id)
     }
 
     private fun Cursor.toKnowledgeNode(): KnowledgeNode = KnowledgeNode(
@@ -1719,7 +2292,10 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         firstSeenMillis = getLong(getColumnIndexOrThrow("first_seen_millis")),
         lastSeenMillis = getLong(getColumnIndexOrThrow("last_seen_millis")),
         lastAccessedMillis = getLong(getColumnIndexOrThrow("last_accessed_millis")),
-        updatedAtMillis = getLong(getColumnIndexOrThrow("updated_at_millis"))
+        updatedAtMillis = getLong(getColumnIndexOrThrow("updated_at_millis")),
+        source = getColumnIndex("source").takeIf { it >= 0 && !isNull(it) }?.let { KnowledgeSource.fromId(getString(it)) } ?: KnowledgeSource.AUTO_EXTRACTED,
+        isPinned = getColumnIndex("is_pinned").takeIf { it >= 0 }?.let { getInt(it) == 1 } ?: false,
+        isMuted = getColumnIndex("is_muted").takeIf { it >= 0 }?.let { getInt(it) == 1 } ?: false
     )
 
     private fun Cursor.toKnowledgeEdge(): KnowledgeEdge = KnowledgeEdge(
@@ -1756,7 +2332,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             claimText = getString(getColumnIndexOrThrow("claim_text")),
             evidenceId = getString(getColumnIndexOrThrow("evidence_id")),
             confidence = getFloat(getColumnIndexOrThrow("confidence")),
-            observedAtMillis = getLong(getColumnIndexOrThrow("observed_at_millis"))
+            observedAtMillis = getLong(getColumnIndexOrThrow("observed_at_millis")),
+            source = getColumnIndex("source").takeIf { it >= 0 && !isNull(it) }?.let { KnowledgeSource.fromId(getString(it)) } ?: KnowledgeSource.AUTO_EXTRACTED
         )
         val modIdx = getColumnIndex("modality")
         val evidence = if (modIdx >= 0 && !isNull(modIdx)) {
@@ -1792,7 +2369,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         createdAtMillis = getLong(getColumnIndexOrThrow("created_at_millis")),
         updatedAtMillis = getLong(getColumnIndexOrThrow("updated_at_millis")),
         isPinned = getInt(getColumnIndexOrThrow("is_pinned")) == 1,
-        isUserAuthored = getInt(getColumnIndexOrThrow("is_user_authored")) == 1
+        isUserAuthored = getInt(getColumnIndexOrThrow("is_user_authored")) == 1,
+        source = getColumnIndex("source").takeIf { it >= 0 && !isNull(it) }?.let { KnowledgeSource.fromId(getString(it)) } ?: KnowledgeSource.AUTO_EXTRACTED,
+        isMuted = getColumnIndex("is_muted").takeIf { it >= 0 }?.let { getInt(it) == 1 } ?: false
     )
 
     private fun parseJsonStringList(raw: String?): List<String> {
@@ -1810,7 +2389,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DB_NAME = "emre_knowledge_graph.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE_NODES = "kg_nodes"
         private const val TABLE_EDGES = "kg_edges"
         private const val TABLE_EVIDENCE = "kg_evidence"
@@ -1821,6 +2400,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         private const val TABLE_EVOLUTION = "kg_evolution_log"
         private const val TABLE_INGESTED = "kg_ingested_media"
         private const val TABLE_FTS = "kg_fts"
+        private const val TABLE_FACT_OVERRIDES = "kg_fact_overrides"
         private val FTS_RESERVED_OPERATORS = setOf("and", "or", "not", "near")
 
         const val MODE_OFFLINE = "offline"

@@ -516,6 +516,8 @@ fun KnowledgeScreen(
             onConceptClick = { node -> viewModel.inspectNode(node.id) },
             onTogglePin = { viewModel.toggleInsightPin(it) },
             onDeleteInsight = { viewModel.deleteInsight(it) },
+            onEditInsight = { id, title, body -> viewModel.editInsight(id, title, body) },
+            onMuteInsight = { viewModel.muteInsight(it) },
             onInspectFirstNode = { insight ->
                 insight.relatedNodeIds.firstOrNull()?.let { viewModel.inspectNode(it) }
             },

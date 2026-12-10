@@ -69,6 +69,9 @@ class IndexingResumeWorker(
                     IndexingForegroundService.TASK_SEMANTIC -> {
                         IndexingForegroundService.startSemantic(applicationContext, rescanAll = false)
                     }
+                    IndexingForegroundService.TASK_KNOWLEDGE -> {
+                        IndexingForegroundService.startKnowledge(applicationContext, rescanAll = false)
+                    }
                 }
                 remaining.remove(task)
             }

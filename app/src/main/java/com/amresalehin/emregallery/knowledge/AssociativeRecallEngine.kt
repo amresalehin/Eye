@@ -288,32 +288,44 @@ class AssociativeRecallEngine(
             }
         }
 
-        // Spread 1 hop through shared People, Episode, Concepts, and Place to find related memories
+        // Spread 1 hop through shared People, Episode, Concepts, and Place to find conceptually linked memories,
+        // giving an explicit associative boost to cross-year connections (same person, topic, or place across years).
+        val focusMediaNode = store.getNode(mediaNodeId)
+        val focusYear = extractYear(focusMediaNode?.lastSeenMillis ?: 0L)
+        val mutedUris = store.getMutedMediaUris()
         val bridgeNodes = buildList {
-            episode?.let { add(it to 1.25f) }
-            people.take(4).forEach { add(it to 1.15f) }
-            concepts.sortedByDescending { it.effectiveActivation(nowMillis) }.take(5).forEach { add(it to 1.0f) }
-            place?.let { add(it to 0.85f) }
+            episode?.takeUnless { it.isMuted }?.let { add(it to 1.25f) }
+            people.filterNot { it.isMuted }.take(4).forEach { add(it to 1.20f) }
+            concepts.filterNot { it.isMuted }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(6).forEach { add(it to 1.05f) }
+            place?.takeUnless { it.isMuted }?.let { add(it to 0.90f) }
         }
 
         for ((bridge, bridgePriority) in bridgeNodes) {
-            val bridgeNeighbors = store.getNeighbors(bridge.id, limit = 50)
+            val bridgeNeighbors = store.getNeighbors(bridge.id, limit = 60)
             val dampening = KnowledgeMemoryDynamics.hubDampening(bridgeNeighbors.size)
             for (conn in bridgeNeighbors) {
                 if (conn.node.type != KnowledgeNodeType.MEDIA || conn.node.id == mediaNodeId) continue
-                val propagated = bridgePriority * dampening * conn.edge.effectiveWeight(nowMillis)
+                if (conn.node.isMuted || conn.node.canonicalKey in mutedUris) continue
+                val candidateYear = extractYear(conn.node.lastSeenMillis)
+                val yearGap = if (focusYear > 0 && candidateYear > 0) abs(focusYear - candidateYear) else 0
+                val crossYearMultiplier = if (yearGap >= 1 && bridge.type != KnowledgeNodeType.EPISODE) 1.45f else 1.0f
+                val propagated = bridgePriority * dampening * conn.edge.effectiveWeight(nowMillis) * crossYearMultiplier
+                val yearSuffix = if (yearGap >= 1) " · $candidateYear" else ""
                 val reason = when (bridge.type) {
                     KnowledgeNodeType.EPISODE -> "Same chapter · ${bridge.label}"
-                    KnowledgeNodeType.PERSON -> "With ${bridge.label}"
-                    KnowledgeNodeType.PLACE -> "Also in ${bridge.label}"
-                    KnowledgeNodeType.CONCEPT -> "Shared topic · ${bridge.label}"
-                    else -> "Connected via ${bridge.label}"
+                    KnowledgeNodeType.PERSON -> "With ${bridge.label}$yearSuffix"
+                    KnowledgeNodeType.PLACE -> "Also in ${bridge.label}$yearSuffix"
+                    KnowledgeNodeType.CONCEPT -> "Shared topic · ${bridge.label}$yearSuffix"
+                    else -> "Connected via ${bridge.label}$yearSuffix"
                 }
                 val existing = relatedMediaScores[conn.node.id]
                 if (existing == null) {
                     relatedMediaScores[conn.node.id] = MutableActivation(conn.node, propagated, 2, reason)
                 } else {
                     existing.score += propagated * 0.75f
+                    if (yearGap >= 1 && !existing.reason.contains("$candidateYear")) {
+                        existing.reason = reason
+                    }
                 }
             }
         }
@@ -340,7 +352,7 @@ class AssociativeRecallEngine(
                     val oneDayMillis = 86_400_000L
                     for (hit in hits) {
                         val hitId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, hit.mediaUri)
-                        if (hitId == mediaNodeId) continue
+                        if (hitId == mediaNodeId || hit.mediaUri in mutedUris) continue
                         val hitNode = hitNodes[hitId] ?: continue
                         val gap = if (focusTs > 0L && hitNode.lastSeenMillis > 0L) abs(focusTs - hitNode.lastSeenMillis) else oneDayMillis
                         if (gap < oneDayMillis) continue
@@ -370,13 +382,20 @@ class AssociativeRecallEngine(
 
         return MediaConnectedKnowledge(
             mediaUri = mediaUri,
-            episode = episode,
-            concepts = concepts.distinctBy { it.id }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(8),
-            people = people.distinctBy { it.id }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(6),
-            place = place,
-            notes = notes.distinctBy { it.id }.take(4),
+            episode = episode?.takeUnless { it.isMuted },
+            concepts = concepts.filterNot { it.isMuted }.distinctBy { it.id }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(8),
+            people = people.filterNot { it.isMuted }.distinctBy { it.id }.sortedByDescending { it.effectiveActivation(nowMillis) }.take(6),
+            place = place?.takeUnless { it.isMuted },
+            notes = notes.filterNot { it.isMuted }.distinctBy { it.id }.take(4),
             relatedMedia = relatedMedia
         )
+    }
+
+    private fun extractYear(epochMillis: Long): Int {
+        if (epochMillis <= 0L) return 0
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = epochMillis
+        return cal.get(java.util.Calendar.YEAR)
     }
 
     /**

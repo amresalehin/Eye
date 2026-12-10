@@ -5,6 +5,17 @@ import kotlin.math.*
 /** A GPS point already present in the app's persistent location cache. */
 data class StoryLocation(val latitude: Double, val longitude: Double)
 
+/** Multimodal signals for proactive recall digest generation. */
+data class ProactiveSignalInput(
+    val ocrText: String = "",
+    val aiDescription: String = "",
+    val aiCategory: String = "",
+    val groundedClaims: List<String> = emptyList(),
+    val isPinnedOrVerified: Boolean = false,
+    val isFavorite: Boolean = false,
+    val accessCount: Int = 0
+)
+
 /**
  * Builds event-like memory stories from real signals already available in the library:
  * capture-session continuity, cached GPS, people labels and user tags.
@@ -220,6 +231,103 @@ object MemoryStoryBuilder {
             cos(lat1) * cos(lat2) * sin(deltaLon / 2).pow(2)
         return 2.0 * earthRadiusKm * asin(sqrt(h.coerceIn(0.0, 1.0)))
     }
+
+    /**
+     * Shifts from passive "On This Day" throwbacks to proactive recall digests:
+     * surfaces forgotten Actionable (deadlines, bills, prescriptions, tickets),
+     * Important (whiteboards, lecture/ward notes, pinned/user-verified facts),
+     * and Interesting (high-claim or starred items not revisited) media.
+     */
+    fun buildProactiveDigests(
+        source: List<MediaItem>,
+        signalsByUri: Map<String, ProactiveSignalInput>,
+        mutedUris: Set<String> = emptySet(),
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<StoryGroup> {
+        if (source.isEmpty() || signalsByUri.isEmpty()) return emptyList()
+        val minForgottenAgeMs = 3L * 24L * 60L * 60L * 1000L
+        val fortyFiveDaysMs = 45L * 24L * 60L * 60L * 1000L
+
+        val actionable = mutableListOf<Pair<MediaItem, Float>>()
+        val important = mutableListOf<Pair<MediaItem, Float>>()
+        val interesting = mutableListOf<Pair<MediaItem, Float>>()
+
+        for (item in source) {
+            if (item.isTrashed || item.uri in mutedUris) continue
+            val sig = signalsByUri[item.uri] ?: continue
+            val ts = timestampOf(item)
+            val ageMs = if (ts > 0L && nowMillis > ts) nowMillis - ts else 0L
+            if (ageMs < minForgottenAgeMs && !sig.isPinnedOrVerified) continue
+
+            val corpus = buildString {
+                append(sig.ocrText).append(' ')
+                append(sig.aiDescription).append(' ')
+                append(sig.groundedClaims.joinToString(" "))
+            }.lowercase()
+
+            if (ACTIONABLE_REGEX.containsMatchIn(corpus)) {
+                val score = 1.0f + (if (ageMs <= fortyFiveDaysMs) 0.5f else 0.15f) +
+                    (if (sig.isPinnedOrVerified) 0.4f else 0f)
+                actionable += item to score
+            }
+
+            val normalizedCat = sig.aiCategory.trim().lowercase()
+            if (sig.isPinnedOrVerified || IMPORTANT_REGEX.containsMatchIn(corpus) ||
+                normalizedCat in IMPORTANT_CATEGORIES
+            ) {
+                val score = (if (sig.isPinnedOrVerified) 1.5f else 0.9f) +
+                    (if (sig.isFavorite) 0.3f else 0f) +
+                    (sig.groundedClaims.size * 0.1f)
+                important += item to score
+            }
+
+            if ((sig.groundedClaims.size >= 2 || sig.isFavorite) && sig.accessCount == 0) {
+                val score = 0.6f + (sig.groundedClaims.size * 0.2f) + (if (sig.isFavorite) 0.35f else 0f)
+                interesting += item to score
+            }
+        }
+
+        return buildList {
+            if (actionable.isNotEmpty()) {
+                add(
+                    StoryGroup(
+                        title = "Actionable to revisit",
+                        subtitle = "Deadlines, receipts, prescriptions & follow-ups",
+                        kind = StoryKind.ACTIONABLE_DIGEST,
+                        items = actionable.sortedByDescending { it.second }.take(15).map { it.first }
+                    )
+                )
+            }
+            if (important.isNotEmpty()) {
+                add(
+                    StoryGroup(
+                        title = "Important notes & references",
+                        subtitle = "Whiteboards, study slides & pinned facts",
+                        kind = StoryKind.IMPORTANT_DIGEST,
+                        items = important.sortedByDescending { it.second }.take(15).map { it.first }
+                    )
+                )
+            }
+            if (interesting.isNotEmpty()) {
+                add(
+                    StoryGroup(
+                        title = "Rediscover forgotten highlights",
+                        subtitle = "Rich memories you haven't revisited",
+                        kind = StoryKind.INTERESTING_DIGEST,
+                        items = interesting.sortedByDescending { it.second }.take(15).map { it.first }
+                    )
+                )
+            }
+        }
+    }
+
+    private val ACTIONABLE_REGEX = Regex(
+        "\b(due|deadline|invoice|receipt|total|pay|payment|appointment|follow[ -]?up|prescription|rx|boarding pass|pnr|ticket|warranty|expires?|renew|todo|to-do|reminder)\b"
+    )
+    private val IMPORTANT_REGEX = Regex(
+        "\b(whiteboard|lecture|ward|neurology|diagnosis|differential|protocol|commission|article|amendment|passport|aadhaar|pan|certificate|contract|syllabus)\b"
+    )
+    private val IMPORTANT_CATEGORIES = setOf("document", "whiteboard", "receipt", "slide", "notes", "study_note")
 
     private fun timestampOf(item: MediaItem): Long =
         if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L

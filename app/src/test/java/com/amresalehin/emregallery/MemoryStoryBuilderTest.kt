@@ -2,6 +2,8 @@ package com.amresalehin.emregallery
 
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.MemoryStoryBuilder
+import com.amresalehin.emregallery.data.ProactiveSignalInput
+import com.amresalehin.emregallery.data.StoryKind
 import com.amresalehin.emregallery.data.StoryLocation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -89,5 +91,50 @@ class MemoryStoryBuilderTest {
 
         assertEquals(1, stories.size)
         assertEquals("Birthday Party moments", stories.single().title)
+    }
+
+    @Test
+    fun buildsProactiveDigestsAndExcludesMutedAndFreshMedia() {
+        val now = 1_765_000_000_000L
+        val tenDaysAgo = now - 10L * 24L * 60L * 60L * 1000L
+        val oneHourAgo = now - 60L * 60L * 1000L
+
+        val receipt = item(101L, tenDaysAgo)
+        val whiteboard = item(102L, tenDaysAgo)
+        val mutedMeme = item(103L, tenDaysAgo)
+        val freshReceipt = item(104L, oneHourAgo)
+
+        val signals = mapOf(
+            receipt.uri to ProactiveSignalInput(
+                ocrText = "Electricity bill invoice due 15 Dec total Rs 2450",
+                aiCategory = "receipt"
+            ),
+            whiteboard.uri to ProactiveSignalInput(
+                aiDescription = "Neurology ward whiteboard differential diagnosis",
+                groundedClaims = listOf("Whiteboard from Neurology ward", "Differential diagnosis protocol"),
+                isPinnedOrVerified = true
+            ),
+            mutedMeme.uri to ProactiveSignalInput(
+                ocrText = "invoice deadline meme"
+            ),
+            freshReceipt.uri to ProactiveSignalInput(
+                ocrText = "receipt due tomorrow"
+            )
+        )
+
+        val digests = MemoryStoryBuilder.buildProactiveDigests(
+            source = listOf(receipt, whiteboard, mutedMeme, freshReceipt),
+            signalsByUri = signals,
+            mutedUris = setOf(mutedMeme.uri),
+            nowMillis = now
+        )
+
+        val actionable = digests.first { it.kind == StoryKind.ACTIONABLE_DIGEST }
+        val important = digests.first { it.kind == StoryKind.IMPORTANT_DIGEST }
+        val interesting = digests.first { it.kind == StoryKind.INTERESTING_DIGEST }
+
+        assertEquals(listOf(receipt.uri), actionable.items.map { it.uri })
+        assertTrue(whiteboard.uri in important.items.map { it.uri })
+        assertEquals(listOf(whiteboard.uri), interesting.items.map { it.uri })
     }
 }

@@ -104,11 +104,14 @@ internal fun KnowledgeInsightStackDetailScreen(
     onOpenMedia: (MediaItem) -> Unit,
     onTogglePin: () -> Unit,
     onExploreNode: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onEditInsight: ((String, String) -> Unit)? = null,
+    onMuteInsight: (() -> Unit)? = null
 ) {
     val isDark = isSystemInDarkTheme()
     var menuExpanded by remember { mutableStateOf(false) }
     var isDrawerExpanded by remember { mutableStateOf(true) }
+    var showEditDialog by remember(insight.id) { mutableStateOf(false) }
 
     var currentIndex by remember(insight.id) { mutableIntStateOf(0) }
     val activeIndex = currentIndex.coerceIn(0, (previewMedia.size - 1).coerceAtLeast(0))
@@ -198,6 +201,16 @@ internal fun KnowledgeInsightStackDetailScreen(
                                 }
                             )
                         }
+                        if (onEditInsight != null) {
+                            DropdownMenuItem(
+                                text = { Text("Edit / Verify fact") },
+                                leadingIcon = { Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showEditDialog = true
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(if (insight.isPinned) "Unpin" else "Pin") },
                             leadingIcon = { Icon(Icons.Default.PushPin, null, modifier = Modifier.size(18.dp)) },
@@ -206,6 +219,16 @@ internal fun KnowledgeInsightStackDetailScreen(
                                 onTogglePin()
                             }
                         )
+                        if (onMuteInsight != null) {
+                            DropdownMenuItem(
+                                text = { Text("Mute from graph") },
+                                leadingIcon = { Icon(Icons.Default.VisibilityOff, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onMuteInsight()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete") },
                             leadingIcon = { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)) },
@@ -390,7 +413,10 @@ internal fun KnowledgeInsightStackDetailScreen(
                                 text = insight.body,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                lineHeight = 20.sp
+                                lineHeight = 20.sp,
+                                modifier = Modifier.clickable(enabled = onEditInsight != null) {
+                                    showEditDialog = true
+                                }
                             )
                         }
 
@@ -468,6 +494,49 @@ internal fun KnowledgeInsightStackDetailScreen(
                 }
             }
         }
+
+        if (showEditDialog && onEditInsight != null) {
+            var editedTitle by remember(insight.id) { mutableStateOf(insight.title) }
+            var editedBody by remember(insight.id) { mutableStateOf(insight.body) }
+            AlertDialog(
+                onDismissRequest = { showEditDialog = false },
+                title = { Text("Edit Verified Insight") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = editedTitle,
+                            onValueChange = { editedTitle = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = editedBody,
+                            onValueChange = { editedBody = it },
+                            label = { Text("Details") },
+                            minLines = 3,
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onEditInsight(editedTitle.trim(), editedBody.trim())
+                            showEditDialog = false
+                        }
+                    ) {
+                        Text("Save Verified")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEditDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -488,6 +557,8 @@ internal fun KnowledgeUnifiedInsightsScreen(
     onConceptClick: (KnowledgeNode) -> Unit,
     onTogglePin: (String) -> Unit,
     onDeleteInsight: (String) -> Unit,
+    onEditInsight: ((String, String, String) -> Unit)? = null,
+    onMuteInsight: ((String) -> Unit)? = null,
     onInspectFirstNode: (KnowledgeInsight) -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit
@@ -638,6 +709,15 @@ internal fun KnowledgeUnifiedInsightsScreen(
                 onDelete = {
                     openedInsightId = null
                     onDeleteInsight(openedInsight.id)
+                },
+                onEditInsight = onEditInsight?.let { edit ->
+                    { title, body -> edit(openedInsight.id, title, body) }
+                },
+                onMuteInsight = onMuteInsight?.let { mute ->
+                    {
+                        openedInsightId = null
+                        mute(openedInsight.id)
+                    }
                 }
             )
         }

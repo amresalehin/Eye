@@ -87,6 +87,8 @@ object KnowledgeGraphEngine {
             KnowledgeGraphStore.MODE_OFFLINE
         }
     ): Boolean {
+        // Respect user-muted media overrides so ignored memes/screenshots never re-enter the graph.
+        if (store.isMediaMuted(item.uri)) return false
         val cleanPeople = peopleNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val cleanAlbums = albumNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val cleanCustomTags = customTags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -578,13 +580,17 @@ object KnowledgeGraphEngine {
         val appCtx = context.applicationContext
         val store = KnowledgeGraphStore.getInstance(appCtx)
 
-        val validUris = media.mapTo(HashSet(media.size)) { it.uri }
+        val mutedUris = store.getMutedMediaUris()
+        val validUris = media.asSequence()
+            .filterNot { it.uri in mutedUris }
+            .mapTo(HashSet(media.size)) { it.uri }
         store.pruneRemovedMedia(validUris)
 
+        val unmutedMedia = if (mutedUris.isEmpty()) media else media.filterNot { it.uri in mutedUris }
         val targetMedia = if (folderScoped) {
-            KnowledgeIndexingSettings.filterMediaForKnowledgeIndexing(appCtx, media) { it.relativePath }
+            KnowledgeIndexingSettings.filterMediaForKnowledgeIndexing(appCtx, unmutedMedia) { it.relativePath }
         } else {
-            media
+            unmutedMedia
         }
 
         if (rescanAll) {

@@ -372,6 +372,44 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun editInsight(insightId: String, newTitle: String, newBody: String) {
+        if (newTitle.isBlank() && newBody.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (store.updateInsight(insightId, newTitle, newBody)) {
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(statusMessage = "Saved verified insight") }
+                }
+                refreshGraphSnapshot()
+            }
+        }
+    }
+
+    fun muteInsight(insightId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (store.muteInsight(insightId)) {
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(statusMessage = "Muted insight from knowledge graph") }
+                }
+                refreshGraphSnapshot()
+            }
+        }
+    }
+
+    fun toggleNodePin(nodeId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pinned = store.toggleNodePinned(nodeId)
+            withContext(Dispatchers.Main) {
+                _uiState.update {
+                    it.copy(statusMessage = if (pinned) "Pinned memory node" else "Unpinned memory node")
+                }
+            }
+            if (_uiState.value.inspectedNode?.node?.id == nodeId) {
+                inspectNode(nodeId)
+            }
+            refreshGraphSnapshot()
+        }
+    }
+
     fun deleteInsight(insightId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             store.deleteInsight(insightId)

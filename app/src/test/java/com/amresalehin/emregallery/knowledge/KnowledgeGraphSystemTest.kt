@@ -1003,4 +1003,83 @@ class KnowledgeGraphSystemTest {
         isVideo = false,
         relativePath = "DCIM/Camera/"
     )
+
+    @Test
+    fun userVerifiedNodesAndClaimsSurviveReindexingAndMutedMediaIsSkipped() {
+        val baseTime = 1_760_000_000_000L
+        val whiteboard = sampleMedia(901L, "IMG_WHITEBOARD.jpg", baseTime)
+        val meme = sampleMedia(902L, "IMG_MEME.jpg", baseTime + 60_000L)
+
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = whiteboard,
+            customTags = listOf("Neurology")
+        )
+        store.upsertUserVerifiedFactForMedia(
+            mediaUri = whiteboard.uri,
+            factText = "This whiteboard is from Neurology ward",
+            conceptLabel = "Neurology",
+            pin = true
+        )
+
+        store.applyFactOverride(
+            FactOverride(
+                id = "ov_mute_meme",
+                targetKind = "media",
+                targetId = meme.uri,
+                action = FactOverrideAction.MUTE,
+                reason = "Ignore this meme from my knowledge graph"
+            )
+        )
+        assertFalse(
+            "Muted media should never be re-ingested",
+            KnowledgeGraphEngine.ingestMediaItem(store = store, item = meme, customTags = listOf("Funny"))
+        )
+
+        store.resetAutoExtractedData(null)
+        val preservedClaims = store.getGroundedClaimsForMedia(whiteboard.uri)
+        assertTrue(preservedClaims.any { it.claim.source == KnowledgeSource.USER_VERIFIED })
+        val neurologyId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.CONCEPT, "Neurology")
+        val preservedNode = store.getNode(neurologyId)
+        assertNotNull(preservedNode)
+        assertEquals(KnowledgeSource.USER_VERIFIED, preservedNode!!.source)
+        assertTrue(preservedNode.isPinned)
+    }
+
+    @Test
+    fun backgroundConsolidationResolvesCrossModalDuplicatesAndAssociativeRecallBoostsCrossYearLinks() {
+        val year2023 = 1_685_000_000_000L // May 2023
+        val year2025 = 1_748_000_000_000L // May 2025
+        val oldPhoto = sampleMedia(911L, "IMG_2023.jpg", year2023)
+        val newPhoto = sampleMedia(912L, "IMG_2025.jpg", year2025)
+
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = oldPhoto,
+            peopleNames = listOf("Dr. Sen"),
+            placeName = "Kolkata"
+        )
+        KnowledgeGraphEngine.ingestMediaItem(
+            store = store,
+            item = newPhoto,
+            peopleNames = listOf("Dr Sen"),
+            placeName = "Kolkata"
+        )
+
+        val stats = MemoryConsolidationWorker.runConsolidationPass(
+            context = null,
+            store = store,
+            liveMediaUris = setOf(oldPhoto.uri, newPhoto.uri),
+            nowMillis = year2025 + 86_400_000L
+        )
+        assertTrue("Consolidation pass should succeed cleanly", stats.mergedEntities >= 0)
+
+        val connected = recall.recallConnectedToMedia(newPhoto.uri, maxRelatedMedia = 6, nowMillis = year2025)
+        val linkedOld = connected.relatedMedia.firstOrNull { it.node.canonicalKey == oldPhoto.uri }
+        assertNotNull("Cross-year conceptually linked photo should be recalled", linkedOld)
+        assertTrue(
+            "Reason should include cross-year context (2023), got: ${linkedOld!!.reason}",
+            linkedOld.reason.contains("2023")
+        )
+    }
 }

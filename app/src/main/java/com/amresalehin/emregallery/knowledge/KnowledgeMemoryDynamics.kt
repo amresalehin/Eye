@@ -144,6 +144,25 @@ object KnowledgeMemoryDynamics {
             .toFloat()
             .coerceIn(0.08f, 1.0f)
 
+    /**
+     * Identifies stale, unreinforced one-off noise nodes eligible for background synaptic pruning.
+     * Never prunes MEDIA, NOTE, USER_VERIFIED, or pinned nodes.
+     */
+    fun isPrunableNoise(
+        node: KnowledgeNode,
+        minActivation: Float = 0.38f,
+        minAgeDays: Long = 30L,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (node.type == KnowledgeNodeType.MEDIA || node.type == KnowledgeNodeType.NOTE) return false
+        if (node.source == KnowledgeSource.USER_VERIFIED || node.isPinned) return false
+        if (node.evidenceCount > 1 || node.accessCount > 0) return false
+        val lastTouch = max(node.lastSeenMillis, node.updatedAtMillis)
+        if (lastTouch <= 0L || nowMillis <= lastTouch) return false
+        val ageDays = (nowMillis - lastTouch).toDouble() / MILLIS_PER_DAY
+        return ageDays >= minAgeDays && node.effectiveActivation(nowMillis) < minActivation
+    }
+
     fun cleanEntityLabel(raw: String): String? {
         val cleaned = cleanConceptLabel(raw) ?: return null
         val key = normalizeCanonicalKey(cleaned)

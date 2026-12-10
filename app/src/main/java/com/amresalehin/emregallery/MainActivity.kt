@@ -412,15 +412,21 @@ class MainActivity : FragmentActivity() {
         activePipPlaybackState = null
         if (!isChangingConfigurations) {
             val appCtx = applicationContext
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(
-                    context = appCtx,
-                    minAgeMillis = 60_000L
-                )
-                com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(
-                    context = appCtx,
-                    minAgeMillis = 60_000L
-                )
+            kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+            ).launch {
+                runCatching {
+                    com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(
+                        context = appCtx,
+                        minAgeMillis = 60_000L
+                    )
+                }
+                runCatching {
+                    com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(
+                        context = appCtx,
+                        minAgeMillis = 60_000L
+                    )
+                }
             }
         }
         super.onDestroy()

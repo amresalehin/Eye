@@ -91,13 +91,58 @@ enum class KnowledgeEvolutionType(val id: String, val displayLabel: String) {
     CONNECTION_STRENGTHENED("connection_strengthened", "Connection strengthened"),
     EPISODE_CONSOLIDATED("episode_consolidated", "Episode consolidated"),
     INSIGHT_SYNTHESIZED("insight_synthesized", "Insight synthesized"),
-    NOTE_RECORDED("note_recorded", "Note recorded");
+    NOTE_RECORDED("note_recorded", "Note recorded"),
+    USER_CORRECTION("user_correction", "User correction");
 
     companion object {
         fun fromId(id: String): KnowledgeEvolutionType =
             entries.firstOrNull { it.id == id } ?: CONCEPT_EMERGED
     }
 }
+
+/**
+ * Provenance source distinguishing automated extraction from explicit user verification.
+ * Nodes and claims marked [USER_VERIFIED] are never overwritten by background re-indexing.
+ */
+enum class KnowledgeSource(val id: String) {
+    AUTO_EXTRACTED("auto_extracted"),
+    USER_VERIFIED("user_verified");
+
+    companion object {
+        fun fromId(id: String?): KnowledgeSource =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: AUTO_EXTRACTED
+    }
+}
+
+/**
+ * Human-in-the-loop correction actions persisted in `kg_fact_overrides`.
+ */
+enum class FactOverrideAction(val id: String) {
+    EDIT("edit"),
+    PIN("pin"),
+    MUTE("mute");
+
+    companion object {
+        fun fromId(id: String?): FactOverrideAction =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: EDIT
+    }
+}
+
+/**
+ * Persisted human-in-the-loop correction or pinned memory override.
+ */
+data class FactOverride(
+    val id: String,
+    val targetKind: String,          // "media" | "node" | "claim" | "insight"
+    val targetId: String,
+    val action: FactOverrideAction,
+    val source: KnowledgeSource = KnowledgeSource.USER_VERIFIED,
+    val overrideLabel: String? = null,
+    val overrideBody: String? = null,
+    val reason: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
 
 /**
  * A single unit of evolving knowledge with human-like memory dynamics
@@ -117,7 +162,10 @@ data class KnowledgeNode(
     val firstSeenMillis: Long = 0L,
     val lastSeenMillis: Long = 0L,
     val lastAccessedMillis: Long = 0L,
-    val updatedAtMillis: Long = 0L
+    val updatedAtMillis: Long = 0L,
+    val source: KnowledgeSource = KnowledgeSource.AUTO_EXTRACTED,
+    val isPinned: Boolean = false,
+    val isMuted: Boolean = false
 ) {
     fun effectiveActivation(nowMillis: Long = System.currentTimeMillis()): Float =
         KnowledgeMemoryDynamics.computeEffectiveActivation(
@@ -182,7 +230,8 @@ data class KnowledgeClaim(
     val claimText: String,
     val evidenceId: String,
     val confidence: Float = 0.75f,
-    val observedAtMillis: Long = 0L
+    val observedAtMillis: Long = 0L,
+    val source: KnowledgeSource = KnowledgeSource.AUTO_EXTRACTED
 )
 
 /**
@@ -267,7 +316,9 @@ data class KnowledgeInsight(
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
     val isPinned: Boolean = false,
-    val isUserAuthored: Boolean = false
+    val isUserAuthored: Boolean = false,
+    val source: KnowledgeSource = KnowledgeSource.AUTO_EXTRACTED,
+    val isMuted: Boolean = false
 )
 
 /**

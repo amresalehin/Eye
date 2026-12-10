@@ -408,6 +408,32 @@ internal object BackupDatabaseRewriter {
                 db.update("kg_insights", cv, "id = ?", arrayOf(id))
             }
         }
+
+        if (tableExists(db, "kg_fact_overrides")) {
+            val overrideUpdates = ArrayList<Pair<String, String>>()
+            db.rawQuery(
+                "SELECT id, target_kind, target_id FROM kg_fact_overrides",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val kind = cursor.getString(1) ?: continue
+                    val targetId = cursor.getString(2) ?: continue
+                    val mapped = when (kind.lowercase()) {
+                        "media" -> uriMap[targetId]
+                        "node" -> nodeIdMap[targetId]
+                        else -> null
+                    }
+                    if (mapped != null && mapped != targetId) {
+                        overrideUpdates.add(id to mapped)
+                    }
+                }
+            }
+            for ((id, newTargetId) in overrideUpdates) {
+                val cv = ContentValues().apply { put("target_id", newTargetId) }
+                runCatching { db.update("kg_fact_overrides", cv, "id = ?", arrayOf(id)) }
+            }
+        }
     }
 
     private fun tableExists(db: SQLiteDatabase, tableName: String): Boolean =

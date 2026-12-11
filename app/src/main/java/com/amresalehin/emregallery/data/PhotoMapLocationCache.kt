@@ -46,7 +46,13 @@ class PhotoMapLocationCache(context: Context) :
 
     @Synchronized
     fun clearAll() {
-        writableDatabase.delete("photo_locations", null, null)
+        runCatching {
+            val db = writableDatabase
+            db.delete("photo_locations", null, null)
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            db.execSQL("VACUUM")
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        }
     }
 
     @Synchronized
@@ -273,6 +279,17 @@ class PhotoMapLocationCache(context: Context) :
                     }
                 }
             }
+        }
+
+        const val DB_NAME = "photo_map_locations.db"
+
+        fun clearIfPresent(context: Context) {
+            val appCtx = context.applicationContext
+            val dbFile = appCtx.getDatabasePath(DB_NAME)
+            val walFile = File("${dbFile.path}-wal")
+            val shmFile = File("${dbFile.path}-shm")
+            if (sharedInstance == null && !dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
+            getInstance(appCtx).clearAll()
         }
 
         fun resetInstanceForRestore() {

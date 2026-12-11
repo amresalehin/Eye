@@ -925,22 +925,51 @@ object DownloadActivityManager {
         }
     }
 
-    private fun pruneOrphanedMediaThumbnails(context: Context) {
-        val thumbDir = File(context.filesDir, "media_thumbnails")
-        val files = thumbDir.listFiles() ?: return
+    internal fun measureOrphanedMediaThumbnails(context: Context): Pair<Long, Int> {
+        val thumbDir = File(context.applicationContext.filesDir, "media_thumbnails")
+        val files = thumbDir.listFiles() ?: return 0L to 0
         val referenced = _activities.value
             .mapNotNull { it.thumbnailUrl }
             .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
             .toHashSet()
         val now = System.currentTimeMillis()
+        var bytes = 0L
+        var count = 0
         for (file in files) {
             if (!file.isFile) continue
             if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
             val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
             if (canonical !in referenced) {
-                runCatching { file.delete() }
+                bytes += file.length().coerceAtLeast(0L)
+                count++
             }
         }
+        return bytes to count
+    }
+
+    internal fun pruneOrphanedMediaThumbnails(context: Context): StorageCleanupResult {
+        val thumbDir = File(context.applicationContext.filesDir, "media_thumbnails")
+        val files = thumbDir.listFiles() ?: return StorageCleanupResult(0L, 0)
+        val referenced = _activities.value
+            .mapNotNull { it.thumbnailUrl }
+            .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
+            .toHashSet()
+        val now = System.currentTimeMillis()
+        var freed = 0L
+        var removed = 0
+        for (file in files) {
+            if (!file.isFile) continue
+            if (file.name.endsWith(".tmp") && (now - file.lastModified()) < 60_000L) continue
+            val canonical = runCatching { file.canonicalPath }.getOrNull() ?: continue
+            if (canonical !in referenced) {
+                val size = file.length().coerceAtLeast(0L)
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    freed += size
+                    removed++
+                }
+            }
+        }
+        return StorageCleanupResult(bytesFreed = freed, filesRemoved = removed)
     }
 
     fun formatBytes(bytes: Long): String {

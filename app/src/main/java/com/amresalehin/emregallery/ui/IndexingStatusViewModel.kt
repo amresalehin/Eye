@@ -252,6 +252,27 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 refreshOcrCountsOnly()
             }
         }
+        viewModelScope.launch {
+            var first = true
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion.collect {
+                if (first) {
+                    first = false
+                    return@collect
+                }
+                refreshOcrCountsOnly()
+            }
+        }
+        viewModelScope.launch {
+            var first = true
+            com.amresalehin.emregallery.data.StorageSyncEvents.modelInventoryVersion.collect {
+                if (first) {
+                    first = false
+                    return@collect
+                }
+                updateEngineState()
+                refreshCounts()
+            }
+        }
     }
 
     private var ocrCountsJob: kotlinx.coroutines.Job? = null

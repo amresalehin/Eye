@@ -1,12 +1,16 @@
 package com.amresalehin.emregallery.data
 
 import android.content.Context
+import android.os.StatFs
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
+import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.face.EnteFaceModelManager
+import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
+import com.amresalehin.emregallery.ocr.OcrSyncEvents
 import com.amresalehin.emregallery.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ocr.TesseractModel
 import com.amresalehin.emregallery.ocr.TesseractOcr
@@ -15,10 +19,26 @@ import com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager
 import com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.semantic.SemanticModelManager
 import com.amresalehin.emregallery.semantic.SemanticModelProfile
+import com.amresalehin.emregallery.ui.PhotoMapBackgroundIndexer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.osmdroid.config.Configuration
 import java.io.File
+import kotlin.coroutines.resume
 
 enum class StorageCleanupCategory {
     TEMP_AND_JUNK,
@@ -29,10 +49,43 @@ enum class StorageCleanupCategory {
     DOWNLOADED_MODELS
 }
 
+enum class ModelStorageGroup(
+    val displayName: String,
+    val subtitle: String
+) {
+    SEMANTIC_SEARCH(
+        displayName = "Semantic Search (CLIP & Knowledge)",
+        subtitle = "On-device visual & text semantic search weights"
+    ),
+    DEEP_READ_VLM(
+        displayName = "Deep Read Local VLM",
+        subtitle = "Local vision-language OCR & scene analysis weights"
+    ),
+    PP_OCR_V5(
+        displayName = "PP-OCRv5",
+        subtitle = "PaddleOCR v5 text detection & script recognition packs"
+    ),
+    TESSERACT_OCR(
+        displayName = "Tesseract OCR",
+        subtitle = "Tesseract Fast & Best traineddata language packs"
+    ),
+    FACE_RECOGNITION(
+        displayName = "Face Recognition",
+        subtitle = "Buffalo-L & Ente face detection and embedding weights"
+    )
+}
+
 data class StorageCategorySummary(
     val category: StorageCleanupCategory,
     val bytes: Long,
     val fileCount: Int
+)
+
+data class ModelGroupSummary(
+    val group: ModelStorageGroup,
+    val bytes: Long,
+    val fileCount: Int,
+    val isBusyInService: Boolean = false
 )
 
 data class AppStorageBreakdown(
@@ -40,7 +93,18 @@ data class AppStorageBreakdown(
     val imageAndThumbnailCache: StorageCategorySummary,
     val mapTileCache: StorageCategorySummary,
     val metadataCaches: StorageCategorySummary,
-    val downloadedModels: StorageCategorySummary
+    val downloadedModels: StorageCategorySummary,
+    val browserAndSearchData: StorageCategorySummary = StorageCategorySummary(
+        category = StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY,
+        bytes = 0L,
+        fileCount = 0
+    ),
+    val browserHistoryCount: Int = 0,
+    val gallerySearchCount: Int = 0,
+    val inboxSearchCount: Int = 0,
+    val modelGroups: List<ModelGroupSummary> = emptyList(),
+    val deviceAvailableBytes: Long = 0L,
+    val deviceTotalBytes: Long = 0L
 ) {
     val totalSafeCacheAndJunkBytes: Long
         get() = tempAndJunk.bytes +
@@ -48,14 +112,53 @@ data class AppStorageBreakdown(
             mapTileCache.bytes +
             metadataCaches.bytes
 
+    val totalSafeCacheAndJunkFiles: Int
+        get() = tempAndJunk.fileCount +
+            imageAndThumbnailCache.fileCount +
+            mapTileCache.fileCount +
+            metadataCaches.fileCount
+
     val totalManagedBytes: Long
-        get() = totalSafeCacheAndJunkBytes + downloadedModels.bytes
+        get() = totalSafeCacheAndJunkBytes + browserAndSearchData.bytes + downloadedModels.bytes
+
+    val totalBrowserHistoryAndSearchItems: Int
+        get() = browserHistoryCount + gallerySearchCount + inboxSearchCount
 }
 
 data class StorageCleanupResult(
     val bytesFreed: Long,
-    val filesRemoved: Int
+    val filesRemoved: Int,
+    val skippedReason: String? = null
 )
+
+/**
+ * Process-wide reactive sync bus so screens (Storage & Clear Data, Indexing Status,
+ * Photo Map, Browser Settings) stay immediately consistent after any cache or model mutation.
+ */
+object StorageSyncEvents {
+    private val _storageVersion = MutableStateFlow(0L)
+    val storageVersion: StateFlow<Long> = _storageVersion.asStateFlow()
+
+    private val _modelInventoryVersion = MutableStateFlow(0L)
+    val modelInventoryVersion: StateFlow<Long> = _modelInventoryVersion.asStateFlow()
+
+    private val _metadataCacheClearedVersion = MutableStateFlow(0L)
+    val metadataCacheClearedVersion: StateFlow<Long> = _metadataCacheClearedVersion.asStateFlow()
+
+    fun notifyStorageChanged() {
+        _storageVersion.update { it + 1L }
+    }
+
+    fun notifyModelInventoryChanged() {
+        _modelInventoryVersion.update { it + 1L }
+        _storageVersion.update { it + 1L }
+    }
+
+    fun notifyMetadataCacheCleared() {
+        _metadataCacheClearedVersion.update { it + 1L }
+        _storageVersion.update { it + 1L }
+    }
+}
 
 /**
  * Centralized storage inspection and safe cleanup manager for Emre Gallery.
@@ -73,15 +176,19 @@ object AppStorageCleanupManager {
     private const val FACE_THUMBNAIL_DIR = "face-thumbnails-v3"
     private const val BUFFALO_FACE_MODEL_DIR = "face-models/buffalo_l"
     private const val RETIRED_LOCAL_VLM_DIR = "models/local_vlm"
-    private const val EXIF_CACHE_DB = "exif_metadata_cache.db"
-    private const val PHOTO_MAP_LOCATION_DB = "photo_map_locations.db"
+    private const val EXIF_CACHE_DB = ExifMetadataCache.DB_NAME
+    private const val PHOTO_MAP_LOCATION_DB = PhotoMapLocationCache.DB_NAME
+    private const val MEDIA_CATALOG_DB = MediaCatalogDatabase.DATABASE_NAME
 
     // Default age threshold for automatic startup sweeping so active tasks are never disrupted.
     private const val DEFAULT_ORPHAN_MIN_AGE_MS = 30L * 60L * 1000L
+    private const val COOKIE_CLEAR_TIMEOUT_MS = 3_000L
+
+    private val cleanupMutex = Mutex()
 
     /**
-     * Sweeps temp files left in cacheDir by crashed or force-killed OCR/VLM, backup staging,
-     * or downloader muxing tasks. Safe to call at app startup.
+     * Sweeps temp files left in cacheDir/externalCacheDir by crashed or force-killed OCR/VLM,
+     * backup staging, or downloader muxing tasks. Safe to call at app startup.
      */
     fun pruneCrashOrphanedTempFiles(
         context: Context,
@@ -93,14 +200,23 @@ object AppStorageCleanupManager {
         var freed = 0L
         var removed = 0
 
-        val cacheDir = appContext.cacheDir
-        if (cacheDir.isDirectory) {
-            cacheDir.listFiles()?.forEach { entry ->
-                if (isCrashOrphanTempEntry(entry) && entry.lastModified() <= cutoff) {
-                    val stats = measurePath(entry)
-                    if (runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
-                        freed += stats.first
-                        removed += stats.second
+        val cacheRoots = LinkedHashSet<File>()
+        cacheRoots += appContext.cacheDir
+        appContext.externalCacheDir?.let { cacheRoots += it }
+
+        for (root in cacheRoots) {
+            if (!root.isDirectory) continue
+            root.listFiles()?.forEach { entry ->
+                if (isCrashOrphanTempEntry(entry)) {
+                    // For directories (e.g. emre_backup_staging), check the newest nested file
+                    // timestamp so an actively written staging directory is never deleted.
+                    val latestModified = newestModifiedMillis(entry)
+                    if (latestModified <= cutoff) {
+                        val stats = measurePath(entry)
+                        if (runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
+                            freed += stats.first
+                            removed += stats.second
+                        }
                     }
                 }
             }
@@ -121,53 +237,86 @@ object AppStorageCleanupManager {
 
     suspend fun inspectStorage(context: Context): AppStorageBreakdown = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
+        coroutineScope {
+            val tempDeferred = async(Dispatchers.IO) { measureTempAndJunk(appContext) }
+            val imageDeferred = async(Dispatchers.IO) { measureImageAndThumbnailCaches(appContext) }
+            val mapDeferred = async(Dispatchers.IO) { measureMapTileCache(appContext) }
+            val metadataDeferred = async(Dispatchers.IO) { measureMetadataCaches(appContext) }
+            val browserCacheDeferred = async(Dispatchers.IO) { measureBrowserDiskCache(appContext) }
+            val historyCountsDeferred = async(Dispatchers.IO) { measureHistoryAndSearchCounts(appContext) }
+            val modelGroupsDeferred = async(Dispatchers.IO) { measureModelGroups(appContext) }
+            val deviceStorageDeferred = async(Dispatchers.IO) { measureDeviceStorage(appContext) }
 
-        val tempStats = measureTempAndJunk(appContext)
-        val imageStats = measureImageAndThumbnailCaches(appContext)
-        val mapStats = measureMapTileCache(appContext)
-        val metadataStats = measureMetadataCaches(appContext)
-        val modelStats = measureDownloadedModels(appContext)
+            val tempStats = tempDeferred.await()
+            val imageStats = imageDeferred.await()
+            val mapStats = mapDeferred.await()
+            val metadataStats = metadataDeferred.await()
+            val browserCacheStats = browserCacheDeferred.await()
+            val (browserHistoryCount, gallerySearchCount, inboxSearchCount) = historyCountsDeferred.await()
+            val modelGroups = modelGroupsDeferred.await()
+            val (deviceAvailableBytes, deviceTotalBytes) = deviceStorageDeferred.await()
 
-        AppStorageBreakdown(
-            tempAndJunk = StorageCategorySummary(
-                category = StorageCleanupCategory.TEMP_AND_JUNK,
-                bytes = tempStats.first,
-                fileCount = tempStats.second
-            ),
-            imageAndThumbnailCache = StorageCategorySummary(
-                category = StorageCleanupCategory.IMAGE_AND_THUMBNAIL_CACHE,
-                bytes = imageStats.first,
-                fileCount = imageStats.second
-            ),
-            mapTileCache = StorageCategorySummary(
-                category = StorageCleanupCategory.MAP_TILE_CACHE,
-                bytes = mapStats.first,
-                fileCount = mapStats.second
-            ),
-            metadataCaches = StorageCategorySummary(
-                category = StorageCleanupCategory.METADATA_CACHES,
-                bytes = metadataStats.first,
-                fileCount = metadataStats.second
-            ),
-            downloadedModels = StorageCategorySummary(
-                category = StorageCleanupCategory.DOWNLOADED_MODELS,
-                bytes = modelStats.first,
-                fileCount = modelStats.second
+            val totalModelBytes = modelGroups.sumOf { it.bytes }
+            val totalModelFiles = modelGroups.sumOf { it.fileCount }
+
+            AppStorageBreakdown(
+                tempAndJunk = StorageCategorySummary(
+                    category = StorageCleanupCategory.TEMP_AND_JUNK,
+                    bytes = tempStats.first,
+                    fileCount = tempStats.second
+                ),
+                imageAndThumbnailCache = StorageCategorySummary(
+                    category = StorageCleanupCategory.IMAGE_AND_THUMBNAIL_CACHE,
+                    bytes = imageStats.first,
+                    fileCount = imageStats.second
+                ),
+                mapTileCache = StorageCategorySummary(
+                    category = StorageCleanupCategory.MAP_TILE_CACHE,
+                    bytes = mapStats.first,
+                    fileCount = mapStats.second
+                ),
+                metadataCaches = StorageCategorySummary(
+                    category = StorageCleanupCategory.METADATA_CACHES,
+                    bytes = metadataStats.first,
+                    fileCount = metadataStats.second
+                ),
+                downloadedModels = StorageCategorySummary(
+                    category = StorageCleanupCategory.DOWNLOADED_MODELS,
+                    bytes = totalModelBytes,
+                    fileCount = totalModelFiles
+                ),
+                browserAndSearchData = StorageCategorySummary(
+                    category = StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY,
+                    bytes = browserCacheStats.first,
+                    fileCount = browserCacheStats.second
+                ),
+                browserHistoryCount = browserHistoryCount,
+                gallerySearchCount = gallerySearchCount,
+                inboxSearchCount = inboxSearchCount,
+                modelGroups = modelGroups,
+                deviceAvailableBytes = deviceAvailableBytes,
+                deviceTotalBytes = deviceTotalBytes
             )
-        )
+        }
     }
 
     suspend fun clearAllSafeCacheAndJunk(context: Context): StorageCleanupResult = withContext(Dispatchers.IO) {
-        val results = listOf(
-            clearCategory(context, StorageCleanupCategory.TEMP_AND_JUNK),
-            clearCategory(context, StorageCleanupCategory.IMAGE_AND_THUMBNAIL_CACHE),
-            clearCategory(context, StorageCleanupCategory.MAP_TILE_CACHE),
-            clearCategory(context, StorageCleanupCategory.METADATA_CACHES)
-        )
-        StorageCleanupResult(
-            bytesFreed = results.sumOf { it.bytesFreed },
-            filesRemoved = results.sumOf { it.filesRemoved }
-        )
+        val appContext = context.applicationContext
+        cleanupMutex.withLock {
+            val results = coroutineScope {
+                listOf(
+                    async(Dispatchers.IO) { clearTempAndJunk(appContext) },
+                    async(Dispatchers.IO) { clearImageAndThumbnailCaches(appContext) },
+                    async(Dispatchers.IO) { clearMapTileCache(appContext) },
+                    async(Dispatchers.IO) { clearMetadataCaches(appContext) }
+                ).awaitAll()
+            }
+            StorageSyncEvents.notifyMetadataCacheCleared()
+            StorageCleanupResult(
+                bytesFreed = results.sumOf { it.bytesFreed },
+                filesRemoved = results.sumOf { it.filesRemoved }
+            )
+        }
     }
 
     suspend fun clearCategory(
@@ -175,14 +324,52 @@ object AppStorageCleanupManager {
         category: StorageCleanupCategory
     ): StorageCleanupResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
-        when (category) {
-            StorageCleanupCategory.TEMP_AND_JUNK -> clearTempAndJunk(appContext)
-            StorageCleanupCategory.IMAGE_AND_THUMBNAIL_CACHE -> clearImageAndThumbnailCaches(appContext)
-            StorageCleanupCategory.MAP_TILE_CACHE -> clearMapTileCache(appContext)
-            StorageCleanupCategory.METADATA_CACHES -> clearMetadataCaches(appContext)
-            StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY -> clearBrowserAndSearchHistory(appContext)
-            StorageCleanupCategory.DOWNLOADED_MODELS -> clearDownloadedModels(appContext)
+        cleanupMutex.withLock {
+            val result = when (category) {
+                StorageCleanupCategory.TEMP_AND_JUNK -> clearTempAndJunk(appContext)
+                StorageCleanupCategory.IMAGE_AND_THUMBNAIL_CACHE -> clearImageAndThumbnailCaches(appContext)
+                StorageCleanupCategory.MAP_TILE_CACHE -> clearMapTileCache(appContext)
+                StorageCleanupCategory.METADATA_CACHES -> clearMetadataCaches(appContext)
+                StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY -> clearBrowserAndSearchHistory(appContext)
+                StorageCleanupCategory.DOWNLOADED_MODELS -> clearDownloadedModels(appContext)
+            }
+            when (category) {
+                StorageCleanupCategory.METADATA_CACHES -> StorageSyncEvents.notifyMetadataCacheCleared()
+                StorageCleanupCategory.DOWNLOADED_MODELS -> StorageSyncEvents.notifyModelInventoryChanged()
+                else -> StorageSyncEvents.notifyStorageChanged()
+            }
+            result
         }
+    }
+
+    suspend fun clearModelGroup(
+        context: Context,
+        group: ModelStorageGroup
+    ): StorageCleanupResult = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        cleanupMutex.withLock {
+            val result = clearModelGroupLocked(appContext, group)
+            if (result.bytesFreed > 0L || result.filesRemoved > 0) {
+                StorageSyncEvents.notifyModelInventoryChanged()
+            }
+            result
+        }
+    }
+
+    internal fun isModelGroupActive(group: ModelStorageGroup): Boolean = when (group) {
+        ModelStorageGroup.SEMANTIC_SEARCH ->
+            IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC) ||
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC_MODEL) ||
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_KNOWLEDGE)
+        ModelStorageGroup.DEEP_READ_VLM ->
+            IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_OCR) ||
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_AI) ||
+                IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_KNOWLEDGE)
+        ModelStorageGroup.PP_OCR_V5,
+        ModelStorageGroup.TESSERACT_OCR ->
+            IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_OCR)
+        ModelStorageGroup.FACE_RECOGNITION ->
+            FaceProcessingCoordinator.isBusy()
     }
 
     private fun clearTempAndJunk(context: Context): StorageCleanupResult {
@@ -190,6 +377,7 @@ object AppStorageCleanupManager {
 
         runCatching { VaultCrypto.pruneTempFiles(context, minAgeMillis = 0L) }
         runCatching { BrowserBlobCaptureStore.pruneUnusedCaptures(context, minAgeMillis = 0L) }
+        runCatching { DownloadActivityManager.pruneOrphanedMediaThumbnails(context) }
         pruneCrashOrphanedTempFiles(context, minAgeMillis = 0L)
 
         // Legacy prepared thumbnails in cacheDir (current ones live in filesDir).
@@ -209,14 +397,25 @@ object AppStorageCleanupManager {
     private fun clearImageAndThumbnailCaches(context: Context): StorageCleanupResult {
         val before = measureImageAndThumbnailCaches(context)
 
-        runCatching {
+        val clearedViaCoil = runCatching {
             val loader = Coil.imageLoader(context)
             loader.memoryCache?.clear()
-            loader.diskCache?.clear()
-        }
-        val coilDir = File(context.cacheDir, COIL_DISK_CACHE_DIR)
-        if (coilDir.isDirectory) {
-            coilDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+            val diskCache = loader.diskCache
+            if (diskCache != null) {
+                diskCache.clear()
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+        // Only remove raw files in Coil's disk cache directory if Coil's DiskCache is unavailable,
+        // so we never delete an open DiskLruCache journal file out from under Coil.
+        if (!clearedViaCoil) {
+            val coilDir = File(context.cacheDir, COIL_DISK_CACHE_DIR)
+            if (coilDir.isDirectory) {
+                coilDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+            }
         }
 
         runCatching { PreparedThumbnailCache.clearAll(context) }
@@ -254,8 +453,10 @@ object AppStorageCleanupManager {
         runCatching { MediaCatalogCache.clear(context) }
         runCatching { MediaSnapshotCache.clear(context) }
         runCatching { MediaCaptureDateResolver.clearCache(context) }
-        runCatching { ExifMetadataCache.getInstance(context).clearAll() }
-        runCatching { PhotoMapLocationCache.getInstance(context).clearAll() }
+        runCatching { MediaCatalogDatabase.clearPersistedCatalog(context) }
+        runCatching { ExifMetadataCache.clearIfPresent(context) }
+        runCatching { PhotoMapLocationCache.clearIfPresent(context) }
+        runCatching { PhotoMapBackgroundIndexer.resetForRestore() }
 
         val after = measureMetadataCaches(context)
         return StorageCleanupResult(
@@ -265,44 +466,129 @@ object AppStorageCleanupManager {
     }
 
     private suspend fun clearBrowserAndSearchHistory(context: Context): StorageCleanupResult {
+        val before = measureBrowserDiskCache(context)
+
         runCatching { BrowserHistoryManager(context).clearHistory() }
         runCatching { PreferencesRepository.getInstance(context).clearRecentSearches() }
-        runCatching {
-            CookieManager.getInstance().removeAllCookies {
-                runCatching { CookieManager.getInstance().flush() }
+        runCatching { MediaInboxSearchHistory(context).clear() }
+        runCatching { OkHttpDownloader.sharedCookieJar.clearSession() }
+        runCatching { LiveBrowserWebViewRegistry.clearActiveWebViewData() }
+
+        // Await WebView cookie removal + flush cleanly instead of fire-and-forget.
+        withTimeoutOrNull(COOKIE_CLEAR_TIMEOUT_MS) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val started = runCatching {
+                    val cm = CookieManager.getInstance()
+                    cm.removeAllCookies {
+                        runCatching { cm.flush() }
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!started && cont.isActive) {
+                    cont.resume(Unit)
+                }
             }
         }
-        runCatching { WebStorage.getInstance().deleteAllData() }
-        return StorageCleanupResult(bytesFreed = 0L, filesRemoved = 0)
+
+        runCatching {
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { WebStorage.getInstance().deleteAllData() }
+            }
+        }
+
+        resolveBrowserDiskCacheDirs(context).forEach { dir ->
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { child ->
+                    runCatching { child.deleteRecursively() }
+                }
+            } else if (dir.isFile) {
+                runCatching { dir.delete() }
+            }
+        }
+
+        val after = measureBrowserDiskCache(context)
+        return StorageCleanupResult(
+            bytesFreed = (before.first - after.first).coerceAtLeast(0L),
+            filesRemoved = (before.second - after.second).coerceAtLeast(0)
+        )
     }
 
     private fun clearDownloadedModels(context: Context): StorageCleanupResult {
-        val before = measureDownloadedModels(context)
+        var totalFreed = 0L
+        var totalRemoved = 0
+        val skippedGroups = mutableListOf<String>()
 
-        // Semantic search models
-        SemanticModelProfile.entries.forEach { profile ->
-            runCatching { SemanticModelManager.deleteModel(context, profile) }
+        for (group in ModelStorageGroup.entries) {
+            val result = clearModelGroupLocked(context, group)
+            totalFreed += result.bytesFreed
+            totalRemoved += result.filesRemoved
+            if (result.skippedReason != null) {
+                skippedGroups += group.displayName
+            }
         }
 
-        // Deep Read VLM models
-        runCatching { LlamaCppBridge.release() }
-        DeepReadModel.entries.forEach { model ->
-            runCatching { DeepReadModelManager.deleteModel(context, model) }
+        val skippedReason = if (skippedGroups.isNotEmpty()) {
+            "Skipped active model(s): ${skippedGroups.joinToString(", ")}. Stop active indexing or downloads first."
+        } else {
+            null
+        }
+        return StorageCleanupResult(
+            bytesFreed = totalFreed,
+            filesRemoved = totalRemoved,
+            skippedReason = skippedReason
+        )
+    }
+
+    private fun clearModelGroupLocked(
+        context: Context,
+        group: ModelStorageGroup
+    ): StorageCleanupResult {
+        if (isModelGroupActive(group)) {
+            return StorageCleanupResult(
+                bytesFreed = 0L,
+                filesRemoved = 0,
+                skippedReason = "${group.displayName} is currently active. Stop the running task before deleting."
+            )
         }
 
-        // PP-OCRv5 models
-        runCatching { PpOcrV5ModelManager.deleteAllModels(context) }
+        val targets = modelGroupPaths(context, group)
+        val before = measurePaths(targets)
 
-        // Tesseract models
-        TesseractModel.entries.forEach { model ->
-            runCatching { TesseractOcr.deleteModelStorage(context, model) }
+        when (group) {
+            ModelStorageGroup.SEMANTIC_SEARCH -> {
+                SemanticModelProfile.entries.forEach { profile ->
+                    runCatching { SemanticModelManager.deleteModel(context, profile) }
+                }
+            }
+            ModelStorageGroup.DEEP_READ_VLM -> {
+                runCatching { LlamaCppBridge.release() }
+                DeepReadModel.entries.forEach { model ->
+                    runCatching { DeepReadModelManager.deleteModel(context, model) }
+                }
+            }
+            ModelStorageGroup.PP_OCR_V5 -> {
+                runCatching { PpOcrV5ModelManager.deleteAllModels(context) }
+            }
+            ModelStorageGroup.TESSERACT_OCR -> {
+                TesseractModel.entries.forEach { model ->
+                    runCatching { TesseractOcr.deleteModelStorage(context, model) }
+                }
+            }
+            ModelStorageGroup.FACE_RECOGNITION -> {
+                runCatching { File(context.filesDir, BUFFALO_FACE_MODEL_DIR).deleteRecursively() }
+                runCatching { EnteFaceModelManager.getModelDir(context).deleteRecursively() }
+            }
         }
 
-        // Face recognition models (Buffalo-L and Ente)
-        runCatching { File(context.filesDir, BUFFALO_FACE_MODEL_DIR).deleteRecursively() }
-        runCatching { EnteFaceModelManager.getModelDir(context).deleteRecursively() }
+        if (group == ModelStorageGroup.DEEP_READ_VLM ||
+            group == ModelStorageGroup.PP_OCR_V5 ||
+            group == ModelStorageGroup.TESSERACT_OCR
+        ) {
+            OcrSyncEvents.notifyModelInventoryChanged()
+        }
 
-        val after = measureDownloadedModels(context)
+        val after = measurePaths(targets)
         return StorageCleanupResult(
             bytesFreed = (before.first - after.first).coerceAtLeast(0L),
             filesRemoved = (before.second - after.second).coerceAtLeast(0)
@@ -316,12 +602,22 @@ object AppStorageCleanupManager {
         targets += File(context.filesDir, RETIRED_LOCAL_VLM_DIR)
         targets += PreparedThumbnailCache.legacyCacheDirectory(context)
 
-        context.cacheDir.listFiles()?.forEach { entry ->
-            if (isCrashOrphanTempEntry(entry)) {
-                targets += entry
+        val cacheRoots = LinkedHashSet<File>()
+        cacheRoots += context.cacheDir
+        context.externalCacheDir?.let { cacheRoots += it }
+        for (root in cacheRoots) {
+            root.listFiles()?.forEach { entry ->
+                if (isCrashOrphanTempEntry(entry)) {
+                    targets += entry
+                }
             }
         }
-        return measurePaths(targets)
+
+        val base = measurePaths(targets)
+        val orphanedThumbs = runCatching {
+            DownloadActivityManager.measureOrphanedMediaThumbnails(context)
+        }.getOrDefault(0L to 0)
+        return (base.first + orphanedThumbs.first) to (base.second + orphanedThumbs.second)
     }
 
     private fun measureImageAndThumbnailCaches(context: Context): Pair<Long, Int> {
@@ -343,7 +639,7 @@ object AppStorageCleanupManager {
             MediaSnapshotCache.snapshotFile(context),
             MediaCaptureDateResolver.cacheFile(context)
         )
-        listOf(EXIF_CACHE_DB, PHOTO_MAP_LOCATION_DB).forEach { dbName ->
+        listOf(MEDIA_CATALOG_DB, EXIF_CACHE_DB, PHOTO_MAP_LOCATION_DB).forEach { dbName ->
             val dbFile = context.getDatabasePath(dbName)
             targets += dbFile
             targets += File("${dbFile.path}-wal")
@@ -352,21 +648,60 @@ object AppStorageCleanupManager {
         return measurePaths(targets)
     }
 
-    private fun measureDownloadedModels(context: Context): Pair<Long, Int> {
-        val targets = mutableListOf<File>()
-        SemanticModelProfile.entries.forEach { profile ->
-            targets += SemanticModelManager.getModelDir(context, profile)
+    private fun measureBrowserDiskCache(context: Context): Pair<Long, Int> {
+        return measurePaths(resolveBrowserDiskCacheDirs(context))
+    }
+
+    private suspend fun measureHistoryAndSearchCounts(context: Context): Triple<Int, Int, Int> {
+        val browserHistoryCount = runCatching {
+            BrowserHistoryManager(context).allSites.first().size
+        }.getOrDefault(0)
+        val gallerySearchCount = runCatching {
+            PreferencesRepository.getInstance(context).recentSearches.first().size
+        }.getOrDefault(0)
+        val inboxSearchCount = runCatching {
+            MediaInboxSearchHistory(context).recentSearches.first().size
+        }.getOrDefault(0)
+        return Triple(browserHistoryCount, gallerySearchCount, inboxSearchCount)
+    }
+
+    private suspend fun measureModelGroups(context: Context): List<ModelGroupSummary> = coroutineScope {
+        ModelStorageGroup.entries.map { group ->
+            async(Dispatchers.IO) {
+                currentCoroutineContext().ensureActive()
+                val stats = measurePaths(modelGroupPaths(context, group))
+                ModelGroupSummary(
+                    group = group,
+                    bytes = stats.first,
+                    fileCount = stats.second,
+                    isBusyInService = isModelGroupActive(group)
+                )
+            }
+        }.awaitAll()
+    }
+
+    private fun modelGroupPaths(context: Context, group: ModelStorageGroup): List<File> = when (group) {
+        ModelStorageGroup.SEMANTIC_SEARCH -> SemanticModelProfile.entries.map { profile ->
+            SemanticModelManager.getModelDir(context, profile)
         }
-        DeepReadModel.entries.forEach { model ->
-            targets += DeepReadModelManager.getModelDir(context, model)
+        ModelStorageGroup.DEEP_READ_VLM -> DeepReadModel.entries.map { model ->
+            DeepReadModelManager.getModelDir(context, model)
         }
-        targets += PpOcrV5ModelManager.getStorageDir(context)
-        TesseractModel.entries.forEach { model ->
-            targets += TesseractOcr.getTessdataDir(context, model)
+        ModelStorageGroup.PP_OCR_V5 -> listOf(PpOcrV5ModelManager.getStorageDir(context))
+        ModelStorageGroup.TESSERACT_OCR -> TesseractModel.entries.map { model ->
+            TesseractOcr.getTessdataDir(context, model)
         }
-        targets += File(context.filesDir, BUFFALO_FACE_MODEL_DIR)
-        targets += EnteFaceModelManager.getModelDir(context)
-        return measurePaths(targets)
+        ModelStorageGroup.FACE_RECOGNITION -> listOf(
+            File(context.filesDir, BUFFALO_FACE_MODEL_DIR),
+            EnteFaceModelManager.getModelDir(context)
+        )
+    }
+
+    private fun measureDeviceStorage(context: Context): Pair<Long, Long> {
+        return runCatching {
+            val stat = StatFs(context.filesDir.absolutePath)
+            stat.availableBytes.coerceAtLeast(0L) to stat.totalBytes.coerceAtLeast(0L)
+        }.getOrDefault(0L to 0L)
     }
 
     private fun resolveMapTileCacheDirs(context: Context): List<File> {
@@ -376,6 +711,21 @@ object AppStorageCleanupManager {
         }
         dirs += File(context.cacheDir, "osmdroid")
         dirs += File(context.filesDir, "osmdroid")
+        context.externalCacheDir?.let { dirs += File(it, "osmdroid") }
+        return dirs.toList()
+    }
+
+    private fun resolveBrowserDiskCacheDirs(context: Context): List<File> {
+        val dirs = LinkedHashSet<File>()
+        dirs += File(context.cacheDir, "WebView")
+        dirs += File(context.cacheDir, "org.chromium.android_webview")
+        val dataDir = context.filesDir.parentFile
+        if (dataDir != null) {
+            val webViewDefault = File(dataDir, "app_webview/Default")
+            dirs += File(webViewDefault, "Cache")
+            dirs += File(webViewDefault, "Code Cache")
+            dirs += File(webViewDefault, "GPUCache")
+        }
         return dirs.toList()
     }
 
@@ -389,13 +739,47 @@ object AppStorageCleanupManager {
                 ))
     }
 
-    private fun measurePaths(paths: Collection<File>): Pair<Long, Int> {
-        val seen = HashSet<String>()
+    private fun newestModifiedMillis(path: File): Long {
+        if (!path.exists()) return 0L
+        var latest = path.lastModified()
+        if (path.isFile) return latest
+        val stack = ArrayDeque<File>()
+        stack.addLast(path)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val mod = current.lastModified()
+            if (mod > latest) latest = mod
+            if (current.isDirectory) {
+                runCatching { current.listFiles() }.getOrNull()?.forEach { child ->
+                    stack.addLast(child)
+                }
+            }
+        }
+        return latest
+    }
+
+    /**
+     * Measures the deduplicated byte size and file count across [paths].
+     * Eliminates both exact duplicates and parent-child overlaps (for example,
+     * `cache/osmdroid/tiles` nested inside `cache/osmdroid`) so bytes are never double-counted.
+     */
+    internal fun measurePaths(paths: Collection<File>): Pair<Long, Int> {
+        val canonicalized = paths.mapNotNull { file ->
+            if (!file.exists()) return@mapNotNull null
+            val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            canonical to file
+        }.sortedBy { it.first.length }
+
+        val includedRoots = mutableListOf<String>()
         var totalBytes = 0L
         var totalFiles = 0
-        for (path in paths) {
-            val canonical = runCatching { path.canonicalPath }.getOrDefault(path.absolutePath)
-            if (!seen.add(canonical)) continue
+
+        for ((canonical, path) in canonicalized) {
+            val alreadyCovered = includedRoots.any { parent ->
+                canonical == parent || canonical.startsWith("$parent${File.separator}")
+            }
+            if (alreadyCovered) continue
+            includedRoots += canonical
             val (bytes, count) = measurePath(path)
             totalBytes += bytes
             totalFiles += count
@@ -408,10 +792,18 @@ object AppStorageCleanupManager {
         if (path.isFile) return path.length().coerceAtLeast(0L) to 1
         var bytes = 0L
         var count = 0
-        path.walkTopDown().forEach { entry ->
-            if (entry.isFile) {
-                bytes += entry.length().coerceAtLeast(0L)
-                count++
+        val stack = ArrayDeque<File>()
+        stack.addLast(path)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = runCatching { current.listFiles() }.getOrNull() ?: continue
+            for (child in children) {
+                if (child.isFile) {
+                    bytes += child.length().coerceAtLeast(0L)
+                    count++
+                } else if (child.isDirectory) {
+                    stack.addLast(child)
+                }
             }
         }
         return bytes to count

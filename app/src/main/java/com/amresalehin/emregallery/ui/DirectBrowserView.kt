@@ -2163,12 +2163,16 @@ fun DirectBrowserView(
                     coroutineScope.launch { downloaderPreferences.setBrowserPinchZoomEnabled(enabled) }
                 },
                 onClearBrowsingData = {
-                    coroutineScope.launch { historyManager.clearHistory() }
+                    coroutineScope.launch {
+                        historyManager.clearHistory()
+                        com.amresalehin.emregallery.data.StorageSyncEvents.notifyStorageChanged()
+                    }
                     webViewInstance?.apply {
                         clearHistory()
                         clearCache(true)
                         clearFormData()
                     }
+                    com.amresalehin.emregallery.data.OkHttpDownloader.sharedCookieJar.clearSession()
                     CookieManager.getInstance().removeAllCookies {
                         CookieManager.getInstance().flush()
                     }

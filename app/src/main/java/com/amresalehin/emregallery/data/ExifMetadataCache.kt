@@ -116,7 +116,9 @@ class ExifMetadataCache(context: Context) :
         runCatching {
             val db = writableDatabase
             db.delete(TABLE_EXIF, null, null)
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
             db.execSQL("VACUUM")
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
         }
     }
 
@@ -311,6 +313,15 @@ class ExifMetadataCache(context: Context) :
             instance ?: synchronized(this) {
                 instance ?: ExifMetadataCache(context.applicationContext).also { instance = it }
             }
+
+        fun clearIfPresent(context: Context) {
+            val appCtx = context.applicationContext
+            val dbFile = appCtx.getDatabasePath(DB_NAME)
+            val walFile = java.io.File("${dbFile.path}-wal")
+            val shmFile = java.io.File("${dbFile.path}-shm")
+            if (instance == null && !dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
+            getInstance(appCtx).clearAll()
+        }
 
         fun resetInstanceForRestore() {
             synchronized(this) {

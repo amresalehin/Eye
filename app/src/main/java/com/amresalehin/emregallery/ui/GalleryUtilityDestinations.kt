@@ -156,7 +156,10 @@ fun GalleryUtilityDestinationHost(
             onRestoreComplete = { viewModel.refreshMedia(userInitiated = true) },
             onBack = onBack
         )
-        Destination.STORAGE_DATA -> StorageAndDataScreen(onBack = onBack)
+        Destination.STORAGE_DATA -> StorageAndDataScreen(
+            onBack = onBack,
+            onMetadataCachesCleared = { viewModel.refreshMedia(userInitiated = false) }
+        )
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(

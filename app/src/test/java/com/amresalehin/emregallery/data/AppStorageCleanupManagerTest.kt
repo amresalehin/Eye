@@ -2,7 +2,9 @@ package com.amresalehin.emregallery.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,7 +36,11 @@ class AppStorageCleanupManagerTest {
         }
         val oldBackupStaging = File(context.cacheDir, "emre_backup_staging").apply {
             mkdirs()
-            File(this, "part.bin").writeBytes(ByteArray(256) { 4 })
+            val nested = File(this, "part.bin").apply {
+                writeBytes(ByteArray(256) { 4 })
+                setLastModified(oldTime)
+            }
+            assertTrue(nested.exists())
             setLastModified(oldTime)
         }
         val freshDeepRead = File(context.cacheDir, "deep_read_fresh.jpg").apply {
@@ -61,6 +67,47 @@ class AppStorageCleanupManagerTest {
 
         freshDeepRead.delete()
         unrelatedCacheFile.delete()
+    }
+
+    @Test
+    fun pruneCrashOrphanedTempFiles_preservesStagingDirWithFreshNestedFile() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val oldTime = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
+
+        val stagingDir = File(context.cacheDir, "emre_backup_staging").apply {
+            mkdirs()
+            setLastModified(oldTime)
+        }
+        val nestedFresh = File(File(stagingDir, "sub").apply { mkdirs() }, "active.part").apply {
+            writeBytes(ByteArray(256) { 7 })
+            setLastModified(System.currentTimeMillis())
+        }
+        stagingDir.setLastModified(oldTime)
+
+        AppStorageCleanupManager.pruneCrashOrphanedTempFiles(
+            context = context,
+            minAgeMillis = 30L * 60L * 1000L
+        )
+
+        assertTrue(stagingDir.exists())
+        assertTrue(nestedFresh.exists())
+
+        stagingDir.deleteRecursively()
+    }
+
+    @Test
+    fun measurePaths_deduplicatesNestedParentChildDirectories() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val parent = File(context.cacheDir, "overlap_test_root").apply { mkdirs() }
+        val child = File(parent, "tiles").apply { mkdirs() }
+        File(child, "tile_1.png").writeBytes(ByteArray(512) { 1 })
+
+        val (bytes, count) = AppStorageCleanupManager.measurePaths(listOf(child, parent, child))
+
+        assertEquals(512L, bytes)
+        assertEquals(1, count)
+
+        parent.deleteRecursively()
     }
 
     @Test
@@ -110,5 +157,44 @@ class AppStorageCleanupManagerTest {
         assertTrue(vaultFile.exists())
 
         vaultFile.delete()
+    }
+
+    @Test
+    fun clearModelGroup_deletesOnlySelectedModelFamilyAndEmitsSyncEvent() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val faceModelFile = File(File(context.filesDir, "face-models/buffalo_l").apply { mkdirs() }, "det.onnx")
+            .apply { writeBytes(ByteArray(512) { 1 }) }
+        val ppOcrFile = File(File(context.filesDir, "ppocrv5").apply { mkdirs() }, "det.ort")
+            .apply { writeBytes(ByteArray(768) { 2 }) }
+
+        val versionBefore = StorageSyncEvents.modelInventoryVersion.value
+        val result = AppStorageCleanupManager.clearModelGroup(context, ModelStorageGroup.FACE_RECOGNITION)
+
+        assertTrue(result.bytesFreed >= 512L)
+        assertFalse(faceModelFile.exists())
+        assertTrue(ppOcrFile.exists())
+        assertTrue(StorageSyncEvents.modelInventoryVersion.value > versionBefore)
+
+        ppOcrFile.delete()
+    }
+
+    @Test
+    fun clearBrowserAndSearchHistory_clearsInboxSearchesOkHttpCookiesAndWebViewCache() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val inboxHistory = MediaInboxSearchHistory(context)
+        inboxHistory.recordSearch("https://example.com/gallery")
+        OkHttpDownloader.sharedCookieJar.setManualCookie("https://example.com", "sid", "secret")
+        val webCacheFile = File(File(context.cacheDir, "WebView").apply { mkdirs() }, "cached.bin")
+            .apply { writeBytes(ByteArray(384) { 3 }) }
+
+        val result = AppStorageCleanupManager.clearCategory(
+            context,
+            StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY
+        )
+
+        assertTrue(result.bytesFreed >= 384L)
+        assertFalse(webCacheFile.exists())
+        assertTrue(inboxHistory.recentSearches.first().isEmpty())
+        assertEquals("", OkHttpDownloader.sharedCookieJar.getCookieString("https://example.com"))
     }
 }

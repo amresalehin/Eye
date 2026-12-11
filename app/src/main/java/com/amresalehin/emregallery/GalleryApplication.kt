@@ -114,7 +114,6 @@ class GalleryApplication : Application() {
         // responsive while allowing the first video to avoid native VLC module discovery.
         // Defer non-critical background warmups slightly so launch SQLite + thumbnail I/O
         // gets full disk and CPU priority for the first visible viewport.
-        val retiredVlmDirectory = java.io.File(filesDir, "models/local_vlm")
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             kotlinx.coroutines.delay(600L)
             launch { com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication) }
@@ -127,7 +126,6 @@ class GalleryApplication : Application() {
                 com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)
                 com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneCrashOrphanedTempFiles(this@GalleryApplication)
             }
-            runCatching { retiredVlmDirectory.deleteRecursively() }
             runCatching {
                 val prefs = com.amresalehin.emregallery.data.PreferencesRepository.getInstance(this@GalleryApplication)
                 val enabled = prefs.ocrAutoIndexEnabled.first()

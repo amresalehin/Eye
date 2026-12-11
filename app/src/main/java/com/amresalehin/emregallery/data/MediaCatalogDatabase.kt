@@ -332,8 +332,37 @@ class MediaCatalogDatabase(context: Context) :
         mediaStoreDateTakenMillis = if (isNull(6)) null else getLong(6)
     )
 
+    fun clearAll() {
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.delete("media_catalog", null, null)
+                db.delete("media_sync_state", null, null)
+                db.delete("media_scan_seen", null, null)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            db.execSQL("VACUUM")
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        }
+    }
+
     companion object {
-        private const val DATABASE_NAME = "media_catalog.db"
+        const val DATABASE_NAME = "media_catalog.db"
+
+        fun clearPersistedCatalog(context: Context) {
+            val appCtx = context.applicationContext
+            val dbFile = appCtx.getDatabasePath(DATABASE_NAME)
+            val walFile = java.io.File("${dbFile.path}-wal")
+            val shmFile = java.io.File("${dbFile.path}-shm")
+            if (!dbFile.exists() && !walFile.exists() && !shmFile.exists()) return
+            MediaCatalogDatabase(appCtx).use { db ->
+                db.clearAll()
+            }
+        }
         private const val DATABASE_VERSION = 1
         private const val LEGACY_VOLUME = "external"
         private const val TAG = "MediaCatalogDatabase"

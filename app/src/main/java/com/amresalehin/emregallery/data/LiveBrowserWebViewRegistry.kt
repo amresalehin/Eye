@@ -101,6 +101,20 @@ object LiveBrowserWebViewRegistry {
     }
 
     /**
+     * Clears history, disk cache, and form data on the currently active user-facing WebView, if any.
+     */
+    suspend fun clearActiveWebViewData() {
+        val webView = synchronized(lock) { activeSession?.webView?.get() } ?: return
+        runCatching {
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { webView.clearHistory() }
+                runCatching { webView.clearCache(true) }
+                runCatching { webView.clearFormData() }
+            }
+        }
+    }
+
+    /**
      * Forward items produced by the visible browser's existing network/DOM/Blob capture path.
      */
     fun publish(

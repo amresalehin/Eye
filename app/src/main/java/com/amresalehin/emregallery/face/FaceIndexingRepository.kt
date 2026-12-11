@@ -257,6 +257,13 @@ class FaceIndexingRepository(
                         )
 
                         val detections = activeEngine.embedFaces(uri, rawDetections)
+                            .filterNot { face ->
+                                store.isFaceBoxDismissed(
+                                    mediaUri = item.uri,
+                                    bounds = face.boundingBox,
+                                    engineId = engineId
+                                )
+                            }
                         detections.forEach { face ->
                             if (engineFactory.clusteringStrategy != null) {
                                 store.addRawFaceObservation(

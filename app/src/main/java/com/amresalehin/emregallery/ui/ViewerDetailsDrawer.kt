@@ -596,6 +596,9 @@ fun ViewerDetailsDrawer(
     var showAddLocationDialog by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var renamingFace by remember { mutableStateOf<DetectedMediaFace?>(null) }
+    var showManualFaceBoxDialog by remember { mutableStateOf(false) }
+    var pendingManualFaceBounds by remember { mutableStateOf<RectF?>(null) }
+    var manualTagPeople by remember(selectedDrawerEngineId) { mutableStateOf<List<PersonSummary>>(emptyList()) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -622,6 +625,22 @@ fun ViewerDetailsDrawer(
                 selectedTab = selectedTab,
                 onSelectTab = { selectedTab = it }
             )
+
+            if (!item.isVideo) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PeopleMinimalPill(
+                        label = "Tag face",
+                        leadingIcon = Icons.Default.PersonAdd,
+                        onClick = { showManualFaceBoxDialog = true }
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -1021,6 +1040,113 @@ fun ViewerDetailsDrawer(
             confirmButton = {
                 TextButton(onClick = { showFaceChooserDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showManualFaceBoxDialog) {
+        val placeholderFace = remember(item.uri, selectedDrawerEngineId) {
+            StoredFace(
+                mediaUri = item.uri,
+                faceIndex = -1,
+                clusterId = "",
+                embedding = FloatArray(0),
+                boxLeft = 0f,
+                boxTop = 0f,
+                boxRight = 0f,
+                boxBottom = 0f,
+                confidence = 1f,
+                quality = 1f,
+                engineId = selectedDrawerEngineId
+            )
+        }
+        FaceBoundingBoxEditorDialog(
+            face = placeholderFace,
+            title = "Tag face",
+            confirmLabel = "Next",
+            onDismiss = { showManualFaceBoxDialog = false },
+            onSave = { left, top, right, bottom ->
+                showManualFaceBoxDialog = false
+                pendingManualFaceBounds = RectF(left, top, right, bottom)
+                coroutineScope.launch(Dispatchers.IO) {
+                    val loaded = faceStore.personSummaries(engineId = selectedDrawerEngineId)
+                    withContext(Dispatchers.Main) {
+                        manualTagPeople = loaded
+                    }
+                }
+            }
+        )
+    }
+
+    val manualBounds = pendingManualFaceBounds
+    if (manualBounds != null) {
+        AssignFacesSheet(
+            faceCount = 1,
+            allPeople = manualTagPeople,
+            onDismiss = { pendingManualFaceBounds = null },
+            onAssignToExisting = { targetPerson ->
+                val bounds = manualBounds
+                val engId = selectedDrawerEngineId
+                pendingManualFaceBounds = null
+                coroutineScope.launch(Dispatchers.IO) {
+                    val embedded = runCatching {
+                        val engFactory = FaceEngineRegistry.getFactory(engId)
+                        if (engFactory != null && engFactory.isInstalled(context)) {
+                            val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
+                            engFactory.create(context, threshold).use { engine ->
+                                engine.embedFaces(
+                                    android.net.Uri.parse(item.uri),
+                                    listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
+                                ).firstOrNull()?.embedding
+                            }
+                        } else null
+                    }.getOrNull()
+                    faceStore.addManualFaceTag(
+                        mediaUri = item.uri,
+                        left = bounds.left,
+                        top = bounds.top,
+                        right = bounds.right,
+                        bottom = bounds.bottom,
+                        targetPersonId = targetPerson.id,
+                        rawEmbedding = embedded,
+                        engineId = engId
+                    )
+                    withContext(Dispatchers.Main) {
+                        faceReloadKey++
+                    }
+                }
+            },
+            onCreateNewPerson = { newName ->
+                val bounds = manualBounds
+                val engId = selectedDrawerEngineId
+                pendingManualFaceBounds = null
+                coroutineScope.launch(Dispatchers.IO) {
+                    val embedded = runCatching {
+                        val engFactory = FaceEngineRegistry.getFactory(engId)
+                        if (engFactory != null && engFactory.isInstalled(context)) {
+                            val threshold = FaceRecognitionSettings.detectionConfidence(context, engId)
+                            engFactory.create(context, threshold).use { engine ->
+                                engine.embedFaces(
+                                    android.net.Uri.parse(item.uri),
+                                    listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
+                                ).firstOrNull()?.embedding
+                            }
+                        } else null
+                    }.getOrNull()
+                    faceStore.addManualFaceTag(
+                        mediaUri = item.uri,
+                        left = bounds.left,
+                        top = bounds.top,
+                        right = bounds.right,
+                        bottom = bounds.bottom,
+                        newPersonName = newName,
+                        rawEmbedding = embedded,
+                        engineId = engId
+                    )
+                    withContext(Dispatchers.Main) {
+                        faceReloadKey++
+                    }
                 }
             }
         )

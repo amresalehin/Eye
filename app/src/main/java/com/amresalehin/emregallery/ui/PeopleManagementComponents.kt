@@ -1,7 +1,6 @@
 package com.amresalehin.emregallery.ui
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -20,7 +19,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -42,11 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceClusterSummary
+import com.amresalehin.emregallery.face.FaceImageDecoder
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
@@ -1871,6 +1875,8 @@ private data class DecodedPreviewImage(
 @Composable
 internal fun FaceBoundingBoxEditorDialog(
     face: StoredFace,
+    title: String = "Edit box",
+    confirmLabel: String = "Save",
     onDismiss: () -> Unit,
     onSave: (left: Float, top: Float, right: Float, bottom: Float) -> Unit
 ) {
@@ -1889,25 +1895,15 @@ internal fun FaceBoundingBoxEditorDialog(
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val uri = Uri.parse(face.mediaUri)
-                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, boundsOpts)
-                }
-                val origW = boundsOpts.outWidth.coerceAtLeast(1)
-                val origH = boundsOpts.outHeight.coerceAtLeast(1)
-                var sampleSize = 1
-                val maxSide = maxOf(origW, origH)
-                while (maxSide / sampleSize > 1080) {
-                    sampleSize *= 2
-                }
-                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, decodeOpts)
-                } ?: return@runCatching null
+                val oriented = FaceImageDecoder.decodeOrientedImage(
+                    context = context,
+                    uri = uri,
+                    maxDimension = 1080
+                ) ?: return@runCatching null
                 DecodedPreviewImage(
-                    bitmap = bmp,
-                    originalWidth = origW.toFloat(),
-                    originalHeight = origH.toFloat()
+                    bitmap = oriented.bitmap,
+                    originalWidth = oriented.originalWidth.coerceAtLeast(1).toFloat(),
+                    originalHeight = oriented.originalHeight.coerceAtLeast(1).toFloat()
                 )
             }.getOrNull()
         }
@@ -1954,7 +1950,7 @@ internal fun FaceBoundingBoxEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Edit box",
+                        text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -2120,7 +2116,7 @@ internal fun FaceBoundingBoxEditorDialog(
                             )
                         }
                     ) {
-                        Text("Save")
+                        Text(confirmLabel)
                     }
                 }
             }
@@ -2159,5 +2155,548 @@ private fun BoundingBoxEdgeSlider(
             modifier = Modifier.width(34.dp),
             textAlign = TextAlign.End
         )
+    }
+}
+
+
+/**
+ * Proactive "Same person?" duplicate merge suggestions sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DuplicateMergeSuggestionsSheet(
+    suggestions: List<DuplicatePersonSuggestion>,
+    peopleById: Map<String, PersonSummary>,
+    onDismiss: () -> Unit,
+    onMergePair: (sourceId: String, targetId: String) -> Unit,
+    onDismissPair: (personAId: String, personBId: String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val pairs = remember(suggestions, peopleById) {
+        suggestions.mapNotNull { sug ->
+            val a = peopleById[sug.personAId] ?: return@mapNotNull null
+            val b = peopleById[sug.personBId] ?: return@mapNotNull null
+            Triple(sug, a, b)
+        }
+    }
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (pairs.isNotEmpty()) "Same person? · ${pairs.size}" else "Same person?",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            if (pairs.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No suggestions",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(pairs, key = { "${it.first.personAId}_${it.first.personBId}" }) { (sug, personA, personB) ->
+                        // Prefer keeping named person (or larger face count) as target
+                        val target = when {
+                            personA.isNamed && !personB.isNamed -> personA
+                            personB.isNamed && !personA.isNamed -> personB
+                            personA.faceCount >= personB.faceCount -> personA
+                            else -> personB
+                        }
+                        val source = if (target.id == personA.id) personB else personA
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        PersonAvatar(person = personA, size = 58.dp)
+                                        Text(
+                                            text = if (personA.isNamed) personA.displayName else "Unnamed",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${personA.faceCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${sug.similarityPercent}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        PersonAvatar(person = personB, size = 58.dp)
+                                        Text(
+                                            text = if (personB.isNamed) personB.displayName else "Unnamed",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${personB.faceCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onDismissPair(personA.id, personB.id) },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Text("Not same", maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = { onMergePair(source.id, target.id) },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Text("Merge", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Person profile & preferences sheet (Name, Relationship, Aliases, Birthday, Pin, Me, Pet, Show less).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PersonProfileSheet(
+    person: PersonSummary,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        relationship: String,
+        aliases: String,
+        birthday: String,
+        isPinned: Boolean,
+        isMe: Boolean,
+        isPet: Boolean,
+        showLess: Boolean
+    ) -> Unit
+) {
+    var name by remember(person.id, person.displayName) {
+        mutableStateOf(if (person.isNamed) person.displayName else "")
+    }
+    var relationship by remember(person.id, person.relationship) { mutableStateOf(person.relationship) }
+    var aliases by remember(person.id, person.aliases) { mutableStateOf(person.aliases) }
+    var birthday by remember(person.id, person.birthday) { mutableStateOf(person.birthday) }
+    var isPinned by remember(person.id, person.isPinned) { mutableStateOf(person.isPinned) }
+    var isMe by remember(person.id, person.isMe) { mutableStateOf(person.isMe) }
+    var isPet by remember(person.id, person.isPet) { mutableStateOf(person.isPet) }
+    var showLess by remember(person.id, person.showLess) { mutableStateOf(person.showLess) }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Profile",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            PeopleSheetSearchField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = "Name",
+                leadingIcon = Icons.Default.Person
+            )
+
+            PeopleSheetSearchField(
+                value = relationship,
+                onValueChange = { relationship = it },
+                placeholder = "Relationship",
+                leadingIcon = Icons.Default.Star
+            )
+
+            PeopleSheetSearchField(
+                value = aliases,
+                onValueChange = { aliases = it },
+                placeholder = "Aliases (comma-separated)",
+                leadingIcon = Icons.Default.Edit
+            )
+
+            PeopleSheetSearchField(
+                value = birthday,
+                onValueChange = { birthday = it },
+                placeholder = "Birthday (YYYY-MM-DD)",
+                leadingIcon = Icons.Default.CalendarToday
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PersonProfileToggleRow(
+                        label = "Pin to top",
+                        checked = isPinned,
+                        onCheckedChange = { isPinned = it }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    PersonProfileToggleRow(
+                        label = "This is me",
+                        checked = isMe,
+                        onCheckedChange = {
+                            isMe = it
+                            if (it) isPet = false
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    PersonProfileToggleRow(
+                        label = "Pet",
+                        checked = isPet,
+                        onCheckedChange = {
+                            isPet = it
+                            if (it) isMe = false
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    PersonProfileToggleRow(
+                        label = "Show less",
+                        checked = showLess,
+                        onCheckedChange = { showLess = it }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+            ) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                Button(
+                    shape = CircleShape,
+                    onClick = {
+                        onSave(
+                            name.trim(),
+                            relationship.trim(),
+                            aliases.trim(),
+                            birthday.trim(),
+                            isPinned,
+                            isMe,
+                            isPet,
+                            showLess
+                        )
+                    }
+                ) {
+                    Text("Save")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonProfileToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+/**
+ * Face-crop cover photo picker sheet for a person, with Auto reset option.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PersonCoverFacePickerSheet(
+    faces: List<StoredFace>,
+    currentCoverUri: String?,
+    engineId: String,
+    onDismiss: () -> Unit,
+    onSelectFace: (StoredFace) -> Unit,
+    onResetAuto: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Cover face",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                TextButton(onClick = onResetAuto) {
+                    Text("Auto")
+                }
+            }
+
+            if (faces.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No faces",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    gridItems(
+                        items = faces,
+                        key = { "${it.mediaUri}#${it.faceIndex}" }
+                    ) { face ->
+                        val isCurrent = currentCoverUri != null && face.mediaUri == currentCoverUri
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .then(
+                                    if (isCurrent) {
+                                        Modifier.border(
+                                            width = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = CircleShape
+                                        )
+                                    } else Modifier
+                                )
+                                .clickable { onSelectFace(face) }
+                        ) {
+                            FaceCropThumbnail(
+                                mediaUri = face.mediaUri,
+                                faceIndex = face.faceIndex,
+                                engineId = engineId,
+                                bounds = face.toBoundsRect(),
+                                size = null,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal data class ViewerOverlayFace(
+    val face: StoredFace,
+    val personId: String?,
+    val displayName: String,
+    val isNamed: Boolean
+)
+
+/**
+ * Interactive face bounding-box overlay for the photo viewer.
+ * Draws subtle monochrome frames and tappable name pills aligned to the photo's fitted bounds.
+ */
+@Composable
+internal fun ViewerFaceBoxesOverlay(
+    faces: List<ViewerOverlayFace>,
+    imageWidth: Int,
+    imageHeight: Int,
+    onTapFace: (ViewerOverlayFace) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (faces.isEmpty() || imageWidth <= 0 || imageHeight <= 0) return
+
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { containerSize = it }
+    ) {
+        if (containerSize.width > 0 && containerSize.height > 0) {
+            val cw = containerSize.width.toFloat()
+            val ch = containerSize.height.toFloat()
+            val iw = imageWidth.toFloat()
+            val ih = imageHeight.toFloat()
+            val scale = minOf(cw / iw, ch / ih)
+            val displayW = iw * scale
+            val displayH = ih * scale
+            val offsetX = (cw - displayW) / 2f
+            val offsetY = (ch - displayH) / 2f
+
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                for (entry in faces) {
+                    val f = entry.face
+                    if (f.boxRight <= f.boxLeft || f.boxBottom <= f.boxTop) continue
+                    val left = offsetX + f.boxLeft * scale
+                    val top = offsetY + f.boxTop * scale
+                    val width = (f.boxRight - f.boxLeft) * scale
+                    val height = (f.boxBottom - f.boxTop) * scale
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.85f),
+                        topLeft = Offset(left, top),
+                        size = Size(width, height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                        style = Stroke(width = 1.75.dp.toPx())
+                    )
+                }
+            }
+
+            faces.forEach { entry ->
+                val f = entry.face
+                if (f.boxRight > f.boxLeft && f.boxBottom > f.boxTop) {
+                    val leftPx = (offsetX + f.boxLeft * scale).roundToInt().coerceIn(0, (containerSize.width - 40).coerceAtLeast(0))
+                    val bottomPx = (offsetY + f.boxBottom * scale).roundToInt().coerceIn(0, (containerSize.height - 32).coerceAtLeast(0))
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .offset { IntOffset(leftPx, (bottomPx + 6).coerceAtMost((containerSize.height - 32).coerceAtLeast(0))) }
+                            .clip(CircleShape)
+                            .clickable { onTapFace(entry) }
+                    ) {
+                        Text(
+                            text = if (entry.isNamed) entry.displayName else "Tag",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

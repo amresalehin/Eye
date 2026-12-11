@@ -9,6 +9,7 @@ import com.amresalehin.emregallery.data.SearchOperatorKey
 import com.amresalehin.emregallery.data.SearchQueryParser
 import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
+import com.amresalehin.emregallery.face.StoredFace
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -212,6 +213,12 @@ data class PeopleLocationOption(
     val photoCount: Int
 )
 
+data class PersonYearGroup(
+    val year: Int,
+    val label: String,
+    val media: List<MediaItem>
+)
+
 /**
  * Structured interpretation of a free-text query entered in People search
  * (either on the main People screen or inside a specific person's page).
@@ -278,14 +285,71 @@ object PeopleSearchEngine {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return people
         return people.mapNotNull { person ->
-            val score = FuzzySearchMatcher.score(person.displayName, trimmed)
+            val score = scorePersonMatch(person, trimmed)
             if (score > 0) person to score else null
         }.sortedWith(
             compareByDescending<Pair<PersonSummary, Int>> { it.second }
+                .thenByDescending { it.first.isPinned }
                 .thenByDescending { it.first.faceCount }
                 .thenBy { it.first.displayName.lowercase(Locale.getDefault()) }
                 .thenBy { it.first.id }
         ).map { it.first }
+    }
+
+    /**
+     * Selects top-quality highlight photos for a person, ranked by face quality & recognition confidence.
+     */
+    fun buildPersonHighlights(
+        media: List<MediaItem>,
+        faces: List<StoredFace>,
+        maxItems: Int = 24
+    ): List<MediaItem> {
+        if (media.isEmpty() || maxItems <= 0) return emptyList()
+        val bestScoreByUri = HashMap<String, Float>(faces.size)
+        for (face in faces) {
+            val score = (face.quality.coerceIn(0f, 1f) * 0.65f) + (face.confidence.coerceIn(0f, 1f) * 0.35f)
+            val prev = bestScoreByUri[face.mediaUri]
+            if (prev == null || score > prev) {
+                bestScoreByUri[face.mediaUri] = score
+            }
+        }
+        return media
+            .sortedWith(
+                compareByDescending<MediaItem> { bestScoreByUri[it.uri] ?: -1f }
+                    .thenByDescending { effectiveCaptureTimeMillis(it) }
+            )
+            .take(maxItems)
+    }
+
+    /**
+     * Groups a person's photos by capture year descending for quick timeline navigation.
+     */
+    fun groupPersonMediaByYear(
+        media: List<MediaItem>,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): List<PersonYearGroup> {
+        if (media.isEmpty()) return emptyList()
+        val cal = Calendar.getInstance(timeZone)
+        val buckets = LinkedHashMap<Int, MutableList<MediaItem>>()
+        for (item in media.sortedByDescending { effectiveCaptureTimeMillis(it) }) {
+            val ts = effectiveCaptureTimeMillis(item)
+            val year = if (ts > 0L) {
+                cal.timeInMillis = ts
+                cal.get(Calendar.YEAR)
+            } else {
+                0
+            }
+            buckets.getOrPut(year) { mutableListOf() }.add(item)
+        }
+        return buckets.entries
+            .sortedByDescending { it.key }
+            .map { (year, items) ->
+                PersonYearGroup(
+                    year = year,
+                    label = if (year > 0) year.toString() else "Unknown",
+                    media = items
+                )
+            }
     }
 
     /**
@@ -464,8 +528,16 @@ object PeopleSearchEngine {
             return ParsedPeopleSearch(rawQuery = rawQuery)
         }
 
-        val namedPeople = people.filter { it.isNamed && it.displayName.isNotBlank() }
-        val knownPeopleNames = namedPeople.map { it.displayName.trim() }.toSet()
+        val namedPeople = people.filter {
+            (it.isNamed && it.displayName.isNotBlank()) ||
+                it.isMe ||
+                it.relationship.isNotBlank() ||
+                it.aliases.isNotBlank()
+        }
+        val knownPeopleNames = namedPeople
+            .flatMap { personSearchTerms(it) }
+            .filter { it.isNotBlank() }
+            .toSet()
         val hasMultiSeparator = MULTI_PERSON_SPLIT_REGEX.containsMatchIn(trimmed)
 
         val matchedPeople = LinkedHashMap<String, PersonSummary>()
@@ -655,6 +727,51 @@ object PeopleSearchEngine {
         )
     }
 
+    internal fun personSearchTerms(person: PersonSummary): List<String> {
+        val terms = mutableListOf<String>()
+        if (person.isNamed && person.displayName.isNotBlank()) {
+            terms.add(person.displayName.trim())
+        }
+        if (person.relationship.isNotBlank()) {
+            terms.add(person.relationship.trim())
+        }
+        if (person.aliases.isNotBlank()) {
+            person.aliases.split(',', ';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { terms.add(it) }
+        }
+        if (person.isMe) {
+            terms.add("me")
+            terms.add("myself")
+        }
+        return terms
+    }
+
+    internal fun scorePersonMatch(person: PersonSummary, query: String): Int {
+        val clean = query.trim()
+        if (clean.isEmpty()) return 0
+        if (person.isMe && (clean.equals("me", ignoreCase = true) || clean.equals("myself", ignoreCase = true))) {
+            return 100
+        }
+        var best = 0
+        if (person.displayName.isNotBlank()) {
+            best = maxOf(best, FuzzySearchMatcher.score(person.displayName, clean))
+        }
+        if (person.relationship.isNotBlank()) {
+            best = maxOf(best, FuzzySearchMatcher.score(person.relationship, clean))
+        }
+        if (person.aliases.isNotBlank()) {
+            for (alias in person.aliases.split(',', ';')) {
+                val a = alias.trim()
+                if (a.isNotEmpty()) {
+                    best = maxOf(best, FuzzySearchMatcher.score(a, clean))
+                }
+            }
+        }
+        return best
+    }
+
     private fun resolveBestPerson(
         query: String,
         namedPeople: List<PersonSummary>
@@ -662,10 +779,11 @@ object PeopleSearchEngine {
         val clean = query.trim()
         if (clean.length < 2) return null
         return namedPeople.mapNotNull { person ->
-            val score = FuzzySearchMatcher.score(person.displayName, clean)
+            val score = scorePersonMatch(person, clean)
             if (score >= 50) person to score else null
         }.maxWithOrNull(
             compareBy<Pair<PersonSummary, Int>> { it.second }
+                .thenBy { it.first.isPinned }
                 .thenBy { it.first.faceCount }
         )?.first
     }
@@ -676,9 +794,10 @@ object PeopleSearchEngine {
     ): PersonSummary? {
         val clean = query.trim()
         if (clean.isEmpty()) return null
-        return namedPeople.firstOrNull {
-            it.displayName.equals(clean, ignoreCase = true) ||
-                it.displayName.startsWith(clean, ignoreCase = true)
+        return namedPeople.firstOrNull { person ->
+            personSearchTerms(person).any { term ->
+                term.equals(clean, ignoreCase = true) || term.startsWith(clean, ignoreCase = true)
+            }
         }
     }
 

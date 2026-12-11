@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
+import com.amresalehin.emregallery.face.StoredFace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -226,5 +227,58 @@ class PeopleSearchEngineTest {
         assertTrue(millis(2025, 3, 1, 0) in range)
         assertTrue(millis(2025, 3, 10, 23) in range)
         assertFalse(millis(2025, 3, 11, 0) in range)
+    }
+
+    @Test
+    fun filterAndParseMatchAliasesRelationshipAndMeFlag() {
+        val mePerson = PersonSummary(
+            id = "p_me",
+            displayName = "Amre",
+            faceCount = 10,
+            sampleUri = null,
+            isNamed = true,
+            isMe = true,
+            aliases = "Emre, Salehin",
+            relationship = "Self"
+        )
+        val momPerson = PersonSummary(
+            id = "p_mom",
+            displayName = "Rina",
+            faceCount = 6,
+            sampleUri = null,
+            isNamed = true,
+            relationship = "Mom"
+        )
+        val roster = listOf(mePerson, momPerson, bob)
+
+        assertEquals(listOf("p_me"), PeopleSearchEngine.filterPeopleByName(roster, "me").map { it.id })
+        assertEquals(listOf("p_me"), PeopleSearchEngine.filterPeopleByName(roster, "Emre").map { it.id })
+        assertEquals(listOf("p_mom"), PeopleSearchEngine.filterPeopleByName(roster, "Mom").map { it.id })
+
+        val parsed = PeopleSearchEngine.parseQuery(
+            rawQuery = "me and Mom in Kolkata",
+            people = roster,
+            knownPlaces = setOf("Kolkata"),
+            nowMillis = millis(2025, 12, 1),
+            timeZone = utc
+        )
+        assertTrue(parsed.triggersPhotoSearch)
+        assertEquals(listOf("p_me", "p_mom"), parsed.matchedPeople.map { it.id })
+        assertEquals("Kolkata", parsed.locationQuery)
+    }
+
+    @Test
+    fun buildPersonHighlightsAndGroupMediaByYearWorkDeterministically() {
+        val faces = listOf(
+            StoredFace(mediaUri = p1.uri, faceIndex = 0, clusterId = "c1", embedding = FloatArray(0), confidence = 0.70f, quality = 0.40f),
+            StoredFace(mediaUri = p2.uri, faceIndex = 0, clusterId = "c1", embedding = FloatArray(0), confidence = 0.99f, quality = 0.95f),
+            StoredFace(mediaUri = p3.uri, faceIndex = 0, clusterId = "c1", embedding = FloatArray(0), confidence = 0.85f, quality = 0.70f)
+        )
+        val highlights = PeopleSearchEngine.buildPersonHighlights(listOf(p1, p2, p3), faces, maxItems = 2)
+        assertEquals(listOf(p2.uri, p3.uri), highlights.map { it.uri })
+
+        val byYear = PeopleSearchEngine.groupPersonMediaByYear(listOf(p1, p2, p3), timeZone = utc)
+        assertEquals(listOf(2025, 2024), byYear.map { it.year })
+        assertEquals(2, byYear.first().media.size)
     }
 }

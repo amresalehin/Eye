@@ -257,10 +257,15 @@ internal fun PeopleSearchFilterRow(
     showManagementShortcuts: Boolean = false,
     unknownFaceCount: Int = 0,
     reviewCount: Int = 0,
+    duplicateSuggestionCount: Int = 0,
     hiddenCount: Int = 0,
     canMerge: Boolean = false,
+    hasPets: Boolean = false,
+    selectedCategory: String = "all",
+    onSelectCategory: (String) -> Unit = {},
     onOpenUnknownFaces: () -> Unit = {},
     onOpenReviewQueue: () -> Unit = {},
+    onOpenDuplicateSuggestions: () -> Unit = {},
     onOpenMergePeople: () -> Unit = {},
     onOpenHiddenPeople: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -330,6 +335,23 @@ internal fun PeopleSearchFilterRow(
         }
 
         if (showManagementShortcuts) {
+            if (hasPets) {
+                item(key = "cat_people") {
+                    PeopleMinimalPill(
+                        label = "People",
+                        selected = selectedCategory == "people",
+                        onClick = { onSelectCategory(if (selectedCategory == "people") "all" else "people") }
+                    )
+                }
+                item(key = "cat_pets") {
+                    PeopleMinimalPill(
+                        label = "Pets",
+                        selected = selectedCategory == "pets",
+                        onClick = { onSelectCategory(if (selectedCategory == "pets") "all" else "pets") }
+                    )
+                }
+            }
+
             item(key = "chip_divider") {
                 Box(
                     modifier = Modifier
@@ -337,6 +359,17 @@ internal fun PeopleSearchFilterRow(
                         .height(18.dp)
                         .background(MaterialTheme.colorScheme.outlineVariant)
                 )
+            }
+
+            if (duplicateSuggestionCount > 0) {
+                item(key = "mgmt_duplicates") {
+                    PeopleMinimalPill(
+                        label = "Same person? · $duplicateSuggestionCount",
+                        selected = true,
+                        leadingIcon = Icons.Default.CompareArrows,
+                        onClick = onOpenDuplicateSuggestions
+                    )
+                }
             }
 
             item(key = "mgmt_unknown") {

@@ -80,6 +80,14 @@ import coil.request.ImageRequest
 import coil.size.Size
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import android.graphics.RectF
+import com.amresalehin.emregallery.face.FaceClusterStore
+import com.amresalehin.emregallery.face.FaceEngineRegistry
+import com.amresalehin.emregallery.face.FaceImageDecoder
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import com.amresalehin.emregallery.face.PersonSummary
+import com.amresalehin.emregallery.face.RawFaceDetection
+import com.amresalehin.emregallery.face.StoredFace
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -341,6 +349,61 @@ fun ViewerScreen(
     // Interactive on-photo OCR text selection overlay state (Step 4)
     var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.ocr.OcrTextBox>>(emptyList()) }
     var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
+    val viewerFaceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
+    val viewerFaceEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
+    var isFaceOverlayActive by remember(item.uri) { mutableStateOf(false) }
+    var viewerOverlayFaces by remember(item.uri) { mutableStateOf<List<ViewerOverlayFace>>(emptyList()) }
+    var viewerOverlayImageDims by remember(item.uri) { mutableStateOf(Pair(0, 0)) }
+    var viewerOverlayReloadTick by remember(item.uri) { mutableIntStateOf(0) }
+    var viewerOverlayFaceToAssign by remember(item.uri) { mutableStateOf<StoredFace?>(null) }
+    var viewerOverlayTagBoxOpen by remember(item.uri) { mutableStateOf(false) }
+    var viewerOverlayManualBounds by remember(item.uri) { mutableStateOf<RectF?>(null) }
+    var viewerOverlayPeople by remember(viewerFaceEngineId) { mutableStateOf<List<PersonSummary>>(emptyList()) }
+
+    LaunchedEffect(item.uri, isFaceOverlayActive, viewerOverlayReloadTick, viewerFaceEngineId) {
+        if (!isFaceOverlayActive || item.isVideo) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            val faces = viewerFaceStore.facesForMedia(item.uri, viewerFaceEngineId)
+            val people = viewerFaceStore.personSummaries(engineId = viewerFaceEngineId, includeHidden = true)
+            val peopleById = people.associateBy { it.id }
+            val overlay = faces.map { f ->
+                val person = f.personId?.let { peopleById[it] }
+                val stored = StoredFace(
+                    mediaUri = f.mediaUri,
+                    faceIndex = f.faceIndex,
+                    clusterId = f.clusterId,
+                    embedding = FloatArray(0),
+                    personId = f.personId,
+                    boxLeft = f.boxLeft,
+                    boxTop = f.boxTop,
+                    boxRight = f.boxRight,
+                    boxBottom = f.boxBottom,
+                    engineId = f.engineId
+                )
+                val resolvedName = person?.takeIf { it.isNamed }?.displayName
+                    ?: f.displayName.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                    ?: ""
+                ViewerOverlayFace(
+                    face = stored,
+                    personId = person?.id ?: f.personId,
+                    displayName = resolvedName,
+                    isNamed = resolvedName.isNotBlank()
+                )
+            }
+            val oriented = runCatching {
+                FaceImageDecoder.decodeOrientedImage(context, android.net.Uri.parse(item.uri), maxDimension = 256)
+            }.getOrNull()
+            val dims = if (oriented != null) {
+                Pair(oriented.originalWidth, oriented.originalHeight)
+            } else {
+                Pair(item.width.coerceAtLeast(1), item.height.coerceAtLeast(1))
+            }
+            Triple(overlay, people, dims)
+        }
+        viewerOverlayFaces = loaded.first
+        viewerOverlayPeople = loaded.second
+        viewerOverlayImageDims = loaded.third
+    }
     var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
     var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }
     LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition) {
@@ -866,6 +929,31 @@ fun ViewerScreen(
                 )
             }
 
+            if (
+                isFaceOverlayActive &&
+                !isPlayableMedia &&
+                !isCurrentZoomed &&
+                !videoState.isFullscreen &&
+                !isStoryMode &&
+                !showDetails &&
+                !isClosing &&
+                !isInPipMode
+            ) {
+                ViewerFaceBoxesOverlay(
+                    faces = viewerOverlayFaces,
+                    imageWidth = viewerOverlayImageDims.first,
+                    imageHeight = viewerOverlayImageDims.second,
+                    onTapFace = { entry ->
+                        if (entry.isNamed && !entry.personId.isNullOrBlank() && onOpenPerson != null) {
+                            onOpenPerson(entry.personId, viewerFaceEngineId)
+                        } else {
+                            viewerOverlayFaceToAssign = entry.face
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             // Edge gradient shading behind top and bottom bars (hidden in fullscreen or when sheet rises)
             if (!videoState.isFullscreen && !isInPipMode) {
                 ViewerEdgeShading(visible = ((showControls && !isStoryMode) || (isStoryMode && !isStoryHolding && !showEndOfStory)) && !isClosing)
@@ -990,24 +1078,56 @@ fun ViewerScreen(
                     }
 
                     if (!isPlayableMedia && !videoState.isFullscreen && !isStoryMode) {
-                        ViewerTextSelectionPillBar(
-                            isSelectionActive = isTextSelectionActive,
-                            isScanning = isScanningTextForOverlay,
-                            boxCount = viewerTextBoxes.size,
-                            selectedCount = selectedTextBoxIndices.size,
-                            onToggleSelectionMode = triggerTextSelectionMode,
-                            onCopySelected = {
-                                copyViewerText(ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices))
-                            },
-                            onCopyAll = {
-                                copyViewerText(viewerTextBoxes.joinToString("\n") { it.text })
-                            },
-                            onExitSelectionMode = {
-                                isTextSelectionActive = false
-                                selectedTextBoxIndices = emptySet()
-                            },
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ViewerTextSelectionPillBar(
+                                isSelectionActive = isTextSelectionActive,
+                                isScanning = isScanningTextForOverlay,
+                                boxCount = viewerTextBoxes.size,
+                                selectedCount = selectedTextBoxIndices.size,
+                                onToggleSelectionMode = {
+                                    isFaceOverlayActive = false
+                                    triggerTextSelectionMode()
+                                },
+                                onCopySelected = {
+                                    copyViewerText(ViewerTextSelectionGeometry.joinSelectedText(viewerTextBoxes, selectedTextBoxIndices))
+                                },
+                                onCopyAll = {
+                                    copyViewerText(viewerTextBoxes.joinToString("\n") { it.text })
+                                },
+                                onExitSelectionMode = {
+                                    isTextSelectionActive = false
+                                    selectedTextBoxIndices = emptySet()
+                                }
+                            )
+                            PeopleMinimalPill(
+                                label = if (isFaceOverlayActive && viewerOverlayFaces.isNotEmpty()) {
+                                    "Faces · ${viewerOverlayFaces.size}"
+                                } else {
+                                    "Faces"
+                                },
+                                selected = isFaceOverlayActive,
+                                leadingIcon = Icons.Default.Face,
+                                onClick = {
+                                    val next = !isFaceOverlayActive
+                                    isFaceOverlayActive = next
+                                    if (next) {
+                                        isTextSelectionActive = false
+                                        selectedTextBoxIndices = emptySet()
+                                    }
+                                }
+                            )
+                            if (isFaceOverlayActive) {
+                                PeopleMinimalPill(
+                                    label = "Tag",
+                                    leadingIcon = Icons.Default.PersonAdd,
+                                    onClick = { viewerOverlayTagBoxOpen = true }
+                                )
+                            }
+                        }
                     }
 
                     if (!videoState.isFullscreen && !isStoryMode) {
@@ -1074,6 +1194,149 @@ fun ViewerScreen(
                         if (targetIdx >= 0) {
                             if (showDetails) onToggleDetails()
                             coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
+                        }
+                    }
+                )
+            }
+
+            val overlayAssignFace = viewerOverlayFaceToAssign
+            if (overlayAssignFace != null) {
+                AssignFacesSheet(
+                    faceCount = 1,
+                    allPeople = viewerOverlayPeople,
+                    onDismissDetection = {
+                        val target = overlayAssignFace
+                        viewerOverlayFaceToAssign = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            viewerFaceStore.dismissFaces(
+                                faces = listOf(target.mediaUri to target.faceIndex),
+                                engineId = viewerFaceEngineId
+                            )
+                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
+                        }
+                    },
+                    onDismiss = { viewerOverlayFaceToAssign = null },
+                    onAssignToExisting = { targetPerson ->
+                        val target = overlayAssignFace
+                        viewerOverlayFaceToAssign = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            viewerFaceStore.assignFacesToPerson(
+                                faces = listOf(target.mediaUri to target.faceIndex),
+                                targetPersonId = targetPerson.id,
+                                engineId = viewerFaceEngineId
+                            )
+                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
+                        }
+                    },
+                    onCreateNewPerson = { newName ->
+                        val target = overlayAssignFace
+                        viewerOverlayFaceToAssign = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            viewerFaceStore.splitFacesIntoNewPerson(
+                                faces = listOf(target.mediaUri to target.faceIndex),
+                                newPersonName = newName,
+                                engineId = viewerFaceEngineId
+                            )
+                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
+                        }
+                    }
+                )
+            }
+
+            if (viewerOverlayTagBoxOpen) {
+                val placeholder = remember(item.uri, viewerFaceEngineId) {
+                    StoredFace(
+                        mediaUri = item.uri,
+                        faceIndex = -1,
+                        clusterId = "",
+                        embedding = FloatArray(0),
+                        boxLeft = 0f,
+                        boxTop = 0f,
+                        boxRight = 0f,
+                        boxBottom = 0f,
+                        confidence = 1f,
+                        quality = 1f,
+                        engineId = viewerFaceEngineId
+                    )
+                }
+                FaceBoundingBoxEditorDialog(
+                    face = placeholder,
+                    title = "Tag face",
+                    confirmLabel = "Next",
+                    onDismiss = { viewerOverlayTagBoxOpen = false },
+                    onSave = { left, top, right, bottom ->
+                        viewerOverlayTagBoxOpen = false
+                        viewerOverlayManualBounds = RectF(left, top, right, bottom)
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val loaded = viewerFaceStore.personSummaries(engineId = viewerFaceEngineId)
+                            withContext(Dispatchers.Main) { viewerOverlayPeople = loaded }
+                        }
+                    }
+                )
+            }
+
+            val overlayManualBounds = viewerOverlayManualBounds
+            if (overlayManualBounds != null) {
+                AssignFacesSheet(
+                    faceCount = 1,
+                    allPeople = viewerOverlayPeople,
+                    onDismiss = { viewerOverlayManualBounds = null },
+                    onAssignToExisting = { targetPerson ->
+                        val bounds = overlayManualBounds
+                        viewerOverlayManualBounds = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val embedded = runCatching {
+                                val engFactory = FaceEngineRegistry.getFactory(viewerFaceEngineId)
+                                if (engFactory != null && engFactory.isInstalled(context)) {
+                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, viewerFaceEngineId)
+                                    engFactory.create(context, threshold).use { engine ->
+                                        engine.embedFaces(
+                                            android.net.Uri.parse(item.uri),
+                                            listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
+                                        ).firstOrNull()?.embedding
+                                    }
+                                } else null
+                            }.getOrNull()
+                            viewerFaceStore.addManualFaceTag(
+                                mediaUri = item.uri,
+                                left = bounds.left,
+                                top = bounds.top,
+                                right = bounds.right,
+                                bottom = bounds.bottom,
+                                targetPersonId = targetPerson.id,
+                                rawEmbedding = embedded,
+                                engineId = viewerFaceEngineId
+                            )
+                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
+                        }
+                    },
+                    onCreateNewPerson = { newName ->
+                        val bounds = overlayManualBounds
+                        viewerOverlayManualBounds = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val embedded = runCatching {
+                                val engFactory = FaceEngineRegistry.getFactory(viewerFaceEngineId)
+                                if (engFactory != null && engFactory.isInstalled(context)) {
+                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, viewerFaceEngineId)
+                                    engFactory.create(context, threshold).use { engine ->
+                                        engine.embedFaces(
+                                            android.net.Uri.parse(item.uri),
+                                            listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
+                                        ).firstOrNull()?.embedding
+                                    }
+                                } else null
+                            }.getOrNull()
+                            viewerFaceStore.addManualFaceTag(
+                                mediaUri = item.uri,
+                                left = bounds.left,
+                                top = bounds.top,
+                                right = bounds.right,
+                                bottom = bounds.bottom,
+                                newPersonName = newName,
+                                rawEmbedding = embedded,
+                                engineId = viewerFaceEngineId
+                            )
+                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
                         }
                     }
                 )

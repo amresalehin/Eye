@@ -1,10 +1,12 @@
 package com.amresalehin.emregallery
 
 import android.content.Context
+import android.graphics.RectF
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.FaceClusterStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -158,5 +160,143 @@ class FaceManagementStoreTest {
         assertEquals(pAlice, prototypes.first().personId)
         assertEquals("Alice", prototypes.first().displayName)
         assertTrue(prototypes.first().centroids.isNotEmpty())
+    }
+
+    @Test
+    fun dismissFacesWithSnapshotTracksDismissedBoxAndSupportsUndoRestore() {
+        store.addFace(
+            mediaUri = "content://media/dismiss_me",
+            faceIndex = 0,
+            rawEmbedding = embedding(1),
+            bounds = RectF(100f, 100f, 220f, 220f)
+        )
+        val snapshot = store.dismissFacesWithSnapshot(
+            faces = listOf("content://media/dismiss_me" to 0),
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+        assertEquals(1, snapshot.size)
+        assertTrue(store.facesForMedia("content://media/dismiss_me", BuffaloLFaceEngine.ENGINE_ID).isEmpty())
+        assertTrue(
+            store.isFaceBoxDismissed(
+                mediaUri = "content://media/dismiss_me",
+                bounds = RectF(104f, 102f, 218f, 222f),
+                engineId = BuffaloLFaceEngine.ENGINE_ID
+            )
+        )
+
+        val restored = store.restoreDismissedFaces(snapshot, engineId = BuffaloLFaceEngine.ENGINE_ID)
+        assertEquals(1, restored)
+        assertEquals(1, store.facesForMedia("content://media/dismiss_me", BuffaloLFaceEngine.ENGINE_ID).size)
+        assertFalse(
+            store.isFaceBoxDismissed(
+                mediaUri = "content://media/dismiss_me",
+                bounds = RectF(100f, 100f, 220f, 220f),
+                engineId = BuffaloLFaceEngine.ENGINE_ID
+            )
+        )
+    }
+
+    @Test
+    fun mergePeopleWithUndoSnapshotRestoresMergedPersonCleanly() {
+        val p1 = addFaceAndPersonId("content://media/m1", 1)
+        val p2 = addFaceAndPersonId("content://media/m2", 2)
+        store.renamePerson(p1, "Alice")
+        store.renamePerson(p2, "Alice Duplicate")
+
+        val snapshot = store.mergePeopleWithUndoSnapshot(listOf(p2), p1)
+        assertNotNull(snapshot)
+        assertEquals(2, store.facesForCluster(p1, BuffaloLFaceEngine.ENGINE_ID).size)
+
+        val undone = store.undoMerge(snapshot!!)
+        assertTrue(undone)
+        assertEquals(1, store.facesForCluster(p1, BuffaloLFaceEngine.ENGINE_ID).size)
+        assertEquals(1, store.facesForCluster(p2, BuffaloLFaceEngine.ENGINE_ID).size)
+        assertEquals("Alice Duplicate", store.getPersonName(p2))
+    }
+
+    @Test
+    fun addManualFaceTagCreatesFaceAndAssignsPerson() {
+        val (faceIndex, personId) = store.addManualFaceTag(
+            mediaUri = "content://media/manual1",
+            left = 20f,
+            top = 30f,
+            right = 180f,
+            bottom = 200f,
+            newPersonName = "Manual Person",
+            rawEmbedding = embedding(7),
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+        assertTrue(faceIndex >= 0)
+        assertEquals("Manual Person", store.getPersonName(personId))
+        val faces = store.facesForMedia("content://media/manual1", BuffaloLFaceEngine.ENGINE_ID)
+        assertEquals(1, faces.size)
+        assertEquals(20f, faces.first().boxLeft, 0.01f)
+    }
+
+    @Test
+    fun personProfileFlagsPinMePetShowLessAndCoverFacePersist() {
+        val p1 = addFaceAndPersonId("content://media/prof1", 1)
+        val p2 = addFaceAndPersonId("content://media/prof2", 2)
+        store.renamePerson(p1, "Aarav")
+        store.renamePerson(p2, "Milo")
+
+        store.setPersonPinned(p2, true)
+        store.setPersonIsMe(p1, true)
+        store.setPersonIsPet(p2, true)
+        store.setPersonShowLess(p1, true)
+        store.updatePersonProfile(
+            personId = p1,
+            relationship = "Brother",
+            aliases = "Aru, Avi",
+            birthday = "1998-05-12"
+        )
+        store.setPersonCoverFace(p1, "content://media/prof1", 0)
+
+        val summaries = store.personSummaries(BuffaloLFaceEngine.ENGINE_ID)
+        assertEquals(p2, summaries.first().id) // Pinned person sorts first
+        val milo = summaries.first { it.id == p2 }
+        val aarav = summaries.first { it.id == p1 }
+        assertTrue(milo.isPinned)
+        assertTrue(milo.isPet)
+        assertTrue(aarav.isMe)
+        assertTrue(aarav.showLess)
+        assertEquals("Brother", aarav.relationship)
+        assertEquals("Aru, Avi", aarav.aliases)
+        assertEquals("1998-05-12", aarav.birthday)
+    }
+
+    @Test
+    fun findDuplicatePersonSuggestionsDetectsSimilarPeopleAndRespectsDismissal() {
+        val embA = embedding(4)
+        val embB = embA.copyOf().also { it[0] = (it[0] + 0.05f) }
+        val p1 = addFaceAndPersonId("content://media/dup1", 4)
+        store.renamePerson(p1, "Sam")
+        val p2 = store.splitFacesIntoNewPerson(
+            faces = listOf(
+                run {
+                    store.addFace("content://media/dup2", 0, store.normalize(embB))
+                    "content://media/dup2" to 0
+                }
+            ),
+            newPersonName = "Sammy",
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )!!
+
+        val suggestions = store.findDuplicatePersonSuggestions(
+            engineId = BuffaloLFaceEngine.ENGINE_ID,
+            maxDistance = 0.5f
+        )
+        assertTrue(suggestions.any {
+            (it.personAId == p1 && it.personBId == p2) || (it.personAId == p2 && it.personBId == p1)
+        })
+
+        store.dismissMergeSuggestion(p1, p2)
+        val afterDismiss = store.findDuplicatePersonSuggestions(
+            engineId = BuffaloLFaceEngine.ENGINE_ID,
+            maxDistance = 0.5f
+        )
+        assertFalse(afterDismiss.any {
+            (it.personAId == p1 && it.personBId == p2) || (it.personAId == p2 && it.personBId == p1)
+        })
     }
 }

@@ -9,7 +9,7 @@ import android.database.sqlite.SQLiteDatabase
 object FaceDbSchema {
 
     const val DATABASE_NAME = "face_index.db"
-    const val DATABASE_VERSION = 4
+    const val DATABASE_VERSION = 5
 
     const val TABLE_PEOPLE = "people"
     const val TABLE_CLUSTERS = "clusters"
@@ -19,6 +19,7 @@ object FaceDbSchema {
     const val TABLE_REVIEW_SUGGESTIONS = "review_suggestions"
     const val TABLE_FACE_METRICS_V2 = "face_metrics_v2"
     const val TABLE_GROUPING_STATE = "grouping_state"
+    const val TABLE_DISMISSED_FACE_BOXES = "dismissed_face_boxes"
 
     fun createAll(db: SQLiteDatabase) {
         db.execSQL(
@@ -27,7 +28,15 @@ object FaceDbSchema {
                 name TEXT NOT NULL DEFAULT '',
                 cover_face_id TEXT,
                 cover_media_uri TEXT,
+                cover_face_index INTEGER,
                 is_hidden INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                is_me INTEGER NOT NULL DEFAULT 0,
+                is_pet INTEGER NOT NULL DEFAULT 0,
+                show_less INTEGER NOT NULL DEFAULT 0,
+                relationship TEXT NOT NULL DEFAULT '',
+                aliases TEXT NOT NULL DEFAULT '',
+                birthday TEXT NOT NULL DEFAULT '',
                 engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
@@ -155,6 +164,20 @@ object FaceDbSchema {
                 PRIMARY KEY(engine_id, model_version)
             )""".trimIndent()
         )
+
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS dismissed_face_boxes (
+                id TEXT PRIMARY KEY,
+                media_uri TEXT NOT NULL,
+                engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                box_left REAL NOT NULL,
+                box_top REAL NOT NULL,
+                box_right REAL NOT NULL,
+                box_bottom REAL NOT NULL,
+                created_at INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_dismissed_boxes_media ON dismissed_face_boxes(media_uri, engine_id)")
     }
 
     fun ensureIndexes(db: SQLiteDatabase) {
@@ -205,6 +228,32 @@ object FaceDbSchema {
                     PRIMARY KEY(engine_id, model_version)
                 )""".trimIndent()
             )
+        }
+        if (oldVersion < 5) {
+            val alterColumns = listOf(
+                "ALTER TABLE people ADD COLUMN cover_face_index INTEGER",
+                "ALTER TABLE people ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE people ADD COLUMN is_me INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE people ADD COLUMN is_pet INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE people ADD COLUMN show_less INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE people ADD COLUMN relationship TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE people ADD COLUMN aliases TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE people ADD COLUMN birthday TEXT NOT NULL DEFAULT ''"
+            )
+            alterColumns.forEach { sql -> runCatching { db.execSQL(sql) } }
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS dismissed_face_boxes (
+                    id TEXT PRIMARY KEY,
+                    media_uri TEXT NOT NULL,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    box_left REAL NOT NULL,
+                    box_top REAL NOT NULL,
+                    box_right REAL NOT NULL,
+                    box_bottom REAL NOT NULL,
+                    created_at INTEGER NOT NULL
+                )""".trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_dismissed_boxes_media ON dismissed_face_boxes(media_uri, engine_id)")
         }
     }
 }

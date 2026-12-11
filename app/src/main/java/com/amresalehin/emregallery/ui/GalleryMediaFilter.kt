@@ -29,6 +29,19 @@ data class PreparedFolderCollection(
 /**
  * Pure filtering and collection-title helpers for the gallery screens.
  */
+internal fun normalizeHiddenFolderSet(hiddenFolders: Set<String>): Set<String> {
+    if (hiddenFolders.isEmpty()) return emptySet()
+    return hiddenFolders.mapTo(HashSet(hiddenFolders.size)) { normalizeDeviceFolderPath(it).lowercase() }
+}
+
+internal fun isNormalizedGalleryFolderHidden(
+    folderPath: String,
+    normalizedHiddenFolders: Set<String>
+): Boolean {
+    if (normalizedHiddenFolders.isEmpty()) return false
+    return normalizeDeviceFolderPath(folderPath).lowercase() in normalizedHiddenFolders
+}
+
 internal fun isGalleryFolderHidden(folderPath: String, hiddenFolders: Set<String>): Boolean {
     if (hiddenFolders.isEmpty()) return false
     val normalized = normalizeDeviceFolderPath(folderPath)
@@ -38,18 +51,26 @@ internal fun isGalleryFolderHidden(folderPath: String, hiddenFolders: Set<String
 object GalleryMediaFilter {
     private const val RECENTLY_ADDED_WINDOW_MILLIS = 30L * 24 * 60 * 60 * 1000
 
+    private val SPECIAL_FILTER_KEYS = setOf(
+        "Hidden", "Bin", "Archive", "Favourites", "Videos",
+        "Recently added", "People", "Places", "Map", "Albums", "Folders"
+    )
+
     fun filterStandardVisible(
         media: List<MediaItem>,
         hidden: Set<String>,
         inBin: Set<String>,
         archive: Set<String>,
         hiddenFolders: Set<String> = emptySet()
-    ): List<MediaItem> = media.filter { item ->
-        item.uri !in hidden &&
-            !item.isTrashed &&
-            item.uri !in inBin &&
-            item.uri !in archive &&
-            !isGalleryFolderHidden(item.relativePath, hiddenFolders)
+    ): List<MediaItem> {
+        val normalizedHiddenFolders = normalizeHiddenFolderSet(hiddenFolders)
+        return media.filter { item ->
+            item.uri !in hidden &&
+                !item.isTrashed &&
+                item.uri !in inBin &&
+                item.uri !in archive &&
+                !isNormalizedGalleryFolderHidden(item.relativePath, normalizedHiddenFolders)
+        }
     }
 
     fun filterVisibleMedia(
@@ -66,6 +87,28 @@ object GalleryMediaFilter {
         hiddenFolders: Set<String> = emptySet()
     ): List<MediaItem> {
         val nowCutoff = nowMillis - RECENTLY_ADDED_WINDOW_MILLIS
+        val isFolderScope = isDeviceFolderCollection || albumFilterReturnDestination == Destination.DEVICE_FOLDERS
+        // Resolve the custom album once (O(M)) instead of scanning customAlbums for every media item (O(N*M)).
+        val matchedCustomAlbum = if (!isFolderScope && albumFilter != null && albumFilter !in SPECIAL_FILTER_KEYS) {
+            customAlbums.firstOrNull {
+                it.id == albumFilter || it.fullPath == albumFilter || it.name == albumFilter
+            }
+        } else {
+            null
+        }
+        val matchedAlbumUris = matchedCustomAlbum?.mediaUris
+        // Custom albums are independent of hidden device folders so their contents match their preview counts.
+        val normalizedHiddenFolders = if (isFolderScope || matchedCustomAlbum != null) {
+            emptySet()
+        } else {
+            normalizeHiddenFolderSet(hiddenFolders)
+        }
+        val normalizedFolderFilter = if (isFolderScope && albumFilter != null) {
+            normalizeDeviceFolderPath(albumFilter)
+        } else {
+            null
+        }
+
         return media.filter { item ->
             val isItemBinned = item.isTrashed || item.uri in inBin
             val inScope = when (albumFilter) {
@@ -75,31 +118,25 @@ object GalleryMediaFilter {
                 else -> item.uri !in hidden &&
                     !isItemBinned &&
                     item.uri !in archive &&
-                    (isDeviceFolderCollection ||
-                        albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
-                        !isGalleryFolderHidden(item.relativePath, hiddenFolders))
+                    !isNormalizedGalleryFolderHidden(item.relativePath, normalizedHiddenFolders)
             }
-            val matchesCategory = when (albumFilter) {
+            if (!inScope) return@filter false
+
+            when (albumFilter) {
                 null, "Hidden", "Bin", "Archive", "People", "Places", "Map", "Albums", "Folders" -> true
                 "Favourites" -> item.uri in favourites
                 "Videos" -> item.isVideo
                 "Recently added" -> item.dateAddedSeconds * 1000L > nowCutoff
                 else -> {
-                    if (isDeviceFolderCollection || albumFilterReturnDestination == Destination.DEVICE_FOLDERS) {
-                        matchesDeviceFolderPath(item.relativePath, albumFilter)
+                    if (normalizedFolderFilter != null) {
+                        matchesDeviceFolderPath(item.relativePath, normalizedFolderFilter)
+                    } else if (matchedAlbumUris != null) {
+                        item.uri in matchedAlbumUris
                     } else {
-                        val albumMatch = customAlbums.firstOrNull {
-                            it.id == albumFilter || it.fullPath == albumFilter || it.name == albumFilter
-                        }
-                        if (albumMatch != null) {
-                            item.uri in albumMatch.mediaUris
-                        } else {
-                            item.relativePath.contains(albumFilter, ignoreCase = true)
-                        }
+                        item.relativePath.contains(albumFilter, ignoreCase = true)
                     }
                 }
             }
-            inScope && matchesCategory
         }
     }
 

@@ -31,18 +31,29 @@ class GalleryModalState {
     var showCreateAlbumDialog by mutableStateOf(false)
     var createAlbumPresetParent by mutableStateOf("")
     var showAddToAlbumSheet by mutableStateOf(false)
-    var mediaForAddToAlbum by mutableStateOf<MediaItem?>(null)
+    var mediaItemsForAddToAlbum by mutableStateOf<List<MediaItem>>(emptyList())
     var showAddPhotosPickerForAlbum by mutableStateOf<CustomAlbum?>(null)
     var hiddenFolderScanNonce by mutableIntStateOf(0)
 
-    fun openCreateAlbum(parentPreset: String = "") {
+    fun openCreateAlbum(parentPreset: String = "", pendingMediaItems: List<MediaItem> = emptyList()) {
         createAlbumPresetParent = parentPreset
+        mediaItemsForAddToAlbum = pendingMediaItems
         showCreateAlbumDialog = true
     }
 
     fun openAddToAlbum(item: MediaItem) {
-        mediaForAddToAlbum = item
+        openAddToAlbum(listOf(item))
+    }
+
+    fun openAddToAlbum(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        mediaItemsForAddToAlbum = items
         showAddToAlbumSheet = true
+    }
+
+    fun dismissAddToAlbum() {
+        showAddToAlbumSheet = false
+        mediaItemsForAddToAlbum = emptyList()
     }
 }
 
@@ -114,41 +125,65 @@ fun GalleryModalsHost(
         CreateAlbumDialog(
             presetParent = modalState.createAlbumPresetParent,
             existingAlbums = customAlbums,
-            onDismiss = { modalState.showCreateAlbumDialog = false },
+            onDismiss = {
+                modalState.showCreateAlbumDialog = false
+                modalState.mediaItemsForAddToAlbum = emptyList()
+            },
             onConfirm = { name, parentPath ->
+                val pendingItems = modalState.mediaItemsForAddToAlbum
+                modalState.mediaItemsForAddToAlbum = emptyList()
+                modalState.showCreateAlbumDialog = false
                 scope.launch {
                     val newAlbum = prefs.createCustomAlbum(name, parentPath)
-                    modalState.mediaForAddToAlbum?.let { addedItem ->
-                        prefs.addMediaToCustomAlbum(newAlbum.id, addedItem.uri)
+                    if (newAlbum.id.isNotBlank() && pendingItems.isNotEmpty()) {
+                        prefs.addMediaBatchToCustomAlbum(newAlbum.id, pendingItems.map { it.uri })
+                        val message = if (pendingItems.size == 1) {
+                            "Created ${newAlbum.name} and added 1 item"
+                        } else {
+                            "Created ${newAlbum.name} and added ${pendingItems.size} items"
+                        }
+                        snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
                     }
                 }
-                modalState.showCreateAlbumDialog = false
             }
         )
     }
 
-    val activeMediaForAlbum = modalState.mediaForAddToAlbum
-    if (modalState.showAddToAlbumSheet && activeMediaForAlbum != null && !isInPipMode) {
+    val activeMediaForAlbum = modalState.mediaItemsForAddToAlbum
+    if (modalState.showAddToAlbumSheet && activeMediaForAlbum.isNotEmpty() && !isInPipMode) {
         val customAlbums by prefsSlices.customAlbums.collectAsStateWithLifecycle()
         AddToAlbumBottomSheet(
-            item = activeMediaForAlbum,
+            items = activeMediaForAlbum,
             customAlbums = customAlbums,
-            onDismiss = { modalState.showAddToAlbumSheet = false },
+            onDismiss = { modalState.dismissAddToAlbum() },
             onToggleAlbum = { album ->
                 scope.launch {
-                    val mediaItem = modalState.mediaForAddToAlbum ?: activeMediaForAlbum
-                    if (mediaItem.uri in album.mediaUris) {
-                        prefs.removeMediaFromCustomAlbum(album.id, mediaItem.uri)
-                        snackbarHostState.showSnackbar("Removed from ${album.name}", duration = SnackbarDuration.Short)
+                    val targetItems = modalState.mediaItemsForAddToAlbum.ifEmpty { activeMediaForAlbum }
+                    val targetUris = targetItems.map { it.uri }
+                    val allAlreadyInAlbum = targetUris.all { it in album.mediaUris }
+                    if (allAlreadyInAlbum) {
+                        prefs.removeMediaBatchFromCustomAlbum(album.id, targetUris)
+                        val msg = if (targetUris.size == 1) {
+                            "Removed from ${album.name}"
+                        } else {
+                            "Removed ${targetUris.size} items from ${album.name}"
+                        }
+                        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
                     } else {
-                        prefs.addMediaToCustomAlbum(album.id, mediaItem.uri)
-                        snackbarHostState.showSnackbar("Added to ${album.name}", duration = SnackbarDuration.Short)
+                        prefs.addMediaBatchToCustomAlbum(album.id, targetUris)
+                        val msg = if (targetUris.size == 1) {
+                            "Added to ${album.name}"
+                        } else {
+                            "Added ${targetUris.size} items to ${album.name}"
+                        }
+                        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
                     }
                 }
             },
             onCreateNewAlbum = {
+                val pending = activeMediaForAlbum
                 modalState.showAddToAlbumSheet = false
-                modalState.openCreateAlbum("")
+                modalState.openCreateAlbum("", pendingMediaItems = pending)
             }
         )
     }
@@ -156,21 +191,36 @@ fun GalleryModalsHost(
     val activeAlbumForPicker = modalState.showAddPhotosPickerForAlbum
     if (activeAlbumForPicker != null && !isInPipMode) {
         val collections by prefsSlices.collections.collectAsStateWithLifecycle()
-        val pickableMedia = remember(allMedia, collections.hidden, collections.inBin) {
-            allMedia.filter { it.uri !in collections.hidden && it.uri !in collections.inBin }
-        }
-        AddPhotosToAlbumDialog(
-            album = activeAlbumForPicker,
-            allMedia = pickableMedia,
-            onDismiss = { modalState.showAddPhotosPickerForAlbum = null },
-            onAddSelected = { uris ->
-                val target = modalState.showAddPhotosPickerForAlbum ?: activeAlbumForPicker
-                scope.launch {
-                    uris.forEach { uri -> prefs.addMediaToCustomAlbum(target.id, uri) }
+        val liveAlbum = collections.customAlbums.firstOrNull { it.id == activeAlbumForPicker.id }
+        if (liveAlbum == null) {
+            modalState.showAddPhotosPickerForAlbum = null
+        } else {
+            val pickableMedia = remember(allMedia, collections.hidden, collections.inBin, collections.archive) {
+                allMedia.filter {
+                    it.uri !in collections.hidden &&
+                        !it.isTrashed &&
+                        it.uri !in collections.inBin &&
+                        it.uri !in collections.archive
                 }
-                modalState.showAddPhotosPickerForAlbum = null
             }
-        )
+            AddPhotosToAlbumDialog(
+                album = liveAlbum,
+                allMedia = pickableMedia,
+                onDismiss = { modalState.showAddPhotosPickerForAlbum = null },
+                onAddSelected = { uris ->
+                    modalState.showAddPhotosPickerForAlbum = null
+                    if (uris.isNotEmpty()) {
+                        scope.launch {
+                            prefs.addMediaBatchToCustomAlbum(liveAlbum.id, uris)
+                            snackbarHostState.showSnackbar(
+                                "Added ${formatItemCount(uris.size)} to ${liveAlbum.name}",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    }
+                }
+            )
+        }
     }
 
     val destination = navState.destination
@@ -190,33 +240,20 @@ fun GalleryModalsHost(
         val activeOptions = when {
             isDeviceFoldersCatalogue -> prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle().value
             isViewOptionsScreen -> prefsSlices.viewOptions.collectAsStateWithLifecycle().value
+            isAlbumCatalogue -> prefsSlices.albumCatalogue.collectAsStateWithLifecycle().value
             isBinScreen -> prefsSlices.bin.collectAsStateWithLifecycle().value
             isFavouritesScreen -> prefsSlices.favourites.collectAsStateWithLifecycle().value
             isLockedFolderScreen -> prefsSlices.lockedFolder.collectAsStateWithLifecycle().value
             isArchiveScreen -> prefsSlices.archive.collectAsStateWithLifecycle().value
             else -> homeAndCollections.home
         }
-        val albumCatalogue = if (isAlbumCatalogue) {
-            prefsSlices.albumCatalogue.collectAsStateWithLifecycle().value
-        } else {
-            null
-        }
 
-        val activeGroupBy = if (albumCatalogue != null) {
-            albumCatalogue.groupBy
-        } else {
-            activeOptions.groupBy
-        }
+        val activeGroupBy = activeOptions.groupBy
         val activeFolderSortOrder = when {
-            isDeviceFoldersCatalogue || isViewOptionsScreen -> activeOptions.sortOrder
-            albumCatalogue != null -> albumCatalogue.sortOrder
+            isDeviceFoldersCatalogue || isViewOptionsScreen || isAlbumCatalogue -> activeOptions.sortOrder
             else -> homeAndCollections.folderSortOrder
         }
-        val activeListView = if (isAlbumCatalogue) {
-            navState.albumCatalogListView
-        } else {
-            activeOptions.listView
-        }
+        val activeListView = activeOptions.listView
 
         HomeViewOptionsBottomSheet(
             sortOrder = when {
@@ -225,8 +262,8 @@ fun GalleryModalsHost(
             },
             groupBy = activeGroupBy,
             folderSortOrder = activeFolderSortOrder,
-            gridColumns = if (isAlbumCatalogue) homeAndCollections.home.gridColumns else activeOptions.gridColumns,
-            gridStyle = if (isAlbumCatalogue) homeAndCollections.home.gridStyle else activeOptions.gridStyle,
+            gridColumns = activeOptions.gridColumns,
+            gridStyle = activeOptions.gridStyle,
             onSortOrderChange = { onSortOrderChange(destination, it) },
             onGroupByChange = { onGroupByChange(destination, it) },
             onFolderSortOrderChange = { onFolderSortOrderChange(destination, it) },

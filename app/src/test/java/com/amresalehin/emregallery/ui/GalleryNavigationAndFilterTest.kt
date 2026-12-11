@@ -173,4 +173,30 @@ class GalleryNavigationAndFilterTest {
             GalleryMediaFilter.filterVideos(all, hidden, bin, archive)
         )
     }
+
+    @Test
+    fun customAlbumStaysIndependentOfHiddenFoldersAndReservedNames() {
+        val inHiddenFolder = mediaItem(10L, relativePath = "Pictures/PrivateFolder/")
+        val regularPhoto = mediaItem(11L, relativePath = "DCIM/Camera/")
+        val mapNamedAlbum = CustomAlbum(
+            id = "album-uuid-map",
+            name = "Map",
+            mediaUris = setOf(inHiddenFolder.uri, regularPhoto.uri)
+        )
+
+        val filtered = GalleryMediaFilter.filterVisibleMedia(
+            media = listOf(inHiddenFolder, regularPhoto),
+            hidden = emptySet(),
+            inBin = emptySet(),
+            archive = emptySet(),
+            favourites = emptySet(),
+            albumFilter = mapNamedAlbum.id,
+            albumFilterReturnDestination = Destination.ALBUMS,
+            customAlbums = listOf(mapNamedAlbum),
+            isDeviceFolderCollection = false,
+            hiddenFolders = setOf("Pictures/PrivateFolder")
+        )
+
+        assertEquals(listOf(inHiddenFolder, regularPhoto), filtered)
+    }
 }

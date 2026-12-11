@@ -41,6 +41,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.preferences.hasDuplicateCustomAlbumPath
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,9 @@ fun AlbumCatalogScreen(
     onBack: () -> Unit,
     onCreateAlbum: (String) -> Unit,
     onOpenAlbum: (CustomAlbum) -> Unit,
+    onRenameAlbum: ((String, String) -> Unit)? = null,
+    onDeleteAlbum: ((String) -> Unit)? = null,
+    onAddPhotosToAlbum: ((CustomAlbum) -> Unit)? = null,
     folderSortOrder: String = "name_asc",
     groupBy: String = "initial",
     gridColumns: Int = 3,
@@ -72,6 +76,9 @@ fun AlbumCatalogScreen(
     var searchQuery by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
     var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
+    var albumToRename by remember { mutableStateOf<CustomAlbum?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var albumToDelete by remember { mutableStateOf<CustomAlbum?>(null) }
 
     LaunchedEffect(albums, media, hidden, inBin, archive) {
         albumMediaData = if (albums.isEmpty()) AlbumsScreenMediaData() else {
@@ -88,18 +95,7 @@ fun AlbumCatalogScreen(
         }
     }
 
-    val mediaByUri = remember(media) { media.associateBy { it.uri } }
-    val latestMediaByAlbum = remember(albums, mediaByUri) {
-        albums.associate { album ->
-            val latest = album.mediaUris.asSequence()
-                .mapNotNull { mediaByUri[it] }
-                .maxOfOrNull { item ->
-                    if (item.dateTakenMillis > 0L) item.dateTakenMillis
-                    else item.dateAddedSeconds * 1_000L
-                } ?: 0L
-            album.id to latest
-        }
-    }
+    val latestMediaByAlbum = albumMediaData.albumLatestMillis
     val visibleAlbums = remember(albums, searchQuery) {
         val query = searchQuery.trim()
         if (query.isBlank()) albums else albums.filter { album ->
@@ -184,6 +180,78 @@ fun AlbumCatalogScreen(
             }
         }
         result
+    }
+
+    val activeAlbumToRename = albumToRename
+    if (activeAlbumToRename != null && onRenameAlbum != null) {
+        val isDuplicateRename = remember(renameText, activeAlbumToRename, albums) {
+            hasDuplicateCustomAlbumPath(
+                albums = albums,
+                name = renameText,
+                parentPath = activeAlbumToRename.parentPath,
+                excludingAlbumId = activeAlbumToRename.id
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { albumToRename = null },
+            title = { Text("Rename album") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("New album name") },
+                    singleLine = true,
+                    isError = isDuplicateRename,
+                    supportingText = if (isDuplicateRename) {
+                        { Text("An album with this name already exists here.") }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (renameText.isNotBlank() && !isDuplicateRename) {
+                            onRenameAlbum(activeAlbumToRename.id, renameText.trim())
+                        }
+                        albumToRename = null
+                    },
+                    enabled = renameText.isNotBlank() && !isDuplicateRename
+                ) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { albumToRename = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val activeAlbumToDelete = albumToDelete
+    if (activeAlbumToDelete != null && onDeleteAlbum != null) {
+        AlertDialog(
+            onDismissRequest = { albumToDelete = null },
+            title = { Text("Delete album?") },
+            text = {
+                Text(
+                    "Delete "${activeAlbumToDelete.name}"? Photos and videos on your device won't be deleted."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteAlbum(activeAlbumToDelete.id)
+                        albumToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { albumToDelete = null }) { Text("Cancel") }
+            }
+        )
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -276,7 +344,15 @@ fun AlbumCatalogScreen(
                                     album = album,
                                     cover = albumMediaData.albumPreviews[album.id]?.firstOrNull(),
                                     count = albumMediaData.albumCounts[album.id] ?: 0,
-                                    onClick = { onOpenAlbum(album) }
+                                    onClick = { onOpenAlbum(album) },
+                                    onAddPhotos = onAddPhotosToAlbum?.let { cb -> { cb(album) } },
+                                    onRename = onRenameAlbum?.let {
+                                        {
+                                            albumToRename = album
+                                            renameText = album.name
+                                        }
+                                    },
+                                    onDelete = onDeleteAlbum?.let { { albumToDelete = album } }
                                 )
                             }
                         } else {
@@ -295,7 +371,15 @@ fun AlbumCatalogScreen(
                                                 cover = albumMediaData.albumPreviews[album.id]?.firstOrNull(),
                                                 count = albumMediaData.albumCounts[album.id] ?: 0,
                                                 masonry = gridStyle == "masonry",
-                                                onClick = { onOpenAlbum(album) }
+                                                onClick = { onOpenAlbum(album) },
+                                                onAddPhotos = onAddPhotosToAlbum?.let { cb -> { cb(album) } },
+                                                onRename = onRenameAlbum?.let {
+                                                    {
+                                                        albumToRename = album
+                                                        renameText = album.name
+                                                    }
+                                                },
+                                                onDelete = onDeleteAlbum?.let { { albumToDelete = album } }
                                             )
                                         }
                                     }
@@ -398,11 +482,83 @@ private data class AlbumCatalogSection(
 )
 
 @Composable
+private fun AlbumCatalogOverflowMenu(
+    onOpen: () -> Unit,
+    onAddPhotos: (() -> Unit)?,
+    onRename: (() -> Unit)?,
+    onDelete: (() -> Unit)?
+) {
+    if (onAddPhotos == null && onRename == null && onDelete == null) return
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { menuOpen = true },
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "Album options",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        if (menuOpen) {
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { menuOpen = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Open album") },
+                    onClick = {
+                        menuOpen = false
+                        onOpen()
+                    },
+                    leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) }
+                )
+                if (onAddPhotos != null) {
+                    DropdownMenuItem(
+                        text = { Text("Add photos") },
+                        onClick = {
+                            menuOpen = false
+                            onAddPhotos()
+                        },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) }
+                    )
+                }
+                if (onRename != null) {
+                    DropdownMenuItem(
+                        text = { Text("Rename") },
+                        onClick = {
+                            menuOpen = false
+                            onRename()
+                        },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
+                    )
+                }
+                if (onDelete != null) {
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlbumCatalogListCard(
     album: CustomAlbum,
     cover: MediaItem?,
     count: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onAddPhotos: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
@@ -420,9 +576,18 @@ private fun AlbumCatalogListCard(
                     Text(album.parentPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("$count ${if (count == 1) "item" else "items"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatItemCount(count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = "Open album", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (onAddPhotos != null || onRename != null || onDelete != null) {
+                AlbumCatalogOverflowMenu(
+                    onOpen = onClick,
+                    onAddPhotos = onAddPhotos,
+                    onRename = onRename,
+                    onDelete = onDelete
+                )
+            } else {
+                Icon(Icons.Default.ChevronRight, contentDescription = "Open album", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -433,7 +598,10 @@ private fun AlbumCatalogGridCard(
     cover: MediaItem?,
     count: Int,
     masonry: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onAddPhotos: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
@@ -448,8 +616,21 @@ private fun AlbumCatalogGridCard(
                 Modifier.fillMaxWidth().aspectRatio(if (masonry) 0.88f else 1f).clip(RoundedCornerShape(10.dp))
             )
             Spacer(Modifier.height(8.dp))
-            Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$count items", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(formatItemCount(count), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                AlbumCatalogOverflowMenu(
+                    onOpen = onClick,
+                    onAddPhotos = onAddPhotos,
+                    onRename = onRename,
+                    onDelete = onDelete
+                )
+            }
         }
     }
 }
@@ -473,7 +654,16 @@ private fun AlbumCatalogCover(cover: MediaItem?, modifier: Modifier = Modifier) 
     }
 }
 
+private val albumCatalogDateFormats = ThreadLocal.withInitial {
+    HashMap<String, SimpleDateFormat>()
+}
+
 private fun formatAlbumCatalogDate(timestampMillis: Long, pattern: String): String {
     if (timestampMillis <= 0L) return "Unknown date"
-    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampMillis))
+    val locale = Locale.getDefault()
+    val key = "${locale.toLanguageTag()}|$pattern"
+    val formatter = albumCatalogDateFormats.get()!!.getOrPut(key) {
+        SimpleDateFormat(pattern, locale)
+    }
+    return formatter.format(Date(timestampMillis))
 }

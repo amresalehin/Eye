@@ -177,6 +177,37 @@ class AlbumsScreenMediaDataTest {
             updates.last().items.map { it.id })
     }
 
+    @Test
+    fun computesVisibleCollectionCountsAndLatestAlbumTimestampInSinglePass() {
+        val visibleFav = mediaItem(1L, "Pictures/Camera/")
+        val newerInAlbum = mediaItem(2L, "Pictures/HiddenFolder/")
+        val archivedItem = mediaItem(3L, "Pictures/Camera/")
+        val hiddenItem = mediaItem(4L, "Pictures/Camera/")
+        val trashedItem = mediaItem(5L, "Pictures/Camera/", trashed = true)
+        val album = CustomAlbum(
+            id = "alb-1",
+            name = "Highlights",
+            mediaUris = setOf(visibleFav.uri, newerInAlbum.uri, archivedItem.uri, hiddenItem.uri, trashedItem.uri)
+        )
+
+        val result = buildAlbumsScreenMediaData(
+            media = listOf(visibleFav, newerInAlbum, archivedItem, hiddenItem, trashedItem),
+            hidden = setOf(hiddenItem.uri),
+            inBin = emptySet(),
+            archive = setOf(archivedItem.uri),
+            customAlbums = listOf(album),
+            hiddenFolders = setOf("Pictures/HiddenFolder"),
+            favourites = setOf(visibleFav.uri, archivedItem.uri, hiddenItem.uri, "uri://deleted")
+        )
+
+        assertEquals(2, result.albumCounts["alb-1"])
+        assertEquals(2_000L, result.albumLatestMillis["alb-1"])
+        assertEquals(1, result.favouritesCount)
+        assertEquals(1, result.archiveCount)
+        assertEquals(1, result.legacyHiddenCount)
+        assertEquals(1, result.binCount)
+    }
+
     private fun mediaItem(
         id: Long,
         path: String,

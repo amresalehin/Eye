@@ -27,7 +27,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.preferences.hasDuplicateCustomAlbumPath
 import java.util.Locale
+
+internal fun formatItemCount(count: Int): String =
+    if (count == 1) "1 item" else "$count items"
 
 @Composable
 fun CreateAlbumDialog(
@@ -39,6 +43,9 @@ fun CreateAlbumDialog(
     var albumName by remember { mutableStateOf("") }
     var parentPath by remember { mutableStateOf(presetParent) }
     var showParentDropdown by remember { mutableStateOf(false) }
+    val isDuplicate = remember(albumName, parentPath, existingAlbums) {
+        hasDuplicateCustomAlbumPath(existingAlbums, albumName, parentPath)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -55,6 +62,10 @@ fun CreateAlbumDialog(
                     onValueChange = { albumName = it },
                     label = { Text("Album Name") },
                     singleLine = true,
+                    isError = isDuplicate,
+                    supportingText = if (isDuplicate) {
+                        { Text("An album with this name already exists here.") }
+                    } else null,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -106,11 +117,11 @@ fun CreateAlbumDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (albumName.isNotBlank()) {
+                    if (albumName.isNotBlank() && !isDuplicate) {
                         onConfirm(albumName.trim(), parentPath)
                     }
                 },
-                enabled = albumName.isNotBlank()
+                enabled = albumName.isNotBlank() && !isDuplicate
             ) {
                 Text("Create")
             }
@@ -132,6 +143,26 @@ fun AddToAlbumBottomSheet(
     onToggleAlbum: (CustomAlbum) -> Unit,
     onCreateNewAlbum: () -> Unit,
     title: String = "Add to Album"
+) {
+    AddToAlbumBottomSheet(
+        items = listOf(item),
+        customAlbums = customAlbums,
+        onDismiss = onDismiss,
+        onToggleAlbum = onToggleAlbum,
+        onCreateNewAlbum = onCreateNewAlbum,
+        title = title
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddToAlbumBottomSheet(
+    items: List<MediaItem>,
+    customAlbums: List<CustomAlbum>,
+    onDismiss: () -> Unit,
+    onToggleAlbum: (CustomAlbum) -> Unit,
+    onCreateNewAlbum: () -> Unit,
+    title: String = if (items.size > 1) "Add ${items.size} items to Album" else "Add to Album"
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss
@@ -211,7 +242,11 @@ fun AddToAlbumBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(customAlbums, key = { it.id }) { album ->
-                        val contains = album.mediaUris.contains(item.uri)
+                        val inCount = remember(album.mediaUris, items) {
+                            items.count { it.uri in album.mediaUris }
+                        }
+                        val contains = items.isNotEmpty() && inCount == items.size
+                        val partiallyContained = items.size > 1 && inCount in 1 until items.size
                         Surface(
                             onClick = { onToggleAlbum(album) },
                             shape = RoundedCornerShape(14.dp),
@@ -269,9 +304,15 @@ fun AddToAlbumBottomSheet(
                                             )
                                         }
                                         Text(
-                                            text = "${album.mediaUris.size} items",
+                                            text = if (partiallyContained) {
+                                                "${formatItemCount(album.mediaUris.size)} · $inCount/${items.size} already in album"
+                                            } else {
+                                                formatItemCount(album.mediaUris.size)
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -307,67 +348,123 @@ fun AddPhotosToAlbumDialog(
     onDismiss: () -> Unit,
     onAddSelected: (List<String>) -> Unit
 ) {
-    val selectedUris = remember { mutableStateListOf<String>() }
-    val candidateMedia = remember(allMedia, album) {
-        allMedia.filterNot { album.mediaUris.contains(it.uri) }
+    var selectedUris by remember(album.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var searchQuery by remember(album.id) { mutableStateOf("") }
+    val candidateMedia = remember(allMedia, album.mediaUris) {
+        allMedia.filterNot { it.uri in album.mediaUris }
     }
+    val filteredCandidates = remember(candidateMedia, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) candidateMedia
+        else candidateMedia.filter {
+            it.name.contains(q, ignoreCase = true) || it.relativePath.contains(q, ignoreCase = true)
+        }
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Add photos to ${album.name}")
+            Text(
+                text = "Add to ${album.name}",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         },
         text = {
             if (candidateMedia.isEmpty()) {
-                Text("All existing photos are already in this album.")
+                Text("All available photos and videos are already in this album.")
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(380.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Filter by name or folder…") },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
                     ) {
-                        items(candidateMedia, key = { it.id }) { item ->
-                            val isSelected = selectedUris.contains(item.uri)
-                            Box(
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        if (isSelected) {
-                                            selectedUris.remove(item.uri)
-                                        } else {
-                                            selectedUris.add(item.uri)
-                                        }
-                                    }
-                            ) {
-                                val context = androidx.compose.ui.platform.LocalContext.current
-                                AsyncImage(
-                                    model = remember(item.uri, context) {
-                                        ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                                    },
-                                    contentDescription = item.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                        if (filteredCandidates.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "No matching media found.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (isSelected) {
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items(filteredCandidates, key = { it.id }) { item ->
+                                    val isSelected = item.uri in selectedUris
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                        contentAlignment = Alignment.Center
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                selectedUris = if (isSelected) {
+                                                    selectedUris - item.uri
+                                                } else {
+                                                    selectedUris + item.uri
+                                                }
+                                            }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(28.dp)
+                                        AsyncImage(
+                                            model = remember(item.uri, context) {
+                                                ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+                                            },
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
                                         )
+                                        if (item.isVideo) {
+                                            Icon(
+                                                imageVector = Icons.Default.Videocam,
+                                                contentDescription = "Video",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(4.dp)
+                                                    .size(16.dp)
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(28.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

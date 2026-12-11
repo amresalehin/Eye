@@ -204,9 +204,22 @@ fun GalleryApp(
         return
     }
 
-    val activeCustomAlbum = remember(navState.albumFilter, customAlbums) {
-        customAlbums.firstOrNull {
-            it.id == navState.albumFilter || it.fullPath == navState.albumFilter || it.name == navState.albumFilter
+    val activeCustomAlbum = remember(
+        navState.albumFilter,
+        navState.isDeviceFolderCollection,
+        navState.albumFilterReturnDestination,
+        customAlbums
+    ) {
+        val filter = navState.albumFilter
+        if (filter == null ||
+            navState.isDeviceFolderCollection ||
+            navState.albumFilterReturnDestination == Destination.DEVICE_FOLDERS
+        ) {
+            null
+        } else {
+            customAlbums.firstOrNull {
+                it.id == filter || it.fullPath == filter || it.name == filter
+            }
         }
     }
     val activeCollectionMediaType = remember(
@@ -341,7 +354,13 @@ fun GalleryApp(
                     }
                 },
                 onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
-                onAddSelectedToAlbum = { modalState.openAddToAlbum(it) }
+                onAddSelectedToAlbum = { modalState.openAddToAlbum(it) },
+                onRemoveSelectedFromAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
+                    { uris ->
+                        viewModel.removeMediaBatchFromCustomAlbum(activeCustomAlbum.id, uris)
+                        actions.showMessage("Removed ${formatItemCount(uris.size)} from ${activeCustomAlbum.name}")
+                    }
+                } else null
             )
         }
     }

@@ -16,6 +16,99 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+internal fun normalizeAlbumPath(parentPath: String, name: String): String {
+    val cleanParent = parentPath.trim()
+    val cleanName = name.trim()
+    return if (cleanParent.isBlank()) cleanName else "$cleanParent / $cleanName"
+}
+
+internal fun hasDuplicateCustomAlbumPath(
+    albums: List<CustomAlbum>,
+    name: String,
+    parentPath: String,
+    excludingAlbumId: String? = null
+): Boolean {
+    val targetPath = normalizeAlbumPath(parentPath, name)
+    if (name.trim().isEmpty()) return false
+    return albums.any { album ->
+        album.id != excludingAlbumId && album.fullPath.equals(targetPath, ignoreCase = true)
+    }
+}
+
+internal fun renameCustomAlbumInList(
+    albums: List<CustomAlbum>,
+    albumId: String,
+    newName: String
+): List<CustomAlbum> {
+    val trimmedName = newName.trim()
+    if (trimmedName.isEmpty()) return albums
+    val target = albums.firstOrNull { it.id == albumId } ?: return albums
+    if (target.name == trimmedName) return albums
+    if (hasDuplicateCustomAlbumPath(albums, trimmedName, target.parentPath, excludingAlbumId = albumId)) {
+        return albums
+    }
+    val oldFullPath = target.fullPath
+    val newFullPath = normalizeAlbumPath(target.parentPath, trimmedName)
+    val oldPrefix = "$oldFullPath / "
+    return albums.map { album ->
+        when {
+            album.id == albumId -> album.copy(name = trimmedName)
+            album.parentPath.equals(oldFullPath, ignoreCase = true) ->
+                album.copy(parentPath = newFullPath)
+            album.parentPath.startsWith(oldPrefix, ignoreCase = true) ->
+                album.copy(parentPath = newFullPath + " / " + album.parentPath.substring(oldPrefix.length))
+            else -> album
+        }
+    }
+}
+
+internal fun deleteCustomAlbumFromList(
+    albums: List<CustomAlbum>,
+    albumId: String
+): List<CustomAlbum> {
+    val target = albums.firstOrNull { it.id == albumId } ?: return albums
+    val deletedFullPath = target.fullPath
+    val replacementParent = target.parentPath.trim()
+    val deletedPrefix = "$deletedFullPath / "
+    return albums.mapNotNull { album ->
+        when {
+            album.id == albumId -> null
+            album.parentPath.equals(deletedFullPath, ignoreCase = true) ->
+                album.copy(parentPath = replacementParent)
+            album.parentPath.startsWith(deletedPrefix, ignoreCase = true) -> {
+                val remainder = album.parentPath.substring(deletedPrefix.length)
+                val updatedParent = if (replacementParent.isBlank()) remainder else "$replacementParent / $remainder"
+                album.copy(parentPath = updatedParent)
+            }
+            else -> album
+        }
+    }
+}
+
+internal fun addMediaBatchToCustomAlbumInList(
+    albums: List<CustomAlbum>,
+    albumId: String,
+    uris: Collection<String>
+): List<CustomAlbum> {
+    val cleanUris = uris.filter { it.isNotBlank() }
+    if (cleanUris.isEmpty()) return albums
+    return albums.map { album ->
+        if (album.id == albumId) album.copy(mediaUris = album.mediaUris + cleanUris) else album
+    }
+}
+
+internal fun removeMediaBatchFromCustomAlbumInList(
+    albums: List<CustomAlbum>,
+    albumId: String,
+    uris: Collection<String>
+): List<CustomAlbum> {
+    val uriSet = uris.filter { it.isNotBlank() }.toSet()
+    if (uriSet.isEmpty()) return albums
+    return albums.map { album ->
+        if (album.id == albumId) album.copy(mediaUris = album.mediaUris - uriSet) else album
+    }
+}
+
 /**
  * Manages media tags, people assignments, albums, favorites, bin, archive, and recent search history.
  */
@@ -156,50 +249,84 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
     }
 
     suspend fun createCustomAlbum(name: String, parentPath: String = ""): CustomAlbum {
-        val newAlbum = CustomAlbum(
+        val trimmedName = name.trim()
+        val trimmedParent = parentPath.trim()
+        if (trimmedName.isEmpty()) {
+            return CustomAlbum(
+                id = "",
+                name = "",
+                parentPath = trimmedParent,
+                mediaUris = emptySet()
+            )
+        }
+        var resultAlbum = CustomAlbum(
             id = UUID.randomUUID().toString(),
-            name = name.trim(),
-            parentPath = parentPath.trim(),
+            name = trimmedName,
+            parentPath = trimmedParent,
             mediaUris = emptySet()
         )
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
-            prefs[customAlbumsKey] = encodeCustomAlbums(current + newAlbum)
+            val targetPath = normalizeAlbumPath(trimmedParent, trimmedName)
+            val existing = current.firstOrNull { it.fullPath.equals(targetPath, ignoreCase = true) }
+            if (existing != null) {
+                resultAlbum = existing
+            } else {
+                prefs[customAlbumsKey] = encodeCustomAlbums(current + resultAlbum)
+            }
         }
-        return newAlbum
+        return resultAlbum
     }
 
     suspend fun deleteCustomAlbum(albumId: String) {
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
-            prefs[customAlbumsKey] = encodeCustomAlbums(current.filterNot { it.id == albumId })
+            val updated = deleteCustomAlbumFromList(current, albumId)
+            if (updated != current) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(updated)
+            }
         }
     }
 
     suspend fun renameCustomAlbum(albumId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
-            prefs[customAlbumsKey] = encodeCustomAlbums(current.map {
-                if (it.id == albumId) it.copy(name = newName.trim()) else it
-            })
+            val updated = renameCustomAlbumInList(current, albumId, trimmed)
+            if (updated != current) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(updated)
+            }
         }
     }
 
     suspend fun addMediaToCustomAlbum(albumId: String, uri: String) {
+        addMediaBatchToCustomAlbum(albumId, listOf(uri))
+    }
+
+    suspend fun addMediaBatchToCustomAlbum(albumId: String, uris: Collection<String>) {
+        if (uris.isEmpty()) return
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
-            prefs[customAlbumsKey] = encodeCustomAlbums(current.map {
-                if (it.id == albumId) it.copy(mediaUris = it.mediaUris + uri) else it
-            })
+            val updated = addMediaBatchToCustomAlbumInList(current, albumId, uris)
+            if (updated != current) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(updated)
+            }
         }
     }
 
     suspend fun removeMediaFromCustomAlbum(albumId: String, uri: String) {
+        removeMediaBatchFromCustomAlbum(albumId, listOf(uri))
+    }
+
+    suspend fun removeMediaBatchFromCustomAlbum(albumId: String, uris: Collection<String>) {
+        if (uris.isEmpty()) return
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
-            prefs[customAlbumsKey] = encodeCustomAlbums(current.map {
-                if (it.id == albumId) it.copy(mediaUris = it.mediaUris - uri) else it
-            })
+            val updated = removeMediaBatchFromCustomAlbumInList(current, albumId, uris)
+            if (updated != current) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(updated)
+            }
         }
     }
 

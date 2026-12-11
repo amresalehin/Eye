@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.preferences.hasDuplicateCustomAlbumPath
 import com.amresalehin.emregallery.data.MediaItem
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
@@ -84,6 +85,8 @@ fun AlbumsScreen(
     onRenameAlbum: (String, String) -> Unit,
     onOpenPerson: ((String) -> Unit)? = null,
     onOpenBrowser: (() -> Unit)? = null,
+    onOpenAlbum: ((CustomAlbum) -> Unit)? = null,
+    lockedVaultCount: Int = 0,
     isVisible: Boolean = true,
     hiddenFolders: Set<String> = emptySet(),
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState()
@@ -109,6 +112,7 @@ fun AlbumsScreen(
     var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
     var albumToRename by remember { mutableStateOf<CustomAlbum?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var albumToDelete by remember { mutableStateOf<CustomAlbum?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
 
     // Face database reads and update subscriptions are needed only while Albums is visible.
@@ -151,7 +155,7 @@ fun AlbumsScreen(
 
     // Filter, group and build album collage previews in one background pass. Folder cards retain
     // only their count and four preview rows instead of copying the entire folder contents.
-    LaunchedEffect(media, hidden, inBin, archive, customAlbums, hiddenFolders, isVisible) {
+    LaunchedEffect(media, hidden, inBin, archive, favourites, customAlbums, hiddenFolders, isVisible) {
         if (!isVisible) return@LaunchedEffect
         albumMediaData = withContext(Dispatchers.Default) {
             buildAlbumsScreenMediaData(
@@ -160,7 +164,8 @@ fun AlbumsScreen(
                 inBin = inBin,
                 archive = archive,
                 customAlbums = customAlbums,
-                hiddenFolders = hiddenFolders
+                hiddenFolders = hiddenFolders,
+                favourites = favourites
             )
         }
     }
@@ -182,12 +187,20 @@ fun AlbumsScreen(
     if (!isVisible) return
 
     val folders = albumMediaData.folders
-    val favouritesCount = favourites.size
+    val favouritesCount = albumMediaData.favouritesCount
     val binCount = albumMediaData.binCount
-    val hiddenCount = hidden.size
-    val archiveCount = archive.size
+    val hiddenCount = lockedVaultCount + albumMediaData.legacyHiddenCount
+    val archiveCount = albumMediaData.archiveCount
     val activeAlbumToRename = albumToRename
     if (activeAlbumToRename != null) {
+        val isDuplicateRename = remember(renameText, activeAlbumToRename, customAlbums) {
+            hasDuplicateCustomAlbumPath(
+                albums = customAlbums,
+                name = renameText,
+                parentPath = activeAlbumToRename.parentPath,
+                excludingAlbumId = activeAlbumToRename.id
+            )
+        }
         AlertDialog(
             onDismissRequest = { albumToRename = null },
             title = { Text("Rename album") },
@@ -197,6 +210,10 @@ fun AlbumsScreen(
                     onValueChange = { renameText = it },
                     label = { Text("New album name") },
                     singleLine = true,
+                    isError = isDuplicateRename,
+                    supportingText = if (isDuplicateRename) {
+                        { Text("An album with this name already exists here.") }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -205,16 +222,44 @@ fun AlbumsScreen(
                 Button(
                     onClick = {
                         val album = albumToRename ?: activeAlbumToRename
-                        if (renameText.isNotBlank()) {
+                        if (renameText.isNotBlank() && !isDuplicateRename) {
                             onRenameAlbum(album.id, renameText.trim())
                         }
                         albumToRename = null
                     },
-                    enabled = renameText.isNotBlank()
+                    enabled = renameText.isNotBlank() && !isDuplicateRename
                 ) { Text("Rename") }
             },
             dismissButton = {
                 TextButton(onClick = { albumToRename = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val activeAlbumToDelete = albumToDelete
+    if (activeAlbumToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { albumToDelete = null },
+            title = { Text("Delete album?") },
+            text = {
+                Text(
+                    "Delete "${activeAlbumToDelete.name}"? Photos and videos on your device won't be deleted."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteAlbum(activeAlbumToDelete.id)
+                        albumToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { albumToDelete = null }) { Text("Cancel") }
             }
         )
     }
@@ -259,7 +304,7 @@ fun AlbumsScreen(
             ) {
                 CollectionPill(
                     title = "Favourites",
-                    count = "$favouritesCount items",
+                    count = formatItemCount(favouritesCount),
                     icon = Icons.Default.Favorite,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -268,7 +313,7 @@ fun AlbumsScreen(
                 )
                 CollectionPill(
                     title = "Bin",
-                    count = "$binCount items",
+                    count = formatItemCount(binCount),
                     icon = Icons.Default.Delete,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -286,7 +331,7 @@ fun AlbumsScreen(
             ) {
                 CollectionTile(
                     title = "Locked folder",
-                    count = if (hiddenCount > 0) "$hiddenCount items" else "Private",
+                    count = if (hiddenCount > 0) formatItemCount(hiddenCount) else "Private",
                     icon = Icons.Default.Lock,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -322,7 +367,7 @@ fun AlbumsScreen(
                 )
                 CollectionTile(
                     title = "Archive",
-                    count = "$archiveCount items",
+                    count = formatItemCount(archiveCount),
                     icon = Icons.Default.Archive,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -599,15 +644,40 @@ fun AlbumsScreen(
                             )
                         }
 
-                        // "See all >" Pill
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clickable { onFilter("Albums") }
-                                .testTag("albums_see_all_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clickable { onCreateAlbumClick("") }
+                                    .testTag("albums_create_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "New album",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            // "See all >" Pill
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clickable { onFilter("Albums") }
+                                    .testTag("albums_see_all_button")
+                            ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -627,6 +697,7 @@ fun AlbumsScreen(
                                 )
                             }
                         }
+                        }
                     }
 
                     // Content Carousel or Empty State
@@ -644,12 +715,13 @@ fun AlbumsScreen(
                                     album = album,
                                     palette = palette,
                                     previewItems = albumMediaData.albumPreviews[album.id].orEmpty(),
-                                    onClick = { onFilter(album.name) },
+                                    itemCount = albumMediaData.albumCounts[album.id] ?: 0,
+                                    onClick = { onOpenAlbum?.invoke(album) ?: onFilter(album.id) },
                                     onRename = {
                                         albumToRename = album
                                         renameText = album.name
                                     },
-                                    onDelete = { onDeleteAlbum(album.id) }
+                                    onDelete = { albumToDelete = album }
                                 )
                             }
                         }
@@ -1023,6 +1095,7 @@ private fun AlbumCardItem(
     album: CustomAlbum,
     palette: CardPalette,
     previewItems: List<MediaItem>,
+    itemCount: Int,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -1063,7 +1136,7 @@ private fun AlbumCardItem(
                     .padding(top = 8.dp, end = 8.dp)
             ) {
                 Text(
-                    text = album.mediaUris.size.toString(),
+                    text = itemCount.toString(),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -1094,15 +1167,25 @@ private fun AlbumCardItem(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = album.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = album.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (album.parentPath.isNotBlank()) {
+                            Text(
+                                text = album.parentPath,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textColor.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Box {
                         IconButton(
                             onClick = { menuOpen = true },

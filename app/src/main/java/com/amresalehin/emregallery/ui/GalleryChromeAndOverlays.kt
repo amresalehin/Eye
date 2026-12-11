@@ -63,7 +63,8 @@ fun BoxScope.GalleryChromeAndOverlays(
     onShareSelected: (List<MediaItem>) -> Unit,
     onMoveSelectedToLocked: (Set<String>) -> Unit,
     onMoveSelectedToBin: (List<MediaItem>) -> Unit,
-    onAddSelectedToAlbum: (MediaItem) -> Unit
+    onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
+    onRemoveSelectedFromAlbum: ((Set<String>) -> Unit)? = null
 ) {
     val destination = navState.destination
     val baseDestination = navState.baseDestination
@@ -227,11 +228,20 @@ fun BoxScope.GalleryChromeAndOverlays(
                         onAddToAlbum = {
                             val targets = navState.homeSelectedUris
                             onSelectionChange(emptySet())
-                            val first = visibleMediaForCurrentFilter.firstOrNull { it.uri in targets }
-                            if (first != null) {
-                                onAddSelectedToAlbum(first)
+                            val selected = visibleMediaForCurrentFilter.filter { it.uri in targets }
+                            if (selected.isNotEmpty()) {
+                                onAddSelectedToAlbum(selected)
                             }
-                        }
+                        },
+                        onRemoveFromAlbum = if (activeCollectionMediaType == "album" && onRemoveSelectedFromAlbum != null) {
+                            {
+                                val targets = navState.homeSelectedUris
+                                onSelectionChange(emptySet())
+                                if (targets.isNotEmpty()) {
+                                    onRemoveSelectedFromAlbum(targets)
+                                }
+                            }
+                        } else null
                     )
                 }
             }

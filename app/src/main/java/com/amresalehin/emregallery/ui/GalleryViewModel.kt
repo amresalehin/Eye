@@ -344,41 +344,52 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun openCollection(filter: String, returnDestination: Destination) {
         folderLoader.cancelAndClear()
         val media = mediaState.value.media
-        val c = prefsSlices.collections.value
-        val hiddenFolders = prefsSlices.general.value.hiddenFolders
-        val immediate = GalleryMediaFilter.filterVisibleMedia(
-            media = media,
-            hidden = c.hidden,
-            inBin = c.inBin,
-            archive = c.archive,
-            hiddenFolders = hiddenFolders,
-            favourites = c.favourites,
-            albumFilter = filter,
-            albumFilterReturnDestination = returnDestination,
-            customAlbums = c.customAlbums,
-            isDeviceFolderCollection = false
-        )
-        val inputs = VisibleFilterInputs(
-            media = media,
-            hidden = c.hidden,
-            inBin = c.inBin,
-            archive = c.archive,
-            hiddenFolders = hiddenFolders,
-            favourites = c.favourites,
-            albumFilter = filter,
-            albumFilterReturnDestination = returnDestination,
-            customAlbums = c.customAlbums,
-            isDeviceFolderCollection = false
-        )
-        standardVisibleMedia = immediate
-        completedFilterInputs = inputs
-        completedFilterIdentity = Triple(filter, returnDestination, false)
-        _visibleMediaState.update {
-            it.copy(
-                visibleMediaForCurrentFilter = immediate,
-                visibleMediaLoading = false,
-                folderCollectionLoading = false
+        if (media.size <= 1_000) {
+            val c = prefsSlices.collections.value
+            val hiddenFolders = prefsSlices.general.value.hiddenFolders
+            val immediate = GalleryMediaFilter.filterVisibleMedia(
+                media = media,
+                hidden = c.hidden,
+                inBin = c.inBin,
+                archive = c.archive,
+                hiddenFolders = hiddenFolders,
+                favourites = c.favourites,
+                albumFilter = filter,
+                albumFilterReturnDestination = returnDestination,
+                customAlbums = c.customAlbums,
+                isDeviceFolderCollection = false
             )
+            val inputs = VisibleFilterInputs(
+                media = media,
+                hidden = c.hidden,
+                inBin = c.inBin,
+                archive = c.archive,
+                hiddenFolders = hiddenFolders,
+                favourites = c.favourites,
+                albumFilter = filter,
+                albumFilterReturnDestination = returnDestination,
+                customAlbums = c.customAlbums,
+                isDeviceFolderCollection = false
+            )
+            standardVisibleMedia = immediate
+            completedFilterInputs = inputs
+            completedFilterIdentity = Triple(filter, returnDestination, false)
+            _visibleMediaState.update {
+                it.copy(
+                    visibleMediaForCurrentFilter = immediate,
+                    visibleMediaLoading = false,
+                    folderCollectionLoading = false
+                )
+            }
+        } else {
+            // Avoid blocking the main thread on large libraries; observeVisibleMedia computes on Dispatchers.Default.
+            _visibleMediaState.update {
+                it.copy(
+                    visibleMediaForCurrentFilter = emptyList(),
+                    visibleMediaLoading = true,
+                    folderCollectionLoading = false
+                )
+            }
         }
         navigation.openCollection(filter, returnDestination)
     }
@@ -387,41 +398,51 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val requestedPath = normalizeDeviceFolderPath(folderPath)
         folderLoader.cancelAndClear()
         val media = mediaState.value.media
-        val c = prefsSlices.collections.value
-        val hiddenFolders = prefsSlices.general.value.hiddenFolders
-        val immediate = GalleryMediaFilter.filterVisibleMedia(
-            media = media,
-            hidden = c.hidden,
-            inBin = c.inBin,
-            archive = c.archive,
-            hiddenFolders = hiddenFolders,
-            favourites = c.favourites,
-            albumFilter = requestedPath,
-            albumFilterReturnDestination = returnDestination,
-            customAlbums = c.customAlbums,
-            isDeviceFolderCollection = true
-        )
-        val inputs = VisibleFilterInputs(
-            media = media,
-            hidden = c.hidden,
-            inBin = c.inBin,
-            archive = c.archive,
-            hiddenFolders = hiddenFolders,
-            favourites = c.favourites,
-            albumFilter = requestedPath,
-            albumFilterReturnDestination = returnDestination,
-            customAlbums = c.customAlbums,
-            isDeviceFolderCollection = true
-        )
-        standardVisibleMedia = immediate
-        completedFilterInputs = inputs
-        completedFilterIdentity = Triple(requestedPath, returnDestination, true)
-        _visibleMediaState.update {
-            it.copy(
-                visibleMediaForCurrentFilter = immediate,
-                visibleMediaLoading = false,
-                folderCollectionLoading = false
+        if (media.size <= 1_000) {
+            val c = prefsSlices.collections.value
+            val hiddenFolders = prefsSlices.general.value.hiddenFolders
+            val immediate = GalleryMediaFilter.filterVisibleMedia(
+                media = media,
+                hidden = c.hidden,
+                inBin = c.inBin,
+                archive = c.archive,
+                hiddenFolders = hiddenFolders,
+                favourites = c.favourites,
+                albumFilter = requestedPath,
+                albumFilterReturnDestination = returnDestination,
+                customAlbums = c.customAlbums,
+                isDeviceFolderCollection = true
             )
+            val inputs = VisibleFilterInputs(
+                media = media,
+                hidden = c.hidden,
+                inBin = c.inBin,
+                archive = c.archive,
+                hiddenFolders = hiddenFolders,
+                favourites = c.favourites,
+                albumFilter = requestedPath,
+                albumFilterReturnDestination = returnDestination,
+                customAlbums = c.customAlbums,
+                isDeviceFolderCollection = true
+            )
+            standardVisibleMedia = immediate
+            completedFilterInputs = inputs
+            completedFilterIdentity = Triple(requestedPath, returnDestination, true)
+            _visibleMediaState.update {
+                it.copy(
+                    visibleMediaForCurrentFilter = immediate,
+                    visibleMediaLoading = false,
+                    folderCollectionLoading = false
+                )
+            }
+        } else {
+            _visibleMediaState.update {
+                it.copy(
+                    visibleMediaForCurrentFilter = emptyList(),
+                    visibleMediaLoading = true,
+                    folderCollectionLoading = true
+                )
+            }
         }
         navigation.openDeviceFolder(requestedPath, returnDestination)
     }
@@ -451,6 +472,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun renameCustomAlbum(albumId: String, newName: String) {
         viewModelScope.launch { prefs.renameCustomAlbum(albumId, newName) }
+    }
+
+    fun removeMediaBatchFromCustomAlbum(albumId: String, uris: Collection<String>) {
+        viewModelScope.launch { prefs.removeMediaBatchFromCustomAlbum(albumId, uris) }
     }
 
     fun toggleFavourite(uri: String) {

@@ -24,7 +24,11 @@ internal data class AlbumsScreenMediaData(
     val folders: List<AlbumFolderPreview> = emptyList(),
     val albumPreviews: Map<String, List<MediaItem>> = emptyMap(),
     val albumCounts: Map<String, Int> = emptyMap(),
-    val binCount: Int = 0
+    val albumLatestMillis: Map<String, Long> = emptyMap(),
+    val binCount: Int = 0,
+    val favouritesCount: Int = 0,
+    val archiveCount: Int = 0,
+    val legacyHiddenCount: Int = 0
 )
 
 internal fun normalizeDeviceFolderPath(path: String): String =
@@ -144,7 +148,8 @@ internal fun buildAlbumsScreenMediaData(
     archive: Set<String>,
     customAlbums: List<CustomAlbum>,
     includeFolders: Boolean = true,
-    hiddenFolders: Set<String> = emptySet()
+    hiddenFolders: Set<String> = emptySet(),
+    favourites: Set<String> = emptySet()
 ): AlbumsScreenMediaData {
     // Reverse album membership once. The media list is already in gallery display order,
     // so the first four hits for each album match its current card preview ordering.
@@ -157,15 +162,21 @@ internal fun buildAlbumsScreenMediaData(
 
     val albumPreviewBuilders = HashMap<String, ArrayList<MediaItem>>(customAlbums.size)
     val albumCounts = HashMap<String, Int>(customAlbums.size)
+    val albumLatestMillis = HashMap<String, Long>(customAlbums.size)
     customAlbums.forEach { album ->
         albumPreviewBuilders[album.id] = ArrayList(4)
         albumCounts[album.id] = 0
+        albumLatestMillis[album.id] = 0L
     }
 
+    val normalizedHiddenFolders = normalizeHiddenFolderSet(hiddenFolders)
     val folderBuilders = if (includeFolders) {
         LinkedHashMap<String, FolderPreviewAccumulator>()
     } else null
     var binCount = inBin.size
+    var favouritesCount = 0
+    var archiveCount = 0
+    var legacyHiddenCount = 0
 
     media.forEach { item ->
         val isInBin = item.uri in inBin || item.isTrashed
@@ -173,12 +184,22 @@ internal fun buildAlbumsScreenMediaData(
             if (item.uri !in inBin) binCount++
             return@forEach
         }
-        if (item.uri in hidden || item.uri in archive) return@forEach
+        if (item.uri in hidden) {
+            legacyHiddenCount++
+            return@forEach
+        }
+        if (item.uri in archive) {
+            archiveCount++
+            return@forEach
+        }
+        if (item.uri in favourites) {
+            favouritesCount++
+        }
 
         val folderKey = item.relativePath
             .substringBeforeLast('/', "Internal storage")
             .ifBlank { "Internal storage" }
-        if (!isGalleryFolderHidden(item.relativePath, hiddenFolders)) {
+        if (!isNormalizedGalleryFolderHidden(item.relativePath, normalizedHiddenFolders)) {
             folderBuilders?.let { builders ->
                 val folder = builders.getOrPut(folderKey) {
                     FolderPreviewAccumulator(folderKey)
@@ -188,10 +209,18 @@ internal fun buildAlbumsScreenMediaData(
             }
         }
 
-        albumIdsByUri[item.uri]?.forEach { albumId ->
-            albumCounts[albumId] = (albumCounts[albumId] ?: 0) + 1
-            val preview = albumPreviewBuilders[albumId]
-            if (preview != null && preview.size < 4) preview.add(item)
+        val matchingAlbums = albumIdsByUri[item.uri]
+        if (matchingAlbums != null) {
+            val itemMillis = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+            matchingAlbums.forEach { albumId ->
+                albumCounts[albumId] = (albumCounts[albumId] ?: 0) + 1
+                val currentLatest = albumLatestMillis[albumId] ?: 0L
+                if (itemMillis > currentLatest) {
+                    albumLatestMillis[albumId] = itemMillis
+                }
+                val preview = albumPreviewBuilders[albumId]
+                if (preview != null && preview.size < 4) preview.add(item)
+            }
         }
     }
 
@@ -214,6 +243,10 @@ internal fun buildAlbumsScreenMediaData(
         folders = folders,
         albumPreviews = albumPreviews,
         albumCounts = albumCounts,
-        binCount = binCount
+        albumLatestMillis = albumLatestMillis,
+        binCount = binCount,
+        favouritesCount = favouritesCount,
+        archiveCount = archiveCount,
+        legacyHiddenCount = legacyHiddenCount
     )
 }

@@ -77,6 +77,12 @@ class PreferencesRepository(context: Context) {
     suspend fun setAlbumCatalogueGroupBy(value: String) = uiPrefs.setAlbumCatalogueGroupBy(value)
     val albumCatalogueSortOrder: Flow<String> get() = uiPrefs.albumCatalogueSortOrder
     suspend fun setAlbumCatalogueSortOrder(value: String) = uiPrefs.setAlbumCatalogueSortOrder(value)
+    val albumCatalogueGridColumns: Flow<Int> get() = uiPrefs.albumCatalogueGridColumns
+    suspend fun setAlbumCatalogueGridColumns(value: Int) = uiPrefs.setAlbumCatalogueGridColumns(value)
+    val albumCatalogueGridStyle: Flow<String> get() = uiPrefs.albumCatalogueGridStyle
+    suspend fun setAlbumCatalogueGridStyle(value: String) = uiPrefs.setAlbumCatalogueGridStyle(value)
+    val albumCatalogueListView: Flow<Boolean> get() = uiPrefs.albumCatalogueListView
+    suspend fun setAlbumCatalogueListView(value: Boolean) = uiPrefs.setAlbumCatalogueListView(value)
     val deviceFoldersCatalogueGridColumns: Flow<Int> get() = uiPrefs.deviceFoldersCatalogueGridColumns
     suspend fun setDeviceFoldersCatalogueGridColumns(value: Int) = uiPrefs.setDeviceFoldersCatalogueGridColumns(value)
     val deviceFoldersCatalogueGridStyle: Flow<String> get() = uiPrefs.deviceFoldersCatalogueGridStyle
@@ -217,7 +223,11 @@ class PreferencesRepository(context: Context) {
     suspend fun deleteCustomAlbum(albumId: String) = mediaPrefs.deleteCustomAlbum(albumId)
     suspend fun renameCustomAlbum(albumId: String, newName: String) = mediaPrefs.renameCustomAlbum(albumId, newName)
     suspend fun addMediaToCustomAlbum(albumId: String, uri: String) = mediaPrefs.addMediaToCustomAlbum(albumId, uri)
+    suspend fun addMediaBatchToCustomAlbum(albumId: String, uris: Collection<String>) =
+        mediaPrefs.addMediaBatchToCustomAlbum(albumId, uris)
     suspend fun removeMediaFromCustomAlbum(albumId: String, uri: String) = mediaPrefs.removeMediaFromCustomAlbum(albumId, uri)
+    suspend fun removeMediaBatchFromCustomAlbum(albumId: String, uris: Collection<String>) =
+        mediaPrefs.removeMediaBatchFromCustomAlbum(albumId, uris)
 
     suspend fun toggleFavourite(uri: String) = mediaPrefs.toggleFavourite(uri)
     suspend fun setHidden(uri: String, hiddenVal: Boolean) = mediaPrefs.setHidden(uri, hiddenVal)

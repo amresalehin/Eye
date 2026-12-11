@@ -245,7 +245,7 @@ fun GalleryUtilityDestinationHost(
                 },
                 onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
                 onAddSelectedToAlbum = { selectedItems ->
-                    selectedItems.firstOrNull()?.let { modalState.openAddToAlbum(it) }
+                    if (selectedItems.isNotEmpty()) modalState.openAddToAlbum(selectedItems)
                 },
                 initialFilter = navState.pendingSearchFilter,
                 returnToOriginOnActiveFilterBack = navState.returnToViewerOnSearchFilterBack,

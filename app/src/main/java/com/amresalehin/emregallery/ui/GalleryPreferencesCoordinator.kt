@@ -156,6 +156,7 @@ class GalleryPreferencesCoordinator(
             when (dest) {
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridColumns(value)
                 Destination.VIEW_OPTIONS -> prefs.setViewOptionsGridColumns(value)
+                Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGridColumns(value)
                 Destination.BIN -> prefs.setBinGridColumns(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGridColumns(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGridColumns(value)
@@ -170,6 +171,7 @@ class GalleryPreferencesCoordinator(
             when (dest) {
                 Destination.DEVICE_FOLDERS -> prefs.setDeviceFoldersCatalogueGridStyle(value)
                 Destination.VIEW_OPTIONS -> prefs.setViewOptionsGridStyle(value)
+                Destination.ALBUM_CATALOG -> prefs.setAlbumCatalogueGridStyle(value)
                 Destination.BIN -> prefs.setBinGridStyle(value)
                 Destination.FAVOURITES -> prefs.setFavouritesGridStyle(value)
                 Destination.LOCKED_FOLDER -> prefs.setLockedFolderGridStyle(value)
@@ -183,7 +185,10 @@ class GalleryPreferencesCoordinator(
         when (dest) {
             Destination.DEVICE_FOLDERS -> scope.launch { prefs.setDeviceFoldersCatalogueListView(value) }
             Destination.VIEW_OPTIONS -> scope.launch { prefs.setViewOptionsListView(value) }
-            Destination.ALBUM_CATALOG -> onSetAlbumCatalogListView(value)
+            Destination.ALBUM_CATALOG -> {
+                onSetAlbumCatalogListView(value)
+                scope.launch { prefs.setAlbumCatalogueListView(value) }
+            }
             Destination.BIN -> scope.launch { prefs.setBinListView(value) }
             Destination.FAVOURITES -> scope.launch { prefs.setFavouritesListView(value) }
             Destination.LOCKED_FOLDER -> scope.launch { prefs.setLockedFolderListView(value) }

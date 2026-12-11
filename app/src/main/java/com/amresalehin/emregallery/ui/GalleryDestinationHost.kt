@@ -92,8 +92,8 @@ fun GalleryDestinationHost(
         PersistentAlbumsHost(
             albumsVisible = baseDestination == Destination.ALBUMS,
             media = media,
+            lockedVaultCount = mediaState.lockedVaultItems.size,
             isRefreshing = mediaState.isRefreshing,
-            visibleMediaForCurrentFilter = visibleMediaState.visibleMediaForCurrentFilter,
             scrollStates = scrollStates,
             topContentPadding = topContentPadding,
             bottomContentPadding = bottomContentPadding,
@@ -408,7 +408,6 @@ fun GalleryDestinationHost(
         Destination.ALBUM_CATALOG -> {
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val albumCatalogue by viewModel.prefsSlices.albumCatalogue.collectAsStateWithLifecycle()
-            val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
             AlbumCatalogScreen(
                 albums = collections.customAlbums,
                 media = media,
@@ -420,11 +419,14 @@ fun GalleryDestinationHost(
                 onBack = onBack,
                 onCreateAlbum = { parentPath -> modalState.openCreateAlbum(parentPath) },
                 onOpenAlbum = { album -> viewModel.openCollection(album.id, Destination.ALBUM_CATALOG) },
+                onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) },
+                onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
+                onAddPhotosToAlbum = { album -> modalState.showAddPhotosPickerForAlbum = album },
                 folderSortOrder = albumCatalogue.sortOrder,
                 groupBy = albumCatalogue.groupBy,
-                gridColumns = homeAndCollections.home.gridColumns,
-                gridStyle = homeAndCollections.home.gridStyle,
-                listViewSelected = navState.albumCatalogListView,
+                gridColumns = albumCatalogue.gridColumns,
+                gridStyle = albumCatalogue.gridStyle,
+                listViewSelected = albumCatalogue.listView,
                 onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
             )
         }
@@ -461,8 +463,8 @@ fun GalleryDestinationHost(
 private fun PersistentAlbumsHost(
     albumsVisible: Boolean,
     media: List<MediaItem>,
+    lockedVaultCount: Int,
     isRefreshing: Boolean,
-    visibleMediaForCurrentFilter: List<MediaItem>,
     scrollStates: GalleryScrollStateHolder,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
@@ -500,9 +502,11 @@ private fun PersistentAlbumsHost(
                 }
             },
             onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, Destination.ALBUMS) },
-            onOpen = { onOpenInViewer(it, visibleMediaForCurrentFilter) },
+            onOpen = { onOpenInViewer(it, listOf(it)) },
             onOpenPerson = { personId -> viewModel.navigation.openPerson(personId) },
             onOpenBrowser = { viewModel.navigation.openBrowser() },
+            onOpenAlbum = { album -> viewModel.openCollection(album.id, Destination.ALBUMS) },
+            lockedVaultCount = lockedVaultCount,
             isVisible = albumsVisible,
             hiddenFolders = generalPrefs.hiddenFolders,
             listState = scrollStates.albumsListState,
@@ -618,7 +622,8 @@ private fun PersistentHomeHost(
             },
             onShareItems = { uris -> actions.shareItems(media.filter { it.uri in uris }) },
             onAddToAlbum = { uris ->
-                media.firstOrNull { it.uri in uris }?.let { modalState.openAddToAlbum(it) }
+                val selected = media.filter { it.uri in uris }
+                if (selected.isNotEmpty()) modalState.openAddToAlbum(selected)
             },
             selectedUris = if (homeVisible) navState.homeSelectedUris else emptySet(),
             onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
@@ -714,7 +719,8 @@ private fun CollectionMediaHost(
                 },
                 onShareItems = { uris -> actions.shareItems(media.filter { it.uri in uris }) },
                 onAddToAlbum = { uris ->
-                    media.firstOrNull { it.uri in uris }?.let { modalState.openAddToAlbum(it) }
+                    val selected = media.filter { it.uri in uris }
+                    if (selected.isNotEmpty()) modalState.openAddToAlbum(selected)
                 },
                 selectedUris = navState.homeSelectedUris,
                 onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },

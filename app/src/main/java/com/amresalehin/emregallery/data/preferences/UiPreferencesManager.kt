@@ -33,6 +33,9 @@ class UiPreferencesManager(private val context: Context) {
     private val deviceFoldersCatalogueGroupByKey = stringPreferencesKey("device_folders_catalogue_group_by")
     private val albumCatalogueGroupByKey = stringPreferencesKey("album_catalogue_group_by")
     private val albumCatalogueSortOrderKey = stringPreferencesKey("album_catalogue_sort_order")
+    private val albumCatalogueGridColumnsKey = intPreferencesKey("album_catalogue_grid_columns")
+    private val albumCatalogueGridStyleKey = stringPreferencesKey("album_catalogue_grid_style")
+    private val albumCatalogueListViewKey = booleanPreferencesKey("album_catalogue_list_view")
     private val deviceFoldersCatalogueGridColumnsKey = intPreferencesKey("device_folders_catalogue_grid_columns")
     private val deviceFoldersCatalogueGridStyleKey = stringPreferencesKey("device_folders_catalogue_grid_style")
     private val deviceFoldersCatalogueListViewKey = booleanPreferencesKey("device_folders_catalogue_list_view")
@@ -247,6 +250,37 @@ class UiPreferencesManager(private val context: Context) {
         val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
         context.galleryDataStore.edit {
             it[albumCatalogueSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
+        }
+    }
+
+    val albumCatalogueGridColumns: Flow<Int> = context.galleryDataStore.data.map {
+        (it[albumCatalogueGridColumnsKey] ?: 3).coerceIn(1, 6)
+    }.distinctUntilChanged()
+
+    suspend fun setAlbumCatalogueGridColumns(value: Int) {
+        context.galleryDataStore.edit {
+            it[albumCatalogueGridColumnsKey] = value.coerceIn(1, 6)
+        }
+    }
+
+    val albumCatalogueGridStyle: Flow<String> = context.galleryDataStore.data.map {
+        it[albumCatalogueGridStyleKey]?.takeIf { style -> style in setOf("square", "masonry") } ?: "square"
+    }.distinctUntilChanged()
+
+    suspend fun setAlbumCatalogueGridStyle(value: String) {
+        val allowed = setOf("square", "masonry")
+        context.galleryDataStore.edit {
+            it[albumCatalogueGridStyleKey] = value.takeIf(allowed::contains) ?: "square"
+        }
+    }
+
+    val albumCatalogueListView: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[albumCatalogueListViewKey] ?: true
+    }.distinctUntilChanged()
+
+    suspend fun setAlbumCatalogueListView(value: Boolean) {
+        context.galleryDataStore.edit {
+            it[albumCatalogueListViewKey] = value
         }
     }
 

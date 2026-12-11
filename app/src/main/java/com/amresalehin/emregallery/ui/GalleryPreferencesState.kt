@@ -254,18 +254,22 @@ class GalleryPreferencesStateHolder(
         )
     )
 
-    val albumCatalogue: StateFlow<AlbumCataloguePresentationState> = combine(
+    val albumCatalogue: StateFlow<PresentationOptions> = combinePresentationOptions(
         prefs.albumCatalogueSortOrder,
-        prefs.albumCatalogueGroupBy
-    ) { sortOrder, groupBy ->
-        AlbumCataloguePresentationState(
-            sortOrder = sortOrder,
-            groupBy = groupBy
-        )
-    }.distinctUntilChanged().stateIn(
+        prefs.albumCatalogueGroupBy,
+        prefs.albumCatalogueGridColumns,
+        prefs.albumCatalogueGridStyle,
+        prefs.albumCatalogueListView
+    ).distinctUntilChanged().stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
-        initialValue = AlbumCataloguePresentationState()
+        initialValue = PresentationOptions(
+            sortOrder = "name_asc",
+            groupBy = "none",
+            gridColumns = 3,
+            gridStyle = "square",
+            listView = true
+        )
     )
 
     val bin: StateFlow<PresentationOptions> = combinePresentationOptions(

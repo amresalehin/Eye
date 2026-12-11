@@ -399,6 +399,7 @@ fun HomeSelectionToolbar(
     onMoveToLocked: () -> Unit,
     onMoveToBin: () -> Unit,
     onAddToAlbum: () -> Unit,
+    onRemoveFromAlbum: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -492,6 +493,19 @@ fun HomeSelectionToolbar(
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.error
                     )
+                }
+                if (onRemoveFromAlbum != null) {
+                    IconButton(
+                        onClick = onRemoveFromAlbum,
+                        modifier = Modifier.size(40.dp).testTag("selection_remove_from_album_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Remove,
+                            contentDescription = "Remove from album",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onAddToAlbum,

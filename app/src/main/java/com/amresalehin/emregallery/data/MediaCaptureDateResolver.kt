@@ -622,8 +622,23 @@ object MediaCaptureDateResolver {
         }
     }
 
-    private fun cacheFile(context: Context): File =
+    internal fun cacheFile(context: Context): File =
         File(context.noBackupFilesDir, CACHE_FILE_NAME)
+
+    fun clearCache(context: Context): Long {
+        synchronized(cacheLock) {
+            cache.clear()
+            cacheLoaded = false
+            cacheDirty = false
+            cacheDirtyEntryCount = 0
+        }
+        return synchronized(persistenceLock) {
+            val file = cacheFile(context.applicationContext)
+            val size = if (file.isFile) file.length() else 0L
+            val deleted = runCatching { file.delete() }.getOrDefault(false)
+            if (deleted) size else 0L
+        }
+    }
 
     internal fun chooseCaptureTimestampMillis(
         embeddedMillis: Long?,

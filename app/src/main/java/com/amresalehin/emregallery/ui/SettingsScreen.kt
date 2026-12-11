@@ -46,17 +46,27 @@ fun SettingsScreen(
         FuzzySearchMatcher.matches("Import", query) ||
         FuzzySearchMatcher.matches("Migration", query)
 
+    val storageQueryMatch = query.isBlank() ||
+        FuzzySearchMatcher.matches("Cache", query) ||
+        FuzzySearchMatcher.matches("Clear Data", query) ||
+        FuzzySearchMatcher.matches("Temp", query) ||
+        FuzzySearchMatcher.matches("Junk", query) ||
+        FuzzySearchMatcher.matches("Cleanup", query) ||
+        FuzzySearchMatcher.matches("Models", query)
+
     val entries = listOf(
         "Theme" to Icons.Default.Palette,
         "View Options" to Icons.Default.Visibility,
         "AI & API Key" to Icons.Outlined.AutoAwesome,
         "Indexing Status" to Icons.Default.Storage,
+        "Storage & Clear Data" to Icons.Default.DeleteSweep,
         "Backup & Restore" to Icons.Default.Restore,
         "About" to Icons.Default.Info
     ).filter {
         query.isBlank() ||
             FuzzySearchMatcher.matches(it.first, query) ||
             (it.first == "View Options" && viewOptionsQueryMatch) ||
+            (it.first == "Storage & Clear Data" && storageQueryMatch) ||
             (it.first == "Backup & Restore" && backupQueryMatch)
     }
 
@@ -275,6 +285,7 @@ fun SettingsScreen(
                                         "AI & API Key" -> "Configure Cloud or Local Models"
                                         "OCR Settings" -> "Google ML Kit (multi-language) & Tesseract models"
                                         "Indexing Status" -> "Local MediaStore scan & OCR status"
+                                        "Storage & Clear Data" -> "Manage caches, temp files & downloaded models"
                                         "Backup & Restore" -> "Export & restore AI, faces, OCR & albums"
                                         "About" -> "Emre Gallery · 0.1.0"
                                         else -> ""

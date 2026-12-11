@@ -152,6 +152,25 @@ object FaceThumbnailHelper {
         synchronized(baseImageCache) { baseImageCache.evictAll() }
     }
 
+    /** Clears both in-memory bitmaps and the persisted face-crop disk cache. Returns bytes freed. */
+    fun clearDiskCache(context: Context): Long {
+        clearCache()
+        val directory = File(context.applicationContext.filesDir, DISK_CACHE_DIRECTORY)
+        var freed = 0L
+        synchronized(diskCacheLock) {
+            if (directory.isDirectory) {
+                directory.listFiles()?.forEach { file ->
+                    val size = if (file.isFile) file.length() else 0L
+                    if (runCatching { file.deleteRecursively() }.getOrDefault(false)) {
+                        freed += size
+                    }
+                }
+            }
+            diskWritesSinceTrim.set(0)
+        }
+        return freed
+    }
+
     fun trimMemory(level: Int) {
         synchronized(memoryCache) {
             memoryCache.trimToSize(memoryCache.size() / 2)

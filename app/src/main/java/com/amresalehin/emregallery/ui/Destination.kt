@@ -21,6 +21,7 @@ enum class Destination {
     OCR_SETTINGS,
     AI_SETTINGS,
     BACKUP_RESTORE,
+    STORAGE_DATA,
     ABOUT,
     SEARCH,
     VIEWER,

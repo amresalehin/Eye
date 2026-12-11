@@ -123,6 +123,7 @@ class GalleryApplication : Application() {
                 com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
                 com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
                 com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)
+                com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneCrashOrphanedTempFiles(this@GalleryApplication)
             }
             runCatching { retiredVlmDirectory.deleteRecursively() }
             runCatching {

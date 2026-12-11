@@ -112,6 +112,14 @@ class ExifMetadataCache(context: Context) :
         return result
     }
 
+    fun clearAll() {
+        runCatching {
+            val db = writableDatabase
+            db.delete(TABLE_EXIF, null, null)
+            db.execSQL("VACUUM")
+        }
+    }
+
     fun deleteBatch(uris: Collection<String>) {
         if (uris.isEmpty()) return
         val distinct = uris.distinct()

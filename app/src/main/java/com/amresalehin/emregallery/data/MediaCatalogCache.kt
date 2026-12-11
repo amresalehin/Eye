@@ -26,8 +26,16 @@ object MediaCatalogCache {
     @Volatile
     private var lastWrittenFingerprint: Long = Long.MIN_VALUE
 
-    private fun catalogFile(context: Context): File =
+    internal fun catalogFile(context: Context): File =
         File(context.noBackupFilesDir, FILE_NAME)
+
+    fun clear(context: Context): Long {
+        lastWrittenFingerprint = Long.MIN_VALUE
+        val file = catalogFile(context.applicationContext)
+        val size = if (file.isFile) file.length() else 0L
+        val deleted = runCatching { file.delete() }.getOrDefault(false)
+        return if (deleted) size else 0L
+    }
 
     private fun fingerprint(items: List<MediaItem>): Long {
         var hash = items.size.toLong() * 31L

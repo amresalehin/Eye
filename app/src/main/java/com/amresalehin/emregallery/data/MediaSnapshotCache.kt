@@ -71,8 +71,16 @@ object MediaSnapshotCache {
         write(context, mostRecent(media))
     }
 
-    private fun snapshotFile(context: Context): File =
+    internal fun snapshotFile(context: Context): File =
         File(context.noBackupFilesDir, FILE_NAME)
+
+    fun clear(context: Context): Long {
+        lastWrittenFingerprint = Long.MIN_VALUE
+        val file = snapshotFile(context.applicationContext)
+        val size = if (file.isFile) file.length() else 0L
+        val deleted = runCatching { file.delete() }.getOrDefault(false)
+        return if (deleted) size else 0L
+    }
 
     @Synchronized
     fun read(context: Context): List<MediaItem>? {

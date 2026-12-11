@@ -177,8 +177,34 @@ object PreparedThumbnailCache {
      * under filesDir so Android does not evict the entire library cache under storage pressure.
      * Older versions used cacheDir; promote those entries lazily without rebuilding them.
      */
-    private fun cacheDirectory(context: Context): File =
+    internal fun cacheDirectory(context: Context): File =
         File(context.filesDir, DIRECTORY_NAME)
+
+    internal fun legacyCacheDirectory(context: Context): File =
+        File(context.cacheDir, DIRECTORY_NAME)
+
+    /**
+     * Deletes all persisted prepared thumbnails (both current filesDir and legacy cacheDir).
+     * Returns the number of bytes reclaimed.
+     */
+    fun clearAll(context: Context): Long {
+        val appContext = context.applicationContext
+        var freed = 0L
+        synchronized(trimLock) {
+            writesSinceTrim.set(0)
+            listOf(cacheDirectory(appContext), legacyCacheDirectory(appContext)).forEach { dir ->
+                if (dir.isDirectory) {
+                    dir.listFiles()?.forEach { file ->
+                        val size = if (file.isFile) file.length() else 0L
+                        if (runCatching { file.deleteRecursively() }.getOrDefault(false)) {
+                            freed += size
+                        }
+                    }
+                }
+            }
+        }
+        return freed
+    }
 
     private fun cacheFile(context: Context, uri: String, widthPx: Int, heightPx: Int): File {
         val (normalizedWidth, normalizedHeight) = normalizedDimensions(widthPx, heightPx)

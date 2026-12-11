@@ -482,6 +482,7 @@ class GalleryNavigationController {
             Destination.OCR_SETTINGS,
             Destination.AI_SETTINGS,
             Destination.BACKUP_RESTORE,
+            Destination.STORAGE_DATA,
             Destination.ABOUT
         )
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.PhotoMapLocationCache
+import com.amresalehin.emregallery.data.PlaceLocationResolver
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
 import com.amresalehin.emregallery.face.EnteFaceConstants
 import com.amresalehin.emregallery.face.FaceClusterStore
@@ -63,7 +66,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.PersonSummary
+import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
+import com.amresalehin.emregallery.face.StoredFace
+
+private enum class PeopleSubView {
+    GRID,
+    UNKNOWN_FACES,
+    REVIEW_QUEUE,
+    HIDDEN_PEOPLE
+}
 import java.util.Locale
 
 /** A stable initial key for named people; unnamed/invalid names share the final # group. */
@@ -219,6 +231,37 @@ fun PeopleScreen(
 
     var selectedPersonId by remember(initialPersonId) { mutableStateOf<String?>(initialPersonId) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedPeopleFilterIds by remember(selectedEngineId) { mutableStateOf<List<String>>(emptyList()) }
+    var selectedLocationFilter by remember(selectedEngineId) { mutableStateOf<String?>(null) }
+    var selectedDateRangeFilter by remember(selectedEngineId) { mutableStateOf<PeopleDateRange?>(null) }
+
+    var detailSearchQuery by remember(selectedPersonId) { mutableStateOf("") }
+    var detailCoPersonIds by remember(selectedPersonId) { mutableStateOf<List<String>>(emptyList()) }
+    var detailLocationFilter by remember(selectedPersonId) { mutableStateOf<String?>(null) }
+    var detailDateRangeFilter by remember(selectedPersonId) { mutableStateOf<PeopleDateRange?>(null) }
+
+    var showPeoplePickerSheet by remember { mutableStateOf(false) }
+    var showLocationPickerSheet by remember { mutableStateOf(false) }
+    var showDateRangePickerSheet by remember { mutableStateOf(false) }
+
+    var activeSubView by remember(selectedEngineId) { mutableStateOf(PeopleSubView.GRID) }
+    var unknownFaces by remember(selectedEngineId) { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var personFaces by remember(selectedPersonId, selectedEngineId) { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var personClusters by remember(selectedPersonId, selectedEngineId) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
+    var isBulkManagingPersonFaces by remember(selectedPersonId) { mutableStateOf(false) }
+    var facesToAssign by remember { mutableStateOf<List<FaceKey>?>(null) }
+    var assignExcludePersonId by remember { mutableStateOf<String?>(null) }
+    var assignSourceMediaUri by remember { mutableStateOf<String?>(null) }
+    var facesToSplit by remember { mutableStateOf<List<FaceKey>?>(null) }
+    var showMergeMultipleSheet by remember { mutableStateOf(false) }
+    var mergeInitialIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showSplitPersonSheet by remember { mutableStateOf(false) }
+    var dataRefreshTick by remember { mutableIntStateOf(0) }
+
+    val locationCache = remember { PhotoMapLocationCache.getInstance(context.applicationContext) }
+    var placeByUri by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var isLoadingLocations by remember { mutableStateOf(false) }
+
     var showAllPeople by remember { mutableStateOf(false) }
     var peopleSortBy by remember { mutableStateOf("count") }
     var peopleSortDirection by remember { mutableStateOf("desc") }
@@ -264,18 +307,22 @@ fun PeopleScreen(
         // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
         val availableUris = photoByUri.keys
         val job = reloadScope.launch(start = CoroutineStart.LAZY) {
-            val snapshot = withContext(Dispatchers.IO) {
-                store.loadPeopleScreenSnapshotCached(
+            val (snapshot, loadedUnknown) = withContext(Dispatchers.IO) {
+                val snap = store.loadPeopleScreenSnapshotCached(
                     engineId = engineId,
                     availableUris = availableUris,
                     mediaSignature = sig
                 )
+                val unknown = store.getUnknownFaces(engineId = engineId, availableUris = availableUris)
+                snap to unknown
             }
             if (request == reloadGeneration.get() && engineId == selectedEngineId) {
                 allPeople = snapshot.people
                 hiddenPeople = snapshot.hiddenPeople
                 pendingSuggestions = snapshot.suggestions
                 personMediaIndex = snapshot.mediaIndex
+                unknownFaces = loadedUnknown
+                dataRefreshTick++
             }
         }
         // Cancel obsolete snapshots before starting another read. The generation check
@@ -288,6 +335,76 @@ fun PeopleScreen(
         if (initialPersonId == null) {
             selectedPersonId = null
         }
+        activeSubView = PeopleSubView.GRID
+    }
+
+    LaunchedEffect(isVisible, selectedEngineId, photoByUri, dataRefreshTick) {
+        if (!isVisible) return@LaunchedEffect
+        val loadedUnknown = withContext(Dispatchers.IO) {
+            store.getUnknownFaces(engineId = selectedEngineId, availableUris = photoByUri.keys)
+        }
+        unknownFaces = loadedUnknown
+    }
+
+    LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, dataRefreshTick) {
+        val id = selectedPersonId
+        if (id == null) {
+            personFaces = emptyList()
+            personClusters = emptyList()
+            return@LaunchedEffect
+        }
+        val (faces, clusters) = withContext(Dispatchers.IO) {
+            val loadedFaces = store.facesForCluster(id, selectedEngineId)
+                .filter { it.mediaUri in photoByUri }
+            val loadedClusters = store.clustersForPerson(id, selectedEngineId)
+            loadedFaces to loadedClusters
+        }
+        personFaces = faces
+        personClusters = clusters
+    }
+
+    LaunchedEffect(isVisible, photoByUri, personMediaIndex) {
+        if (!isVisible) return@LaunchedEffect
+        val indexedUris = buildSet {
+            personMediaIndex.values.forEach { addAll(it.mediaUris) }
+        }
+        val candidateUris = if (indexedUris.isNotEmpty()) {
+            indexedUris.filter { it in photoByUri }
+        } else {
+            photoByUri.keys.toList()
+        }
+        if (candidateUris.isEmpty()) return@LaunchedEffect
+
+        // Populate immediately from already-cached reverse-geocoded places.
+        val initialPlaces = LinkedHashMap<String, String>()
+        for (uri in candidateUris) {
+            PlaceLocationResolver.getCachedPlace(uri)?.let { initialPlaces[uri] = it }
+        }
+        if (initialPlaces.isNotEmpty()) {
+            placeByUri = initialPlaces
+        }
+
+        isLoadingLocations = true
+        val resolved = withContext(Dispatchers.IO) {
+            val map = LinkedHashMap<String, String>(initialPlaces)
+            val cachedGps = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
+            for (uri in candidateUris) {
+                if (uri in map) continue
+                val point = cachedGps[uri]?.point ?: continue
+                val place = PlaceLocationResolver.resolvePlace(
+                    context = context.applicationContext,
+                    uri = uri,
+                    lat = point.latitude,
+                    lon = point.longitude
+                )
+                if (!place.isNullOrBlank()) {
+                    map[uri] = place
+                }
+            }
+            map
+        }
+        placeByUri = resolved
+        isLoadingLocations = false
     }
 
     LaunchedEffect(selectedEngineId, photoByUri, isVisible) {
@@ -346,9 +463,106 @@ fun PeopleScreen(
         }
     }
 
+    val knownPlaces = remember(placeByUri) { placeByUri.values.toSet() }
+    val peopleById = remember(allPeople, visiblePeople) {
+        buildMap {
+            allPeople.forEach { put(it.id, it) }
+            visiblePeople.forEach { put(it.id, it) }
+        }
+    }
+
+    val parsedMainSearch = remember(searchQuery, visiblePeople, knownPlaces) {
+        PeopleSearchEngine.parseQuery(
+            rawQuery = searchQuery,
+            people = visiblePeople,
+            knownPlaces = knownPlaces
+        )
+    }
+
+    val isMainPhotoSearchActive = remember(
+        selectedPeopleFilterIds,
+        selectedLocationFilter,
+        selectedDateRangeFilter,
+        parsedMainSearch
+    ) {
+        selectedPeopleFilterIds.isNotEmpty() ||
+            !selectedLocationFilter.isNullOrBlank() ||
+            selectedDateRangeFilter != null ||
+            parsedMainSearch.triggersPhotoSearch
+    }
+
+    val activeMainPeopleIds = remember(selectedPeopleFilterIds, parsedMainSearch, isMainPhotoSearchActive) {
+        if (!isMainPhotoSearchActive) emptyList()
+        else (selectedPeopleFilterIds + parsedMainSearch.matchedPeople.map { it.id }).distinct()
+    }
+    val activeMainPeopleSummaries = remember(activeMainPeopleIds, peopleById) {
+        activeMainPeopleIds.mapNotNull { peopleById[it] }
+    }
+    val activeMainLocation = remember(selectedLocationFilter, parsedMainSearch) {
+        selectedLocationFilter?.trim()?.takeIf { it.isNotEmpty() } ?: parsedMainSearch.locationQuery
+    }
+    val activeMainDateRangeMillis = remember(selectedDateRangeFilter, parsedMainSearch) {
+        selectedDateRangeFilter?.toMillisRange() ?: parsedMainSearch.dateRangeMillis
+    }
+    val activeMainDateRangeLabel = remember(selectedDateRangeFilter, parsedMainSearch) {
+        selectedDateRangeFilter?.label ?: parsedMainSearch.dateRangeLabel
+    }
+
+    val mainSearchMedia = remember(
+        isMainPhotoSearchActive,
+        photoByUri,
+        personMediaIndex,
+        placeByUri,
+        activeMainPeopleIds,
+        activeMainLocation,
+        activeMainDateRangeMillis,
+        selectedEngineId
+    ) {
+        if (!isMainPhotoSearchActive) {
+            emptyList()
+        } else {
+            PeopleSearchEngine.filterPeoplePhotos(
+                photoByUri = photoByUri,
+                personMediaIndex = personMediaIndex,
+                placeByUri = placeByUri,
+                selectedPersonIds = activeMainPeopleIds,
+                locationQuery = activeMainLocation,
+                dateRangeMillis = activeMainDateRangeMillis,
+                fallbackUriLookup = { id ->
+                    store.facesForCluster(id, selectedEngineId).map { it.mediaUri }.toSet()
+                }
+            )
+        }
+    }
+
+    val mainSearchListState = rememberLazyListState()
+    val mainSearchGroupedRows by produceState<List<Pair<DayGroup, List<List<MediaItem>>>>>(
+        initialValue = emptyList(),
+        mainSearchMedia,
+        gridColumns,
+        gridStyle
+    ) {
+        value = if (mainSearchMedia.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                val groups = groupMediaBy(mainSearchMedia, "day", "name_asc")
+                val normStyle = normalizeHomeGridStyle(gridStyle)
+                buildGroupedRows(
+                    groups = groups,
+                    columns = gridColumns.coerceIn(1, 6),
+                    isTrueMosaic = (normStyle == "mosaic")
+                )
+            }
+        }
+    }
+    val mainSearchViewerOrderedMedia = remember(mainSearchGroupedRows) {
+        flattenHomeGridRows(mainSearchGroupedRows)
+    }
+
     val matchingPeople = remember(visiblePeople, searchQuery) {
         if (searchQuery.isBlank()) visiblePeople
-        else visiblePeople.filter { it.displayName.contains(searchQuery.trim(), ignoreCase = true) }
+        else PeopleSearchEngine.filterPeopleByName(visiblePeople, searchQuery)
     }
 
     val sortedMatchingPeople = remember(matchingPeople, peopleSortBy, peopleSortDirection) {
@@ -387,7 +601,7 @@ fun PeopleScreen(
         )
     }
 
-    val detailMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
+    val allPersonMedia = remember(selectedPersonId, photoByUri, personMediaIndex, selectedEngineId, reloadGeneration) {
         selectedPersonId?.let { id ->
             val urisFromIndex = personMediaIndex[id]?.mediaUris.orEmpty()
             val uris = if (urisFromIndex.isNotEmpty()) {
@@ -397,8 +611,80 @@ fun PeopleScreen(
             }
             uris.mapNotNull { photoByUri[it] }
                 .distinctBy { it.uri }
-                .sortedByDescending { it.dateTakenMillis.takeIf { d -> d > 0 } ?: it.dateAddedSeconds * 1000L }
+                .sortedByDescending { PeopleSearchEngine.effectiveCaptureTimeMillis(it) }
         }.orEmpty()
+    }
+
+    val detailKnownPlaces = remember(allPersonMedia, placeByUri) {
+        PeopleSearchEngine.buildLocationOptions(allPersonMedia, placeByUri)
+    }
+    val detailOtherPeople = remember(visiblePeople, selectedPersonId) {
+        visiblePeople.filter { it.id != selectedPersonId }
+    }
+    val parsedDetailSearch = remember(detailSearchQuery, detailOtherPeople, detailKnownPlaces) {
+        PeopleSearchEngine.parseQuery(
+            rawQuery = detailSearchQuery,
+            people = detailOtherPeople,
+            knownPlaces = detailKnownPlaces.map { it.name }.toSet()
+        )
+    }
+    val activeDetailCoPersonIds = remember(detailCoPersonIds, parsedDetailSearch) {
+        (detailCoPersonIds + parsedDetailSearch.matchedPeople.map { it.id }).distinct()
+    }
+    val activeDetailCoPeopleSummaries = remember(activeDetailCoPersonIds, peopleById) {
+        activeDetailCoPersonIds.mapNotNull { peopleById[it] }
+    }
+    val activeDetailLocation = remember(detailLocationFilter, parsedDetailSearch) {
+        detailLocationFilter?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsedDetailSearch.locationQuery
+            ?: parsedDetailSearch.remainingText.takeIf { it.isNotBlank() }
+    }
+    val activeDetailDateRangeMillis = remember(detailDateRangeFilter, parsedDetailSearch) {
+        detailDateRangeFilter?.toMillisRange() ?: parsedDetailSearch.dateRangeMillis
+    }
+    val activeDetailDateRangeLabel = remember(detailDateRangeFilter, parsedDetailSearch) {
+        detailDateRangeFilter?.label ?: parsedDetailSearch.dateRangeLabel
+    }
+    val hasActiveDetailFilters = remember(
+        detailSearchQuery,
+        detailCoPersonIds,
+        detailLocationFilter,
+        detailDateRangeFilter
+    ) {
+        detailSearchQuery.isNotBlank() ||
+            detailCoPersonIds.isNotEmpty() ||
+            !detailLocationFilter.isNullOrBlank() ||
+            detailDateRangeFilter != null
+    }
+
+    val detailMedia = remember(
+        selectedPersonId,
+        allPersonMedia,
+        hasActiveDetailFilters,
+        photoByUri,
+        personMediaIndex,
+        placeByUri,
+        activeDetailCoPersonIds,
+        activeDetailLocation,
+        activeDetailDateRangeMillis,
+        selectedEngineId
+    ) {
+        val anchorId = selectedPersonId ?: return@remember emptyList()
+        if (!hasActiveDetailFilters) {
+            allPersonMedia
+        } else {
+            PeopleSearchEngine.filterPeoplePhotos(
+                photoByUri = photoByUri,
+                personMediaIndex = personMediaIndex,
+                placeByUri = placeByUri,
+                selectedPersonIds = listOf(anchorId) + activeDetailCoPersonIds,
+                locationQuery = activeDetailLocation,
+                dateRangeMillis = activeDetailDateRangeMillis,
+                fallbackUriLookup = { id ->
+                    store.facesForCluster(id, selectedEngineId).map { it.mediaUri }.toSet()
+                }
+            )
+        }
     }
 
     var detailPinchGridColumns by remember(gridColumns) {
@@ -503,11 +789,39 @@ fun PeopleScreen(
         }
     }
 
-    BackHandler(enabled = isVisible && selectedPersonId != null) {
-        if (initialPersonId != null && selectedPersonId == initialPersonId) {
-            onBack()
-        } else {
-            selectedPersonId = null
+    BackHandler(
+        enabled = isVisible && (
+            isBulkManagingPersonFaces ||
+                selectedPersonId != null ||
+                activeSubView != PeopleSubView.GRID ||
+                isMainPhotoSearchActive
+            )
+    ) {
+        when {
+            isBulkManagingPersonFaces -> {
+                isBulkManagingPersonFaces = false
+            }
+            selectedPersonId != null -> {
+                if (hasActiveDetailFilters) {
+                    detailSearchQuery = ""
+                    detailCoPersonIds = emptyList()
+                    detailLocationFilter = null
+                    detailDateRangeFilter = null
+                } else if (initialPersonId != null && selectedPersonId == initialPersonId) {
+                    onBack()
+                } else {
+                    selectedPersonId = null
+                }
+            }
+            activeSubView != PeopleSubView.GRID -> {
+                activeSubView = PeopleSubView.GRID
+            }
+            isMainPhotoSearchActive -> {
+                searchQuery = ""
+                selectedPeopleFilterIds = emptyList()
+                selectedLocationFilter = null
+                selectedDateRangeFilter = null
+            }
         }
     }
 
@@ -518,7 +832,71 @@ fun PeopleScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (selectedPersonId == null) {
+        if (selectedPersonId == null && activeSubView == PeopleSubView.UNKNOWN_FACES) {
+            UnknownFacesCollectionView(
+                unknownFaces = unknownFaces,
+                engineId = selectedEngineId,
+                onBack = { activeSubView = PeopleSubView.GRID },
+                onAssignSingleFace = { face ->
+                    facesToAssign = listOf(face.toFaceKey())
+                    assignExcludePersonId = null
+                    assignSourceMediaUri = face.mediaUri
+                },
+                onBulkAssignFaces = { keys ->
+                    facesToAssign = keys
+                    assignExcludePersonId = null
+                    assignSourceMediaUri = null
+                },
+                onBulkCreatePerson = { keys ->
+                    facesToSplit = keys
+                }
+            )
+        } else if (selectedPersonId == null && activeSubView == PeopleSubView.REVIEW_QUEUE) {
+            FaceReviewQueueView(
+                suggestions = pendingSuggestions,
+                peopleById = peopleById,
+                engineId = selectedEngineId,
+                onBack = { activeSubView = PeopleSubView.GRID },
+                onAccept = { suggestion ->
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.acceptSuggestion(suggestion.id)
+                        reload()
+                    }
+                },
+                onReject = { suggestion ->
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.rejectSuggestion(suggestion.id)
+                        reload()
+                    }
+                },
+                onAssignOther = { suggestion ->
+                    facesToAssign = listOf(suggestion.mediaUri to suggestion.faceIndex)
+                    assignExcludePersonId = suggestion.suggestedPersonId
+                    assignSourceMediaUri = suggestion.mediaUri
+                }
+            )
+        } else if (selectedPersonId == null && activeSubView == PeopleSubView.HIDDEN_PEOPLE) {
+            HiddenPeopleManagementView(
+                hiddenPeople = hiddenPeople,
+                onBack = { activeSubView = PeopleSubView.GRID },
+                onInspectPerson = { person ->
+                    selectedPersonId = person.id
+                },
+                onRestorePerson = { person ->
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.setPersonHidden(person.id, false)
+                        reload()
+                    }
+                },
+                onRestoreAll = {
+                    val ids = hiddenPeople.map { it.id }
+                    reloadScope.launch(Dispatchers.IO) {
+                        ids.forEach { id -> store.setPersonHidden(id, false) }
+                        reload()
+                    }
+                }
+            )
+        } else if (selectedPersonId == null) {
             // Top App Bar / Search Bar (Matching Image 3)
             Row(
                 modifier = Modifier
@@ -565,9 +943,11 @@ fun PeopleScreen(
                             decorationBox = { innerTextField ->
                                 if (searchQuery.isEmpty()) {
                                     Text(
-                                        "People and pets",
+                                        "Search people, places, dates",
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 innerTextField()
@@ -604,8 +984,179 @@ fun PeopleScreen(
                 }
             }
 
-            // Main People Grid: Clean 3 columns, no photo counts, names shown only if configured
-            if (sortedMatchingPeople.isEmpty()) {
+            PeopleSearchFilterRow(
+                selectedPeople = activeMainPeopleSummaries,
+                selectedLocation = activeMainLocation,
+                selectedDateRangeLabel = activeMainDateRangeLabel,
+                isPersonDetailMode = false,
+                onOpenPeoplePicker = { showPeoplePickerSheet = true },
+                onOpenLocationPicker = { showLocationPickerSheet = true },
+                onOpenDateRangePicker = { showDateRangePickerSheet = true },
+                onClearPeople = {
+                    if (selectedPeopleFilterIds.isNotEmpty()) selectedPeopleFilterIds = emptyList()
+                    else searchQuery = ""
+                },
+                onClearLocation = {
+                    if (!selectedLocationFilter.isNullOrBlank()) selectedLocationFilter = null
+                    else searchQuery = ""
+                },
+                onClearDateRange = {
+                    if (selectedDateRangeFilter != null) selectedDateRangeFilter = null
+                    else searchQuery = ""
+                },
+                onClearAll = {
+                    searchQuery = ""
+                    selectedPeopleFilterIds = emptyList()
+                    selectedLocationFilter = null
+                    selectedDateRangeFilter = null
+                },
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+
+            if (!isMainPhotoSearchActive) {
+                PeopleManagementShortcutsRow(
+                    unknownFaceCount = unknownFaces.size,
+                    reviewCount = pendingSuggestions.size,
+                    hiddenCount = hiddenPeople.size,
+                    canMerge = visiblePeople.size >= 2,
+                    onOpenUnknownFaces = { activeSubView = PeopleSubView.UNKNOWN_FACES },
+                    onOpenReviewQueue = { activeSubView = PeopleSubView.REVIEW_QUEUE },
+                    onOpenMergePeople = {
+                        mergeInitialIds = emptyList()
+                        showMergeMultipleSheet = true
+                    },
+                    onOpenHiddenPeople = { activeSubView = PeopleSubView.HIDDEN_PEOPLE },
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+
+            // Photo Search Results when multiple people, location, or date range are active
+            if (isMainPhotoSearchActive) {
+                val mainDensity = LocalDensity.current
+                val initialMainWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
+                var mainContainerWidth by remember(initialMainWidth) { mutableStateOf(initialMainWidth) }
+                val mainNormStyle = normalizeHomeGridStyle(gridStyle)
+                val isMainTrueMosaic = mainNormStyle == "mosaic"
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { size ->
+                            if (size.width > 0) {
+                                mainContainerWidth = (with(mainDensity) { size.width.toDp() } - 32.dp)
+                                    .coerceAtLeast(120.dp)
+                            }
+                        }
+                ) {
+                    LazyColumn(
+                        state = mainSearchListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item(key = "people_search_results_header") {
+                            PeopleSearchResultsHeader(
+                                people = activeMainPeopleSummaries,
+                                locationLabel = activeMainLocation,
+                                dateRangeLabel = activeMainDateRangeLabel,
+                                resultCount = mainSearchMedia.size,
+                                onClear = {
+                                    searchQuery = ""
+                                    selectedPeopleFilterIds = emptyList()
+                                    selectedLocationFilter = null
+                                    selectedDateRangeFilter = null
+                                }
+                            )
+                        }
+
+                        if (mainSearchMedia.isEmpty()) {
+                            item(key = "people_search_empty") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp, horizontal = 24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SearchOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(44.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "No matching photos",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Try adjusting the selected people, location, or date range.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            selectedPeopleFilterIds = emptyList()
+                                            selectedLocationFilter = null
+                                            selectedDateRangeFilter = null
+                                        }
+                                    ) {
+                                        Text("Clear filters")
+                                    }
+                                }
+                            }
+                        } else {
+                            mainSearchGroupedRows.forEach { (group, rowChunks) ->
+                                if (group.dayLabel.isNotBlank()) {
+                                    item(key = "main_search_header_${group.dayKey}", contentType = "header") {
+                                        HomeGroupHeader(
+                                            group = group,
+                                            isExpanded = true,
+                                            onToggleExpand = {}
+                                        )
+                                    }
+                                }
+                                items(
+                                    count = rowChunks.size,
+                                    key = { rIdx -> "main_search_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
+                                    contentType = { rIdx ->
+                                        if (isMainTrueMosaic) "mosaic_quilt_${rowChunks[rIdx].size}" else "photo_row"
+                                    }
+                                ) { rowIndex ->
+                                    val openHandler: (MediaItem) -> Unit = { clicked ->
+                                        if (onOpenPersonMedia != null) {
+                                            onOpenPersonMedia(clicked, mainSearchViewerOrderedMedia)
+                                        } else {
+                                            onOpenMedia(clicked)
+                                        }
+                                    }
+                                    if (isMainTrueMosaic) {
+                                        TrueMosaicRow(
+                                            items = rowChunks[rowIndex],
+                                            containerWidth = mainContainerWidth,
+                                            columns = gridColumns.coerceIn(1, 6),
+                                            blockIndex = rowIndex,
+                                            isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
+                                            onOpen = openHandler
+                                        )
+                                    } else {
+                                        JustifiedMosaicRow(
+                                            items = rowChunks[rowIndex],
+                                            containerWidth = mainContainerWidth,
+                                            rowIndex = rowIndex,
+                                            isSquare = (mainNormStyle == "square"),
+                                            onOpen = openHandler
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (sortedMatchingPeople.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize().padding(28.dp),
                     contentAlignment = Alignment.Center
@@ -700,6 +1251,29 @@ fun PeopleScreen(
                     )
                 }
             }
+        } else if (isBulkManagingPersonFaces && selectedPerson != null) {
+            PersonBulkFaceManagerView(
+                personName = if (selectedPerson.isNamed) selectedPerson.displayName else "Person",
+                faces = personFaces,
+                engineId = selectedEngineId,
+                onExit = { isBulkManagingPersonFaces = false },
+                onBulkReassign = { keys ->
+                    facesToAssign = keys
+                    assignExcludePersonId = selectedPerson.id
+                    assignSourceMediaUri = null
+                },
+                onBulkSplit = { keys ->
+                    facesToSplit = keys
+                },
+                onBulkRemove = { keys ->
+                    val engId = selectedEngineId
+                    isBulkManagingPersonFaces = false
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.removeFacesFromPerson(keys, engineId = engId)
+                        reload()
+                    }
+                }
+            )
         } else {
             // Selected Person Own Page (Matching Image 2)
             Row(
@@ -724,7 +1298,7 @@ fun PeopleScreen(
                     )
                 }
 
-                // Search in person pill
+                // Interactive search in person pill (co-appearing people, location, date range)
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -735,7 +1309,7 @@ fun PeopleScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(start = 14.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -745,14 +1319,47 @@ fun PeopleScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Search in ${if (selectedPerson?.isNamed == true) selectedPerson.displayName else "Person"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = detailSearchQuery,
+                            onValueChange = { detailSearchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            decorationBox = { innerTextField ->
+                                if (detailSearchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search in ${if (selectedPerson?.isNamed == true) selectedPerson.displayName else "Person"}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            },
+                            modifier = Modifier.weight(1f)
                         )
+                        if (detailSearchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { detailSearchQuery = "" },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
+                }
+
+                // Bulk face management toggle
+                IconButton(
+                    onClick = { isBulkManagingPersonFaces = true }
+                ) {
+                    Icon(Icons.Default.CheckBox, contentDescription = "Bulk manage faces")
                 }
 
                 // View options button (Grid, Masonry, Mosaic, List, Columns, Sort, Group by)
@@ -763,7 +1370,7 @@ fun PeopleScreen(
                     Icon(Icons.Default.Tune, contentDescription = "View options")
                 }
 
-                // 3-dots overflow menu (Merge, Hide, etc.)
+                // 3-dots overflow menu (Manage faces, Split, Merge, Hide)
                 Box {
                     IconButton(onClick = { personMenuExpanded = true }) {
                         Icon(Icons.Default.MoreVert, contentDescription = "Person options")
@@ -773,11 +1380,28 @@ fun PeopleScreen(
                         onDismissRequest = { personMenuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Merge with someone") },
+                            text = { Text("Manage faces (Bulk)") },
+                            leadingIcon = { Icon(Icons.Default.CheckBox, contentDescription = null) },
+                            onClick = {
+                                personMenuExpanded = false
+                                isBulkManagingPersonFaces = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Split group") },
+                            leadingIcon = { Icon(Icons.Default.CompareArrows, contentDescription = null) },
+                            onClick = {
+                                personMenuExpanded = false
+                                showSplitPersonSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Merge people") },
                             leadingIcon = { Icon(Icons.Default.MergeType, contentDescription = null) },
                             onClick = {
                                 personMenuExpanded = false
-                                personToMerge = selectedPerson
+                                mergeInitialIds = selectedPerson?.id?.let { listOf(it) }.orEmpty()
+                                showMergeMultipleSheet = true
                             }
                         )
                         DropdownMenuItem(
@@ -802,6 +1426,35 @@ fun PeopleScreen(
                     }
                 }
             }
+
+            PeopleSearchFilterRow(
+                selectedPeople = activeDetailCoPeopleSummaries,
+                selectedLocation = activeDetailLocation,
+                selectedDateRangeLabel = activeDetailDateRangeLabel,
+                isPersonDetailMode = true,
+                onOpenPeoplePicker = { showPeoplePickerSheet = true },
+                onOpenLocationPicker = { showLocationPickerSheet = true },
+                onOpenDateRangePicker = { showDateRangePickerSheet = true },
+                onClearPeople = {
+                    if (detailCoPersonIds.isNotEmpty()) detailCoPersonIds = emptyList()
+                    else detailSearchQuery = ""
+                },
+                onClearLocation = {
+                    if (!detailLocationFilter.isNullOrBlank()) detailLocationFilter = null
+                    else detailSearchQuery = ""
+                },
+                onClearDateRange = {
+                    if (detailDateRangeFilter != null) detailDateRangeFilter = null
+                    else detailSearchQuery = ""
+                },
+                onClearAll = {
+                    detailSearchQuery = ""
+                    detailCoPersonIds = emptyList()
+                    detailLocationFilter = null
+                    detailDateRangeFilter = null
+                },
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
 
             val detailDensity = LocalDensity.current
             val initialDetailWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(120.dp)
@@ -914,8 +1567,13 @@ fun PeopleScreen(
                                         }
                                     }
 
+                                    val countText = if (hasActiveDetailFilters && detailMedia.size != allPersonMedia.size) {
+                                        "${java.text.NumberFormat.getInstance().format(detailMedia.size)} of ${java.text.NumberFormat.getInstance().format(allPersonMedia.size)} photos"
+                                    } else {
+                                        "${java.text.NumberFormat.getInstance().format(detailMedia.size)} ${if (detailMedia.size == 1) "photo" else "photos"}"
+                                    }
                                     Text(
-                                        text = "${java.text.NumberFormat.getInstance().format(detailMedia.size)} ${if (detailMedia.size == 1) "photo" else "photos"}",
+                                        text = countText,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -932,11 +1590,32 @@ fun PeopleScreen(
                                     .padding(vertical = 48.dp, horizontal = 24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    "No photos in this group",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (hasActiveDetailFilters) {
+                                            "No photos match these filters"
+                                        } else {
+                                            "No photos in this group"
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (hasActiveDetailFilters) {
+                                        TextButton(
+                                            onClick = {
+                                                detailSearchQuery = ""
+                                                detailCoPersonIds = emptyList()
+                                                detailLocationFilter = null
+                                                detailDateRangeFilter = null
+                                            }
+                                        ) {
+                                            Text("Clear filters")
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -1057,6 +1736,203 @@ fun PeopleScreen(
         )
     }
 
+    if (showPeoplePickerSheet) {
+        val pinnedIds = selectedPersonId?.let { setOf(it) }.orEmpty()
+        val initialSelection = if (selectedPersonId != null) detailCoPersonIds else selectedPeopleFilterIds
+        PeopleMultiSelectSheet(
+            title = if (selectedPersonId != null) {
+                "Photos with ${selectedPerson?.takeIf { it.isNamed }?.displayName ?: "this person"}"
+            } else {
+                "People appearing together"
+            },
+            subtitle = if (selectedPersonId != null) {
+                "Select one or more people appearing in the same photos"
+            } else {
+                "Select people to find photos where they appear together"
+            },
+            allPeople = visiblePeople,
+            pinnedPersonIds = pinnedIds,
+            initialSelectedIds = initialSelection,
+            personMediaIndex = personMediaIndex,
+            availablePhotoUris = photoByUri.keys,
+            onDismiss = { showPeoplePickerSheet = false },
+            onApply = { chosenIds ->
+                if (selectedPersonId != null) {
+                    detailCoPersonIds = chosenIds
+                } else {
+                    selectedPeopleFilterIds = chosenIds
+                }
+                showPeoplePickerSheet = false
+            }
+        )
+    }
+
+    if (showLocationPickerSheet) {
+        val locationScopeMedia = remember(selectedPersonId, allPersonMedia, activeMainPeopleIds, photoByUri, personMediaIndex) {
+            if (selectedPersonId != null) {
+                allPersonMedia
+            } else if (activeMainPeopleIds.isNotEmpty()) {
+                PeopleSearchEngine.intersectPersonMediaUris(activeMainPeopleIds, personMediaIndex)
+                    .mapNotNull { photoByUri[it] }
+            } else {
+                photoByUri.values.toList()
+            }
+        }
+        val locationOptions = remember(locationScopeMedia, placeByUri) {
+            PeopleSearchEngine.buildLocationOptions(locationScopeMedia, placeByUri)
+        }
+        PeopleLocationPickerSheet(
+            locations = locationOptions,
+            selectedLocation = if (selectedPersonId != null) detailLocationFilter else selectedLocationFilter,
+            isLoadingLocations = isLoadingLocations,
+            onDismiss = { showLocationPickerSheet = false },
+            onSelectLocation = { chosenLocation ->
+                if (selectedPersonId != null) {
+                    detailLocationFilter = chosenLocation
+                } else {
+                    selectedLocationFilter = chosenLocation
+                }
+                showLocationPickerSheet = false
+            }
+        )
+    }
+
+    if (showDateRangePickerSheet) {
+        PeopleDateRangePickerSheet(
+            selectedDateRange = if (selectedPersonId != null) detailDateRangeFilter else selectedDateRangeFilter,
+            onDismiss = { showDateRangePickerSheet = false },
+            onSelectDateRange = { chosenRange ->
+                if (selectedPersonId != null) {
+                    detailDateRangeFilter = chosenRange
+                } else {
+                    selectedDateRangeFilter = chosenRange
+                }
+                showDateRangePickerSheet = false
+            }
+        )
+    }
+
+    val activeFacesToAssign = facesToAssign
+    if (activeFacesToAssign != null && activeFacesToAssign.isNotEmpty()) {
+        val openPhotoHandler: (() -> Unit)? = assignSourceMediaUri?.let { uri ->
+            photoByUri[uri]?.let { mediaItem ->
+                {
+                    facesToAssign = null
+                    assignSourceMediaUri = null
+                    onOpenMedia(mediaItem)
+                }
+            }
+        }
+        AssignFacesSheet(
+            faceCount = activeFacesToAssign.size,
+            allPeople = visiblePeople,
+            excludePersonId = assignExcludePersonId,
+            onOpenPhoto = openPhotoHandler,
+            onDismiss = {
+                facesToAssign = null
+                assignExcludePersonId = null
+                assignSourceMediaUri = null
+            },
+            onAssignToExisting = { targetPerson ->
+                val keys = activeFacesToAssign
+                val engId = selectedEngineId
+                facesToAssign = null
+                assignExcludePersonId = null
+                assignSourceMediaUri = null
+                isBulkManagingPersonFaces = false
+                reloadScope.launch(Dispatchers.IO) {
+                    store.assignFacesToPerson(
+                        faces = keys,
+                        targetPersonId = targetPerson.id,
+                        engineId = engId
+                    )
+                    reload()
+                }
+            },
+            onCreateNewPerson = { newName ->
+                val keys = activeFacesToAssign
+                val engId = selectedEngineId
+                facesToAssign = null
+                assignExcludePersonId = null
+                assignSourceMediaUri = null
+                isBulkManagingPersonFaces = false
+                reloadScope.launch(Dispatchers.IO) {
+                    store.splitFacesIntoNewPerson(
+                        faces = keys,
+                        newPersonName = newName,
+                        engineId = engId
+                    )
+                    reload()
+                }
+            }
+        )
+    }
+
+    val activeFacesToSplit = facesToSplit
+    if (activeFacesToSplit != null && activeFacesToSplit.isNotEmpty()) {
+        SplitIntoNewPersonDialog(
+            title = if (activeFacesToSplit.size == 1) "Split face into new person" else "Group ${activeFacesToSplit.size} faces into new person",
+            description = "Give this new person a name now, or leave blank to name them later.",
+            onDismiss = { facesToSplit = null },
+            onConfirm = { newName ->
+                val keys = activeFacesToSplit
+                val engId = selectedEngineId
+                facesToSplit = null
+                isBulkManagingPersonFaces = false
+                reloadScope.launch(Dispatchers.IO) {
+                    store.splitFacesIntoNewPerson(
+                        faces = keys,
+                        newPersonName = newName,
+                        engineId = engId
+                    )
+                    reload()
+                }
+            }
+        )
+    }
+
+    if (showMergeMultipleSheet) {
+        MergeMultiplePeopleSheet(
+            allPeople = visiblePeople,
+            initialSelectedIds = mergeInitialIds,
+            onDismiss = {
+                showMergeMultipleSheet = false
+                mergeInitialIds = emptyList()
+            },
+            onConfirmMerge = { sourceIds, targetId ->
+                showMergeMultipleSheet = false
+                mergeInitialIds = emptyList()
+                if (selectedPersonId != null && selectedPersonId in sourceIds) {
+                    selectedPersonId = targetId
+                }
+                reloadScope.launch(Dispatchers.IO) {
+                    store.mergeMultiplePeople(sourceIds, targetId)
+                    reload()
+                }
+            }
+        )
+    }
+
+    if (showSplitPersonSheet && selectedPerson != null) {
+        SplitPersonGroupSheet(
+            personName = if (selectedPerson.isNamed) selectedPerson.displayName else "this group",
+            clusters = personClusters,
+            engineId = selectedEngineId,
+            onDismiss = { showSplitPersonSheet = false },
+            onSplitCluster = { clusterId, newName ->
+                showSplitPersonSheet = false
+                reloadScope.launch(Dispatchers.IO) {
+                    store.splitCluster(clusterId, newName)
+                    reload()
+                }
+            },
+            onSelectFacesToSplit = {
+                showSplitPersonSheet = false
+                isBulkManagingPersonFaces = true
+            }
+        )
+    }
+
     // People view options use the same modal-sheet/card visual language as Home.
     if (showPeopleViewOptions && selectedPersonId == null) {
         PeopleViewOptionsBottomSheet(
@@ -1106,7 +1982,7 @@ fun PeopleScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    gridItems(detailMedia, key = { "avatar_${it.uri}" }) { mediaItem ->
+                    gridItems(allPersonMedia, key = { "avatar_${it.uri}" }) { mediaItem ->
                         val context = LocalContext.current
                         AsyncImage(
                             model = remember(mediaItem.uri, context) {
@@ -1272,6 +2148,30 @@ fun PeopleScreen(
                         Icon(Icons.Default.Photo, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Use as representative cover")
+                    }
+                    TextButton(
+                        onClick = {
+                            val pId = activePersonId
+                            val mUri = activeMedia.uri
+                            val engId = selectedEngineId
+                            selectedMediaForAction = null
+                            reloadScope.launch(Dispatchers.IO) {
+                                val matchingFaces = store.facesForMedia(mUri, engineId = engId)
+                                    .filter { it.personId == pId }
+                                    .map { it.mediaUri to it.faceIndex }
+                                    .ifEmpty { listOf(mUri to 0) }
+                                withContext(Dispatchers.Main) {
+                                    facesToAssign = matchingFaces
+                                    assignExcludePersonId = pId
+                                    assignSourceMediaUri = mUri
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Reassign face to another person")
                     }
                     TextButton(
                         onClick = {
@@ -1673,7 +2573,7 @@ private fun PeopleGridItem(
 }
 
 @Composable
-private fun PersonAvatar(
+internal fun PersonAvatar(
     person: PersonSummary,
     size: androidx.compose.ui.unit.Dp = 88.dp,
     modifier: Modifier = Modifier

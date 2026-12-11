@@ -1199,6 +1199,379 @@ class FaceClusterStore(context: Context) :
         }
     }
 
+    /**
+     * Merges multiple duplicate people into [targetPersonId]. Returns count of merged source people.
+     */
+    @Synchronized
+    fun mergeMultiplePeople(
+        sourcePersonIds: Collection<String>,
+        targetPersonId: String
+    ): Int {
+        val sources = sourcePersonIds.distinct().filter { it != targetPersonId }
+        if (sources.isEmpty()) return 0
+        var merged = 0
+        for (sourceId in sources) {
+            if (mergePeople(sourceId, targetPersonId)) {
+                merged++
+            }
+        }
+        return merged
+    }
+
+    /**
+     * Manually assigns or reassigns a single face to an existing person.
+     */
+    @Synchronized
+    fun assignFaceToPerson(
+        mediaUri: String,
+        faceIndex: Int,
+        targetPersonId: String,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Boolean = assignFacesToPerson(
+        faces = listOf(mediaUri to faceIndex),
+        targetPersonId = targetPersonId,
+        engineId = engineId
+    ) > 0
+
+    /**
+     * Manually assigns or reassigns a batch of faces to an existing person in one transaction.
+     */
+    @Synchronized
+    fun assignFacesToPerson(
+        faces: List<Pair<String, Int>>,
+        targetPersonId: String,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Int {
+        val uniqueFaces = faces.distinct()
+        if (uniqueFaces.isEmpty() || targetPersonId.isBlank()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val targetName = getPersonName(db, targetPersonId)
+            val now = System.currentTimeMillis()
+            var targetClusterId: String? = null
+            var targetModelVersion = BuffaloLFaceEngine.MODEL_VERSION
+
+            db.rawQuery(
+                "SELECT id, model_version FROM clusters WHERE person_id=? AND engine_id=? ORDER BY face_count DESC LIMIT 1",
+                arrayOf(targetPersonId, engineId)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    targetClusterId = cursor.getString(0)
+                    targetModelVersion = cursor.getString(1).orEmpty().ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+                }
+            }
+
+            val affectedOldClusters = LinkedHashMap<String, String>() // clusterId -> modelVersion
+            val affectedOldPeople = LinkedHashSet<String>()
+            var updatedCount = 0
+
+            for ((mediaUri, faceIndex) in uniqueFaces) {
+                var oldClusterId: String? = null
+                var oldPersonId: String? = null
+                var embBlob: ByteArray? = null
+                var modelVersion = targetModelVersion
+                var dim = BuffaloLFaceEngine.EMBEDDING_DIMENSION
+
+                db.rawQuery(
+                    """SELECT cluster_id, person_id, embedding, model_version, embedding_dim
+                       FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?""".trimIndent(),
+                    arrayOf(mediaUri, faceIndex.toString(), engineId)
+                ).use { cursor ->
+                    if (!cursor.moveToFirst()) continue
+                    oldClusterId = if (cursor.isNull(0)) null else cursor.getString(0)
+                    oldPersonId = if (cursor.isNull(1)) null else cursor.getString(1)
+                    embBlob = cursor.getBlob(2)
+                    modelVersion = cursor.getString(3).orEmpty().ifBlank { targetModelVersion }
+                    dim = cursor.getInt(4).takeIf { it > 0 } ?: BuffaloLFaceEngine.EMBEDDING_DIMENSION
+                }
+
+                if (targetClusterId == null) {
+                    val createdClusterId = UUID.randomUUID().toString()
+                    val clusterVals = ContentValues().apply {
+                        put("id", createdClusterId)
+                        put("person_id", targetPersonId)
+                        put("display_name", targetName)
+                        put("centroid", embBlob ?: ByteArray(0))
+                        put("embedding_dim", dim)
+                        put("engine_id", engineId)
+                        put("model_version", modelVersion)
+                        put("face_count", 0)
+                        put("created_at", now)
+                        put("updated_at", now)
+                    }
+                    db.insertOrThrow("clusters", null, clusterVals)
+                    targetClusterId = createdClusterId
+                    targetModelVersion = modelVersion
+                }
+
+                val faceVals = ContentValues().apply {
+                    put("cluster_id", targetClusterId)
+                    put("person_id", targetPersonId)
+                }
+                val rows = db.update(
+                    "faces",
+                    faceVals,
+                    "media_uri=? AND face_index=? AND engine_id=?",
+                    arrayOf(mediaUri, faceIndex.toString(), engineId)
+                )
+                if (rows > 0) {
+                    updatedCount++
+                    val faceId = "${engineId}#${mediaUri}#${faceIndex}"
+                    recordFeedback(db, "ASSIGN_FACE_TO_PERSON", faceId, targetPersonId, engineId = engineId)
+                    val suggestionVals = ContentValues().apply { put("status", "accepted") }
+                    db.update(
+                        "review_suggestions",
+                        suggestionVals,
+                        "media_uri=? AND face_index=? AND engine_id=? AND status='pending'",
+                        arrayOf(mediaUri, faceIndex.toString(), engineId)
+                    )
+                    if (!oldClusterId.isNullOrBlank() && oldClusterId != targetClusterId) {
+                        affectedOldClusters[oldClusterId!!] = modelVersion
+                    }
+                    if (!oldPersonId.isNullOrBlank() && oldPersonId != targetPersonId) {
+                        affectedOldPeople.add(oldPersonId!!)
+                    }
+                }
+            }
+
+            if (updatedCount > 0) {
+                targetClusterId?.let { recomputeCentroid(db, it, engineId, targetModelVersion) }
+                affectedOldClusters.forEach { (clusterId, modelVer) ->
+                    recomputeCentroid(db, clusterId, engineId, modelVer)
+                }
+                for (oldPersonId in affectedOldPeople) {
+                    db.execSQL(
+                        "DELETE FROM people WHERE id=? AND NOT EXISTS (SELECT 1 FROM faces WHERE person_id=?)",
+                        arrayOf(oldPersonId, oldPersonId)
+                    )
+                }
+                val personVals = ContentValues().apply { put("updated_at", now) }
+                db.update("people", personVals, "id=?", arrayOf(targetPersonId))
+            }
+
+            db.setTransactionSuccessful()
+            return updatedCount
+        } finally {
+            db.endTransaction()
+            FaceStoreEvents.notifyAllUpdated()
+        }
+    }
+
+    /**
+     * Splits a selected batch of faces into a brand-new person (optionally named).
+     * Returns the new person's ID, or null if no valid faces were moved.
+     */
+    @Synchronized
+    fun splitFacesIntoNewPerson(
+        faces: List<Pair<String, Int>>,
+        newPersonName: String = "",
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): String? {
+        val uniqueFaces = faces.distinct()
+        if (uniqueFaces.isEmpty()) return null
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cleanName = newPersonName.trim().take(80)
+            val now = System.currentTimeMillis()
+            val newPersonId = UUID.randomUUID().toString()
+            val newClusterId = UUID.randomUUID().toString()
+
+            var firstMediaUri: String? = null
+            var firstEmbBlob: ByteArray? = null
+            var clusterModelVersion = BuffaloLFaceEngine.MODEL_VERSION
+            var clusterDim = BuffaloLFaceEngine.EMBEDDING_DIMENSION
+            val validFaces = mutableListOf<Triple<String, Int, Pair<String?, String?>>>()
+
+            for ((mediaUri, faceIndex) in uniqueFaces) {
+                db.rawQuery(
+                    """SELECT cluster_id, person_id, embedding, model_version, embedding_dim
+                       FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?""".trimIndent(),
+                    arrayOf(mediaUri, faceIndex.toString(), engineId)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val oldCluster = if (cursor.isNull(0)) null else cursor.getString(0)
+                        val oldPerson = if (cursor.isNull(1)) null else cursor.getString(1)
+                        if (firstMediaUri == null) {
+                            firstMediaUri = mediaUri
+                            firstEmbBlob = cursor.getBlob(2)
+                            clusterModelVersion = cursor.getString(3).orEmpty().ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+                            clusterDim = cursor.getInt(4).takeIf { it > 0 } ?: BuffaloLFaceEngine.EMBEDDING_DIMENSION
+                        }
+                        validFaces.add(Triple(mediaUri, faceIndex, oldCluster to oldPerson))
+                    }
+                }
+            }
+
+            if (validFaces.isEmpty() || firstMediaUri == null) return null
+
+            val personVals = ContentValues().apply {
+                put("id", newPersonId)
+                put("name", cleanName)
+                put("cover_media_uri", firstMediaUri)
+                put("is_hidden", 0)
+                put("engine_id", engineId)
+                put("created_at", now)
+                put("updated_at", now)
+            }
+            db.insertOrThrow("people", null, personVals)
+
+            val clusterVals = ContentValues().apply {
+                put("id", newClusterId)
+                put("person_id", newPersonId)
+                put("display_name", cleanName)
+                put("centroid", firstEmbBlob ?: ByteArray(0))
+                put("embedding_dim", clusterDim)
+                put("engine_id", engineId)
+                put("model_version", clusterModelVersion)
+                put("face_count", validFaces.size)
+                put("created_at", now)
+                put("updated_at", now)
+            }
+            db.insertOrThrow("clusters", null, clusterVals)
+
+            val affectedOldClusters = LinkedHashSet<String>()
+            val affectedOldPeople = LinkedHashSet<String>()
+
+            for ((mediaUri, faceIndex, oldLinks) in validFaces) {
+                val (oldCluster, oldPerson) = oldLinks
+                val faceVals = ContentValues().apply {
+                    put("cluster_id", newClusterId)
+                    put("person_id", newPersonId)
+                }
+                db.update(
+                    "faces",
+                    faceVals,
+                    "media_uri=? AND face_index=? AND engine_id=?",
+                    arrayOf(mediaUri, faceIndex.toString(), engineId)
+                )
+                val faceId = "${engineId}#${mediaUri}#${faceIndex}"
+                if (!oldPerson.isNullOrBlank()) {
+                    recordFeedback(db, "REMOVE_FACE_FROM_PERSON", faceId, oldPerson, engineId = engineId)
+                    affectedOldPeople.add(oldPerson)
+                }
+                recordFeedback(db, "ASSIGN_FACE_TO_PERSON", faceId, newPersonId, engineId = engineId)
+                if (!oldCluster.isNullOrBlank()) {
+                    affectedOldClusters.add(oldCluster)
+                }
+            }
+
+            recomputeCentroid(db, newClusterId, engineId, clusterModelVersion)
+            for (oldCluster in affectedOldClusters) {
+                recomputeCentroid(db, oldCluster, engineId, clusterModelVersion)
+            }
+            for (oldPerson in affectedOldPeople) {
+                db.execSQL(
+                    "DELETE FROM people WHERE id=? AND NOT EXISTS (SELECT 1 FROM faces WHERE person_id=?)",
+                    arrayOf(oldPerson, oldPerson)
+                )
+            }
+
+            db.setTransactionSuccessful()
+            return newPersonId
+        } finally {
+            db.endTransaction()
+            FaceStoreEvents.notifyAllUpdated()
+        }
+    }
+
+    /**
+     * Batch-removes multiple faces from their current person(s), returning count removed.
+     */
+    @Synchronized
+    fun removeFacesFromPerson(
+        faces: List<Pair<String, Int>>,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): Int {
+        var removed = 0
+        for ((mediaUri, faceIndex) in faces.distinct()) {
+            if (removeFaceFromPerson(mediaUri, faceIndex, engineId)) {
+                removed++
+            }
+        }
+        return removed
+    }
+
+    /**
+     * Lists sub-clusters belonging to a person so incorrect sub-groups can be split cleanly.
+     */
+    fun clustersForPerson(
+        personId: String,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): List<FaceClusterSummary> {
+        val result = mutableListOf<FaceClusterSummary>()
+        readableDatabase.rawQuery(
+            """SELECT c.id, c.display_name, COUNT(f.media_uri) AS cnt, MIN(f.media_uri) AS sample_uri
+               FROM clusters c
+               JOIN faces f ON f.cluster_id = c.id AND f.engine_id = c.engine_id
+               WHERE c.person_id = ? AND c.engine_id = ?
+               GROUP BY c.id
+               HAVING cnt > 0
+               ORDER BY cnt DESC""".trimIndent(),
+            arrayOf(personId, engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += FaceClusterSummary(
+                    id = cursor.getString(0),
+                    displayName = cursor.getString(1).orEmpty(),
+                    faceCount = cursor.getInt(2),
+                    sampleUri = if (cursor.isNull(3)) null else cursor.getString(3)
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Returns all unidentified faces (unassigned or belonging to unnamed, non-hidden groups)
+     * for the dedicated Unknown Faces collection.
+     */
+    fun getUnknownFaces(
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        availableUris: Set<String>? = null
+    ): List<StoredFace> {
+        val result = mutableListOf<StoredFace>()
+        readableDatabase.rawQuery(
+            """SELECT f.media_uri, f.face_index, f.cluster_id, f.embedding, f.person_id,
+                      f.box_left, f.box_top, f.box_right, f.box_bottom, f.detection_confidence,
+                      f.quality_score, f.engine_id, f.model_version
+               FROM faces f
+               LEFT JOIN people p ON f.person_id = p.id
+               WHERE f.engine_id = ?
+                 AND (
+                     f.person_id IS NULL
+                     OR (
+                         COALESCE(p.is_hidden, 0) = 0
+                         AND (COALESCE(TRIM(p.name), '') = '' OR LOWER(TRIM(p.name)) = 'unknown')
+                     )
+                 )
+               ORDER BY f.created_at DESC, f.media_uri DESC, f.face_index ASC""".trimIndent(),
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0)
+                if (availableUris != null && uri !in availableUris) continue
+                result += StoredFace(
+                    mediaUri = uri,
+                    faceIndex = cursor.getInt(1),
+                    clusterId = cursor.getString(2).orEmpty(),
+                    embedding = bytesToFloats(cursor.getBlob(3)),
+                    personId = if (cursor.isNull(4)) null else cursor.getString(4),
+                    boxLeft = cursor.getFloat(5),
+                    boxTop = cursor.getFloat(6),
+                    boxRight = cursor.getFloat(7),
+                    boxBottom = cursor.getFloat(8),
+                    confidence = cursor.getFloat(9),
+                    quality = cursor.getFloat(10),
+                    engineId = cursor.getString(11).orEmpty(),
+                    modelVersion = cursor.getString(12).orEmpty()
+                )
+            }
+        }
+        return result
+    }
+
     @Synchronized
     fun setPersonHidden(personId: String, isHidden: Boolean) {
         val vals = ContentValues().apply {

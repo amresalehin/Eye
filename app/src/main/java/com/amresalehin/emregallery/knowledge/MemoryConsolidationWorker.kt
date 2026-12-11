@@ -101,7 +101,7 @@ class MemoryConsolidationWorker(
             nowMillis: Long = System.currentTimeMillis()
         ): ConsolidationRunStats {
             var prunedMedia = 0
-            if (liveMediaUris != null) {
+            if (!liveMediaUris.isNullOrEmpty()) {
                 val mutedUris = store.getMutedMediaUris()
                 val effectiveLive = if (mutedUris.isEmpty()) liveMediaUris else (liveMediaUris - mutedUris)
                 val beforeMedia = store.getIngestedHashes().size
@@ -143,63 +143,87 @@ class MemoryConsolidationWorker(
             val embedderReady = context != null && profile != null &&
                 runCatching { SemanticModelManager.isKnowledgeModelInstalled(context, profile) }.getOrDefault(false)
 
-            var merged = 0
-            for (type in resolvableTypes) {
-                val nodes = store.getNodesByType(type, limit = 500)
-                    .filterNot { it.isMuted }
-                if (nodes.size < 2) continue
+            val allNodes = resolvableTypes
+                .flatMap { type -> store.getNodesByType(type, limit = 500) }
+                .filterNot { it.isMuted }
+            if (allNodes.size < 2) return 0
 
-                val vectors: Map<String, FloatArray> = if (embedderReady && context != null && profile != null) {
-                    buildMap {
-                        for (node in nodes) {
+            val vectors: Map<String, FloatArray> = if (embedderReady && context != null && profile != null) {
+                buildMap {
+                    for (node in allNodes) {
+                        if (node.type == KnowledgeNodeType.CONCEPT) {
                             runCatching { MediaKnowledgeEmbedder.embedText(context, node.label, profile) }
                                 .getOrNull()
                                 ?.let { put(node.id, it) }
                         }
                     }
-                } else {
-                    emptyMap()
                 }
+            } else {
+                emptyMap()
+            }
 
-                val absorbed = HashSet<String>()
-                val ranked = nodes.sortedWith(
-                    compareByDescending<KnowledgeNode> { it.source == KnowledgeSource.USER_VERIFIED }
-                        .thenByDescending { it.isPinned }
-                        .thenByDescending { it.evidenceCount }
-                        .thenByDescending { it.strength }
-                )
+            fun typeSpecificity(type: KnowledgeNodeType): Int = when (type) {
+                KnowledgeNodeType.PERSON -> 3
+                KnowledgeNodeType.PLACE -> 2
+                KnowledgeNodeType.CONCEPT -> 1
+                else -> 0
+            }
 
-                for (i in ranked.indices) {
-                    val target = ranked[i]
-                    if (target.id in absorbed) continue
-                    val targetVariants = MultimodalKnowledgeExtractor.canonicalAliasVariants(target.label).toSet()
-                    val targetVec = vectors[target.id]
+            val absorbed = HashSet<String>()
+            val ranked = allNodes.sortedWith(
+                compareByDescending<KnowledgeNode> { it.source == KnowledgeSource.USER_VERIFIED }
+                    .thenByDescending { it.isPinned }
+                    .thenByDescending { typeSpecificity(it.type) }
+                    .thenByDescending { it.evidenceCount }
+                    .thenByDescending { it.strength }
+            )
 
-                    for (j in i + 1 until ranked.size) {
-                        val candidate = ranked[j]
-                        if (candidate.id in absorbed) continue
-                        if (target.source == KnowledgeSource.USER_VERIFIED &&
-                            candidate.source == KnowledgeSource.USER_VERIFIED
-                        ) continue
+            var merged = 0
+            for (i in ranked.indices) {
+                val target = ranked[i]
+                if (target.id in absorbed) continue
+                val targetVariants = MultimodalKnowledgeExtractor.canonicalAliasVariants(target.label, target.type).toSet()
+                val targetVec = vectors[target.id]
 
-                        val candVariants = MultimodalKnowledgeExtractor.canonicalAliasVariants(candidate.label)
-                        val variantMatch = candVariants.any { it in targetVariants }
-                        val fuzzyMatch = !variantMatch &&
-                            target.label.length >= 4 &&
-                            candidate.label.length >= 4 &&
-                            FuzzySearchMatcher.score(target.label, candidate.label) >= 88
-                        val vectorMatch = if (!variantMatch && !fuzzyMatch && targetVec != null) {
-                            val candVec = vectors[candidate.id]
-                            candVec != null && targetVec.size == candVec.size && SemanticVectorMath.dotProduct(targetVec, candVec) >= 0.86f
-                        } else {
-                            false
-                        }
+                for (j in i + 1 until ranked.size) {
+                    val candidate = ranked[j]
+                    if (candidate.id in absorbed) continue
+                    if (target.source == KnowledgeSource.USER_VERIFIED &&
+                        candidate.source == KnowledgeSource.USER_VERIFIED
+                    ) continue
 
-                        if (variantMatch || fuzzyMatch || vectorMatch) {
-                            if (store.mergeNodes(sourceNodeId = candidate.id, targetNodeId = target.id)) {
-                                absorbed.add(candidate.id)
-                                merged++
-                            }
+                    val sameType = target.type == candidate.type
+                    val crossTypeAllowed = !sameType && (
+                        (target.type == KnowledgeNodeType.PERSON && candidate.type == KnowledgeNodeType.CONCEPT) ||
+                            (target.type == KnowledgeNodeType.PLACE && candidate.type == KnowledgeNodeType.CONCEPT)
+                        )
+                    if (!sameType && !crossTypeAllowed) continue
+
+                    val candVariants = MultimodalKnowledgeExtractor.canonicalAliasVariants(
+                        candidate.label,
+                        if (crossTypeAllowed) target.type else candidate.type
+                    )
+                    val variantMatch = candVariants.any { it in targetVariants }
+                    val fuzzyThreshold = if (sameType) 88 else 92
+                    val minFuzzyLen = if (sameType) 4 else 5
+                    val fuzzyMatch = !variantMatch &&
+                        target.label.length >= minFuzzyLen &&
+                        candidate.label.length >= minFuzzyLen &&
+                        FuzzySearchMatcher.score(target.label, candidate.label) >= fuzzyThreshold
+                    val vectorMatch = if (sameType && target.type == KnowledgeNodeType.CONCEPT &&
+                        !variantMatch && !fuzzyMatch && targetVec != null
+                    ) {
+                        val candVec = vectors[candidate.id]
+                        candVec != null && targetVec.size == candVec.size &&
+                            SemanticVectorMath.dotProduct(targetVec, candVec) >= 0.86f
+                    } else {
+                        false
+                    }
+
+                    if (variantMatch || fuzzyMatch || vectorMatch) {
+                        if (store.mergeNodes(sourceNodeId = candidate.id, targetNodeId = target.id)) {
+                            absorbed.add(candidate.id)
+                            merged++
                         }
                     }
                 }

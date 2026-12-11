@@ -269,11 +269,23 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val summary = store.getSummary()
-            val topNodes = store.getTopActiveNodes(limit = 22, includeMedia = false, nowMillis = now)
-            val topNodeIds = topNodes.mapTo(HashSet()) { it.id }
+            val seedNodes = store.getTopActiveNodes(limit = 48, includeMedia = false, nowMillis = now)
+            val constellationMap = LinkedHashMap<String, KnowledgeNode>(64)
+            seedNodes.forEach { constellationMap[it.id] = it }
+            for (seed in seedNodes.take(12)) {
+                if (constellationMap.size >= 64) break
+                for (conn in store.getNeighbors(seed.id, limit = 16)) {
+                    if (constellationMap.size >= 64) break
+                    if (conn.node.type != KnowledgeNodeType.MEDIA && !conn.node.isMuted) {
+                        constellationMap.putIfAbsent(conn.node.id, conn.node)
+                    }
+                }
+            }
+            val topNodes = constellationMap.values.toList()
+            val topNodeIds = topNodes.mapTo(HashSet(topNodes.size)) { it.id }
             val topEdges = store.getEdgesAmong(topNodeIds)
                 .sortedByDescending { it.effectiveWeight(now) }
-                .take(40)
+                .take(180)
             val concepts = store.getNodesByType(KnowledgeNodeType.CONCEPT, limit = 150)
                 .sortedByDescending { it.effectiveActivation(now) }
             val episodes = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 100)
@@ -324,13 +336,13 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             val overview = KnowledgeOverviewCounts(
                 constellationNodeCount = topNodes.size,
                 constellationEdgeCount = topEdges.size,
-                conceptCount = concepts.size,
+                conceptCount = summary.conceptCount,
                 synthesisCount = synthesisCount,
-                episodeCount = episodes.size,
+                episodeCount = summary.episodeCount,
                 eventCount = events.size,
-                peopleCount = people.size,
-                placeCount = places.size,
-                noteCount = notes.size,
+                peopleCount = summary.personCount,
+                placeCount = summary.placeCount,
+                noteCount = summary.noteCount,
                 aiConfigured = _uiState.value.aiConfigured
             )
             KnowledgeOverviewSnapshotCache.save(appCtx, overview)
@@ -363,10 +375,6 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val cfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
             latestAiConfig = cfg
-            if (!cfg.enabled || !cfg.isConfigured) {
-                showTransientStatus("Set up AI model")
-                return@launch
-            }
             if (media.isEmpty()) {
                 showTransientStatus("No media")
                 return@launch
@@ -421,9 +429,12 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 .map { it.node.canonicalKey }
                 .distinct()
                 .take(24)
-            val relatedInsights = store.getInsights(limit = 40)
-                .filter { nodeId in it.relatedNodeIds }
-                .take(5)
+            val relatedInsights = store.searchInsights(
+                query = "",
+                queryTokens = emptyList(),
+                relatedNodeIds = setOf(nodeId),
+                limit = 5
+            )
             val groundedClaims = store.getGroundedClaimsForNode(nodeId, limit = 12)
 
             withContext(Dispatchers.Main) {

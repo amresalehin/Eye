@@ -22,8 +22,8 @@ import kotlin.math.abs
  * 1. Layout-preserved OCR reconstruction (grouping [OcrTextBox] polygons into spatial reading lines).
  * 2. Joint multimodal VLM/LLM extraction (sending image + structured OCR + metadata together)
  *    yielding typed entities, aliases, and atomic subject-predicate-object claims with verbatim quotes.
- * 3. High-signal structured offline extraction (key-value facts, acronyms, multi-word entities,
- *    dates/amounts/dosages) when AI is unconfigured or unavailable.
+ * 3. Clean metadata & OCR-summary ingestion (people, places, albums, user tags, and cached OCR)
+ *    when AI is unconfigured or unavailable, without noisy regex entity extraction.
  * 4. Programmatic evidence grounding that links extracted quotes back to exact normalized OCR bounding boxes.
  */
 object MultimodalKnowledgeExtractor {
@@ -355,11 +355,25 @@ object MultimodalKnowledgeExtractor {
         )
     }
 
+    private val NON_PLURAL_S_WORDS = setOf(
+        "news", "lens", "series", "species", "means", "corps", "headquarters",
+        "business", "diabetes", "measles", "rabies", "mumps", "rickets", "shingles",
+        "physics", "politics", "economics", "mathematics", "statistics", "ethics",
+        "genetics", "linguistics", "athletics", "aerobics", "gymnastics", "dynamics",
+        "paris", "thomas", "charles", "james", "chris", "lucas", "marcus", "elias",
+        "texas", "wales", "athens", "naples", "brussels", "marseilles", "maldives",
+        "philippines", "bahamas", "netherlands", "andaman", "nicobar", "ganges",
+        "himalayas", "andes", "alps", "canvas", "atlas", "status", "campus", "focus",
+        "virus", "bonus", "radius", "cactus", "syllabus", "analysis", "diagnosis",
+        "prognosis", "thesis", "crisis", "basis", "axis", "oasis", "arthritis",
+        "gastritis", "hepatitis", "bronchitis", "dermatitis", "sinusitis", "meningitis"
+    )
+
     /**
      * Generates normalized canonical alias keys for entity resolution (handles punctuation,
-     * Dr./Mr. abbreviations, and simple English plural/singular variants).
+     * Dr./Mr. abbreviations, and safe English plural/singular variants for non-proper concepts).
      */
-    fun canonicalAliasVariants(rawLabel: String): Set<String> {
+    fun canonicalAliasVariants(rawLabel: String, type: KnowledgeNodeType? = null): Set<String> {
         val base = KnowledgeMemoryDynamics.normalizeCanonicalKey(rawLabel)
         if (base.isBlank()) return emptySet()
         val variants = LinkedHashSet<String>()
@@ -368,9 +382,33 @@ object MultimodalKnowledgeExtractor {
         val noPunct = base.replace(Regex("[.'’\"-]"), " ").replace(Regex("\\s+"), " ").trim()
         if (noPunct.isNotBlank()) variants.add(noPunct)
 
-        // Simple singularization for multi-char English plurals (e.g. "mountains" -> "mountain")
-        if (noPunct.length >= 5 && noPunct.endsWith("s") && !noPunct.endsWith("ss") && !noPunct.endsWith("us") && !noPunct.endsWith("is")) {
-            variants.add(noPunct.dropLast(1))
+        // Never singularize proper names (people or places like Thomas, Paris, Texas, Wales).
+        if (type == KnowledgeNodeType.PERSON || type == KnowledgeNodeType.PLACE) {
+            return variants
+        }
+
+        // Safe singularization for regular English plural concepts only.
+        val lastWord = noPunct.substringAfterLast(' ')
+        if (noPunct.length >= 5 && lastWord.length >= 4 && lastWord !in NON_PLURAL_S_WORDS) {
+            when {
+                lastWord.endsWith("ies") && lastWord.length >= 6 -> {
+                    variants.add(noPunct.dropLast(3) + "y")
+                }
+                (lastWord.endsWith("ches") || lastWord.endsWith("shes") ||
+                    lastWord.endsWith("xes") || lastWord.endsWith("zes")) && lastWord.length >= 5 -> {
+                    variants.add(noPunct.dropLast(2))
+                }
+                lastWord.endsWith("s") &&
+                    !lastWord.endsWith("ss") &&
+                    !lastWord.endsWith("us") &&
+                    !lastWord.endsWith("is") &&
+                    !lastWord.endsWith("as") &&
+                    !lastWord.endsWith("os") &&
+                    !lastWord.endsWith("es") &&
+                    !lastWord.endsWith("ics") -> {
+                    variants.add(noPunct.dropLast(1))
+                }
+            }
         }
         return variants
     }

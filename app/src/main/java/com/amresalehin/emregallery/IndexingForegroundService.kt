@@ -985,11 +985,9 @@ class IndexingForegroundService : Service() {
         val config = runCatching {
             com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings.resolveKnowledgeAiConfig(applicationContext)
         }.getOrNull()
-        if (config == null || !config.enabled || !config.isConfigured) {
-            updateState(task = TASK_KNOWLEDGE, running = false, error = "Configure an AI model first")
-            return "Configure an AI model first"
-        }
-        val isOnDeviceVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+        val canRunMultimodal = config != null && config.enabled && config.isConfigured
+        val isOnDeviceVlm = canRunMultimodal &&
+            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config!!.baseUrl)
         val eligibleMedia = if (isOnDeviceVlm) scopedMedia.filterNot { it.isVideo } else scopedMedia
         val eligibleTotal = eligibleMedia.size
         if (eligibleTotal == 0) {
@@ -1001,7 +999,7 @@ class IndexingForegroundService : Service() {
             val report = KnowledgeGraphEngine.syncAndConsolidate(
                 context = applicationContext,
                 media = visibleMedia,
-                useMultimodalAi = true,
+                useMultimodalAi = canRunMultimodal,
                 folderScoped = true,
                 rescanAll = rescanAll,
                 retryFailedOnly = retryFailedOnly,
@@ -1044,10 +1042,14 @@ class IndexingForegroundService : Service() {
                     refreshNotification(notifText)
                 }
             )
-            val actualExtracted = com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
+            val kgStore = com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
                 .getInstance(applicationContext)
-                .getMultimodalExtractedCount(eligibleMedia.map { it.uri })
-                .coerceIn(0, eligibleTotal)
+            val actualExtracted = if (canRunMultimodal) {
+                kgStore.getMultimodalExtractedCount(eligibleMedia.map { it.uri })
+            } else {
+                val ingestedKeys = kgStore.getIngestedHashes().keys
+                eligibleMedia.count { it.uri in ingestedKeys }
+            }.coerceIn(0, eligibleTotal)
             updateState(
                 task = TASK_KNOWLEDGE,
                 running = true,

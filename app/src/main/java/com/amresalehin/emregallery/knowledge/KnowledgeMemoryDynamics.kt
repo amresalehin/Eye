@@ -75,7 +75,7 @@ object KnowledgeMemoryDynamics {
     fun fuseConfidence(existingConfidence: Float, newSignalConfidence: Float): Float {
         val c1 = existingConfidence.coerceIn(0.05f, 0.99f)
         val c2 = newSignalConfidence.coerceIn(0.05f, 0.99f)
-        val fused = 1.0f - (1.0f - c1) * (1.0f - c2 * 0.5f)
+        val fused = 1.0f - (1.0f - c1) * (1.0f - c2)
         return fused.coerceIn(0.05f, 0.99f)
     }
 
@@ -156,11 +156,16 @@ object KnowledgeMemoryDynamics {
     ): Boolean {
         if (node.type == KnowledgeNodeType.MEDIA || node.type == KnowledgeNodeType.NOTE) return false
         if (node.source == KnowledgeSource.USER_VERIFIED || node.isPinned) return false
-        if (node.evidenceCount > 1 || node.accessCount > 0) return false
-        val lastTouch = max(node.lastSeenMillis, node.updatedAtMillis)
+        if (node.evidenceCount > 1 || node.accessCount >= 3) return false
+        val lastTouch = maxOf(node.lastSeenMillis, node.lastAccessedMillis, node.updatedAtMillis)
         if (lastTouch <= 0L || nowMillis <= lastTouch) return false
         val ageDays = (nowMillis - lastTouch).toDouble() / MILLIS_PER_DAY
-        return ageDays >= minAgeDays && node.effectiveActivation(nowMillis) < minActivation
+        if (ageDays < minAgeDays) return false
+        // Unreinforced one-off noise decays without the cherished-memory retention floor
+        // so a strength-1 node decays below 0.38 after ~30 days (or ~55 days after a single view).
+        val stabilityDays = 30.0 + (35.0 * ln(1.0 + max(0, node.accessCount)))
+        val noiseActivation = (node.strength.coerceAtLeast(0.1f) * exp(-ageDays / stabilityDays)).toFloat()
+        return noiseActivation < minActivation
     }
 
     fun cleanEntityLabel(raw: String): String? {

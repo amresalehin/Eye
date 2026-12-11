@@ -132,13 +132,13 @@ fun KnowledgeScreen(
     val cached = uiState.cachedOverview
     val constellationNodeCount = if (uiState.hasLoadedInitialSnapshot) uiState.constellationNodes.size else (cached?.constellationNodeCount ?: 0)
     val constellationEdgeCount = if (uiState.hasLoadedInitialSnapshot) uiState.constellationEdges.size else (cached?.constellationEdgeCount ?: 0)
-    val conceptCount = if (uiState.hasLoadedInitialSnapshot) uiState.concepts.size else (cached?.conceptCount ?: 0)
+    val conceptCount = if (uiState.hasLoadedInitialSnapshot) uiState.summary.conceptCount else (cached?.conceptCount ?: 0)
     val synthesisCount = if (uiState.hasLoadedInitialSnapshot) synthesisInsights.size else (cached?.synthesisCount ?: 0)
-    val episodeCount = if (uiState.hasLoadedInitialSnapshot) uiState.episodes.size else (cached?.episodeCount ?: 0)
+    val episodeCount = if (uiState.hasLoadedInitialSnapshot) uiState.summary.episodeCount else (cached?.episodeCount ?: 0)
     val eventCount = if (uiState.hasLoadedInitialSnapshot) uiState.evolutionEvents.size else (cached?.eventCount ?: 0)
-    val peopleCount = if (uiState.hasLoadedInitialSnapshot) uiState.people.size else (cached?.peopleCount ?: 0)
-    val placeCount = if (uiState.hasLoadedInitialSnapshot) uiState.places.size else (cached?.placeCount ?: 0)
-    val noteCount = if (uiState.hasLoadedInitialSnapshot) uiState.notes.size else (cached?.noteCount ?: 0)
+    val peopleCount = if (uiState.hasLoadedInitialSnapshot) uiState.summary.personCount else (cached?.peopleCount ?: 0)
+    val placeCount = if (uiState.hasLoadedInitialSnapshot) uiState.summary.placeCount else (cached?.placeCount ?: 0)
+    val noteCount = if (uiState.hasLoadedInitialSnapshot) uiState.summary.noteCount else (cached?.noteCount ?: 0)
     val effectiveAiConfigured = if (uiState.hasLoadedInitialSnapshot) uiState.aiConfigured else (cached?.aiConfigured ?: uiState.aiConfigured)
 
     Box(

@@ -83,8 +83,13 @@ object KnowledgeIndexingSettings {
     ): List<T> {
         if (allFolders) return media
         if (selectedFolders.isEmpty()) return emptyList()
+        val normalizedSelected = selectedFolders.map { normalizeFolderPath(it) }.distinct()
         return media.filter { item ->
-            normalizeFolderPath(pathSelector(item)) in selectedFolders
+            val itemPath = normalizeFolderPath(pathSelector(item))
+            normalizedSelected.any { selected ->
+                itemPath.equals(selected, ignoreCase = true) ||
+                    itemPath.startsWith("$selected/", ignoreCase = true)
+            }
         }
     }
 }

@@ -49,8 +49,9 @@ class AssociativeRecallEngine(
             .distinct()
 
         val activations = HashMap<String, MutableActivation>()
+        val mutedUris = store.getMutedMediaUris()
 
-        // Step 1a: Uncapped FTS4 + alias seed lookup across kg_nodes and kg_aliases
+        // Step 1a: Uncapped FTS4 + LIKE + alias seed lookup across kg_nodes and kg_aliases
         val ftsMatchedMap = store.searchNodeIdsByText(trimmed, queryTokens, limit = 160)
         val ftsNodes = if (ftsMatchedMap.isNotEmpty()) {
             store.getNodesByIds(ftsMatchedMap.keys)
@@ -59,12 +60,13 @@ class AssociativeRecallEngine(
         }
         for ((nodeId, matchedAlias) in ftsMatchedMap) {
             val node = ftsNodes[nodeId] ?: continue
-            if (node.type == KnowledgeNodeType.MEDIA) continue
+            if (node.isMuted || node.type == KnowledgeNodeType.MEDIA) continue
             val directScore = scoreNodeMatch(node, trimmed, queryTokens)
             val aliasScore = if (matchedAlias.isNotBlank()) {
                 scoreTextMatch(matchedAlias, trimmed, queryTokens) * 0.96f
             } else 0f
-            val bestScore = maxOf(directScore, aliasScore, 0.55f)
+            val bestScore = maxOf(directScore, aliasScore)
+            if (bestScore < MIN_SEED_SCORE) continue
             val baseActivation = bestScore * (0.65f + 0.35f * KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation(nowMillis)))
             val reason = if (matchedAlias.isNotBlank() && aliasScore > directScore) {
                 "Alias match ($matchedAlias)"
@@ -83,9 +85,9 @@ class AssociativeRecallEngine(
         if (activations.size < 8) {
             val candidateNodes = store.getAllNonMediaNodes(limit = 600)
             for (node in candidateNodes) {
-                if (node.id in activations) continue
+                if (node.isMuted || node.id in activations) continue
                 val matchScore = scoreNodeMatch(node, trimmed, queryTokens)
-                if (matchScore > 0f) {
+                if (matchScore >= MIN_SEED_SCORE) {
                     val baseActivation = matchScore * (0.65f + 0.35f * KnowledgeMemoryDynamics.normalizedSalience(node.effectiveActivation(nowMillis)))
                     activations[node.id] = MutableActivation(
                         node = node,
@@ -97,7 +99,7 @@ class AssociativeRecallEngine(
             }
         }
 
-        // Step 1b: Grounded claim & verbatim evidence matching
+        // Step 1c: Grounded claim & verbatim evidence matching
         val matchedClaims = store.searchGroundedClaims(trimmed, queryTokens, limit = 16)
         if (matchedClaims.isNotEmpty()) {
             val claimNodeIds = matchedClaims.flatMap { (gc, _) ->
@@ -109,9 +111,10 @@ class AssociativeRecallEngine(
             }.distinct()
             val claimNodes = store.getNodesByIds(claimNodeIds)
             for ((gc, claimScore) in matchedClaims) {
+                if (gc.claim.mediaUri in mutedUris) continue
                 val reason = "Grounded fact: ${gc.claim.claimText.take(70)}"
                 val subj = claimNodes[gc.claim.subjectNodeId]
-                if (subj != null) {
+                if (subj != null && !subj.isMuted) {
                     val existing = activations[subj.id]
                     val boost = claimScore * 0.92f
                     if (existing == null) {
@@ -121,7 +124,7 @@ class AssociativeRecallEngine(
                     }
                 }
                 val obj = gc.claim.objectNodeId?.let { claimNodes[it] }
-                if (obj != null) {
+                if (obj != null && !obj.isMuted) {
                     val existing = activations[obj.id]
                     val boost = claimScore * 0.80f
                     if (existing == null) {
@@ -132,7 +135,7 @@ class AssociativeRecallEngine(
                 }
                 val mediaId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, gc.claim.mediaUri)
                 val mediaNode = claimNodes[mediaId]
-                if (mediaNode != null) {
+                if (mediaNode != null && !mediaNode.isMuted) {
                     val existing = activations[mediaNode.id]
                     val boost = claimScore * 0.95f
                     if (existing == null) {
@@ -145,16 +148,19 @@ class AssociativeRecallEngine(
         }
 
         val seedEntries = activations.values
-            .filter { it.node.type != KnowledgeNodeType.MEDIA }
+            .filter { !it.node.isMuted && it.node.type != KnowledgeNodeType.MEDIA }
             .sortedByDescending { it.score }
             .take(10)
 
-        // Step 2: 2-hop Spreading Activation with hub dampening
+        // Step 2: 2-hop Spreading Activation with true-degree hub dampening
         val hop1Queue = ArrayList<MutableActivation>()
         for (seed in seedEntries) {
-            val neighbors = store.getNeighbors(seed.node.id, limit = 60)
-            val dampening = KnowledgeMemoryDynamics.hubDampening(neighbors.size)
+            val neighbors = store.getNeighbors(seed.node.id, limit = HOP1_NEIGHBOR_LIMIT)
+            val trueDegree = store.getNodeDegree(seed.node.id).coerceAtLeast(neighbors.size)
+            val dampening = KnowledgeMemoryDynamics.hubDampening(trueDegree)
             for (conn in neighbors) {
+                if (conn.node.isMuted) continue
+                if (conn.node.type == KnowledgeNodeType.MEDIA && conn.node.canonicalKey in mutedUris) continue
                 val edgeWeight = conn.edge.effectiveWeight(nowMillis)
                 val relBoost = relationMultiplier(conn.edge.relationType)
                 val propagated = seed.score * HOP1_DECAY * dampening * (0.4f + 0.6f * (edgeWeight / (edgeWeight + 1.5f))) * relBoost
@@ -177,9 +183,12 @@ class AssociativeRecallEngine(
         // Hop 2: Spread from top non-media Hop-1 hubs to uncover indirect associations & related media
         val topHop1 = hop1Queue.sortedByDescending { it.score }.take(12)
         for (hub in topHop1) {
-            val neighbors = store.getNeighbors(hub.node.id, limit = 40)
-            val dampening = KnowledgeMemoryDynamics.hubDampening(neighbors.size)
+            val neighbors = store.getNeighbors(hub.node.id, limit = HOP2_NEIGHBOR_LIMIT)
+            val trueDegree = store.getNodeDegree(hub.node.id).coerceAtLeast(neighbors.size)
+            val dampening = KnowledgeMemoryDynamics.hubDampening(trueDegree)
             for (conn in neighbors) {
+                if (conn.node.isMuted) continue
+                if (conn.node.type == KnowledgeNodeType.MEDIA && conn.node.canonicalKey in mutedUris) continue
                 val edgeWeight = conn.edge.effectiveWeight(nowMillis)
                 val relBoost = relationMultiplier(conn.edge.relationType)
                 val propagated = hub.score * HOP2_DECAY * dampening * (0.4f + 0.6f * (edgeWeight / (edgeWeight + 1.5f))) * relBoost
@@ -196,13 +205,13 @@ class AssociativeRecallEngine(
         }
 
         val sortedConcepts = activations.values
-            .filter { it.node.type != KnowledgeNodeType.MEDIA }
+            .filter { !it.node.isMuted && it.node.type != KnowledgeNodeType.MEDIA }
             .sortedByDescending { it.score }
             .take(maxConcepts)
             .map { ActivatedNode(it.node, it.score, it.hop, it.reason) }
 
         val sortedMedia = activations.values
-            .filter { it.node.type == KnowledgeNodeType.MEDIA }
+            .filter { !it.node.isMuted && it.node.type == KnowledgeNodeType.MEDIA && it.node.canonicalKey !in mutedUris }
             .sortedByDescending { it.score }
             .take(maxMedia)
             .map { ActivatedNode(it.node, it.score, it.hop, it.reason) }
@@ -212,11 +221,12 @@ class AssociativeRecallEngine(
         }
 
         val activeNodeIds = sortedConcepts.mapTo(HashSet()) { it.node.id }
-        val insights = store.getInsights(limit = 40).filter { insight ->
-            insight.relatedNodeIds.any { it in activeNodeIds } ||
-                FuzzySearchMatcher.matches(insight.title, trimmed) ||
-                FuzzySearchMatcher.matches(insight.body, trimmed)
-        }.take(6)
+        val insights = store.searchInsights(
+            query = trimmed,
+            queryTokens = queryTokens,
+            relatedNodeIds = activeNodeIds,
+            limit = 6
+        )
 
         return AssociativeRecallResult(
             query = trimmed,
@@ -236,7 +246,7 @@ class AssociativeRecallEngine(
         nowMillis: Long = System.currentTimeMillis()
     ): MediaConnectedKnowledge {
         val mediaNodeId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, mediaUri)
-        val directNeighbors = store.getNeighbors(mediaNodeId, limit = 80)
+        val directNeighbors = store.getNeighbors(mediaNodeId, limit = HOP1_NEIGHBOR_LIMIT)
         if (directNeighbors.isEmpty()) {
             return MediaConnectedKnowledge(
                 mediaUri = mediaUri,
@@ -249,26 +259,38 @@ class AssociativeRecallEngine(
             )
         }
 
+        val mutedUris = store.getMutedMediaUris()
         var episode: KnowledgeNode? = null
+        var bestEpisodeWeight = -1f
         var place: KnowledgeNode? = null
+        var bestPlaceWeight = -1f
         val concepts = ArrayList<KnowledgeNode>()
         val people = ArrayList<KnowledgeNode>()
         val notes = ArrayList<KnowledgeNode>()
         val relatedMediaScores = HashMap<String, MutableActivation>()
 
         for (conn in directNeighbors) {
+            if (conn.node.isMuted) continue
             when (conn.node.type) {
                 KnowledgeNodeType.EPISODE -> {
-                    if (episode == null || conn.edge.weight > 1f) episode = conn.node
+                    val w = conn.edge.effectiveWeight(nowMillis)
+                    if (episode == null || w > bestEpisodeWeight) {
+                        episode = conn.node
+                        bestEpisodeWeight = w
+                    }
                 }
                 KnowledgeNodeType.PLACE -> {
-                    if (place == null) place = conn.node
+                    val w = conn.edge.effectiveWeight(nowMillis)
+                    if (place == null || w > bestPlaceWeight) {
+                        place = conn.node
+                        bestPlaceWeight = w
+                    }
                 }
                 KnowledgeNodeType.CONCEPT -> concepts.add(conn.node)
                 KnowledgeNodeType.PERSON -> people.add(conn.node)
                 KnowledgeNodeType.NOTE -> notes.add(conn.node)
                 KnowledgeNodeType.MEDIA -> {
-                    if (conn.node.id != mediaNodeId) {
+                    if (conn.node.id != mediaNodeId && conn.node.canonicalKey !in mutedUris) {
                         val boost = if (conn.edge.relationType == KnowledgeRelationType.EVOLVES_FROM) 1.55f else 1.4f
                         val score = conn.edge.effectiveWeight(nowMillis) * boost
                         val fallbackReason = if (conn.edge.relationType == KnowledgeRelationType.EVOLVES_FROM) {
@@ -292,7 +314,6 @@ class AssociativeRecallEngine(
         // giving an explicit associative boost to cross-year connections (same person, topic, or place across years).
         val focusMediaNode = store.getNode(mediaNodeId)
         val focusYear = extractYear(focusMediaNode?.lastSeenMillis ?: 0L)
-        val mutedUris = store.getMutedMediaUris()
         val bridgeNodes = buildList {
             episode?.takeUnless { it.isMuted }?.let { add(it to 1.25f) }
             people.filterNot { it.isMuted }.take(4).forEach { add(it to 1.20f) }
@@ -301,8 +322,9 @@ class AssociativeRecallEngine(
         }
 
         for ((bridge, bridgePriority) in bridgeNodes) {
-            val bridgeNeighbors = store.getNeighbors(bridge.id, limit = 60)
-            val dampening = KnowledgeMemoryDynamics.hubDampening(bridgeNeighbors.size)
+            val bridgeNeighbors = store.getNeighbors(bridge.id, limit = 200)
+            val trueDegree = store.getNodeDegree(bridge.id).coerceAtLeast(bridgeNeighbors.size)
+            val dampening = KnowledgeMemoryDynamics.hubDampening(trueDegree)
             for (conn in bridgeNeighbors) {
                 if (conn.node.type != KnowledgeNodeType.MEDIA || conn.node.id == mediaNodeId) continue
                 if (conn.node.isMuted || conn.node.canonicalKey in mutedUris) continue
@@ -354,6 +376,7 @@ class AssociativeRecallEngine(
                         val hitId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, hit.mediaUri)
                         if (hitId == mediaNodeId || hit.mediaUri in mutedUris) continue
                         val hitNode = hitNodes[hitId] ?: continue
+                        if (hitNode.isMuted) continue
                         val gap = if (focusTs > 0L && hitNode.lastSeenMillis > 0L) abs(focusTs - hitNode.lastSeenMillis) else oneDayMillis
                         if (gap < oneDayMillis) continue
                         val days = (gap / oneDayMillis).coerceAtLeast(1L)
@@ -427,7 +450,8 @@ class AssociativeRecallEngine(
         // Also pull direct episode/concept context from top candidate media items
         for (uri in candidateMediaUris.take(10)) {
             val mediaId = KnowledgeMemoryDynamics.canonicalNodeId(KnowledgeNodeType.MEDIA, uri)
-            for (conn in store.getNeighbors(mediaId, limit = 16)) {
+            for (conn in store.getNeighbors(mediaId, limit = 24)) {
+                if (conn.node.isMuted) continue
                 when (conn.node.type) {
                     KnowledgeNodeType.EPISODE -> connectedEpisodes.putIfAbsent(conn.node.id, conn.node)
                     KnowledgeNodeType.PERSON -> connectedPeople.putIfAbsent(conn.node.id, conn.node)
@@ -524,39 +548,66 @@ class AssociativeRecallEngine(
     }
 
     private fun scoreTextMatch(text: String, rawQuery: String, queryTokens: List<String>): Float {
-        val textLower = text.lowercase(Locale.ROOT)
-        val qLower = rawQuery.lowercase(Locale.ROOT)
+        val textLower = text.lowercase(Locale.ROOT).trim()
+        val qLower = rawQuery.lowercase(Locale.ROOT).trim()
+        if (textLower.isEmpty() || qLower.isEmpty()) return 0f
         if (textLower == qLower) return 1.0f
-        if (textLower.startsWith(qLower) || (qLower.contains(textLower) && textLower.length >= 3)) return 0.88f
-        if (textLower.contains(qLower)) return 0.78f
-        val tokenHits = queryTokens.count { textLower.contains(it) }
-        if (tokenHits > 0) {
-            return (0.45f + 0.35f * (tokenHits.toFloat() / queryTokens.size.coerceAtLeast(1))).coerceAtMost(0.82f)
+
+        val hasNonAscii = qLower.any { it.code > 127 }
+        val textWords = textLower.split(TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }
+        val qWords = qLower.split(TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }
+        if (qWords.size == 1 && textWords.any { it == qLower }) return 0.90f
+        if (textWords.size >= 1 && qWords.containsAll(textWords) && textLower.length >= 3) return 0.88f
+        if ((qLower.length >= 4 || (hasNonAscii && qLower.length >= 2)) && textLower.startsWith(qLower)) return 0.82f
+        if ((qLower.length >= 4 || (hasNonAscii && qLower.length >= 2)) && textLower.contains(qLower)) return 0.74f
+
+        var weightedHits = 0f
+        for (tok in queryTokens) {
+            val tokNonAscii = tok.any { it.code > 127 }
+            when {
+                textWords.any { it == tok } -> weightedHits += 1.0f
+                (tok.length >= 4 || tokNonAscii) && textWords.any { it.startsWith(tok) || (tokNonAscii && it.contains(tok)) } ->
+                    weightedHits += 0.75f
+            }
         }
-        val fuzzy = FuzzySearchMatcher.score(text, rawQuery)
-        return if (fuzzy >= 55) (fuzzy / 130f).coerceIn(0.35f, 0.72f) else 0f
+        if (weightedHits > 0f) {
+            val ratio = (weightedHits / queryTokens.size.coerceAtLeast(1)).coerceAtMost(1f)
+            return (0.42f + 0.40f * ratio).coerceAtMost(0.84f)
+        }
+        if (qLower.length >= 4) {
+            val fuzzy = FuzzySearchMatcher.score(text, rawQuery)
+            if (fuzzy >= 65) return (fuzzy / 130f).coerceIn(0.38f, 0.72f)
+        }
+        return 0f
     }
 
     private fun scoreNodeMatch(node: KnowledgeNode, rawQuery: String, queryTokens: List<String>): Float {
-        val labelLower = node.label.lowercase(Locale.ROOT)
-        val qLower = rawQuery.lowercase(Locale.ROOT)
-        if (labelLower == qLower) return 1.0f
-        if (labelLower.startsWith(qLower) || qLower.contains(labelLower) && labelLower.length >= 3) return 0.88f
-        if (labelLower.contains(qLower)) return 0.78f
+        val labelScore = scoreTextMatch(node.label, rawQuery, queryTokens)
+        if (labelScore >= 0.74f) return labelScore
+        if (node.summary.isBlank()) return labelScore
 
-        var tokenHits = 0
+        val summaryLower = node.summary.lowercase(Locale.ROOT)
+        val summaryWords = summaryLower.split(TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }
+        val labelWords = node.label.lowercase(Locale.ROOT).split(TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }
+        var weightedHits = 0f
         for (tok in queryTokens) {
-            if (labelLower.contains(tok)) {
-                tokenHits++
-            } else if (node.summary.isNotBlank() && node.summary.lowercase(Locale.ROOT).contains(tok)) {
-                tokenHits++
+            val tokNonAscii = tok.any { it.code > 127 }
+            when {
+                labelWords.any { it == tok } -> weightedHits += 1.0f
+                summaryWords.any { it == tok } -> weightedHits += 0.85f
+                (tok.length >= 4 || tokNonAscii) && labelWords.any { it.startsWith(tok) || (tokNonAscii && it.contains(tok)) } ->
+                    weightedHits += 0.75f
+                (tok.length >= 4 || tokNonAscii) && summaryWords.any { it.startsWith(tok) || (tokNonAscii && it.contains(tok)) } ->
+                    weightedHits += 0.60f
             }
         }
-        if (tokenHits > 0) {
-            return (0.45f + 0.35f * (tokenHits.toFloat() / queryTokens.size.coerceAtLeast(1))).coerceAtMost(0.82f)
+        val combined = if (weightedHits > 0f) {
+            val ratio = (weightedHits / queryTokens.size.coerceAtLeast(1)).coerceAtMost(1f)
+            (0.40f + 0.38f * ratio).coerceAtMost(0.80f)
+        } else {
+            0f
         }
-        val fuzzy = FuzzySearchMatcher.score(node.label, rawQuery)
-        return if (fuzzy >= 55) (fuzzy / 130f).coerceIn(0.35f, 0.72f) else 0f
+        return maxOf(labelScore, combined)
     }
 
     private fun relationMultiplier(rel: KnowledgeRelationType): Float = when (rel) {
@@ -596,5 +647,9 @@ class AssociativeRecallEngine(
         private const val HOP1_DECAY = 0.62f
         private const val HOP2_DECAY = 0.34f
         private const val MIN_ACTIVATION = 0.08f
+        private const val MIN_SEED_SCORE = 0.35f
+        private const val HOP1_NEIGHBOR_LIMIT = 250
+        private const val HOP2_NEIGHBOR_LIMIT = 120
+        private val TOKEN_SPLIT_REGEX = Regex("[^\\p{L}\\p{N}]+")
     }
 }

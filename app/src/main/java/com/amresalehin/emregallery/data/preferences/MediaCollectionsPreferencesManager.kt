@@ -65,10 +65,10 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         }
     }.distinctUntilChanged()
 
-    val customAlbums: Flow<List<CustomAlbum>> = context.galleryDataStore.data.map { prefs ->
-        val raw = prefs[customAlbumsKey] ?: "[]"
-        try {
-            val jsonArray = JSONArray(raw)
+    private fun parseCustomAlbums(raw: String?): List<CustomAlbum> {
+        val source = raw ?: "[]"
+        return try {
+            val jsonArray = JSONArray(source)
             val list = mutableListOf<CustomAlbum>()
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
@@ -90,6 +90,27 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    private fun encodeCustomAlbums(albums: List<CustomAlbum>): String {
+        val array = JSONArray()
+        for (album in albums) {
+            val obj = JSONObject()
+            obj.put("id", album.id)
+            obj.put("name", album.name)
+            obj.put("parentPath", album.parentPath)
+            val urisArr = JSONArray()
+            for (uri in album.mediaUris) {
+                urisArr.put(uri)
+            }
+            obj.put("mediaUris", urisArr)
+            array.put(obj)
+        }
+        return array.toString()
+    }
+
+    val customAlbums: Flow<List<CustomAlbum>> = context.galleryDataStore.data.map { prefs ->
+        parseCustomAlbums(prefs[customAlbumsKey])
     }.distinctUntilChanged()
 
     val customTagsMap: Flow<Map<String, Set<String>>> = context.galleryDataStore.data.map { prefs ->
@@ -128,60 +149,58 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun saveCustomAlbums(albums: List<CustomAlbum>) {
-        val array = JSONArray()
-        for (album in albums) {
-            val obj = JSONObject()
-            obj.put("id", album.id)
-            obj.put("name", album.name)
-            obj.put("parentPath", album.parentPath)
-            val urisArr = JSONArray()
-            for (uri in album.mediaUris) {
-                urisArr.put(uri)
-            }
-            obj.put("mediaUris", urisArr)
-            array.put(obj)
-        }
+        val encoded = encodeCustomAlbums(albums)
         context.galleryDataStore.edit { prefs ->
-            prefs[customAlbumsKey] = array.toString()
+            prefs[customAlbumsKey] = encoded
         }
     }
 
     suspend fun createCustomAlbum(name: String, parentPath: String = ""): CustomAlbum {
-        val current = customAlbums.first()
         val newAlbum = CustomAlbum(
             id = UUID.randomUUID().toString(),
             name = name.trim(),
             parentPath = parentPath.trim(),
             mediaUris = emptySet()
         )
-        saveCustomAlbums(current + newAlbum)
+        context.galleryDataStore.edit { prefs ->
+            val current = parseCustomAlbums(prefs[customAlbumsKey])
+            prefs[customAlbumsKey] = encodeCustomAlbums(current + newAlbum)
+        }
         return newAlbum
     }
 
     suspend fun deleteCustomAlbum(albumId: String) {
-        val current = customAlbums.first()
-        saveCustomAlbums(current.filterNot { it.id == albumId })
+        context.galleryDataStore.edit { prefs ->
+            val current = parseCustomAlbums(prefs[customAlbumsKey])
+            prefs[customAlbumsKey] = encodeCustomAlbums(current.filterNot { it.id == albumId })
+        }
     }
 
     suspend fun renameCustomAlbum(albumId: String, newName: String) {
-        val current = customAlbums.first()
-        saveCustomAlbums(current.map {
-            if (it.id == albumId) it.copy(name = newName.trim()) else it
-        })
+        context.galleryDataStore.edit { prefs ->
+            val current = parseCustomAlbums(prefs[customAlbumsKey])
+            prefs[customAlbumsKey] = encodeCustomAlbums(current.map {
+                if (it.id == albumId) it.copy(name = newName.trim()) else it
+            })
+        }
     }
 
     suspend fun addMediaToCustomAlbum(albumId: String, uri: String) {
-        val current = customAlbums.first()
-        saveCustomAlbums(current.map {
-            if (it.id == albumId) it.copy(mediaUris = it.mediaUris + uri) else it
-        })
+        context.galleryDataStore.edit { prefs ->
+            val current = parseCustomAlbums(prefs[customAlbumsKey])
+            prefs[customAlbumsKey] = encodeCustomAlbums(current.map {
+                if (it.id == albumId) it.copy(mediaUris = it.mediaUris + uri) else it
+            })
+        }
     }
 
     suspend fun removeMediaFromCustomAlbum(albumId: String, uri: String) {
-        val current = customAlbums.first()
-        saveCustomAlbums(current.map {
-            if (it.id == albumId) it.copy(mediaUris = it.mediaUris - uri) else it
-        })
+        context.galleryDataStore.edit { prefs ->
+            val current = parseCustomAlbums(prefs[customAlbumsKey])
+            prefs[customAlbumsKey] = encodeCustomAlbums(current.map {
+                if (it.id == albumId) it.copy(mediaUris = it.mediaUris - uri) else it
+            })
+        }
     }
 
     suspend fun toggleFavourite(uri: String) {
@@ -247,13 +266,13 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
             val archSet = (prefs[archiveKey] ?: emptySet()).toMutableSet()
             archSet.removeAll(uriSet)
             prefs[archiveKey] = archSet
-        }
-        val currentAlbums = customAlbums.first()
-        val hasChanges = currentAlbums.any { it.mediaUris.any { uri -> uri in uriSet } }
-        if (hasChanges) {
-            saveCustomAlbums(currentAlbums.map { album ->
-                album.copy(mediaUris = album.mediaUris - uriSet)
-            })
+
+            val currentAlbums = parseCustomAlbums(prefs[customAlbumsKey])
+            if (currentAlbums.any { it.mediaUris.any { uri -> uri in uriSet } }) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(currentAlbums.map { album ->
+                    album.copy(mediaUris = album.mediaUris - uriSet)
+                })
+            }
         }
     }
 
@@ -337,27 +356,31 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         val names = MetadataNameNormalizer.normalizeCollectionNames(albumNames)
         if (names.isEmpty()) return
 
-        val updated = customAlbums.first().toMutableList()
-        var changed = false
-        names.forEach { name ->
-            val existingIndex = updated.indexOfFirst { it.name.equals(name, ignoreCase = true) }
-            if (existingIndex >= 0) {
-                val existing = updated[existingIndex]
-                if (uri !in existing.mediaUris) {
-                    updated[existingIndex] = existing.copy(mediaUris = existing.mediaUris + uri)
+        context.galleryDataStore.edit { prefs ->
+            val updated = parseCustomAlbums(prefs[customAlbumsKey]).toMutableList()
+            var changed = false
+            names.forEach { name ->
+                val existingIndex = updated.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+                if (existingIndex >= 0) {
+                    val existing = updated[existingIndex]
+                    if (uri !in existing.mediaUris) {
+                        updated[existingIndex] = existing.copy(mediaUris = existing.mediaUris + uri)
+                        changed = true
+                    }
+                } else {
+                    updated += CustomAlbum(
+                        id = UUID.randomUUID().toString(),
+                        name = name,
+                        parentPath = "",
+                        mediaUris = setOf(uri)
+                    )
                     changed = true
                 }
-            } else {
-                updated += CustomAlbum(
-                    id = UUID.randomUUID().toString(),
-                    name = name,
-                    parentPath = "",
-                    mediaUris = setOf(uri)
-                )
-                changed = true
+            }
+            if (changed) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(updated)
             }
         }
-        if (changed) saveCustomAlbums(updated)
     }
 
     suspend fun addPersonForMedia(uri: String, person: String) {
@@ -381,28 +404,26 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         snapshot: BackupCollectionsSnapshot,
         replaceExisting: Boolean
     ) {
-        val finalAlbums = if (replaceExisting) {
-            snapshot.customAlbums
-        } else {
-            val merged = LinkedHashMap<String, CustomAlbum>()
-            customAlbums.first().forEach { album ->
-                merged[album.fullPath.lowercase()] = album
-            }
-            snapshot.customAlbums.forEach { incoming ->
-                val key = incoming.fullPath.lowercase()
-                val existing = merged[key]
-                merged[key] = if (existing != null) {
-                    existing.copy(mediaUris = existing.mediaUris + incoming.mediaUris)
-                } else {
-                    incoming
-                }
-            }
-            merged.values.toList()
-        }
-
-        saveCustomAlbums(finalAlbums)
-
         context.galleryDataStore.edit { prefs ->
+            val finalAlbums = if (replaceExisting) {
+                snapshot.customAlbums
+            } else {
+                val merged = LinkedHashMap<String, CustomAlbum>()
+                parseCustomAlbums(prefs[customAlbumsKey]).forEach { album ->
+                    merged[album.fullPath.lowercase()] = album
+                }
+                snapshot.customAlbums.forEach { incoming ->
+                    val key = incoming.fullPath.lowercase()
+                    val existing = merged[key]
+                    merged[key] = if (existing != null) {
+                        existing.copy(mediaUris = existing.mediaUris + incoming.mediaUris)
+                    } else {
+                        incoming
+                    }
+                }
+                merged.values.toList()
+            }
+            prefs[customAlbumsKey] = encodeCustomAlbums(finalAlbums)
             val targetFavourites = if (replaceExisting) {
                 snapshot.favourites
             } else {

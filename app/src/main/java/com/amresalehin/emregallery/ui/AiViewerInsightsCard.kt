@@ -33,7 +33,9 @@ import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
 import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
 import com.amresalehin.emregallery.knowledge.KnowledgeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -51,7 +53,7 @@ fun AiViewerInsightsCard(
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
     val kgStore = remember(context, restoreVersion) { KnowledgeGraphStore.getInstance(context.applicationContext) }
-    val aiClient = remember { CustomAiClient() }
+    val aiClient = CustomAiClient.shared
     val aiConfig by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
     val configuredProviders = aiProviders.filter { it.isConfigured }
@@ -59,6 +61,13 @@ fun AiViewerInsightsCard(
     var analysis by remember(item.uri) { mutableStateOf<AiMediaAnalysis?>(null) }
     var isAnalyzing by remember(item.uri) { mutableStateOf(false) }
     var analysisError by remember(item.uri) { mutableStateOf<String?>(null) }
+    var analysisJob by remember(item.uri) { mutableStateOf<Job?>(null) }
+    DisposableEffect(item.uri) {
+        onDispose {
+            analysisJob?.cancel()
+            analysisJob = null
+        }
+    }
     var providerMenuExpanded by remember { mutableStateOf(false) }
     var userVerifiedNote by remember(item.uri) { mutableStateOf<String?>(null) }
     var isMediaMutedInKg by remember(item.uri) { mutableStateOf(false) }
@@ -104,35 +113,59 @@ fun AiViewerInsightsCard(
 
     fun triggerAnalysis() {
         if (item.isVideo || isAnalyzing) return
-        if (!aiConfig.isConfigured) {
+        if (!aiConfig.hasCredentials) {
             onOpenAiSettings?.invoke()
             return
         }
+        if (!aiConfig.enabled) {
+            analysisError = "AI features are currently paused in AI Settings."
+            return
+        }
+        val targetUri = item.uri
         isAnalyzing = true
         analysisError = null
-        scope.launch {
+        analysisJob?.cancel()
+        analysisJob = scope.launch {
             try {
                 val result = aiClient.analyzeImage(
                     context = context,
-                    mediaUri = item.uri,
+                    mediaUri = targetUri,
                     config = aiConfig
                 )
                 result.onSuccess { parsed ->
                     withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
                     if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
-                        onAddTags(parsed.tags)
+                        if (item.uri == targetUri) {
+                            onAddTags(parsed.tags)
+                        } else {
+                            withContext(Dispatchers.IO) { prefs.addTagsForMedia(targetUri, parsed.tags) }
+                        }
                     }
                     if (aiConfig.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
-                        onAddToNamedAlbum(parsed.suggestedCollections)
+                        if (item.uri == targetUri) {
+                            onAddToNamedAlbum(parsed.suggestedCollections)
+                        } else {
+                            withContext(Dispatchers.IO) { prefs.ensureAlbumsAndAddMedia(parsed.suggestedCollections, targetUri) }
+                        }
                     }
-                    analysis = parsed
+                    if (item.uri == targetUri) {
+                        analysis = parsed
+                    }
                 }.onFailure { err ->
+                    if (item.uri == targetUri) {
+                        analysisError = err.message ?: "Analysis failed"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                if (item.uri == targetUri) {
                     analysisError = err.message ?: "Analysis failed"
                 }
-            } catch (err: Exception) {
-                analysisError = err.message ?: "Analysis failed"
             } finally {
-                isAnalyzing = false
+                if (item.uri == targetUri) {
+                    isAnalyzing = false
+                }
             }
         }
     }
@@ -350,7 +383,11 @@ fun AiViewerInsightsCard(
             }
         } else {
             if (currentAnalysis != null) {
-                if (currentAnalysis.description.isNotBlank()) {
+                val displayDescription = currentAnalysis.description.ifBlank {
+                    currentAnalysis.title.takeIf { it.isNotBlank() && it != "Analyzed Image" }
+                        ?: "Analyzed (no description returned)"
+                }
+                if (displayDescription.isNotBlank()) {
                     DetailCard {
                         Column(
                             modifier = Modifier
@@ -385,7 +422,7 @@ fun AiViewerInsightsCard(
                                 }
                             }
                             Text(
-                                text = currentAnalysis.description,
+                                text = displayDescription,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = if (descriptionExpanded) Int.MAX_VALUE else 5,

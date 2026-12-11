@@ -394,6 +394,11 @@ class AiPreferencesManager(private val context: Context) {
             if (prefs[aiActiveProfileIdKey] == id) {
                 prefs[aiActiveProfileIdKey] = profiles.firstOrNull()?.id.orEmpty()
             }
+            if (profiles.isEmpty()) {
+                prefs.remove(aiBaseUrlKey)
+                prefs.remove(aiApiKeyKey)
+                prefs.remove(aiModelIdKey)
+            }
         }
     }
 

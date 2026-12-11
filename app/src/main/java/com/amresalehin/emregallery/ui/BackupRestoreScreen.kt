@@ -919,8 +919,10 @@ fun BackupRestoreScreen(
                         }
                     }
 
-                    // Curation merge vs replace toggle when collections are selected
-                    if (BackupCategory.COLLECTIONS in uiState.pendingRestoreCategories) {
+                    // Merge vs replace toggle when collections or AI metadata are selected
+                    if (BackupCategory.COLLECTIONS in uiState.pendingRestoreCategories ||
+                        BackupCategory.AI_METADATA in uiState.pendingRestoreCategories
+                    ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()

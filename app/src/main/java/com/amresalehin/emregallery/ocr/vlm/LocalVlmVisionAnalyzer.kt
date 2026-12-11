@@ -204,7 +204,7 @@ object LocalVlmVisionAnalyzer {
         // 1. Prefer structured JSON parsing via CustomAiClient when a JSON object is present.
         if (trimmed.contains('{')) {
             val parsed = runCatching {
-                CustomAiClient().parseAnalysisJson(
+                CustomAiClient.parseAnalysisJson(
                     mediaUri = mediaUri,
                     rawText = trimmed,
                     modelUsed = modelUsed
@@ -325,7 +325,7 @@ object LocalVlmVisionAnalyzer {
             )
         }
 
-        val tempJpeg = File(context.cacheDir, "local_vlm_${System.currentTimeMillis()}.jpg")
+        val tempJpeg = File(context.cacheDir, "local_vlm_${java.util.UUID.randomUUID()}.jpg")
         return try {
             try {
                 tempJpeg.outputStream().use { out ->

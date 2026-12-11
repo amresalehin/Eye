@@ -227,10 +227,12 @@ class IndexingForegroundService : Service() {
                         intent?.getBooleanExtra(EXTRA_FORCE, false) == true,
                         intent?.getStringExtra(EXTRA_ENGINE_ID) ?: BuffaloLFaceEngine.ENGINE_ID
                     )
-                    ACTION_START_AI -> runAi(
-                        rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
-                        retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
-                    )
+                    ACTION_START_AI -> {
+                        finalError = runAi(
+                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
+                            retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
+                        )
+                    }
                     ACTION_START_SEMANTIC -> {
                         finalError = runSemantic(
                             rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
@@ -794,16 +796,18 @@ class IndexingForegroundService : Service() {
     private suspend fun runAi(
         rescanAll: Boolean = false,
         retryFailedOnly: Boolean = false
-    ) {
+    ): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         val config = AiPreferencesManager(applicationContext).currentConfig()
         if (!config.isConfigured) {
             throw IllegalStateException("No AI provider configured. Add an API endpoint and model in AI Settings.")
         }
         val aiStore = AiMetadataStore.getInstance(applicationContext)
-        val aiClient = CustomAiClient()
+        val aiClient = CustomAiClient.shared
         val prefsRepo = PreferencesRepository.getInstance(applicationContext)
         val photos = AiIndexingSettings.filterMediaForAiIndexing(applicationContext, loadPhotos()) { it.relativePath }
+        var failedCount = 0
+        var lastError: String? = null
         try {
             if (rescanAll) {
                 withContext(Dispatchers.IO) { aiStore.clearForUris(photos.map { it.uri }) }
@@ -821,7 +825,7 @@ class IndexingForegroundService : Service() {
             val alreadyDone = withContext(Dispatchers.IO) {
                 aiStore.getCompletedCount(photos.map { it.uri })
             }
-            var failedCount = withContext(Dispatchers.IO) {
+            failedCount = withContext(Dispatchers.IO) {
                 if (retryFailedOnly) 0 else aiStore.getFailedItems(photos.map { it.uri }).size
             }
             pauseSignalFor(TASK_AI).value = false
@@ -838,7 +842,6 @@ class IndexingForegroundService : Service() {
             postProgress("AI vision indexing", "Preparing ${pending.size} photos (${config.modelId})", alreadyDone, photos.size)
 
             var completed = alreadyDone
-            var lastError: String? = null
             for ((index, item) in pending.withIndex()) {
                 awaitResume(TASK_AI)
                 currentCoroutineContext().ensureActive()
@@ -849,7 +852,7 @@ class IndexingForegroundService : Service() {
                     total = photos.size,
                     failed = failedCount,
                     currentItemName = itemName,
-                    error = null
+                    error = if (failedCount > 0) lastError else null
                 )
                 postProgress(
                     "AI vision indexing",
@@ -866,13 +869,17 @@ class IndexingForegroundService : Service() {
                     result.onSuccess { parsed ->
                         withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
                         if (config.autoApplyTags && parsed.tags.isNotEmpty()) {
-                            prefsRepo.addTagsForMedia(item.uri, parsed.tags)
+                            runCatching { prefsRepo.addTagsForMedia(item.uri, parsed.tags) }
+                                .onFailure { android.util.Log.w("IndexingService", "Failed to auto-apply AI tags for ${item.uri}", it) }
                         }
                         if (config.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
-                            prefsRepo.ensureAlbumsAndAddMedia(parsed.suggestedCollections, item.uri)
+                            runCatching { prefsRepo.ensureAlbumsAndAddMedia(parsed.suggestedCollections, item.uri) }
+                                .onFailure { android.util.Log.w("IndexingService", "Failed to auto-organize AI albums for ${item.uri}", it) }
                         }
                         completed++
-                        lastError = null
+                        if (failedCount == 0) {
+                            lastError = null
+                        }
                     }.onFailure { err ->
                         failedCount++
                         val errMsg = err.message ?: "AI analysis failed"
@@ -921,6 +928,7 @@ class IndexingForegroundService : Service() {
             }
             // Shared process-wide AiMetadataStore stays open
         }
+        return if (failedCount > 0) lastError else null
     }
 
     private fun refreshNotification(message: String) {

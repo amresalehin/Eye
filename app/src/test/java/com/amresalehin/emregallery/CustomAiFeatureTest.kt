@@ -482,6 +482,57 @@ class CustomAiFeatureTest {
     }
 
     @Test
+    fun parseAnalysisJson_supportsStringTagsAlbumAliasesAndRejectsEmptyPayload() {
+        val parsed = CustomAiClient.parseAnalysisJson(
+            mediaUri = "content://media/external/images/media/string-tags",
+            rawText = """{"title":"Cafe Latte","description":"Warm latte art on a table.","tags":"#coffee, latte art; cafe","albums":["Food & Drinks","Coffee Shops"]}""",
+            modelUsed = "test-model"
+        )
+        assertEquals(listOf("Coffee", "Latte Art", "Cafe"), parsed.tags)
+        assertEquals(listOf("Food & Drinks", "Coffee Shops"), parsed.suggestedCollections)
+
+        var threw = false
+        try {
+            CustomAiClient.parseAnalysisJson(
+                mediaUri = "content://media/external/images/media/empty-json",
+                rawText = "{}",
+                modelUsed = "test-model"
+            )
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("Empty JSON payload should throw so item is marked failed", threw)
+    }
+
+    @Test
+    fun strictLocalOnly_blocksRemoteAnalyzeAskAndSemanticSearch() = runBlocking {
+        val tempImage = createTempJpegFile("strict_local_sample.jpg")
+        try {
+            val imageUri = Uri.fromFile(tempImage).toString()
+            val remoteStrictConfig = AiConfig(
+                enabled = true,
+                strictLocalOnly = true,
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "sk-remote",
+                modelId = "gpt-4o-mini"
+            )
+            val analyzeRes = client.analyzeImage(context, imageUri, remoteStrictConfig)
+            assertTrue(analyzeRes.isFailure)
+            assertTrue(analyzeRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
+
+            val askRes = client.askAboutImage(context, imageUri, "What is this?", remoteStrictConfig)
+            assertTrue(askRes.isFailure)
+            assertTrue(askRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
+
+            val searchRes = client.semanticSearch("coffee", emptyList(), remoteStrictConfig)
+            assertTrue(searchRes.isFailure)
+            assertTrue(searchRes.exceptionOrNull()?.message?.contains("Strict local-only") == true)
+        } finally {
+            tempImage.delete()
+        }
+    }
+
+    @Test
     fun semanticSearch_returnsMatchedUrisAndSummary() = runBlocking {
         val searchPayload = """
             {

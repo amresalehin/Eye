@@ -177,6 +177,7 @@ fun AiIndexingCard(
                         onClick = {
                             when {
                                 !aiState.hasApiKey -> onOpenAiSettings?.invoke()
+                                isRunning || isPaused -> onToggleAi()
                                 isCompleted -> showActionMenu = true
                                 aiTotalPhotos > 0 -> onToggleAi()
                             }
@@ -650,7 +651,7 @@ fun AiIndexingCard(
                 }
 
                 val visibleError = when {
-                    aiState.isRunning && aiState.failedCount > 0 -> {
+                    aiState.failedCount > 0 -> {
                         val suffix = aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
                             ?.let { " · $it" }.orEmpty()
                         "${numberFormat.format(aiState.failedCount)} failed$suffix"

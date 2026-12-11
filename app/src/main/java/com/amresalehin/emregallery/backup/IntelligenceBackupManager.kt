@@ -79,7 +79,7 @@ object IntelligenceBackupManager {
         )
         val faces = queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM faces")
         val ocrDocs = queryCountSafe(appCtx, "ocr_search.db", "SELECT COUNT(*) FROM ocr_search_documents")
-        val aiCount = queryCountSafe(appCtx, "emre_ai_metadata.db", "SELECT COUNT(*) FROM ai_media_analysis")
+        val aiCount = queryCountSafe(appCtx, "emre_ai_metadata.db", "SELECT COUNT(*) FROM ai_media_analysis WHERE status = 'completed'")
         val semanticCount = queryCountSafe(
             appCtx,
             "emre_semantic_embeddings.db",
@@ -188,7 +188,7 @@ object IntelligenceBackupManager {
                         put("ocr", queryCountSafe(appCtx, "ocr_search.db", "SELECT COUNT(*) FROM ocr_search_documents"))
                     }
                     if (BackupCategory.AI_METADATA in categories) {
-                        put("ai", queryCountSafe(appCtx, "emre_ai_metadata.db", "SELECT COUNT(*) FROM ai_media_analysis"))
+                        put("ai", queryCountSafe(appCtx, "emre_ai_metadata.db", "SELECT COUNT(*) FROM ai_media_analysis WHERE status = 'completed'"))
                     }
                     if (BackupCategory.SEMANTIC in categories) {
                         put("semantic", queryCountSafe(appCtx, "emre_semantic_embeddings.db", "SELECT COUNT(DISTINCT media_uri) FROM semantic_embeddings"))
@@ -374,10 +374,30 @@ object IntelligenceBackupManager {
                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
                         throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
                     }
-                    if (remapResult.uriMap.isNotEmpty()) {
+                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db") {
                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
                     }
-                    validStagedDbs[dbName] = stagedDb
+                    val finalStagedDb = if (restoreMode == RestoreMode.MERGE && dbName == "emre_ai_metadata.db") {
+                        val liveDb = appCtx.getDatabasePath(dbName)
+                        if (liveDb.isFile && liveDb.length() > 0L) {
+                            val liveSnapshot = File(stagingDir, "live_$dbName")
+                            val mergedDb = File(stagingDir, "merged_$dbName")
+                            runCatching {
+                                snapshotDatabaseForExport(liveDb, liveSnapshot)
+                                if (BackupDatabaseRewriter.validateSqliteFile(liveSnapshot)) {
+                                    BackupDatabaseRewriter.mergeAiMetadataDatabase(liveSnapshot, stagedDb, mergedDb)
+                                    if (BackupDatabaseRewriter.validateSqliteFile(mergedDb)) mergedDb else stagedDb
+                                } else {
+                                    stagedDb
+                                }
+                            }.getOrDefault(stagedDb)
+                        } else {
+                            stagedDb
+                        }
+                    } else {
+                        stagedDb
+                    }
+                    validStagedDbs[dbName] = finalStagedDb
                     val frac = 0.50f + 0.30f * ((idx + 1).toFloat() / dbNamesToRestore.size.coerceAtLeast(1))
                     onProgress(BackupProgress("Remapping $dbName…", frac))
                 }
@@ -387,6 +407,7 @@ object IntelligenceBackupManager {
                 // the user's databases in a half-restored state.
                 val collectionsRestored = withContext(NonCancellable) {
                     onProgress(BackupProgress("Applying restored databases…", 0.84f))
+                    runCatching { com.amresalehin.emregallery.IndexingForegroundService.cancel(appCtx) }
                     resetAllStoreSingletons()
 
                     swapStagedDatabasesWithRollback(appCtx, validStagedDbs)

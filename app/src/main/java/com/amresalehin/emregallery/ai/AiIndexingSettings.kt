@@ -56,6 +56,7 @@ object AiIndexingSettings {
             media = media,
             allFolders = isIndexAllFolders(context),
             selectedFolders = getSelectedFolders(context),
+            excludedFolders = getExcludedFolders(context),
             pathSelector = pathSelector
         )
     }
@@ -64,11 +65,17 @@ object AiIndexingSettings {
         media: List<T>,
         allFolders: Boolean,
         selectedFolders: Set<String>,
+        excludedFolders: Set<String> = emptySet(),
         pathSelector: (T) -> String
     ): List<T> {
-        if (allFolders || selectedFolders.isEmpty()) return media
-        return media.filter { item ->
-            normalizeFolderPath(pathSelector(item)) in selectedFolders
+        val normalizedSelected = selectedFolders.mapTo(HashSet()) { normalizeFolderPath(it) }
+        val normalizedExcluded = excludedFolders.mapTo(HashSet()) { normalizeFolderPath(it) }
+        val base = if (allFolders || normalizedSelected.isEmpty()) {
+            media
+        } else {
+            media.filter { item -> normalizeFolderPath(pathSelector(item)) in normalizedSelected }
         }
+        if (normalizedExcluded.isEmpty()) return base
+        return base.filterNot { item -> normalizeFolderPath(pathSelector(item)) in normalizedExcluded }
     }
 }

@@ -335,6 +335,9 @@ class CustomAiClient(
                 outputRequirements = config.analysisOutputRequirements
             )
             validateCredentials(config)
+            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+                error("Strict local-only mode is enabled.")
+            }
             val jpegBase64 = encodeImageToJpegBase64(context, mediaUri)
                 ?: error("Could not decode image for AI analysis.")
             val adapter = selectAdapter(config.normalizedBaseUrl)
@@ -373,6 +376,9 @@ class CustomAiClient(
                 )
             }
             validateCredentials(config)
+            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+                error("Strict local-only mode is enabled.")
+            }
 
             val prompt = buildString {
                 append("Answer the user's question about this image accurately and concisely.\n")
@@ -407,6 +413,9 @@ class CustomAiClient(
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
             validateCredentials(config)
+            if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
+                error("Strict local-only mode is enabled.")
+            }
             val trimmedQuery = query.trim()
             require(trimmedQuery.isNotEmpty()) { "Enter a search query." }
             if (analyses.isEmpty()) {
@@ -1370,98 +1379,9 @@ class CustomAiClient(
         mediaUri: String,
         rawText: String,
         modelUsed: String
-    ): AiMediaAnalysis {
-        val parsedObj = runCatching { extractJsonObject(rawText) }.getOrNull()
-        if (parsedObj != null) {
-            val title = parsedObj.optString("title", "").trim().ifBlank { "Analyzed Image" }
-            val description = parsedObj.optString("description", "").trim()
-            val collections = parseCollectionNames(parsedObj)
-            val tagsArr = parsedObj.optJSONArray("tags") ?: JSONArray()
-            val tags = MetadataNameNormalizer.normalizeTags(
-                (0 until tagsArr.length()).map { tagsArr.optString(it, "") }
-            )
-            return AiMediaAnalysis(
-                mediaUri = mediaUri,
-                title = title,
-                description = description,
-                tags = tags,
-                suggestedCollection = collections.firstOrNull().orEmpty(),
-                suggestedCollections = collections,
-                modelUsed = modelUsed,
-                analyzedAtMillis = System.currentTimeMillis(),
-                status = AiMediaAnalysis.STATUS_COMPLETED
-            )
-        }
+    ): AiMediaAnalysis = Companion.parseAnalysisJson(mediaUri, rawText, modelUsed)
 
-        // Fallback for providers that reply in plain text or truncated JSON.
-        val cleaned = stripThinkingBlocks(rawText)
-            .trim()
-            .removePrefix("```json")
-            .removePrefix("```JSON")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
-        val salvagedDesc = Regex("""(?:"description")\s*:\s*"([^"]+)""")
-            .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
-            ?: cleaned.takeIf { it.isNotBlank() && !it.startsWith("{") }
-            ?: error("Model did not return valid JSON or readable text.")
-        val salvagedTitle = Regex("""(?:"title")\s*:\s*"([^"]+)""")
-            .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: salvagedDesc.substringBefore('.').trim().take(60).ifBlank { "Analyzed Image" }
-        return AiMediaAnalysis(
-            mediaUri = mediaUri,
-            title = salvagedTitle,
-            description = salvagedDesc,
-            tags = emptyList(),
-            suggestedCollection = "",
-            suggestedCollections = emptyList(),
-            modelUsed = modelUsed,
-            analyzedAtMillis = System.currentTimeMillis(),
-            status = AiMediaAnalysis.STATUS_COMPLETED
-        )
-    }
-
-    private fun parseCollectionNames(obj: JSONObject): List<String> {
-        val rawCollections = obj.opt("collections") ?: obj.opt("collection")
-        val candidates = when (rawCollections) {
-            is JSONArray -> buildList {
-                for (index in 0 until rawCollections.length()) {
-                    add(rawCollections.optString(index, ""))
-                }
-            }
-            is String -> listOf(rawCollections)
-            else -> emptyList()
-        }
-        return MetadataNameNormalizer.normalizeCollectionNames(candidates)
-    }
-
-    internal fun extractJsonObject(rawText: String): JSONObject {
-        val withoutThinking = stripThinkingBlocks(rawText)
-        val cleaned = withoutThinking.trim()
-            .removePrefix("```json")
-            .removePrefix("```JSON")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
-        val start = cleaned.indexOf('{')
-        val end = cleaned.lastIndexOf('}')
-        val slice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
-        try {
-            return JSONObject(slice)
-        } catch (original: JSONException) {
-            // Some models return token-limited JSON. Salvage complete leading fields
-            // instead of discarding an otherwise useful analysis.
-            for (candidate in TruncatedJson.repairCandidates(cleaned)) {
-                try {
-                    return JSONObject(candidate)
-                } catch (_: JSONException) {
-                    // try the next, less complete candidate
-                }
-            }
-            throw original
-        }
-    }
+    internal fun extractJsonObject(rawText: String): JSONObject = Companion.extractJsonObject(rawText)
 
     private fun createVisionProbeBitmap(): Bitmap {
         val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
@@ -1567,10 +1487,141 @@ class CustomAiClient(
 
         private val queryTranslationCache = object : LruCache<String, AiNaturalQueryTranslation>(32) {}
 
+        val shared: CustomAiClient by lazy { CustomAiClient() }
+
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
             .build()
+
+        internal fun parseAnalysisJson(
+            mediaUri: String,
+            rawText: String,
+            modelUsed: String
+        ): AiMediaAnalysis {
+            val parsedObj = runCatching { extractJsonObject(rawText) }.getOrNull()
+            if (parsedObj != null) {
+                val rawTitle = parsedObj.optString("title", "").trim()
+                val description = parsedObj.optString("description", "").trim()
+                val collections = parseCollectionNames(parsedObj)
+                val tags = parseTagNames(parsedObj)
+                if (rawTitle.isBlank() && description.isBlank() && tags.isEmpty() && collections.isEmpty()) {
+                    throw IllegalArgumentException("Model returned an empty analysis payload.")
+                }
+                val title = rawTitle.ifBlank { "Analyzed Image" }
+                return AiMediaAnalysis(
+                    mediaUri = mediaUri,
+                    title = title,
+                    description = description,
+                    tags = tags,
+                    suggestedCollection = collections.firstOrNull().orEmpty(),
+                    suggestedCollections = collections,
+                    modelUsed = modelUsed,
+                    analyzedAtMillis = System.currentTimeMillis(),
+                    status = AiMediaAnalysis.STATUS_COMPLETED
+                )
+            }
+
+            // Fallback for providers that reply in plain text or truncated JSON.
+            val cleaned = stripThinkingBlocksStatic(rawText)
+                .trim()
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val salvagedDesc = Regex("""(?:"description")\s*:\s*"([^"]+)""")
+                .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+                ?: cleaned.takeIf { it.isNotBlank() && !it.startsWith("{") }
+                ?: error("Model did not return valid JSON or readable text.")
+            val salvagedTitle = Regex("""(?:"title")\s*:\s*"([^"]+)""")
+                .find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: salvagedDesc.substringBefore('.').trim().take(60).ifBlank { "Analyzed Image" }
+            return AiMediaAnalysis(
+                mediaUri = mediaUri,
+                title = salvagedTitle,
+                description = salvagedDesc,
+                tags = emptyList(),
+                suggestedCollection = "",
+                suggestedCollections = emptyList(),
+                modelUsed = modelUsed,
+                analyzedAtMillis = System.currentTimeMillis(),
+                status = AiMediaAnalysis.STATUS_COMPLETED
+            )
+        }
+
+        private fun parseTagNames(obj: JSONObject): List<String> {
+            val rawTags = obj.opt("tags") ?: obj.opt("tag")
+            val candidates = when (rawTags) {
+                is JSONArray -> buildList {
+                    for (index in 0 until rawTags.length()) {
+                        add(rawTags.optString(index, ""))
+                    }
+                }
+                is String -> rawTags.split(',', ';', '
+')
+                else -> emptyList()
+            }
+            return MetadataNameNormalizer.normalizeTags(candidates)
+        }
+
+        private fun parseCollectionNames(obj: JSONObject): List<String> {
+            val rawCollections = obj.opt("collections")
+                ?: obj.opt("collection")
+                ?: obj.opt("albums")
+                ?: obj.opt("album")
+                ?: obj.opt("suggested_collections")
+                ?: obj.opt("suggested_collection")
+            val candidates = when (rawCollections) {
+                is JSONArray -> buildList {
+                    for (index in 0 until rawCollections.length()) {
+                        add(rawCollections.optString(index, ""))
+                    }
+                }
+                is String -> listOf(rawCollections)
+                else -> emptyList()
+            }
+            return MetadataNameNormalizer.normalizeCollectionNames(candidates)
+        }
+
+        internal fun extractJsonObject(rawText: String): JSONObject {
+            val withoutThinking = stripThinkingBlocksStatic(rawText)
+            val cleaned = withoutThinking.trim()
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            val slice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+            try {
+                return JSONObject(slice)
+            } catch (original: JSONException) {
+                // Some models return token-limited JSON. Salvage complete leading fields
+                // instead of discarding an otherwise useful analysis.
+                for (candidate in TruncatedJson.repairCandidates(cleaned)) {
+                    try {
+                        return JSONObject(candidate)
+                    } catch (_: JSONException) {
+                        // try the next, less complete candidate
+                    }
+                }
+                throw original
+            }
+        }
+
+        private fun stripThinkingBlocksStatic(raw: String): String {
+            val withoutClosedThink = raw.replace(
+                Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            return withoutClosedThink.replace(
+                Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE),
+                ""
+            )
+        }
     }
 }

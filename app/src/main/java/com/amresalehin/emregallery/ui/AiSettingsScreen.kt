@@ -59,7 +59,7 @@ fun AiSettingsScreen(
     val apiKeyFocusRequester = remember { FocusRequester() }
     val modelFocusRequester = remember { FocusRequester() }
     val prefs = remember { PreferencesRepository.getInstance(context.applicationContext) }
-    val aiClient = remember { CustomAiClient() }
+    val aiClient = CustomAiClient.shared
     val config by (preloadedConfigFlow ?: prefs.aiConfig).collectAsStateWithLifecycle(
         initialValue = preloadedConfigFlow?.value ?: AiConfig()
     )
@@ -186,7 +186,7 @@ fun AiSettingsScreen(
         1.dp,
         if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
-    val endpointSignature = "${if (isCreatingProvider) "__new_provider__" else config.providerId}|${baseUrlInput.trim().trimEnd('/')}| ${apiKeyInput.trim()} | ${modelInput.trim()}"
+    val endpointSignature = "${if (isCreatingProvider) "__new_provider__" else (editingProviderId ?: config.providerId)}|${baseUrlInput.trim().trimEnd('/')}| ${apiKeyInput.trim()} | ${modelInput.trim()}"
     val endpointTestPassed = testedEndpointSignature == endpointSignature
     val canTest = !isTestingCapabilities && !isSavingConfig &&
         providerNameInput.isNotBlank() && baseUrlInput.isNotBlank() &&

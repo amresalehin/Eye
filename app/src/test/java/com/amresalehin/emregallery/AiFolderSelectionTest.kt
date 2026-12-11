@@ -61,4 +61,29 @@ class AiFolderSelectionTest {
         assertEquals(media, emptySelectionFallback)
         assertTrue(allSelected.size == media.size)
     }
+
+    @Test
+    fun excludedFoldersAreRemovedFromAllAndSelectedScopes() {
+        val media = listOf(
+            TestMedia("uri-camera", "DCIM/Camera/"),
+            TestMedia("uri-screenshots", "Pictures/Screenshots"),
+            TestMedia("uri-download", "Download/")
+        )
+
+        val fromAll = AiIndexingSettings.filterMediaByFolders(
+            media = media,
+            allFolders = true,
+            selectedFolders = emptySet(),
+            excludedFolders = setOf("Pictures/Screenshots/")
+        ) { it.relativePath }
+        assertEquals(listOf("uri-camera", "uri-download"), fromAll.map { it.uri })
+
+        val fromSelected = AiIndexingSettings.filterMediaByFolders(
+            media = media,
+            allFolders = false,
+            selectedFolders = setOf("DCIM/Camera", "Download"),
+            excludedFolders = setOf("Download")
+        ) { it.relativePath }
+        assertEquals(listOf("uri-camera"), fromSelected.map { it.uri })
+    }
 }

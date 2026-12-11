@@ -372,7 +372,7 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
                     INNER JOIN $TABLE_ANALYSIS a ON a.rowid = ai_search_fts.rowid
                     WHERE ai_search_fts MATCH ? AND a.status = ?
                     ORDER BY
-                        CASE WHEN a.title COLLATE NOCASE LIKE ? THEN 0 ELSE 1 END,
+                        CASE WHEN a.title COLLATE NOCASE LIKE ? ESCAPE char(92) THEN 0 ELSE 1 END,
                         a.analyzed_at_millis DESC
                     """.trimIndent()
                 )
@@ -694,8 +694,14 @@ class AiMetadataStore(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun clearAll() {
         val db = writableDatabase
-        if (hasAiSearchIndex(db)) db.delete("ai_search_fts", null, null)
-        db.delete(TABLE_ANALYSIS, null, null)
+        db.beginTransaction()
+        try {
+            if (hasAiSearchIndex(db)) db.delete("ai_search_fts", null, null)
+            db.delete(TABLE_ANALYSIS, null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         AiStoreEvents.notifyMediaUpdated()
     }
 

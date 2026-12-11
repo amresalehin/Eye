@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import java.io.File
+import java.util.Locale
 
 /**
  * Performs WAL-safe snapshotting, referenced-URI discovery, and in-place staged URI remapping
@@ -95,8 +96,8 @@ internal object BackupDatabaseRewriter {
      */
     fun rewriteStagedDatabase(dbFile: File, dbName: String, uriMap: Map<String, String>) {
         if (!dbFile.isFile || dbFile.length() == 0L) return
-        if (uriMap.isEmpty()) return
         val specs = dbUriSpecs[dbName] ?: return
+        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db") return
 
         SQLiteDatabase.openDatabase(
             dbFile.absolutePath,
@@ -107,36 +108,130 @@ internal object BackupDatabaseRewriter {
             db.execSQL("PRAGMA foreign_keys = OFF")
             db.beginTransaction()
             try {
-                for (spec in specs) {
-                    if (!tableExists(db, spec.table)) continue
-                    remapTableColumn(db, spec.table, spec.column, uriMap, spec.isPrimaryKeyColumn)
+                if (uriMap.isNotEmpty()) {
+                    for (spec in specs) {
+                        if (!tableExists(db, spec.table)) continue
+                        remapTableColumn(db, spec.table, spec.column, uriMap, spec.isPrimaryKeyColumn)
+                    }
+
+                    if (dbName == "face_index.db") {
+                        remapFaceIdColumn(db, "faces", "face_id", uriMap, isUniqueColumn = true)
+                        remapFaceIdColumn(db, "people", "cover_face_id", uriMap)
+                        remapFaceIdColumn(db, "clusters", "representative_face_id", uriMap)
+                        remapFaceIdColumn(db, "review_suggestions", "face_id", uriMap)
+                        remapFaceIdColumn(db, "face_feedback", "source_id", uriMap)
+                        remapFaceIdColumn(db, "face_feedback", "target_id", uriMap)
+                    }
+
+                    if (dbName == "ocr_search.db") {
+                        rebuildOcrSearchFts(db)
+                    }
+
+                    if (dbName == "emre_knowledge_graph.db") {
+                        remapKnowledgeGraphDatabase(db, uriMap)
+                    }
                 }
 
-                if (dbName == "face_index.db") {
-                    remapFaceIdColumn(db, "faces", "face_id", uriMap, isUniqueColumn = true)
-                    remapFaceIdColumn(db, "people", "cover_face_id", uriMap)
-                    remapFaceIdColumn(db, "clusters", "representative_face_id", uriMap)
-                    remapFaceIdColumn(db, "review_suggestions", "face_id", uriMap)
-                    remapFaceIdColumn(db, "face_feedback", "source_id", uriMap)
-                    remapFaceIdColumn(db, "face_feedback", "target_id", uriMap)
-                }
-
-                if (dbName == "ocr_search.db") {
-                    rebuildOcrSearchFts(db)
-                }
-
-                if (dbName == "emre_ai_metadata.db") {
+                if (dbName == "emre_ai_metadata.db" && (uriMap.isNotEmpty() || isAiSearchFtsOutOfSync(db))) {
                     rebuildAiSearchFts(db)
-                }
-
-                if (dbName == "emre_knowledge_graph.db") {
-                    remapKnowledgeGraphDatabase(db, uriMap)
                 }
 
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
                 runCatching { db.execSQL("PRAGMA foreign_keys = ON") }
+            }
+        }
+    }
+
+    /**
+     * Merges completed and newer AI analysis rows from [stagedBackupDbFile] into a copy of
+     * [liveDbFile], preserving existing device analyses not present in the backup and rebuilding
+     * `ai_search_fts` atomically.
+     */
+    internal fun mergeAiMetadataDatabase(
+        liveDbFile: File,
+        stagedBackupDbFile: File,
+        mergedOutputFile: File
+    ) {
+        liveDbFile.copyTo(mergedOutputFile, overwrite = true)
+        SQLiteDatabase.openDatabase(
+            mergedOutputFile.absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READWRITE
+        ).use { targetDb ->
+            runCatching { targetDb.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() } }
+            if (!tableExists(targetDb, "ai_media_analysis")) {
+                stagedBackupDbFile.copyTo(mergedOutputFile, overwrite = true)
+                return
+            }
+            SQLiteDatabase.openDatabase(
+                stagedBackupDbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { sourceDb ->
+                if (!tableExists(sourceDb, "ai_media_analysis")) return
+                val existingMeta = HashMap<String, Pair<String, Long>>()
+                targetDb.rawQuery(
+                    "SELECT media_uri, status, analyzed_at_millis FROM ai_media_analysis",
+                    null
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val uri = cursor.getString(0) ?: continue
+                        val status = cursor.getString(1) ?: ""
+                        val analyzedAt = cursor.getLong(2)
+                        existingMeta[uri] = status to analyzedAt
+                    }
+                }
+
+                targetDb.beginTransaction()
+                try {
+                    sourceDb.rawQuery(
+                        """
+                        SELECT media_uri, title, description, tags_json, suggested_collection,
+                               suggested_collections_json, model_used, analyzed_at_millis, status, error_message
+                        FROM ai_media_analysis
+                        """.trimIndent(),
+                        null
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val uri = cursor.getString(0) ?: continue
+                            val incomingStatus = cursor.getString(8) ?: "completed"
+                            val incomingAt = cursor.getLong(7)
+                            val current = existingMeta[uri]
+                            val shouldWrite = when {
+                                current == null -> true
+                                current.first != "completed" && incomingStatus == "completed" -> true
+                                current.first == "completed" && incomingStatus == "completed" && incomingAt > current.second -> true
+                                else -> false
+                            }
+                            if (!shouldWrite) continue
+                            val values = ContentValues().apply {
+                                put("media_uri", uri)
+                                put("title", cursor.getString(1) ?: "")
+                                put("description", cursor.getString(2) ?: "")
+                                put("tags_json", cursor.getString(3) ?: "[]")
+                                put("suggested_collection", cursor.getString(4) ?: "")
+                                put("suggested_collections_json", cursor.getString(5) ?: "[]")
+                                put("model_used", cursor.getString(6) ?: "")
+                                put("analyzed_at_millis", incomingAt)
+                                put("status", incomingStatus)
+                                if (cursor.isNull(9)) putNull("error_message") else put("error_message", cursor.getString(9))
+                            }
+                            targetDb.insertWithOnConflict(
+                                "ai_media_analysis",
+                                null,
+                                values,
+                                SQLiteDatabase.CONFLICT_REPLACE
+                            )
+                            existingMeta[uri] = incomingStatus to incomingAt
+                        }
+                    }
+                    rebuildAiSearchFts(targetDb)
+                    targetDb.setTransactionSuccessful()
+                } finally {
+                    targetDb.endTransaction()
+                }
             }
         }
     }
@@ -262,22 +357,48 @@ internal object BackupDatabaseRewriter {
         }
     }
 
-    private fun rebuildAiSearchFts(db: SQLiteDatabase) {
+    private fun isAiSearchFtsOutOfSync(db: SQLiteDatabase): Boolean {
+        if (!tableExists(db, "ai_media_analysis") || !tableExists(db, "ai_search_fts")) return false
+        val completedCount = runCatching {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM ai_media_analysis WHERE status = 'completed'",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        val ftsCount = runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM ai_search_fts", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        return completedCount != ftsCount
+    }
+
+    internal fun rebuildAiSearchFts(db: SQLiteDatabase) {
         if (!tableExists(db, "ai_media_analysis") || !tableExists(db, "ai_search_fts")) return
         runCatching {
             db.delete("ai_search_fts", null, null)
             db.rawQuery(
-                "SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json FROM ai_media_analysis",
+                "SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json FROM ai_media_analysis WHERE status = 'completed'",
                 null
             ).use { cursor ->
+                val tokenRegex = Regex("[\p{L}\p{N}]+")
                 while (cursor.moveToNext()) {
+                    val title = cursor.getString(2) ?: ""
+                    val description = cursor.getString(3) ?: ""
+                    val tags = flattenJsonArray(cursor.getString(4))
+                    val collections = flattenJsonArray(cursor.getString(5))
+                    val searchableText = "$title $tags $collections".lowercase(Locale.ROOT)
+                    val grams = tokenRegex
+                        .findAll(searchableText)
+                        .flatMap { it.value.windowed(size = 3, step = 1).asSequence() }
+                        .joinToString(" ")
                     val values = ContentValues().apply {
                         put("rowid", cursor.getLong(0))
                         put("media_uri", cursor.getString(1))
-                        put("title", cursor.getString(2) ?: "")
-                        put("description", cursor.getString(3) ?: "")
-                        put("tags_text", flattenJsonArray(cursor.getString(4)))
-                        put("collections_text", flattenJsonArray(cursor.getString(5)))
+                        put("title", title)
+                        put("description", description)
+                        put("tags", tags)
+                        put("collections", collections)
+                        put("search_grams", grams)
                     }
                     db.insert("ai_search_fts", null, values)
                 }

@@ -296,6 +296,85 @@ class IntelligenceBackupTest {
         assertEquals(setOf("Jui"), remapped.customPeopleMap["uri://new/102"])
     }
 
+    @Test
+    fun aiMetadataRewriteRebuildsFtsAndMergePreservesLiveAnalyses() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val tempDir = Files.createTempDirectory("emrebak_ai_fts_test_").toFile()
+        try {
+            val store = com.amresalehin.emregallery.ai.AiMetadataStore(ctx)
+            try {
+                store.clearAll()
+                store.saveAnalysis(
+                    com.amresalehin.emregallery.ai.AiMediaAnalysis(
+                        mediaUri = "content://media/external/images/media/old_1",
+                        title = "Golden Sunset",
+                        description = "Sunset over calm ocean waves",
+                        tags = listOf("Sunset", "Beach"),
+                        suggestedCollection = "Travel",
+                        suggestedCollections = listOf("Travel"),
+                        modelUsed = "test-model",
+                        analyzedAtMillis = 2000L
+                    )
+                )
+                store.markFailed("content://media/external/images/media/old_2", "test-model", "Timeout")
+            } finally {
+                store.close()
+            }
+
+            val liveDbPath = ctx.getDatabasePath("emre_ai_metadata.db")
+            val stagedDb = File(tempDir, "staged_ai.db")
+            liveDbPath.copyTo(stagedDb, overwrite = true)
+
+            // Remap URI and ensure ai_search_fts is rebuilt with valid columns & completed-only rows
+            BackupDatabaseRewriter.rewriteStagedDatabase(
+                dbFile = stagedDb,
+                dbName = "emre_ai_metadata.db",
+                uriMap = mapOf("content://media/external/images/media/old_1" to "content://media/external/images/media/new_1")
+            )
+
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                stagedDb.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery(
+                    "SELECT media_uri, tags, collections, search_grams FROM ai_search_fts WHERE ai_search_fts MATCH 'sunset*'",
+                    null
+                ).use { cursor ->
+                    assertTrue("Remapped AI row must be searchable in ai_search_fts", cursor.moveToFirst())
+                    assertEquals("content://media/external/images/media/new_1", cursor.getString(0))
+                    assertTrue(cursor.getString(1).contains("Sunset"))
+                    assertTrue(cursor.getString(2).contains("Travel"))
+                    assertTrue(cursor.getString(3).contains("sun"))
+                    assertFalse("Failed row must not appear in ai_search_fts", cursor.moveToNext())
+                }
+            }
+
+            // Merge staged backup into live DB: should retain both live old_1 and remapped new_1
+            val mergedDb = File(tempDir, "merged_ai.db")
+            BackupDatabaseRewriter.mergeAiMetadataDatabase(liveDbPath, stagedDb, mergedDb)
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                mergedDb.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery(
+                    "SELECT COUNT(*) FROM ai_media_analysis WHERE status = 'completed'",
+                    null
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(2, cursor.getInt(0))
+                }
+                db.rawQuery("SELECT COUNT(*) FROM ai_search_fts", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(2, cursor.getInt(0))
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun fakeMedia(
         id: Long,
         uri: String,

@@ -712,6 +712,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
             LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
             LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
+            WHERE COALESCE(sn.is_muted, 0) = 0 AND COALESCE(onode.is_muted, 0) = 0
             ORDER BY c.confidence DESC, c.observed_at_millis DESC
             LIMIT ?
             """.trimIndent(),
@@ -895,6 +896,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                         LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
                         LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
                         WHERE c.id IN ($ph)
+                          AND COALESCE(sn.is_muted, 0) = 0
+                          AND COALESCE(onode.is_muted, 0) = 0
                         ORDER BY c.confidence DESC, c.observed_at_millis DESC
                         """.trimIndent(),
                         chunk.toTypedArray()
@@ -905,8 +908,9 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
             }
         }
 
-        // Fallback LIKE scan only when FTS yields no matches (e.g., symbol/substring queries)
-        if (candidates.isEmpty()) {
+        // Fallback LIKE scan when FTS yields no matches or query contains non-ASCII scripts
+        val seenClaimIds = candidates.mapTo(HashSet(candidates.size)) { it.claim.id }
+        if (candidates.isEmpty() || qLower.any { it.code > 127 }) {
             val searchTerms = buildList {
                 add(qLower)
                 queryTokens.forEach { t ->
@@ -936,13 +940,18 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 LEFT JOIN $TABLE_EVIDENCE e ON e.id = c.evidence_id
                 LEFT JOIN $TABLE_NODES sn ON sn.id = c.subject_node_id
                 LEFT JOIN $TABLE_NODES onode ON onode.id = c.object_node_id
-                WHERE ${whereClauses.joinToString(" OR ")}
+                WHERE COALESCE(sn.is_muted, 0) = 0
+                  AND COALESCE(onode.is_muted, 0) = 0
+                  AND (${whereClauses.joinToString(" OR ")})
                 ORDER BY c.confidence DESC, c.observed_at_millis DESC
                 LIMIT ?
                 """.trimIndent(),
                 args.toTypedArray()
             ).use { c ->
-                while (c.moveToNext()) candidates.add(c.toGroundedClaim())
+                while (c.moveToNext()) {
+                    val gc = c.toGroundedClaim()
+                    if (seenClaimIds.add(gc.claim.id)) candidates.add(gc)
+                }
             }
         }
         val scored = ArrayList<Pair<GroundedClaim, Float>>()

@@ -457,8 +457,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         val knowledgeUris = knowledgeStore.getIndexedHashes(semanticProfile.knowledgeModelId).keys
                         val clipUris = semanticStore.getIndexedUris(semanticProfile.visionModelId)
                         val failedClipUris = semanticStore.getFailedUris(semanticProfile.visionModelId)
+                        val knowledgeModelInstalled = SemanticModelManager.isKnowledgeModelInstalled(context, semanticProfile)
                         val count = semanticMedia.count { item ->
-                            val hasKnowledge = item.uri in knowledgeUris
+                            val hasKnowledge = !knowledgeModelInstalled || item.uri in knowledgeUris
                             val hasVisual = item.isVideo || item.uri in clipUris || item.uri in failedClipUris
                             hasKnowledge && hasVisual
                         }
@@ -815,7 +816,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 isRunning = snap.running,
                                 isPaused = if (snap.running) snap.paused else false,
                                 processed = if (snap.total > 0) snap.processed else newLocation.processed,
-                                locatedCount = if (snap.faces >= 0) snap.faces else newLocation.locatedCount,
+                                locatedCount = if (snap.located >= 0) snap.located else newLocation.locatedCount,
                                 itemsPerMinute = ipm
                             )
                         }

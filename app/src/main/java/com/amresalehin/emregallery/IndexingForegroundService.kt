@@ -70,6 +70,7 @@ data class IndexingTaskSnapshot(
     val faces: Int = -1,
     val failed: Int = -1,
     val photosWithFaces: Int = -1,
+    val located: Int = -1,
     val stage: String = "downloading",
     val bytes: Long = 0L,
     val bytesTotal: Long = 0L,
@@ -652,6 +653,7 @@ class IndexingForegroundService : Service() {
         clusteringProcessed: Int? = null,
         clusteringTotal: Int? = null,
         photosWithFaces: Int? = null,
+        located: Int? = null,
         error: String? = KEEP_ERROR
     ) {
         val keepError = error === KEEP_ERROR
@@ -697,6 +699,7 @@ class IndexingForegroundService : Service() {
                     faces = faces ?: prev.faces,
                     failed = failed ?: prev.failed,
                     photosWithFaces = photosWithFaces ?: prev.photosWithFaces,
+                    located = located ?: prev.located,
                     stage = stage ?: prev.stage,
                     bytes = bytes ?: prev.bytes,
                     bytesTotal = bytesTotal ?: prev.bytesTotal,
@@ -765,7 +768,7 @@ class IndexingForegroundService : Service() {
         var locatedCount = cached.values.count { it.point != null }
         val doneCount = photos.size - pending.size
         val initialPaused = pauseSignalFor(TASK_LOCATION).value
-        updateState(task = TASK_LOCATION, running = true, paused = initialPaused, processed = doneCount, total = photos.size, faces = locatedCount, error = null)
+        updateState(task = TASK_LOCATION, running = true, paused = initialPaused, processed = doneCount, total = photos.size, located = locatedCount, error = null)
         postProgress("Map location indexing", "Scanning ${pending.size} photos for GPS geotags", doneCount, photos.size)
         var completed = doneCount
         for (item in pending) {
@@ -779,7 +782,7 @@ class IndexingForegroundService : Service() {
             }
             if (point != null) locatedCount++
             completed++
-            updateState(task = TASK_LOCATION, processed = completed, total = photos.size, faces = locatedCount)
+            updateState(task = TASK_LOCATION, processed = completed, total = photos.size, located = locatedCount)
             if (completed % 8 == 0 || completed == photos.size) {
                 postProgress("Map location indexing", "Scanned $completed of ${photos.size} photos · $locatedCount geotagged", completed, photos.size)
             }
@@ -939,7 +942,11 @@ class IndexingForegroundService : Service() {
 
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            // On-device ML indexing is compute, not data transfer: use specialUse on Android 14+
+            // (no 6h dataSync cap); fall back to dataSync where specialUse does not exist.
+            val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            startForeground(NOTIFICATION_ID, notification, type)
         } else startForeground(NOTIFICATION_ID, notification)
     }
 

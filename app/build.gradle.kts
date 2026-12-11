@@ -79,6 +79,18 @@ android {
         }
     }
 
+    // Real release signing: supply RELEASE_KEYSTORE_PATH / RELEASE_KEYSTORE_PASSWORD /
+    // RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD (e.g. from CI secrets). Falls back to the CI debug key.
+    val releaseKeystorePath: String? = System.getenv("RELEASE_KEYSTORE_PATH")
+    if (!releaseKeystorePath.isNullOrBlank()) {
+        signingConfigs.create("releaseReal") {
+            storeFile = file(releaseKeystorePath)
+            storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+            keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("ciDebug")
@@ -86,7 +98,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("ciDebug")
+            signingConfig = signingConfigs.findByName("releaseReal") ?: signingConfigs.getByName("ciDebug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         create("optimized") {

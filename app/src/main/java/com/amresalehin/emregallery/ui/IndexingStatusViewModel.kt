@@ -276,6 +276,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val semanticModelSnap = snapshots[IndexingForegroundService.TASK_SEMANTIC_MODEL]
             val faceSnap = snapshots[IndexingForegroundService.TASK_FACE]
             val kgSnap = snapshots[IndexingForegroundService.TASK_KNOWLEDGE]
+            val locSnap = snapshots[IndexingForegroundService.TASK_LOCATION]
+            val modelSnap = snapshots[IndexingForegroundService.TASK_MODEL]
             state.copy(
                 totalPhotos = photosCount,
                 ocr = state.ocr.copy(
@@ -319,7 +321,33 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         isPaused = if (faceSnap.running) faceSnap.paused else false,
                         processed = if (faceSnap.total > 0) faceSnap.processed else state.enteFaceFinding.processed
                     )
-                } else state.enteFaceFinding
+                } else state.enteFaceFinding,
+                location = if (locSnap != null) {
+                    state.location.copy(
+                        isRunning = locSnap.running,
+                        isPaused = if (locSnap.running) locSnap.paused else false,
+                        processed = if (locSnap.total > 0) locSnap.processed else state.location.processed,
+                        locatedCount = if (locSnap.located >= 0) locSnap.located else state.location.locatedCount
+                    )
+                } else state.location,
+                modelDownload = if (modelSnap != null && modelSnap.engineId != EnteFaceConstants.ENGINE_ID) {
+                    state.modelDownload.copy(
+                        isDownloading = modelSnap.running,
+                        isPaused = if (modelSnap.running) modelSnap.paused else false,
+                        stage = modelSnap.stage,
+                        bytesReceived = modelSnap.bytes,
+                        totalBytes = modelSnap.bytesTotal
+                    )
+                } else state.modelDownload,
+                enteModelDownload = if (modelSnap != null && modelSnap.engineId == EnteFaceConstants.ENGINE_ID) {
+                    state.enteModelDownload.copy(
+                        isDownloading = modelSnap.running,
+                        isPaused = if (modelSnap.running) modelSnap.paused else false,
+                        stage = modelSnap.stage,
+                        bytesReceived = modelSnap.bytes,
+                        totalBytes = modelSnap.bytesTotal
+                    )
+                } else state.enteModelDownload
             )
         }
     }
@@ -781,6 +809,17 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     return com.amresalehin.emregallery.face.StageProgress(s, proc, tot, pct)
                 }
 
+                fun shouldApplySnapshot(taskKey: String, snap: com.amresalehin.emregallery.IndexingTaskSnapshot): Boolean {
+                    val guarded = now < (optimisticGuardUntilByTask[taskKey] ?: 0L)
+                    if (snap.running) return true
+                    val explicitlyStopped = snap.error == "Cancelled" || prevRunningByTask[taskKey] == true
+                    if (explicitlyStopped) {
+                        optimisticGuardUntilByTask.remove(taskKey)
+                        return true
+                    }
+                    return !guarded
+                }
+
                 var anyFinished = false
                 _uiState.update { state ->
                     var newOcr = state.ocr
@@ -794,8 +833,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     var newEnteDownload = state.enteModelDownload
 
                     snapshots[IndexingForegroundService.TASK_OCR]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_OCR] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_OCR, snap)) {
                             val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - ocrStartProcessed, ocrStartTimeMillis) else 0
                             newOcr = newOcr.copy(
                                 isRunning = snap.running,
@@ -810,8 +848,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_AI]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_AI] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_AI, snap)) {
                             val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - aiStartProcessed, aiStartTimeMillis) else 0
                             newAi = newAi.copy(
                                 isRunning = snap.running,
@@ -828,8 +865,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_FACE]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_FACE] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_FACE, snap)) {
                             val detStage = parseStage(snap.detectionState, snap.detectionProcessed, snap.detectionTotal)
                             val embStage = parseStage(snap.embeddingState, snap.embeddingProcessed, snap.embeddingTotal)
                             val cluStage = parseStage(snap.clusteringState, snap.clusteringProcessed, snap.clusteringTotal)
@@ -908,8 +944,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_LOCATION]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_LOCATION] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_LOCATION, snap)) {
                             val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - locationStartProcessed, locationStartTimeMillis) else 0
                             newLocation = newLocation.copy(
                                 isRunning = snap.running,
@@ -924,8 +959,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_SEMANTIC]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_SEMANTIC, snap)) {
                             newSemantic = newSemantic.copy(
                                 isRunning = snap.running,
                                 isPaused = if (snap.running) snap.paused else false,
@@ -939,8 +973,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_SEMANTIC_MODEL]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC_MODEL] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_SEMANTIC_MODEL, snap)) {
                             newSemantic = newSemantic.copy(
                                 isDownloadingModel = snap.running,
                                 downloadBytes = snap.bytes,
@@ -953,8 +986,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_KNOWLEDGE]?.let { snap ->
-                        val guarded = now < (optimisticGuardUntilByTask[IndexingForegroundService.TASK_KNOWLEDGE] ?: 0L)
-                        if (snap.running || !guarded) {
+                        if (shouldApplySnapshot(IndexingForegroundService.TASK_KNOWLEDGE, snap)) {
                             val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - knowledgeStartProcessed, knowledgeStartTimeMillis) else 0
                             newKnowledge = newKnowledge.copy(
                                 isRunning = snap.running,

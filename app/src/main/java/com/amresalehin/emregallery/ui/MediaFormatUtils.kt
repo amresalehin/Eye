@@ -36,6 +36,48 @@ fun hasNotificationPermission(context: Context): Boolean {
     }
 }
 
+fun areAppNotificationsEnabled(context: Context): Boolean =
+    com.amresalehin.emregallery.AppNotifications.canPostNotifications(context)
+
+fun isNotificationChannelEnabled(context: Context, channelId: String): Boolean =
+    com.amresalehin.emregallery.AppNotifications.isChannelEnabled(context, channelId)
+
+fun openNotificationSettings(context: Context, channelId: String? = null) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (!channelId.isNullOrBlank()) {
+            android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channelId)
+            }
+        } else {
+            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        }
+    } else {
+        android.content.Intent(
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+    }
+    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+        val fallback = android.content.Intent(
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(fallback) }
+    }
+}
+
+fun openAppDetailsSettings(context: Context) {
+    val intent = android.content.Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}")
+    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
 fun hasAllFilesAccess(): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         android.os.Environment.isExternalStorageManager()

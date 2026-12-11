@@ -39,6 +39,8 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
     private var nextBrowserRequestId = 0L
+    private val incomingNotificationTargetRequest = mutableStateOf<NotificationTargetOpenRequest?>(null)
+    private var nextNotificationTargetRequestId = 0L
     private var pictureInPictureRequestHandler: (() -> Unit)? = null
     private var suppressNextUserLeaveAutoPip = false
 
@@ -76,6 +78,7 @@ class MainActivity : FragmentActivity() {
         registerPipControlReceiver()
         applyMaximumRefreshRate()
         handleBrowserOpenIntent(intent)
+        handleNotificationTargetIntent(intent)
 
         val preferences = PreferencesRepository.getInstance(applicationContext)
         val themeFlow = preferences.theme.catch { error ->
@@ -104,6 +107,12 @@ class MainActivity : FragmentActivity() {
                     onExternalBrowserOpenRequestConsumed = { requestId ->
                         if (incomingBrowserRequest.value?.requestId == requestId) {
                             incomingBrowserRequest.value = null
+                        }
+                    },
+                    externalNotificationTargetRequest = incomingNotificationTargetRequest.value,
+                    onExternalNotificationTargetConsumed = { requestId ->
+                        if (incomingNotificationTargetRequest.value?.requestId == requestId) {
+                            incomingNotificationTargetRequest.value = null
                         }
                     }
                 )
@@ -472,6 +481,18 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleBrowserOpenIntent(intent)
+        handleNotificationTargetIntent(intent)
+    }
+
+    private fun handleNotificationTargetIntent(intent: Intent?) {
+        if (intent?.action != AppNotifications.ACTION_OPEN_NOTIFICATION_TARGET) return
+        val target = intent.getStringExtra(AppNotifications.EXTRA_NOTIFICATION_TARGET)?.trim().orEmpty()
+        if (target.isBlank()) return
+        incomingNotificationTargetRequest.value = NotificationTargetOpenRequest(
+            requestId = ++nextNotificationTargetRequestId,
+            target = target
+        )
+        intent.removeExtra(AppNotifications.EXTRA_NOTIFICATION_TARGET)
     }
 
     private fun handleBrowserOpenIntent(intent: Intent?) {

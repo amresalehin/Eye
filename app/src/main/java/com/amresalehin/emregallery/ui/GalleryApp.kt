@@ -20,6 +20,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -34,12 +35,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.BrowserTabOpenRequest
 import com.amresalehin.emregallery.LaunchState
 import com.amresalehin.emregallery.MainActivity
+import com.amresalehin.emregallery.NotificationTargetOpenRequest
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -51,9 +57,22 @@ val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
 fun GalleryApp(
     externalBrowserOpenRequest: BrowserTabOpenRequest? = null,
     onExternalBrowserOpenRequestConsumed: ((Long) -> Unit)? = null,
+    externalNotificationTargetRequest: NotificationTargetOpenRequest? = null,
+    onExternalNotificationTargetConsumed: ((Long) -> Unit)? = null,
     viewModel: GalleryViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permissionCheckVersion by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissionCheckVersion++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val mainActivity = remember(context) { context.findMainActivity() }
     val isInPipMode = mainActivity?.isInPipMode == true
     val scope = rememberCoroutineScope()
@@ -75,6 +94,31 @@ fun GalleryApp(
         val request = externalBrowserOpenRequest ?: return@LaunchedEffect
         viewModel.navigation.openBrowser(request.url)
         onExternalBrowserOpenRequestConsumed?.invoke(request.requestId)
+    }
+
+    LaunchedEffect(externalNotificationTargetRequest?.requestId) {
+        val request = externalNotificationTargetRequest ?: return@LaunchedEffect
+        when (request.target) {
+            AppNotifications.TARGET_INDEXING_STATUS -> {
+                viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
+            }
+            AppNotifications.TARGET_DOWNLOAD_ACTIVITY -> {
+                viewModel.navigation.navigateTo(
+                    dest = Destination.MEDIA_INBOX,
+                    newInboxInitialViewMode = DownloaderViewMode.ACTIVITY_PAGE
+                )
+            }
+            AppNotifications.TARGET_BACKUP_RESTORE -> {
+                viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
+            }
+            AppNotifications.TARGET_OCR_SETTINGS -> {
+                viewModel.navigation.navigateTo(Destination.OCR_SETTINGS)
+            }
+            AppNotifications.TARGET_LOCKED_FOLDER -> {
+                viewModel.navigation.navigateTo(Destination.LOCKED_FOLDER)
+            }
+        }
+        onExternalNotificationTargetConsumed?.invoke(request.requestId)
     }
 
     MediaStoreObserverEffect(
@@ -146,9 +190,9 @@ fun GalleryApp(
         return
     }
 
-    val hasMediaPerm = hasMediaPermission(context)
-    val hasNotifPerm = hasNotificationPermission(context)
-    val hasAllFilesPerm = hasAllFilesAccess()
+    val hasMediaPerm = remember(context, permissionCheckVersion) { hasMediaPermission(context) }
+    val hasNotifPerm = remember(context, permissionCheckVersion) { hasNotificationPermission(context) }
+    val hasAllFilesPerm = remember(permissionCheckVersion) { hasAllFilesAccess() }
     val allRequiredPermissions = hasMediaPerm &&
         (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotifPerm) &&
         hasAllFilesPerm

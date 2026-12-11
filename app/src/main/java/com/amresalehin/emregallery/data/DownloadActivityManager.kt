@@ -481,8 +481,14 @@ object DownloadActivityManager {
         val current = _activities.value
         val index = current.indexOfFirst { it.id == itemId }
         if (index >= 0) {
+            val existing = current[index]
+            if (existing.status == DownloadActivityStatus.PAUSED ||
+                existing.status == DownloadActivityStatus.FINISHED ||
+                existing.errorMessage == "Cancelled by user"
+            ) {
+                return
+            }
             val updated = current.toMutableList()
-            val existing = updated[index]
             updated[index] = existing.copy(
                 status = DownloadActivityStatus.DOWNLOADING,
                 progress = progress.coerceIn(0f, 1f),
@@ -517,6 +523,12 @@ object DownloadActivityManager {
             )
         }
         _activities.value = current
+        appContext?.let { ctx ->
+            com.amresalehin.emregallery.AppNotifications.safeCancel(
+                ctx,
+                com.amresalehin.emregallery.AppNotifications.downloadNotificationId(itemId)
+            )
+        }
         persistActivities(immediate = true)
         syncWithInboxRepository()
     }
@@ -724,14 +736,60 @@ object DownloadActivityManager {
                     DownloadQueueManager.cancelDownload(context, UUID.fromString(wId))
                 }
             }
-            current[index] = existing.copy(
+            runCatching {
+                androidx.work.WorkManager.getInstance(context.applicationContext)
+                    .cancelAllWorkByTag("item_$itemId")
+            }
+            val pausedItem = existing.copy(
                 status = DownloadActivityStatus.PAUSED,
+                speedBytesPerSec = 0L,
+                nextRetryTimestampMillis = null,
+                retryDelaySeconds = null
+            )
+            current[index] = pausedItem
+            _activities.value = current
+            persistActivities(immediate = true)
+            com.amresalehin.emregallery.AppNotifications.showPausedDownloadNotification(
+                context = context,
+                itemId = pausedItem.id,
+                title = pausedItem.title,
+                bytesRead = pausedItem.bytesRead,
+                totalBytes = pausedItem.totalBytes
+            )
+        }
+    }
+
+    fun cancelDownload(context: Context, itemId: String) {
+        activeRetryJobs[itemId]?.cancel()
+        activeRetryJobs.remove(itemId)
+        val current = _activities.value.toMutableList()
+        val index = current.indexOfFirst { it.id == itemId }
+        if (index >= 0) {
+            val existing = current[index]
+            existing.workId?.let { wId ->
+                runCatching {
+                    DownloadQueueManager.cancelDownload(context, UUID.fromString(wId))
+                }
+            }
+            current[index] = existing.copy(
+                status = DownloadActivityStatus.FAILED,
+                speedBytesPerSec = 0L,
+                errorMessage = "Cancelled by user",
                 nextRetryTimestampMillis = null,
                 retryDelaySeconds = null
             )
             _activities.value = current
-            persistActivities()
+            persistActivities(immediate = true)
         }
+        runCatching {
+            androidx.work.WorkManager.getInstance(context.applicationContext)
+                .cancelAllWorkByTag("item_$itemId")
+        }
+        DownloadQueueManager.markDownloadCompleted(itemId)
+        com.amresalehin.emregallery.AppNotifications.safeCancel(
+            context,
+            com.amresalehin.emregallery.AppNotifications.downloadNotificationId(itemId)
+        )
     }
 
     fun resumeDownload(context: Context, itemId: String) {
@@ -801,6 +859,12 @@ object DownloadActivityManager {
         val removed = current.filter { it.id == itemId }
         current.removeAll { it.id == itemId }
         _activities.value = current
+        appContext?.let { ctx ->
+            com.amresalehin.emregallery.AppNotifications.safeCancel(
+                ctx,
+                com.amresalehin.emregallery.AppNotifications.downloadNotificationId(itemId)
+            )
+        }
         persistActivities(immediate = true)
         deleteManagedThumbnailsAsync(removed)
     }
@@ -817,8 +881,13 @@ object DownloadActivityManager {
                 current[i].status == DownloadActivityStatus.RETRYING ||
                 current[i].status == DownloadActivityStatus.PAUSED
             ) {
+                com.amresalehin.emregallery.AppNotifications.safeCancel(
+                    context,
+                    com.amresalehin.emregallery.AppNotifications.downloadNotificationId(current[i].id)
+                )
                 current[i] = current[i].copy(
                     status = DownloadActivityStatus.FAILED,
+                    speedBytesPerSec = 0L,
                     errorMessage = "Cancelled by user",
                     nextRetryTimestampMillis = null,
                     retryDelaySeconds = null

@@ -1,21 +1,20 @@
 package com.amresalehin.emregallery.data
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.Notification
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.amresalehin.emregallery.AppNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import kotlin.math.abs
 
 /**
  * Persistent background downloader worker powered by Android Jetpack WorkManager.
@@ -28,44 +27,46 @@ class MediaDownloadWorker(
     workerParams: WorkerParameters
 ) : CoroutineWorker(appContext, workerParams) {
 
-    private fun getWorkerNotificationId(key: String): Int {
-        return 4001 + ((key.hashCode() and 0x7fffffff) % 50000)
-    }
+    private fun resolveItemId(): String =
+        inputData.getString(KEY_ITEM_ID)?.takeIf { it.isNotBlank() } ?: id.toString()
+
+    private fun getWorkerNotificationId(key: String): Int =
+        AppNotifications.downloadNotificationId(key)
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
-        val itemId = inputData.getString(KEY_ITEM_ID) ?: id.toString()
-        val title = inputData.getString(KEY_TITLE) ?: inputData.getString(KEY_FILE_NAME) ?: "Media"
-        return createSilentForegroundInfo(title, getWorkerNotificationId(itemId))
+        val itemId = resolveItemId()
+        val title = inputData.getString(KEY_TITLE) ?: inputData.getString(KEY_FILE_NAME) ?: "Download"
+        return createForegroundInfo(
+            itemId = itemId,
+            title = title,
+            notificationId = getWorkerNotificationId(itemId),
+            progressPercent = -1,
+            detailText = "Starting…"
+        )
     }
 
-    private fun createSilentForegroundInfo(title: String, notificationId: Int): ForegroundInfo {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val notificationManager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (notificationManager.getNotificationChannel(SILENT_CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    SILENT_CHANNEL_ID,
-                    "Media Downloads",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Silent background media downloads"
-                    setSound(null, null)
-                    enableVibration(false)
-                    setShowBadge(false)
-                }
-                notificationManager.createNotificationChannel(channel)
-            }
-        }
+    private fun buildDownloadNotification(
+        itemId: String,
+        title: String,
+        progressPercent: Int,
+        detailText: String
+    ): Notification = AppNotifications.buildDownloadNotification(
+        context = applicationContext,
+        itemId = itemId,
+        title = title,
+        progressPercent = progressPercent,
+        detailText = detailText,
+        paused = false
+    )
 
-        val notification = NotificationCompat.Builder(applicationContext, SILENT_CHANNEL_ID)
-            .setContentTitle("Downloading media")
-            .setContentText(title)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setSilent(true)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .build()
-
+    private fun createForegroundInfo(
+        itemId: String,
+        title: String,
+        notificationId: Int,
+        progressPercent: Int,
+        detailText: String
+    ): ForegroundInfo {
+        val notification = buildDownloadNotification(itemId, title, progressPercent, detailText)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -77,7 +78,8 @@ class MediaDownloadWorker(
         val mediaUrl = inputData.getString(KEY_MEDIA_URL) ?: return@withContext Result.failure()
         val fileName = inputData.getString(KEY_FILE_NAME) ?: "media_${System.currentTimeMillis()}"
         val referer = inputData.getString(KEY_REFERER)
-        val itemId = inputData.getString(KEY_ITEM_ID) ?: "item_${System.currentTimeMillis()}"
+        val itemId = resolveItemId()
+        val notificationId = getWorkerNotificationId(itemId)
         val title = inputData.getString(KEY_TITLE) ?: fileName
         val isVideo = inputData.getBoolean(KEY_IS_VIDEO, false)
         val isAudio = inputData.getBoolean(KEY_IS_AUDIO, false)
@@ -125,13 +127,18 @@ class MediaDownloadWorker(
             stackTitle = stackTitle
         )
 
+        var isForegroundActive = false
         try {
-            setForeground(getForegroundInfo())
+            setForeground(createForegroundInfo(itemId, title, notificationId, -1, "Starting…"))
+            isForegroundActive = true
         } catch (e: Exception) {
             Log.w(TAG, "Could not set silent foreground service notification: ${e.message}")
         }
 
         setProgress(workDataOf(KEY_PROGRESS to 0.05f, KEY_STATUS to "Initializing download for $title..."))
+
+        var lastNotifUpdateMs = 0L
+        var lastNotifPct = -2
 
         fun reportLiveProgress(bytesRead: Long, totalBytes: Long, speedBytesPerSec: Long) {
             val pct = if (totalBytes > 0) (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0.05f, 0.99f) else 0.5f
@@ -144,6 +151,23 @@ class MediaDownloadWorker(
                     KEY_STATUS to "Downloading $title (${bytesRead / 1024} KB)"
                 )
             )
+            val currentStatus = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }?.status
+            val stillDownloading = currentStatus == null || currentStatus == DownloadActivityStatus.DOWNLOADING
+            if (!isStopped && isForegroundActive && stillDownloading) {
+                val now = SystemClock.elapsedRealtime()
+                val pctInt = if (totalBytes > 0L) ((bytesRead * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                val pctDelta = if (pctInt >= 0 && lastNotifPct >= 0) kotlin.math.abs(pctInt - lastNotifPct) else 0
+                if (now - lastNotifUpdateMs >= NOTIFICATION_THROTTLE_MS || pctDelta >= 5 || (lastNotifPct < 0 && pctInt >= 0)) {
+                    lastNotifUpdateMs = now
+                    lastNotifPct = pctInt
+                    val detail = AppNotifications.formatDownloadDetail(bytesRead, totalBytes, speedBytesPerSec)
+                    AppNotifications.safeNotify(
+                        applicationContext,
+                        notificationId,
+                        buildDownloadNotification(itemId, title, pctInt, detail)
+                    )
+                }
+            }
         }
 
         try {
@@ -277,6 +301,37 @@ class MediaDownloadWorker(
             }
             Result.failure(workDataOf(KEY_ERROR to err))
         } finally {
+            val latest = DownloadActivityManager.activities.value.firstOrNull { it.id == itemId }
+            when {
+                latest?.status == DownloadActivityStatus.PAUSED -> {
+                    AppNotifications.showPausedDownloadNotification(
+                        context = applicationContext,
+                        itemId = latest.id,
+                        title = latest.title,
+                        bytesRead = latest.bytesRead,
+                        totalBytes = latest.totalBytes
+                    )
+                }
+                latest?.status == DownloadActivityStatus.FINISHED -> {
+                    AppNotifications.showDownloadCompletedNotification(
+                        context = applicationContext,
+                        itemId = latest.id,
+                        title = latest.title,
+                        sizeBytes = latest.sizeBytes
+                    )
+                }
+                latest?.status == DownloadActivityStatus.FAILED &&
+                    latest.errorMessage != "Cancelled by user" -> {
+                    AppNotifications.showDownloadFailedNotification(
+                        context = applicationContext,
+                        itemId = latest.id,
+                        title = latest.title
+                    )
+                }
+                else -> {
+                    AppNotifications.safeCancel(applicationContext, notificationId)
+                }
+            }
             DownloadQueueManager.markDownloadCompleted(itemId)
         }
     }
@@ -314,7 +369,8 @@ class MediaDownloadWorker(
         const val KEY_SIZE_BYTES = "size_bytes"
         const val KEY_ERROR = "error"
 
-        const val SILENT_CHANNEL_ID = "media_download_silent_channel"
-        const val NOTIFICATION_ID = 4001
+        const val SILENT_CHANNEL_ID = AppNotifications.CHANNEL_DOWNLOADS
+        const val NOTIFICATION_ID = AppNotifications.DOWNLOAD_NOTIFICATION_ID_BASE
+        private const val NOTIFICATION_THROTTLE_MS = 450L
     }
 }

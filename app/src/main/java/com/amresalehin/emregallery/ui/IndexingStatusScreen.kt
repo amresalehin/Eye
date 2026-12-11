@@ -2,8 +2,11 @@ package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import android.Manifest
-import android.content.pm.PackageManager
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
+import androidx.core.app.ActivityCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -15,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -24,9 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.AppNotifications
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.*
 import androidx.compose.ui.text.font.FontWeight
@@ -89,19 +96,51 @@ fun IndexingStatusScreen(
             .sortedByDescending { it.photoCount }
     }
 
-    // Request notification permission on Android 13+ (POST_NOTIFICATIONS)
+    // Keep indexing notification permission & channel status synchronized with system settings
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var indexingNotificationsEnabled by remember {
+        mutableStateOf(isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING))
+    }
+    var notificationRequestedInScreen by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Permission result is reflected by Android notification settings. */ }
+    ) {
+        notificationRequestedInScreen = true
+        indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
+    }
 
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    fun enableIndexingNotifications() {
+        val hasPerm = hasNotificationPermission(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPerm) {
+            var cur: Context = context
+            var hostActivity: Activity? = null
+            while (cur is ContextWrapper) {
+                if (cur is Activity) {
+                    hostActivity = cur
+                    break
+                }
+                cur = cur.baseContext
+            }
+            val permanentlyDenied = notificationRequestedInScreen && hostActivity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(hostActivity, Manifest.permission.POST_NOTIFICATIONS)
+            if (permanentlyDenied) {
+                openNotificationSettings(context)
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            openNotificationSettings(context, AppNotifications.CHANNEL_INDEXING)
         }
     }
 
@@ -133,6 +172,53 @@ fun IndexingStatusScreen(
         ) {
             Spacer(Modifier.statusBarsPadding())
             Spacer(Modifier.height(56.dp))
+
+            if (!indexingNotificationsEnabled) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                    color = cardBackground,
+                    border = cardBorder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Notifications,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Notifications off",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Enable for progress and quick controls",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = ::enableIndexingNotifications,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Text("Enable", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
 
             // 1. OCR Indexing & Configuration Card
             OcrIndexingCard(

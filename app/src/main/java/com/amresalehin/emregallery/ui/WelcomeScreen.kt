@@ -1,10 +1,14 @@
 package com.amresalehin.emregallery.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,6 +88,17 @@ fun WelcomeScreen(
     var notificationGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
     var permissionSequenceActive by remember { mutableStateOf(false) }
+    var notificationRequestedOnce by remember { mutableStateOf(false) }
+    var mediaRequestedOnce by remember { mutableStateOf(false) }
+
+    fun findHostActivity(ctx: Context): Activity? {
+        var current = ctx
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
+    }
 
     BackHandler(enabled = currentStep > 0) {
         currentStep--
@@ -105,6 +120,7 @@ fun WelcomeScreen(
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        mediaRequestedOnce = true
         mediaGranted = hasMediaPermission(context)
         if (!mediaGranted) permissionSequenceActive = false
     }
@@ -112,8 +128,9 @@ fun WelcomeScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        notificationGranted = isGranted
-        if (!isGranted) permissionSequenceActive = false
+        notificationRequestedOnce = true
+        notificationGranted = isGranted || hasNotificationPermission(context)
+        if (!notificationGranted) permissionSequenceActive = false
     }
 
     val allFilesLauncher = rememberLauncherForActivityResult(
@@ -138,14 +155,36 @@ fun WelcomeScreen(
                 Manifest.permission.READ_EXTERNAL_STORAGE
             )
         }
-        mediaPermissionLauncher.launch(permissions)
+        val activity = findHostActivity(context)
+        val primaryPerm = permissions.first()
+        val permanentlyDenied = mediaRequestedOnce && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, primaryPerm)
+        if (permanentlyDenied) {
+            permissionSequenceActive = false
+            openAppDetailsSettings(context)
+        } else {
+            mediaPermissionLauncher.launch(permissions)
+        }
     }
 
     fun requestNotifications() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val activity = findHostActivity(context)
+            val permanentlyDenied = notificationRequestedOnce && activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+            if (permanentlyDenied) {
+                permissionSequenceActive = false
+                openNotificationSettings(context)
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         } else {
-            notificationGranted = true
+            if (!areAppNotificationsEnabled(context)) {
+                permissionSequenceActive = false
+                openNotificationSettings(context)
+            } else {
+                notificationGranted = true
+            }
         }
     }
 
@@ -336,7 +375,7 @@ fun WelcomeScreen(
                             icon = Icons.Outlined.Photo,
                             title = "Photos and videos",
                             isGranted = mediaGranted,
-                            onClick = { permissionSequenceActive = true },
+                            onClick = { if (!mediaGranted) requestMedia() },
                             testTag = "welcome_permission_media"
                         )
 
@@ -347,7 +386,7 @@ fun WelcomeScreen(
                             icon = Icons.Outlined.Notifications,
                             title = "Notifications",
                             isGranted = notificationGranted,
-                            onClick = { permissionSequenceActive = true },
+                            onClick = { if (!notificationGranted) requestNotifications() },
                             testTag = "welcome_permission_notifications"
                         )
 
@@ -358,7 +397,7 @@ fun WelcomeScreen(
                             icon = Icons.Outlined.FolderCopy,
                             title = "All files access",
                             isGranted = allFilesGranted,
-                            onClick = { permissionSequenceActive = true },
+                            onClick = { if (!allFilesGranted) requestAllFiles() },
                             testTag = "welcome_permission_all_files"
                         )
 

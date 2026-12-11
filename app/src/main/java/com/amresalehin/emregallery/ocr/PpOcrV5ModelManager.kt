@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ocr
 
 import android.content.Context
+import com.amresalehin.emregallery.AppNotifications
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -205,42 +206,99 @@ object PpOcrV5ModelManager {
         onProgress: ((String) -> Unit)? = null
     ) {
         synchronized(prepareLock) {
-            val dir = getStorageDir(context)
+            val appCtx = context.applicationContext
+            val dir = getStorageDir(appCtx)
             if (!dir.exists() && !dir.mkdirs()) {
                 error("Could not create PP-OCRv5 storage directory.")
             }
-            if (!isCoreInstalled(context)) {
-                onProgress?.invoke("Preparing PP-OCRv5 detector…")
-                ensureSingleFile(
-                    context = context,
-                    fileName = DET_MODEL_FILE,
-                    destination = detModelFile(context),
-                    minBytes = MIN_ONNX_BYTES,
-                    candidateUrls = resolveDetCandidateUrls(context)
+            val missingCore = !isCoreInstalled(appCtx)
+            val missingCls = !isClsInstalled(appCtx)
+            val distinctFamilies = packs.map { it.modelFamily }.distinct()
+            val missingFamilies = distinctFamilies.filterNot { isFamilyInstalled(appCtx, it) }
+            val totalSteps = (if (missingCore) 1 else 0) + (if (missingCls) 1 else 0) + missingFamilies.size
+            val notifId = AppNotifications.modelDownloadNotificationId("ppocrv5")
+            val openIntent = AppNotifications.createOpenOcrSettingsPendingIntent(appCtx)
+            var completedSteps = 0
+
+            fun notifyStep(detail: String) {
+                if (totalSteps <= 0) return
+                val pct = ((completedSteps * 100) / totalSteps).coerceIn(0, 99)
+                AppNotifications.showTaskProgressNotification(
+                    context = appCtx,
+                    channelId = AppNotifications.CHANNEL_DOWNLOADS,
+                    notificationId = notifId,
+                    title = "PP-OCRv5",
+                    detailText = detail,
+                    progressPercent = pct,
+                    contentIntent = openIntent
                 )
             }
-            if (!isClsInstalled(context)) {
-                runCatching {
-                    onProgress?.invoke("Preparing orientation classifier…")
+
+            try {
+                if (missingCore) {
+                    onProgress?.invoke("Preparing PP-OCRv5 detector…")
+                    notifyStep("Downloading detector…")
                     ensureSingleFile(
-                        context = context,
-                        fileName = CLS_MODEL_FILE,
-                        destination = clsModelFile(context),
+                        context = appCtx,
+                        fileName = DET_MODEL_FILE,
+                        destination = detModelFile(appCtx),
                         minBytes = MIN_ONNX_BYTES,
-                        candidateUrls = resolveClsCandidateUrls(context)
+                        candidateUrls = resolveDetCandidateUrls(appCtx)
+                    )
+                    completedSteps++
+                }
+                if (missingCls) {
+                    runCatching {
+                        onProgress?.invoke("Preparing orientation classifier…")
+                        notifyStep("Downloading classifier…")
+                        ensureSingleFile(
+                            context = appCtx,
+                            fileName = CLS_MODEL_FILE,
+                            destination = clsModelFile(appCtx),
+                            minBytes = MIN_ONNX_BYTES,
+                            candidateUrls = resolveClsCandidateUrls(appCtx)
+                        )
+                    }
+                    completedSteps++
+                }
+                var installedAny = false
+                for (family in missingFamilies) {
+                    if (!isFamilyInstalled(appCtx, family)) {
+                        onProgress?.invoke("Installing ${family.modelName}…")
+                        notifyStep("Downloading ${family.modelName}…")
+                        ensureFamilyFiles(appCtx, family)
+                        installedAny = true
+                    }
+                    completedSteps++
+                }
+                if (installedAny) {
+                    OcrSyncEvents.notifyModelInventoryChanged()
+                }
+                if (totalSteps > 0) {
+                    AppNotifications.showTaskResultNotification(
+                        context = appCtx,
+                        channelId = AppNotifications.CHANNEL_DOWNLOADS,
+                        notificationId = notifId,
+                        title = "PP-OCRv5",
+                        detailText = "Models ready",
+                        contentIntent = openIntent
                     )
                 }
-            }
-            var installedAny = false
-            for (family in packs.map { it.modelFamily }.distinct()) {
-                if (!isFamilyInstalled(context, family)) {
-                    onProgress?.invoke("Installing ${family.modelName}…")
-                    ensureFamilyFiles(context, family)
-                    installedAny = true
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                if (totalSteps > 0) AppNotifications.safeCancel(appCtx, notifId)
+                throw ce
+            } catch (t: Throwable) {
+                if (totalSteps > 0) {
+                    AppNotifications.showTaskResultNotification(
+                        context = appCtx,
+                        channelId = AppNotifications.CHANNEL_DOWNLOADS,
+                        notificationId = notifId,
+                        title = "PP-OCRv5",
+                        detailText = "Download failed",
+                        contentIntent = openIntent
+                    )
                 }
-            }
-            if (installedAny) {
-                OcrSyncEvents.notifyModelInventoryChanged()
+                throw t
             }
         }
     }

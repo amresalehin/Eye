@@ -52,6 +52,8 @@ class GalleryApplication : Application() {
         super.onCreate()
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.
         LaunchState.warm(this)
+        // Register notification channels upfront so Android Settings and workers share consistent channels.
+        AppNotifications.ensureChannels(this)
         // Clear any stale KEY_RUNNING=true persisted before a prior process death.
         IndexingForegroundService.clearStaleRunningState(this)
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager

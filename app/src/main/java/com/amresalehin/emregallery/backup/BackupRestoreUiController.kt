@@ -2,7 +2,9 @@ package com.amresalehin.emregallery.backup
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.text.format.Formatter
+import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +71,51 @@ object BackupRestoreUiController {
 
     private var summaryJob: Job? = null
     private var operationJob: Job? = null
+    private const val NOTIFICATION_THROTTLE_MS = 450L
+    private var lastNotificationMs = 0L
+
+    fun cancelActiveOperation(context: Context) {
+        val appCtx = context.applicationContext
+        operationJob?.cancel()
+        operationJob = null
+        _uiState.update {
+            it.copy(
+                activeOperation = null,
+                progress = null,
+                statusMessage = null,
+                errorMessage = "Cancelled"
+            )
+        }
+        AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
+    }
+
+    private fun postBackupProgress(context: Context, title: String, stage: String, fraction: Float, force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastNotificationMs < NOTIFICATION_THROTTLE_MS) return
+        lastNotificationMs = now
+        val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+        AppNotifications.showTaskProgressNotification(
+            context = context,
+            channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+            notificationId = AppNotifications.BACKUP_NOTIFICATION_ID,
+            title = title,
+            detailText = stage.removeSuffix("…").trim().ifBlank { "Working…" },
+            progressPercent = pct,
+            contentIntent = AppNotifications.createOpenBackupRestorePendingIntent(context),
+            cancelIntent = AppNotifications.createBackupCancelPendingIntent(context)
+        )
+    }
+
+    private fun postBackupResult(context: Context, title: String, detail: String) {
+        AppNotifications.showTaskResultNotification(
+            context = context,
+            channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+            notificationId = AppNotifications.BACKUP_NOTIFICATION_ID,
+            title = title,
+            detailText = detail,
+            contentIntent = AppNotifications.createOpenBackupRestorePendingIntent(context)
+        )
+    }
 
     fun refreshSummary(context: Context) {
         if (summaryJob?.isActive == true) return
@@ -206,6 +253,7 @@ object BackupRestoreUiController {
             )
         }
 
+        postBackupProgress(appCtx, "Backup", "Preparing…", 0.05f, force = true)
         operationJob = scope.launch {
             try {
                 val result = IntelligenceBackupManager.exportBackup(
@@ -218,6 +266,7 @@ object BackupRestoreUiController {
                     ),
                     onProgress = { p ->
                         _uiState.update { it.copy(progress = p) }
+                        postBackupProgress(appCtx, "Backup", p.stage, p.fraction)
                     }
                 )
                 val sizeText = Formatter.formatShortFileSize(appCtx, result.bytesWritten)
@@ -231,18 +280,22 @@ object BackupRestoreUiController {
                         errorMessage = null
                     )
                 }
+                postBackupResult(appCtx, "Backup complete", "$sizeText$lockNote")
                 if (result.encrypted) {
                     runCatching { onEncryptedExportSucceeded() }
                 }
             } catch (ce: CancellationException) {
+                AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
                 _uiState.update { it.copy(activeOperation = null, progress = null) }
                 throw ce
             } catch (t: Throwable) {
+                val err = t.message ?: "Failed to export backup."
+                postBackupResult(appCtx, "Backup failed", AppNotifications.trimTitle(err, 60))
                 _uiState.update {
                     it.copy(
                         activeOperation = null,
                         progress = null,
-                        errorMessage = t.message ?: "Failed to export backup."
+                        errorMessage = err
                     )
                 }
             }
@@ -417,6 +470,7 @@ object BackupRestoreUiController {
             )
         }
 
+        postBackupProgress(appCtx, "Restore", "Preparing…", 0.05f, force = true)
         operationJob = scope.launch {
             try {
                 val res = IntelligenceBackupManager.restoreBackup(
@@ -428,6 +482,7 @@ object BackupRestoreUiController {
                     selectedCategories = catsToRestore,
                     onProgress = { p ->
                         _uiState.update { it.copy(progress = p) }
+                        postBackupProgress(appCtx, "Restore", p.stage, p.fraction)
                     }
                 )
                 val msg = formatRestoreSuccessMessage(res)
@@ -439,17 +494,22 @@ object BackupRestoreUiController {
                         errorMessage = null
                     )
                 }
+                val matchedTotal = res.exactMatches + res.remappedMatches
+                postBackupResult(appCtx, "Restore complete", "$matchedTotal matched")
                 refreshSummary(appCtx)
                 runCatching { onRestoreComplete() }
             } catch (ce: CancellationException) {
+                AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
                 _uiState.update { it.copy(activeOperation = null, progress = null) }
                 throw ce
             } catch (t: Throwable) {
+                val err = t.message ?: "Restore failed."
+                postBackupResult(appCtx, "Restore failed", AppNotifications.trimTitle(err, 60))
                 _uiState.update {
                     it.copy(
                         activeOperation = null,
                         progress = null,
-                        errorMessage = t.message ?: "Restore failed."
+                        errorMessage = err
                     )
                 }
             }

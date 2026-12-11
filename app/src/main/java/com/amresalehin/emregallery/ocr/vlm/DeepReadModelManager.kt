@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ocr.vlm
 
 import android.content.Context
+import android.os.SystemClock
+import com.amresalehin.emregallery.AppNotifications
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -109,23 +111,81 @@ object DeepReadModelManager {
         model: DeepReadModel,
         onProgress: ((downloadedBytes: Long, totalBytes: Long, stage: String) -> Unit)? = null
     ) {
-        val dir = getModelDir(context, model)
+        val appCtx = context.applicationContext
+        val dir = getModelDir(appCtx, model)
         if (!dir.exists() && !dir.mkdirs()) {
             error("Could not create Deep Read model directory.")
         }
-        downloadFile(
-            urlString = "${model.defaultBaseUrl}/${model.mmprojFileName}",
-            destination = mmprojFile(context, model),
-            stageLabel = "Downloading vision projector (${model.shortName})…",
-            onProgress = onProgress
-        )
-        downloadFile(
-            urlString = "${model.defaultBaseUrl}/${model.ggufFileName}",
-            destination = ggufFile(context, model),
-            stageLabel = "Downloading ${model.title}…",
-            onProgress = onProgress
-        )
-        com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+        val notifId = AppNotifications.modelDownloadNotificationId("deep_read_${model.id}")
+        val openIntent = AppNotifications.createOpenOcrSettingsPendingIntent(appCtx)
+        var lastNotifMs = 0L
+
+        fun notifyModelProgress(downloadedBytes: Long, totalBytes: Long, force: Boolean = false) {
+            val now = SystemClock.elapsedRealtime()
+            if (!force && now - lastNotifMs < 450L) return
+            lastNotifMs = now
+            val pct = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+            val detail = AppNotifications.formatDownloadDetail(downloadedBytes, totalBytes)
+            AppNotifications.showTaskProgressNotification(
+                context = appCtx,
+                channelId = AppNotifications.CHANNEL_DOWNLOADS,
+                notificationId = notifId,
+                title = model.shortName,
+                detailText = detail,
+                progressPercent = pct,
+                contentIntent = openIntent
+            )
+        }
+
+        val combinedProgress: (Long, Long, String) -> Unit = { downloaded, total, stage ->
+            notifyModelProgress(downloaded, total)
+            onProgress?.invoke(downloaded, total, stage)
+        }
+
+        val needsDownload = !isModelInstalled(appCtx, model)
+        if (needsDownload) {
+            notifyModelProgress(0L, 0L, force = true)
+        }
+        try {
+            downloadFile(
+                urlString = "${model.defaultBaseUrl}/${model.mmprojFileName}",
+                destination = mmprojFile(appCtx, model),
+                stageLabel = "Downloading vision projector (${model.shortName})…",
+                onProgress = combinedProgress
+            )
+            downloadFile(
+                urlString = "${model.defaultBaseUrl}/${model.ggufFileName}",
+                destination = ggufFile(appCtx, model),
+                stageLabel = "Downloading ${model.title}…",
+                onProgress = combinedProgress
+            )
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+            if (needsDownload) {
+                AppNotifications.showTaskResultNotification(
+                    context = appCtx,
+                    channelId = AppNotifications.CHANNEL_DOWNLOADS,
+                    notificationId = notifId,
+                    title = model.shortName,
+                    detailText = "Model ready",
+                    contentIntent = openIntent
+                )
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            AppNotifications.safeCancel(appCtx, notifId)
+            throw ce
+        } catch (t: Throwable) {
+            if (needsDownload) {
+                AppNotifications.showTaskResultNotification(
+                    context = appCtx,
+                    channelId = AppNotifications.CHANNEL_DOWNLOADS,
+                    notificationId = notifId,
+                    title = model.shortName,
+                    detailText = "Download failed",
+                    contentIntent = openIntent
+                )
+            }
+            throw t
+        }
     }
 
     fun deleteModel(context: Context, model: DeepReadModel): Boolean {

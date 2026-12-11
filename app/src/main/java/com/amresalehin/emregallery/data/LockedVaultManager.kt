@@ -7,7 +7,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
+import com.amresalehin.emregallery.AppNotifications
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -238,8 +240,22 @@ class LockedVaultManager(private val context: Context) {
             val currentVaultRecords = readVaultRecords().toMutableList()
             val lockedList = mutableListOf<MediaItem>()
             val pendingDeleteSourceUris = mutableListOf<String>()
+            val showNotif = items.size >= 3
+            val openVaultIntent = if (showNotif) AppNotifications.createOpenLockedFolderPendingIntent(context) else null
+            var lastNotifMs = 0L
+            if (showNotif && openVaultIntent != null) {
+                AppNotifications.showTaskProgressNotification(
+                    context = context,
+                    channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+                    notificationId = AppNotifications.VAULT_NOTIFICATION_ID,
+                    title = "Vault",
+                    detailText = "Locking · 0 / ${items.size}",
+                    progressPercent = 0,
+                    contentIntent = openVaultIntent
+                )
+            }
 
-            for (item in items) {
+            for ((idx, item) in items.withIndex()) {
                 var destFile: File? = null
                 var thumbFile: File? = null
                 var savedToMetadata = false
@@ -289,6 +305,7 @@ class LockedVaultManager(private val context: Context) {
                         runCatching { destFile?.delete() }
                         runCatching { thumbFile?.delete() }
                     }
+                    if (showNotif) AppNotifications.safeCancel(context, AppNotifications.VAULT_NOTIFICATION_ID)
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to lock item id=${item.id}", e)
@@ -297,8 +314,35 @@ class LockedVaultManager(private val context: Context) {
                         runCatching { thumbFile?.delete() }
                     }
                 }
+                if (showNotif && openVaultIntent != null) {
+                    val done = idx + 1
+                    val now = SystemClock.elapsedRealtime()
+                    if (done == items.size || now - lastNotifMs >= 450L) {
+                        lastNotifMs = now
+                        val pct = ((done * 100) / items.size).coerceIn(0, 100)
+                        AppNotifications.showTaskProgressNotification(
+                            context = context,
+                            channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+                            notificationId = AppNotifications.VAULT_NOTIFICATION_ID,
+                            title = "Vault",
+                            detailText = "Locking · $done / ${items.size}",
+                            progressPercent = pct,
+                            contentIntent = openVaultIntent
+                        )
+                    }
+                }
             }
 
+            if (showNotif && openVaultIntent != null) {
+                AppNotifications.showTaskResultNotification(
+                    context = context,
+                    channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+                    notificationId = AppNotifications.VAULT_NOTIFICATION_ID,
+                    title = "Vault",
+                    detailText = "Locked ${lockedList.size} items",
+                    contentIntent = openVaultIntent
+                )
+            }
             VaultLockResult(lockedList, pendingDeleteSourceUris)
         }
     }
@@ -315,8 +359,22 @@ class LockedVaultManager(private val context: Context) {
             val restoredUris = mutableListOf<String>()
             val originalSourceUris = mutableSetOf<String>()
             val restoredVaultUris = mutableSetOf<String>()
+            val showNotif = items.size >= 3
+            val openVaultIntent = if (showNotif) AppNotifications.createOpenLockedFolderPendingIntent(context) else null
+            var lastNotifMs = 0L
+            if (showNotif && openVaultIntent != null) {
+                AppNotifications.showTaskProgressNotification(
+                    context = context,
+                    channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+                    notificationId = AppNotifications.VAULT_NOTIFICATION_ID,
+                    title = "Vault",
+                    detailText = "Unlocking · 0 / ${items.size}",
+                    progressPercent = 0,
+                    contentIntent = openVaultIntent
+                )
+            }
 
-            for (item in items) {
+            for ((idx, item) in items.withIndex()) {
                 var insertedUri: Uri? = null
                 try {
                     val srcFile = File(Uri.parse(item.uri).path ?: "")
@@ -372,14 +430,42 @@ class LockedVaultManager(private val context: Context) {
                     }
                 } catch (e: CancellationException) {
                     runCatching { insertedUri?.let { context.contentResolver.delete(it, null, null) } }
+                    if (showNotif) AppNotifications.safeCancel(context, AppNotifications.VAULT_NOTIFICATION_ID)
                     throw e
                 } catch (e: Exception) {
                     // Delete any partial/unauthenticated IS_PENDING MediaStore row left behind when GCM fails.
                     runCatching { insertedUri?.let { context.contentResolver.delete(it, null, null) } }
                     Log.e(TAG, "Failed to unlock item id=${item.id}", e)
                 }
+                if (showNotif && openVaultIntent != null) {
+                    val done = idx + 1
+                    val now = SystemClock.elapsedRealtime()
+                    if (done == items.size || now - lastNotifMs >= 450L) {
+                        lastNotifMs = now
+                        val pct = ((done * 100) / items.size).coerceIn(0, 100)
+                        AppNotifications.showTaskProgressNotification(
+                            context = context,
+                            channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+                            notificationId = AppNotifications.VAULT_NOTIFICATION_ID,
+                            title = "Vault",
+                            detailText = "Unlocking · $done / ${items.size}",
+                            progressPercent = pct,
+                            contentIntent = openVaultIntent
+                        )
+                    }
+                }
             }
 
+            if (showNotif && openVaultIntent != null) {
+                AppNotifications.showTaskResultNotification(
+                    context = context,
+                    channelId = AppNotifications.CHANNEL_SYSTEM_TASKS,
+                    notificationId = AppNotifications.VAULT_NOTIFICATION_ID,
+                    title = "Vault",
+                    detailText = "Unlocked ${restoredUris.size} items",
+                    contentIntent = openVaultIntent
+                )
+            }
             VaultUnlockResult(
                 restoredUris = restoredUris,
                 originalSourceUris = originalSourceUris,

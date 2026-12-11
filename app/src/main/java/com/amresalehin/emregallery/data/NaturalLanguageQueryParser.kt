@@ -437,29 +437,39 @@ object NaturalLanguageQueryParser {
                 .map { it.trim() }
                 .filter { it.length >= 2 }
                 .sortedByDescending { it.length }
+            val matchedPersonClauses = mutableListOf<Pair<Int, SearchOperatorClause>>()
             for (person in sortedPeople) {
                 val escaped = Regex.escape(person)
                 // Negated person: "without Mom" / "not Mom"
                 val negRegex = Regex("""\b(?:without|not|no|excluding)\s+$escaped\b""", RegexOption.IGNORE_CASE)
-                if (negRegex.containsMatchIn(working)) {
+                val negMatch = negRegex.find(working)
+                if (negMatch != null) {
+                    val pos = negRegex.find(original)?.range?.first ?: negMatch.range.first
                     working = negRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
-                    clauses.add(clause(SearchOperatorKey.PERSON, person, negated = true))
+                    matchedPersonClauses.add(pos to clause(SearchOperatorKey.PERSON, person, negated = true))
                     continue
                 }
                 // Prepositional or multi-word person mention: "of Mom", "with Mom", or "Mom beach"
                 val prepRegex = Regex("""\b(?:of|with|featuring|by)\s+$escaped\b""", RegexOption.IGNORE_CASE)
                 val bareRegex = Regex("""\b$escaped\b""", RegexOption.IGNORE_CASE)
+                val prepMatch = prepRegex.find(working)
+                val bareMatch = if (prepMatch == null && hasMultipleWords) bareRegex.find(working) else null
                 when {
-                    prepRegex.containsMatchIn(working) -> {
+                    prepMatch != null -> {
+                        val pos = prepRegex.find(original)?.range?.first ?: prepMatch.range.first
                         working = prepRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
-                        clauses.add(clause(SearchOperatorKey.PERSON, person))
+                        matchedPersonClauses.add(pos to clause(SearchOperatorKey.PERSON, person))
                     }
-                    hasMultipleWords && bareRegex.containsMatchIn(working) -> {
+                    bareMatch != null -> {
+                        val pos = bareRegex.find(original)?.range?.first ?: bareMatch.range.first
                         working = bareRegex.replace(working, " ").replace(Regex("\\s+"), " ").trim()
-                        clauses.add(clause(SearchOperatorKey.PERSON, person))
+                        matchedPersonClauses.add(pos to clause(SearchOperatorKey.PERSON, person))
                     }
                 }
             }
+            matchedPersonClauses
+                .sortedBy { it.first }
+                .forEach { clauses.add(it.second) }
         }
 
         if (knownEntities.placeNames.isNotEmpty()) {

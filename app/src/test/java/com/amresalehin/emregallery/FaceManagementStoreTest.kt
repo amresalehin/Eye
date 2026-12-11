@@ -39,7 +39,7 @@ class FaceManagementStoreTest {
     }
 
     private fun addFaceAndPersonId(uri: String, seed: Int): String {
-        store.addFace(uri, 0, embedding(seed))
+        store.addFace(uri, 0, embedding(seed), bounds = RectF(10f, 10f, 110f, 110f))
         return store.facesForMedia(uri, BuffaloLFaceEngine.ENGINE_ID).first().personId!!
     }
 
@@ -274,7 +274,7 @@ class FaceManagementStoreTest {
         val p2 = store.splitFacesIntoNewPerson(
             faces = listOf(
                 run {
-                    store.addFace("content://media/dup2", 0, store.normalize(embB))
+                    store.addFace("content://media/dup2", 0, store.normalize(embB), bounds = RectF(10f, 10f, 110f, 110f))
                     "content://media/dup2" to 0
                 }
             ),

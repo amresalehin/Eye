@@ -274,21 +274,14 @@ fun WelcomeScreen(
                                 // Save Face Recognition configuration
                                 when (faceEngineOption) {
                                     "disable" -> {
-                                        FaceRecognitionSettings.preferences(context).edit()
-                                            .putBoolean("face_recognition_enabled", false)
-                                            .putString(FaceRecognitionSettings.KEY_ACTIVE_ENGINE, "disabled")
-                                            .apply()
+                                        FaceRecognitionSettings.disableFaceRecognition(context)
                                     }
                                     "yolo" -> {
-                                        FaceRecognitionSettings.preferences(context).edit()
-                                            .putBoolean("face_recognition_enabled", true)
-                                            .apply()
+                                        FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
                                         FaceRecognitionSettings.setActiveEngine(context, EnteFaceConstants.ENGINE_ID)
                                     }
                                     "buffalo" -> {
-                                        FaceRecognitionSettings.preferences(context).edit()
-                                            .putBoolean("face_recognition_enabled", true)
-                                            .apply()
+                                        FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
                                         FaceRecognitionSettings.setActiveEngine(context, BuffaloLFaceEngine.ENGINE_ID)
                                     }
                                 }

@@ -168,6 +168,7 @@ object FaceRecognitionSettings {
         val coerced = value.coerceIn(1, 30)
         val key = if (engineId == EnteFaceConstants.ENGINE_ID) KEY_ENTE_MIN_GROUP_FACES else KEY_MIN_GROUP_FACES
         preferences(context).edit().putInt(key, coerced).apply()
+        FaceStoreEvents.notifyPeopleUpdated()
     }
 
     const val KEY_CPU_THROTTLE_MODE = "cpu_throttle_mode"

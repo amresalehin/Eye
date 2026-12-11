@@ -54,6 +54,7 @@ import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.PersonSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -122,14 +123,16 @@ fun AlbumsScreen(
         if (cached != null) {
             detectedPeople = cached
         }
-        if (!faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
-            refreshPeople()
-        }
         kotlinx.coroutines.coroutineScope {
-            merge(
-                FaceStoreEvents.peopleUpdates.map { Unit },
-                FaceStoreEvents.mediaUpdates.map { Unit }
-            ).debounce(180L).collect {
+            launch {
+                merge(
+                    FaceStoreEvents.peopleUpdates.map { Unit },
+                    FaceStoreEvents.mediaUpdates.map { Unit }
+                ).debounce(180L).collectLatest {
+                    refreshPeople()
+                }
+            }
+            if (!faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
                 refreshPeople()
             }
         }

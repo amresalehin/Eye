@@ -741,7 +741,7 @@ object KnowledgeGraphEngine {
         val activeFaceEngine = FaceRecognitionSettings.getActiveEngine(appCtx)
         val namedPeopleByUri = HashMap<String, MutableList<String>>()
         runCatching {
-            val summaries = faceStore.personSummaries(includeHidden = false, engineId = activeFaceEngine)
+            val summaries = faceStore.loadVisiblePeopleCached(activeFaceEngine)
                 .filter { it.isNamed && it.displayName.isNotBlank() }
             val index = faceStore.personMediaIndex(activeFaceEngine, eligibleMedia.filterNot { it.isVideo }.map { it.uri })
             for (summary in summaries) {

@@ -288,15 +288,32 @@ class FaceClusterStore(context: Context) :
     private data class CachedSummariesEntry(
         val visiblePeople: List<PersonSummary>,
         val hiddenPeople: List<PersonSummary>,
+        val allPeople: List<PersonSummary>,
+        val version: Long
+    )
+
+    private data class CachedRawMediaIndexEntry(
+        val byPersonUriCount: Map<String, Map<String, Int>>,
+        val version: Long
+    )
+
+    private data class CachedMediaFacesEntry(
+        val faces: List<DetectedMediaFace>,
         val version: Long
     )
 
     private val summaryCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedSummariesEntry>()
     private val peopleScreenCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedPeopleScreenSnapshot>()
+    private val rawMediaIndexCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedRawMediaIndexEntry>()
+    private val mediaFacesCache = java.util.concurrent.ConcurrentHashMap<String, CachedMediaFacesEntry>()
+    private val coversEnsuredVersionByEngine = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun clearPeopleMemoryCache() {
         summaryCacheByEngine.clear()
         peopleScreenCacheByEngine.clear()
+        rawMediaIndexCacheByEngine.clear()
+        mediaFacesCache.clear()
+        coversEnsuredVersionByEngine.clear()
     }
 
     fun getCachedVisiblePeople(engineId: String): List<PersonSummary>? {
@@ -309,18 +326,30 @@ class FaceClusterStore(context: Context) :
         return entry.version == FaceStoreEvents.currentVersion()
     }
 
-    fun loadVisiblePeopleCached(engineId: String): List<PersonSummary> {
+    private fun loadSummariesEntryCached(engineId: String): CachedSummariesEntry {
+        val currentVersion = FaceStoreEvents.currentVersion()
+        summaryCacheByEngine[engineId]?.takeIf { it.version == currentVersion }?.let { return it }
         val versionBefore = FaceStoreEvents.currentVersion()
         val all = personSummaries(includeHidden = true, engineId = engineId)
         val visible = all.filterNot { it.isHidden }
         val hidden = all.filter { it.isHidden }
-        summaryCacheByEngine[engineId] = CachedSummariesEntry(
+        val entry = CachedSummariesEntry(
             visiblePeople = visible,
             hiddenPeople = hidden,
+            allPeople = all,
             version = versionBefore
         )
-        return visible
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            summaryCacheByEngine[engineId] = entry
+        }
+        return entry
     }
+
+    fun loadVisiblePeopleCached(engineId: String): List<PersonSummary> =
+        loadSummariesEntryCached(engineId).visiblePeople
+
+    fun loadAllPeopleCached(engineId: String): List<PersonSummary> =
+        loadSummariesEntryCached(engineId).allPeople
 
     fun getCachedPeopleScreenSnapshot(engineId: String): CachedPeopleScreenSnapshot? {
         val entry = peopleScreenCacheByEngine[engineId] ?: return null
@@ -337,30 +366,31 @@ class FaceClusterStore(context: Context) :
         availableUris: Collection<String>,
         mediaSignature: Int
     ): CachedPeopleScreenSnapshot {
+        val currentVersion = FaceStoreEvents.currentVersion()
+        peopleScreenCacheByEngine[engineId]?.takeIf {
+            it.version == currentVersion && it.mediaSignature == mediaSignature
+        }?.let { return it }
+
         val versionBefore = FaceStoreEvents.currentVersion()
-        val all = personSummaries(includeHidden = true, engineId = engineId)
-        val visible = all.filterNot { it.isHidden }
-        val hidden = all.filter { it.isHidden }
-        summaryCacheByEngine[engineId] = CachedSummariesEntry(
-            visiblePeople = visible,
-            hiddenPeople = hidden,
-            version = versionBefore
-        )
+        val summaries = loadSummariesEntryCached(engineId)
         val snapshot = CachedPeopleScreenSnapshot(
-            people = visible,
-            hiddenPeople = hidden,
+            people = summaries.visiblePeople,
+            hiddenPeople = summaries.hiddenPeople,
             suggestions = getPendingSuggestions(engineId = engineId),
             mediaIndex = personMediaIndex(engineId, availableUris),
             mediaSignature = mediaSignature,
             version = versionBefore
         )
-        peopleScreenCacheByEngine[engineId] = snapshot
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            peopleScreenCacheByEngine[engineId] = snapshot
+        }
         return snapshot
     }
 
     fun prewarmActivePeopleCache(context: Context) {
         runCatching {
             val activeEngine = FaceRecognitionSettings.getActiveEngine(context)
+            if (activeEngine == FaceRecognitionSettings.ENGINE_DISABLED) return
             if (!isVisiblePeopleCacheFresh(activeEngine)) {
                 loadVisiblePeopleCached(activeEngine)
             }
@@ -1923,6 +1953,8 @@ class FaceClusterStore(context: Context) :
      */
     @Synchronized
     fun ensurePersonCovers(engineId: String) {
+        val versionBefore = FaceStoreEvents.currentVersion()
+        if (coversEnsuredVersionByEngine[engineId] == versionBefore) return
         val db = writableDatabase
         db.execSQL(
             """UPDATE people
@@ -1954,6 +1986,9 @@ class FaceClusterStore(context: Context) :
                  )""".trimIndent(),
             arrayOf(engineId)
         )
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            coversEnsuredVersionByEngine[engineId] = versionBefore
+        }
     }
 
     // --- Query APIs ---
@@ -1967,12 +2002,12 @@ class FaceClusterStore(context: Context) :
         val hiddenClause = if (includeHidden) "WHERE p.engine_id = ?" else "WHERE p.engine_id = ? AND p.is_hidden = 0"
         readableDatabase.rawQuery(
             """SELECT p.id, p.name,
-                      (COUNT(DISTINCT f.media_uri || '#' || f.face_index) + COUNT(DISTINCT pd.media_uri || '#' || pd.pet_index)) AS face_count,
-                      COALESCE(NULLIF(p.cover_media_uri, ''), portrait_bounds.media_uri, MIN(pd.media_uri)) AS sample_uri,
+                      (COALESCE(fc.cnt, 0) + COALESCE(pc.cnt, 0)) AS face_count,
+                      COALESCE(NULLIF(p.cover_media_uri, ''), portrait_bounds.media_uri, pc.sample_uri) AS sample_uri,
                       portrait_bounds.media_uri AS portrait_uri,
                       portrait_bounds.face_index AS portrait_face_index,
                       p.is_hidden,
-                      COUNT(DISTINCT c.id) AS cluster_count,
+                      COALESCE(cc.cnt, 0) AS cluster_count,
                       p.updated_at,
                       p.engine_id,
                       portrait_bounds.box_left,
@@ -1994,31 +2029,32 @@ class FaceClusterStore(context: Context) :
                       COALESCE(p.allow_memories, 1),
                       COALESCE(p.allow_search, 1)
                FROM people p
-               LEFT JOIN clusters c ON c.person_id = p.id AND c.engine_id = p.engine_id
-               LEFT JOIN faces f ON f.person_id = p.id AND f.engine_id = p.engine_id
-               LEFT JOIN pet_detections pd ON pd.person_id = p.id AND pd.engine_id = p.engine_id
+               LEFT JOIN (
+                   SELECT person_id, COUNT(*) AS cnt
+                   FROM faces
+                   WHERE engine_id = ? AND person_id IS NOT NULL
+                   GROUP BY person_id
+               ) fc ON fc.person_id = p.id
+               LEFT JOIN (
+                   SELECT person_id, COUNT(*) AS cnt
+                   FROM clusters
+                   WHERE engine_id = ? AND person_id IS NOT NULL
+                   GROUP BY person_id
+               ) cc ON cc.person_id = p.id
+               LEFT JOIN (
+                   SELECT person_id, COUNT(*) AS cnt, MIN(media_uri) AS sample_uri
+                   FROM pet_detections
+                   WHERE engine_id = ? AND person_id IS NOT NULL
+                   GROUP BY person_id
+               ) pc ON pc.person_id = p.id
                LEFT JOIN faces portrait_bounds
-                 ON portrait_bounds.face_id = COALESCE(
-                      (SELECT cover.face_id FROM faces cover
-                       WHERE cover.face_id = p.cover_face_id
-                         AND cover.person_id = p.id
-                         AND cover.engine_id = p.engine_id
-                       LIMIT 1),
-                      (SELECT best.face_id FROM faces best
-                       WHERE best.person_id = p.id
-                         AND best.engine_id = p.engine_id
-                       ORDER BY best.quality_score DESC, best.detection_confidence DESC,
-                                ((best.box_right - best.box_left) * (best.box_bottom - best.box_top)) DESC,
-                                best.media_uri ASC, best.face_index ASC
-                       LIMIT 1)
-                 )
+                 ON portrait_bounds.face_id = p.cover_face_id
                  AND portrait_bounds.person_id = p.id
                  AND portrait_bounds.engine_id = p.engine_id
                $hiddenClause
-               GROUP BY p.id
-               HAVING (COUNT(DISTINCT f.media_uri || '#' || f.face_index) + COUNT(DISTINCT pd.media_uri || '#' || pd.pet_index)) > 0
+                 AND (COALESCE(fc.cnt, 0) + COALESCE(pc.cnt, 0)) > 0
                ORDER BY COALESCE(p.is_pinned, 0) DESC, face_count DESC, p.updated_at DESC""".trimIndent(),
-            arrayOf(engineId)
+            arrayOf(engineId, engineId, engineId, engineId)
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0)
@@ -2105,40 +2141,71 @@ class FaceClusterStore(context: Context) :
 
 
     /** Lightweight per-person photo counts/URIs; never reads embedding BLOBs. */
-    fun personMediaIndex(engineId: String, mediaUris: Collection<String>): Map<String, PersonMediaIndex> {
-        if (mediaUris.isEmpty()) return emptyMap()
-        val counts = linkedMapOf<String, Int>()
-        val uris = linkedMapOf<String, MutableSet<String>>()
-        for (chunk in mediaUris.toSet().toList().chunked(800)) {
-            val marks = List(chunk.size) { "?" }.joinToString(",")
-            readableDatabase.rawQuery(
-                """SELECT person_id, media_uri, COUNT(*) FROM faces
-                   WHERE engine_id=? AND person_id IS NOT NULL AND media_uri IN ($marks)
-                   GROUP BY person_id, media_uri""".trimIndent(),
-                arrayOf(engineId, *chunk.toTypedArray())
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val personId = cursor.getString(0) ?: continue
-                    val uri = cursor.getString(1) ?: continue
-                    counts[personId] = (counts[personId] ?: 0) + cursor.getInt(2)
-                    uris.getOrPut(personId) { linkedSetOf() }.add(uri)
-                }
-            }
-            readableDatabase.rawQuery(
-                """SELECT person_id, media_uri, COUNT(*) FROM pet_detections
-                   WHERE engine_id=? AND person_id IS NOT NULL AND media_uri IN ($marks)
-                   GROUP BY person_id, media_uri""".trimIndent(),
-                arrayOf(engineId, *chunk.toTypedArray())
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val personId = cursor.getString(0) ?: continue
-                    val uri = cursor.getString(1) ?: continue
-                    counts[personId] = (counts[personId] ?: 0) + cursor.getInt(2)
-                    uris.getOrPut(personId) { linkedSetOf() }.add(uri)
-                }
+    private fun loadRawPersonMediaIndexCached(engineId: String): Map<String, Map<String, Int>> {
+        val currentVersion = FaceStoreEvents.currentVersion()
+        rawMediaIndexCacheByEngine[engineId]?.takeIf { it.version == currentVersion }?.let {
+            return it.byPersonUriCount
+        }
+        val versionBefore = FaceStoreEvents.currentVersion()
+        val raw = linkedMapOf<String, MutableMap<String, Int>>()
+        readableDatabase.rawQuery(
+            """SELECT person_id, media_uri, COUNT(*) FROM faces
+               WHERE engine_id=? AND person_id IS NOT NULL
+               GROUP BY person_id, media_uri""".trimIndent(),
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val personId = cursor.getString(0) ?: continue
+                val uri = cursor.getString(1) ?: continue
+                val count = cursor.getInt(2)
+                val uriMap = raw.getOrPut(personId) { linkedMapOf() }
+                uriMap[uri] = (uriMap[uri] ?: 0) + count
             }
         }
-        return counts.mapValues { (id, count) -> PersonMediaIndex(count, uris[id].orEmpty().toSet()) }
+        readableDatabase.rawQuery(
+            """SELECT person_id, media_uri, COUNT(*) FROM pet_detections
+               WHERE engine_id=? AND person_id IS NOT NULL
+               GROUP BY person_id, media_uri""".trimIndent(),
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val personId = cursor.getString(0) ?: continue
+                val uri = cursor.getString(1) ?: continue
+                val count = cursor.getInt(2)
+                val uriMap = raw.getOrPut(personId) { linkedMapOf() }
+                uriMap[uri] = (uriMap[uri] ?: 0) + count
+            }
+        }
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            rawMediaIndexCacheByEngine[engineId] = CachedRawMediaIndexEntry(
+                byPersonUriCount = raw,
+                version = versionBefore
+            )
+        }
+        return raw
+    }
+
+    fun personMediaIndex(engineId: String, mediaUris: Collection<String>): Map<String, PersonMediaIndex> {
+        if (mediaUris.isEmpty()) return emptyMap()
+        val allowedUris = mediaUris as? Set<String> ?: mediaUris.toHashSet()
+        val raw = loadRawPersonMediaIndexCached(engineId)
+        if (raw.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, PersonMediaIndex>(raw.size)
+        for ((personId, uriCounts) in raw) {
+            var total = 0
+            var matched: LinkedHashSet<String>? = null
+            for ((uri, count) in uriCounts) {
+                if (uri in allowedUris) {
+                    total += count
+                    val set = matched ?: LinkedHashSet<String>().also { matched = it }
+                    set.add(uri)
+                }
+            }
+            if (total > 0 && matched != null) {
+                out[personId] = PersonMediaIndex(total, matched!!)
+            }
+        }
+        return out
     }
 
     fun facesForCluster(clusterOrPersonId: String, engineId: String? = null): List<StoredFace> {
@@ -2208,6 +2275,11 @@ class FaceClusterStore(context: Context) :
     }
 
     fun facesForMedia(mediaUri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): List<DetectedMediaFace> {
+        val cacheKey = "$engineId|$mediaUri"
+        val currentVersion = FaceStoreEvents.currentVersion()
+        mediaFacesCache[cacheKey]?.takeIf { it.version == currentVersion }?.let { return it.faces }
+
+        val versionBefore = FaceStoreEvents.currentVersion()
         ensurePersonCovers(engineId)
         val result = mutableListOf<DetectedMediaFace>()
         readableDatabase.rawQuery(
@@ -2244,6 +2316,12 @@ class FaceClusterStore(context: Context) :
                     portraitFaceIndex = if (cursor.isNull(11)) null else cursor.getInt(11)
                 )
             }
+        }
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            if (mediaFacesCache.size >= 256) {
+                mediaFacesCache.clear()
+            }
+            mediaFacesCache[cacheKey] = CachedMediaFacesEntry(result, versionBefore)
         }
         return result
     }

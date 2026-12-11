@@ -699,8 +699,6 @@ fun ViewerDetailsDrawer(
                                     val switched = FaceRecognitionSettings.setActiveEngine(context, newEngine)
                                     if (switched) {
                                         selectedDrawerEngineId = newEngine
-                                        FaceEngineRegistry.setActiveEngine(newEngine)
-                                        FaceStoreEvents.notifyAllUpdated()
                                     }
                                 }
                             },
@@ -1100,7 +1098,7 @@ fun ViewerDetailsDrawer(
                 showManualFaceBoxDialog = false
                 pendingManualFaceBounds = RectF(left, top, right, bottom)
                 coroutineScope.launch(Dispatchers.IO) {
-                    val loaded = faceStore.personSummaries(engineId = selectedDrawerEngineId)
+                    val loaded = faceStore.loadVisiblePeopleCached(selectedDrawerEngineId)
                     withContext(Dispatchers.Main) {
                         manualTagPeople = loaded
                     }

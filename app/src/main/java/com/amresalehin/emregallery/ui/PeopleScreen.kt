@@ -56,6 +56,7 @@ import com.amresalehin.emregallery.face.FaceStoreEvents
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -464,16 +465,18 @@ fun PeopleScreen(
             pendingSuggestions = cached.suggestions
             personMediaIndex = cached.mediaIndex
         }
-        if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature) || !hasLoadedSecondaryData) {
-            reload()
-        }
         kotlinx.coroutines.coroutineScope {
-            // Face indexing can emit both event streams in bursts. Coalesce them into one
-            // refresh so the People screen does not repeatedly queue full SQLite snapshots.
-            merge(
-                FaceStoreEvents.peopleUpdates.map { Unit },
-                FaceStoreEvents.mediaUpdates.map { Unit }
-            ).debounce(180L).collect {
+            // Subscribe before triggering the initial reload so mutations arriving mid-load
+            // are never missed, and coalesce burst indexing events into a single refresh.
+            launch {
+                merge(
+                    FaceStoreEvents.peopleUpdates.map { Unit },
+                    FaceStoreEvents.mediaUpdates.map { Unit }
+                ).debounce(180L).collectLatest {
+                    reload()
+                }
+            }
+            if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature) || !hasLoadedSecondaryData) {
                 reload()
             }
         }

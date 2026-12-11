@@ -1178,7 +1178,7 @@ class IndexingForegroundService : Service() {
         val faceCounts = runCatching { faceStore.getFaceCountsByMediaUri(activeFaceEngine) }.getOrDefault(emptyMap())
         val namedPeopleByUri = HashMap<String, MutableList<String>>()
         runCatching {
-            val summaries = faceStore.personSummaries(includeHidden = false, engineId = activeFaceEngine)
+            val summaries = faceStore.loadVisiblePeopleCached(activeFaceEngine)
                 .filter { it.isNamed && it.displayName.isNotBlank() }
             val index = faceStore.personMediaIndex(activeFaceEngine, allMedia.filterNot { it.isVideo }.map { it.uri })
             for (summary in summaries) {

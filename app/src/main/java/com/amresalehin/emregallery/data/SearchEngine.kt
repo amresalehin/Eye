@@ -409,7 +409,7 @@ class SearchEngine(private val context: Context) {
         // Use the exact people source used by AlbumsScreen's face card, honoring
         // per-person granular search privacy (`allowSearch`).
         val personSummaries = try {
-            faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+            faceStore.loadVisiblePeopleCached(faceEngineId)
                 .filter { it.allowSearch }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -679,7 +679,7 @@ class SearchEngine(private val context: Context) {
         if (completion != null && completion.hasColon) {
             val personSummaries = if (completion.canonicalKey == SearchOperatorKey.PERSON) {
                 runCatching {
-                    faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                    faceStore.loadVisiblePeopleCached(faceEngineId)
                         .filter { it.allowSearch }
                 }.getOrDefault(emptyList())
             } else {
@@ -712,10 +712,8 @@ class SearchEngine(private val context: Context) {
         // assembled on this I/O dispatcher without scanning the media list.
         val liveIndexHits = coroutineScope {
             val people = async { runCatching {
-                faceStore.personSummaries(
-                    includeHidden = false,
-                    engineId = faceEngineId
-                ).filter { it.allowSearch }
+                faceStore.loadVisiblePeopleCached(faceEngineId)
+                    .filter { it.allowSearch }
             }.getOrDefault(emptyList()) }
             val ocr = async { runCatching {
                 TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 2)
@@ -1048,7 +1046,7 @@ class SearchEngine(private val context: Context) {
                 customPeopleMap.values.forEach { addAll(it) }
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                        faceStore.loadVisiblePeopleCached(faceEngineId)
                             .filter { it.allowSearch && it.isNamed && it.displayName.isNotBlank() }
                             .forEach { add(it.displayName) }
                     }
@@ -1884,7 +1882,7 @@ class SearchEngine(private val context: Context) {
         ) {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val summaries = faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                    val summaries = faceStore.loadVisiblePeopleCached(faceEngineId)
                         .filter { it.allowSearch && it.displayName.isNotBlank() }
                     val photoUris = candidates.asSequence()
                         .map { it.uri }

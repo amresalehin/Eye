@@ -115,7 +115,6 @@ fun GalleryViewerHost(
             onOpenPerson = { personId, engineId ->
                 if (engineId.isNotBlank()) {
                     FaceRecognitionSettings.setActiveEngine(context, engineId)
-                    FaceEngineRegistry.setActiveEngine(engineId)
                 }
                 viewModel.navigation.openPerson(personId)
             },

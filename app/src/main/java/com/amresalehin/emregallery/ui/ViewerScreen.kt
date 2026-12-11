@@ -384,7 +384,7 @@ fun ViewerScreen(
             val request = overlayRefreshGeneration.incrementAndGet()
             val loaded = withContext(Dispatchers.IO) {
                 val faces = viewerFaceStore.facesForMedia(item.uri, viewerFaceEngineId)
-                val people = viewerFaceStore.personSummaries(engineId = viewerFaceEngineId, includeHidden = true)
+                val people = viewerFaceStore.loadAllPeopleCached(viewerFaceEngineId)
                 val peopleById = people.associateBy { it.id }
                 val overlay = faces.map { f ->
                     val person = f.personId?.let { peopleById[it] }
@@ -1305,7 +1305,7 @@ fun ViewerScreen(
                         viewerOverlayTagBoxOpen = false
                         viewerOverlayManualBounds = RectF(left, top, right, bottom)
                         coroutineScope.launch(Dispatchers.IO) {
-                            val loaded = viewerFaceStore.personSummaries(engineId = viewerFaceEngineId)
+                            val loaded = viewerFaceStore.loadVisiblePeopleCached(viewerFaceEngineId)
                             withContext(Dispatchers.Main) { viewerOverlayPeople = loaded }
                         }
                     }

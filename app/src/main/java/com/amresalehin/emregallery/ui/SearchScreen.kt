@@ -33,6 +33,10 @@ import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
 import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.FaceStoreEvents
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,7 +81,7 @@ internal fun shouldExitSearchToOriginOnBack(
     hasActiveFilter: Boolean
 ): Boolean = returnToOriginOnActiveFilter && hasActiveFilter
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun SearchScreen(
     query: String,
@@ -281,17 +285,11 @@ fun SearchScreen(
     // Mirror AlbumsScreen's face-card refresh triggers. Face indexing can update
     // media rows before the aggregate person list emits its people-level event.
     LaunchedEffect(context) {
-        kotlinx.coroutines.coroutineScope {
-            launch {
-                FaceStoreEvents.peopleUpdates.collect {
-                    faceStoreUpdateTick++
-                }
-            }
-            launch {
-                FaceStoreEvents.mediaUpdates.collect {
-                    faceStoreUpdateTick++
-                }
-            }
+        merge(
+            FaceStoreEvents.peopleUpdates.map { Unit },
+            FaceStoreEvents.mediaUpdates.map { Unit }
+        ).debounce(180L).collectLatest {
+            faceStoreUpdateTick++
         }
     }
 

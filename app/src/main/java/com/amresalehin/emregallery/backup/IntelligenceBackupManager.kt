@@ -13,6 +13,7 @@ import com.amresalehin.emregallery.data.preferences.MediaCollectionsPreferencesM
 import com.amresalehin.emregallery.face.FaceClusterStore
 import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
 import com.amresalehin.emregallery.ocr.OcrResultStore
+import com.amresalehin.emregallery.ocr.OcrSearchIndex
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import kotlinx.coroutines.Dispatchers
@@ -580,6 +581,7 @@ object IntelligenceBackupManager {
     private fun resetAllStoreSingletons() {
         runCatching { FaceClusterStore.resetInstanceForRestore() }
         runCatching { OcrResultStore.resetInstanceForRestore() }
+        runCatching { OcrSearchIndex.resetInstanceForRestore() }
         runCatching { AiMetadataStore.resetInstanceForRestore() }
         runCatching { SemanticEmbeddingStore.resetInstanceForRestore() }
         runCatching { MediaKnowledgeStore.resetInstanceForRestore() }

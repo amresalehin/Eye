@@ -443,8 +443,8 @@ fun ViewerScreen(
     }
     var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
     var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }
-    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition) {
-        if (!hasCompletedEnterTransition) return@LaunchedEffect
+    val latestTextItemUri by rememberUpdatedState(item.uri)
+    suspend fun loadViewerTextBoxesForCurrentItem() {
         if (!isPlayableMedia) {
             val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val results = com.amresalehin.emregallery.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
@@ -453,10 +453,26 @@ fun ViewerScreen(
                 preferred?.boxes.orEmpty()
             }
             viewerTextBoxes = cachedBoxes
+            if (cachedBoxes.isEmpty()) {
+                isTextSelectionActive = false
+                selectedTextBoxIndices = emptySet()
+            }
         } else {
             viewerTextBoxes = emptyList()
             isTextSelectionActive = false
             selectedTextBoxIndices = emptySet()
+        }
+    }
+    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition, showDetails) {
+        if (!hasCompletedEnterTransition) return@LaunchedEffect
+        loadViewerTextBoxesForCurrentItem()
+    }
+    LaunchedEffect(item.uri, isPlayableMedia) {
+        if (isPlayableMedia) return@LaunchedEffect
+        com.amresalehin.emregallery.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
+            if (mutatedUri == null || mutatedUri == item.uri) {
+                loadViewerTextBoxesForCurrentItem()
+            }
         }
     }
     val copyViewerText: (String) -> Unit = { textToCopy ->
@@ -469,28 +485,45 @@ fun ViewerScreen(
         if (viewerTextBoxes.isNotEmpty()) {
             isTextSelectionActive = true
         } else if (!isScanningTextForOverlay && !isPlayableMedia) {
+            val targetUri = item.uri
             isScanningTextForOverlay = true
             coroutineScope.launch {
-                val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching {
-                        val uri = android.net.Uri.parse(item.uri)
-                        val usePpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true) &&
-                            com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
-                                .all { com.amresalehin.emregallery.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
-                        val recognized = if (usePpOcr) {
-                            com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
-                        } else {
-                            com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                try {
+                    val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            val uri = android.net.Uri.parse(targetUri)
+                            val usePpOcr = defaultOcrEngine.equals(com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID, ignoreCase = true) &&
+                                com.amresalehin.emregallery.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
+                                    .all { com.amresalehin.emregallery.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
+                            val recognized = if (usePpOcr) {
+                                com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
+                            } else {
+                                com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                            }
+                            com.amresalehin.emregallery.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
+                            recognized.lastOrNull { it.hasBoxes }?.boxes.orEmpty()
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            emptyList()
                         }
-                        com.amresalehin.emregallery.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
-                        recognized.lastOrNull { it.hasBoxes }?.boxes.orEmpty()
-                    }.getOrDefault(emptyList())
-                }
-                viewerTextBoxes = detectedBoxes
-                isScanningTextForOverlay = false
-                if (detectedBoxes.isNotEmpty()) {
-                    selectedTextBoxIndices = emptySet()
-                    isTextSelectionActive = true
+                    }
+                    if (latestTextItemUri == targetUri) {
+                        viewerTextBoxes = detectedBoxes
+                        if (detectedBoxes.isNotEmpty()) {
+                            selectedTextBoxIndices = emptySet()
+                            isTextSelectionActive = true
+                        } else {
+                            android.widget.Toast.makeText(
+                                context,
+                                "No text detected in this photo",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                } finally {
+                    if (latestTextItemUri == targetUri) {
+                        isScanningTextForOverlay = false
+                    }
                 }
             }
         }

@@ -220,7 +220,41 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 }
             }
         }
+        viewModelScope.launch {
+            var first = true
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.dataVersion.collect {
+                if (first) {
+                    first = false
+                    return@collect
+                }
+                if (!_uiState.value.ocr.isRunning) {
+                    refreshOcrCountsOnly()
+                }
+            }
+        }
+        viewModelScope.launch {
+            var first = true
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collect {
+                if (first) {
+                    first = false
+                    return@collect
+                }
+                refreshOcrCountsOnly()
+            }
+        }
+        viewModelScope.launch {
+            var first = true
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.folderScopeVersion.collect {
+                if (first) {
+                    first = false
+                    return@collect
+                }
+                refreshOcrCountsOnly()
+            }
+        }
     }
+
+    private var ocrCountsJob: kotlinx.coroutines.Job? = null
 
     /**
      * Synchronously aligns UI state with current navigation/OCR prefs and live foreground service
@@ -251,7 +285,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     ppOcrScriptPacks = ppOcrScriptPacks,
                     isRunning = ocrSnap?.running ?: state.ocr.isRunning,
                     isPaused = if (ocrSnap?.running == true) ocrSnap.paused else false,
-                    processed = if (ocrSnap != null && ocrSnap.total > 0) ocrSnap.processed else state.ocr.processed
+                    processed = if (ocrSnap != null && ocrSnap.total > 0) ocrSnap.processed else state.ocr.processed,
+                    error = ocrSnap?.error
                 ),
                 ai = state.ai.copy(
                     isRunning = aiSnap?.running ?: state.ai.isRunning,
@@ -300,6 +335,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val visibleMedia = media.filterNot { it.isTrashed }
         val photos = visibleMedia.filterNot { it.isVideo }
         val uris = photos.map { it.uri }
+        val mediaUnchanged = currentPhotoUris == uris && currentAllMedia.size == visibleMedia.size && _uiState.value.countsReady
         currentAllMedia = visibleMedia
         currentPhotos = photos
         currentPhotoUris = uris
@@ -336,34 +372,90 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             )
         }
-        refreshCounts()
+        if (mediaUnchanged) {
+            refreshOcrCountsOnly()
+        } else {
+            refreshCounts()
+        }
+    }
+
+    /**
+     * Lightweight OCR-only count refresh (<2ms) so engine/model/language/folder changes
+     * and live OCR updates never re-query Face, Map, AI Vision, Semantic, or Knowledge stores.
+     */
+    fun refreshOcrCountsOnly() {
+        ocrCountsJob?.cancel()
+        ocrCountsJob = viewModelScope.launch {
+            val photos = currentPhotos
+            val ocrAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
+            val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
+            val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+            val (processedForSelection, cachedTotal) = withContext(Dispatchers.IO) {
+                val partition = com.amresalehin.emregallery.ocr.OcrBackgroundWorker.resolvePartition(
+                    engineId = currentOcrEngine,
+                    tesseractModelId = currentOcrModel,
+                    tesseractLanguages = currentOcrLanguages,
+                    mlKitLanguages = currentMlKitLanguages,
+                    ppOcrPacks = currentPpOcrScriptPacks,
+                    deepReadModelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                )
+                val selectionSet = TesseractOcr.cachedUriSetForSelection(
+                    context, partition.engineId, partition.codes, partition.modelId
+                )
+                val processed = if (selectionSet != null) {
+                    ocrPhotos.count { it.uri in selectionSet }
+                } else {
+                    ocrPhotos.count {
+                        TesseractOcr.hasCachedResultsForSelection(
+                            context, android.net.Uri.parse(it.uri), partition.engineId, partition.codes, partition.modelId
+                        )
+                    }
+                }
+                processed to TesseractOcr.cachedResultCount(context)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    ocr = state.ocr.copy(
+                        processed = if (state.ocr.isRunning) state.ocr.processed else processedForSelection,
+                        cachedCount = cachedTotal,
+                        isAllFolders = ocrAllFolders,
+                        selectedFolders = ocrSelectedFolders,
+                        scopedTotalPhotos = ocrPhotos.size
+                    )
+                )
+            }
+        }
     }
 
     fun setOcrModel(modelId: String) {
         currentOcrModel = modelId
-        _uiState.update { it.copy(ocr = it.ocr.copy(model = modelId)) }
+        _uiState.update { it.copy(ocr = it.ocr.copy(model = modelId, error = null)) }
+        refreshOcrCountsOnly()
     }
 
     fun setOcrEngine(engineId: String) {
         currentOcrEngine = engineId
-        _uiState.update { it.copy(ocr = it.ocr.copy(engine = engineId)) }
+        _uiState.update { it.copy(ocr = it.ocr.copy(engine = engineId, error = null)) }
+        refreshOcrCountsOnly()
     }
 
     fun setMlKitLanguages(languages: Set<String>) {
         currentMlKitLanguages = languages
-        _uiState.update { it.copy(ocr = it.ocr.copy(mlKitLanguages = languages)) }
+        _uiState.update { it.copy(ocr = it.ocr.copy(mlKitLanguages = languages, error = null)) }
+        refreshOcrCountsOnly()
     }
 
     fun setPpOcrScriptPacks(packs: Set<String>) {
         currentPpOcrScriptPacks = packs
-        _uiState.update { it.copy(ocr = it.ocr.copy(ppOcrScriptPacks = packs)) }
+        _uiState.update { it.copy(ocr = it.ocr.copy(ppOcrScriptPacks = packs, error = null)) }
+        refreshOcrCountsOnly()
     }
 
     fun setOcrIndexingFolders(allFolders: Boolean, folders: Set<String>) {
         if (_uiState.value.ocr.isRunning) return
         OcrIndexingSettings.setIndexAllFolders(context, allFolders)
         OcrIndexingSettings.setSelectedFolders(context, folders)
-        refreshCounts()
+        refreshOcrCountsOnly()
     }
 
     fun updateEngineState() {
@@ -709,7 +801,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 isRunning = snap.running,
                                 isPaused = if (snap.running) snap.paused else false,
                                 processed = if (snap.total > 0) snap.processed else newOcr.processed,
-                                itemsPerMinute = ipm
+                                itemsPerMinute = ipm,
+                                error = snap.error
                             )
                         }
                         if (prevRunningByTask[IndexingForegroundService.TASK_OCR] == true && !snap.running) anyFinished = true
@@ -1415,7 +1508,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
         ocrStartTimeMillis = System.currentTimeMillis()
         ocrStartProcessed = state.ocr.processed
-        _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false)) }
+        _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false, error = null)) }
         optimisticGuardUntilByTask[IndexingForegroundService.TASK_OCR] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startOcr(
             context = context,
@@ -1434,9 +1527,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearAndReindexOcr() {
+        if (currentPhotos.isEmpty()) return
         ocrStartTimeMillis = System.currentTimeMillis()
         ocrStartProcessed = 0
-        _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false, processed = 0)) }
+        _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false, processed = 0, error = null)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_OCR] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startOcr(
             context = context,
             languages = currentOcrLanguages.toList(),

@@ -13,6 +13,7 @@ import java.io.File
 import java.nio.FloatBuffer
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -49,6 +50,7 @@ object PpOcrV5Engine {
     private val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
     private val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
 
+    private val sessionRwLock = ReentrantReadWriteLock()
     private val sessionLock = Any()
     @Volatile
     private var detSession: OrtSession? = null
@@ -134,6 +136,7 @@ object PpOcrV5Engine {
         val bitmap = try {
             decodeSoftwareBitmap(context, uri)
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
             val message = error.localizedMessage ?: error.message ?: "Could not decode image."
             return packs.map { pack ->
                 OcrLanguageResult(
@@ -163,6 +166,7 @@ object PpOcrV5Engine {
         try {
             PpOcrV5ModelManager.prepareCoreAndPacks(context, selectedLanguages)
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
             val message = error.localizedMessage ?: error.message ?: "Could not prepare PP-OCRv5 models."
             return selectedLanguages.map { language ->
                 OcrLanguageResult(
@@ -176,93 +180,101 @@ object PpOcrV5Engine {
             }
         }
 
-        val detectedPolygons = try {
-            detectTextPolygons(context, bitmap)
-        } catch (error: Exception) {
-            val message = error.localizedMessage ?: error.message ?: "PP-OCRv5 detection failed."
-            return selectedLanguages.map { language ->
-                OcrLanguageResult(
-                    languageCode = language.code,
-                    languageName = language.title,
-                    engine = ENGINE_ID,
-                    status = OcrResultStatus.FAILED,
-                    errorMessage = message,
-                    modelId = MODEL_ID
-                )
-            }
-        }
-
-        if (detectedPolygons.isEmpty()) {
-            return selectedLanguages.map { language ->
-                OcrLanguageResult(
-                    languageCode = language.code,
-                    languageName = language.title,
-                    engine = ENGINE_ID,
-                    status = OcrResultStatus.EMPTY,
-                    text = "",
-                    modelId = MODEL_ID
-                )
-            }
-        }
-
-        val cls = getOrCreateClsSession(context)
-        val orientedCrops = ArrayList<Pair<List<OcrPoint>, Bitmap>>(detectedPolygons.size)
+        val readLock = sessionRwLock.readLock()
+        readLock.lock()
         try {
-            for (polygon in detectedPolygons) {
-                val crop = cropPolygonRegion(bitmap, polygon) ?: continue
-                val uprightCrop = if (cls != null && shouldFlip180(cls, crop)) {
-                    rotateBitmap180(crop).also { crop.recycle() }
-                } else {
-                    crop
-                }
-                orientedCrops.add(polygon to uprightCrop)
-            }
-
-            // A language is a distinct user selection/result, but PaddleOCR explicitly assigns
-            // several languages to the same recognition model. Run each family only once.
-            val familyResults = LinkedHashMap<PpOcrV5ModelFamily, OcrLanguageResult>()
-            for (family in selectedLanguages.map { it.modelFamily }.distinct()) {
-                familyResults[family] = try {
-                    val recSession = getOrCreateRecSession(context, family)
-                    val dict = getOrLoadDictionary(context, family)
-                    val boxes = ArrayList<OcrTextBox>(orientedCrops.size)
-                    for ((polygon, crop) in orientedCrops) {
-                        val (lineText, confidence) = recognizeLine(recSession, dict, crop)
-                        if (lineText.isNotBlank()) {
-                            boxes.add(OcrTextBox(text = lineText, points = polygon, confidence = confidence))
-                        }
-                    }
-                    val fullText = boxes.joinToString("\n") { it.text }.trim()
+            val detectedPolygons = try {
+                detectTextPolygons(context, bitmap)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val message = error.localizedMessage ?: error.message ?: "PP-OCRv5 detection failed."
+                return selectedLanguages.map { language ->
                     OcrLanguageResult(
-                        languageCode = family.code,
-                        languageName = family.modelName,
-                        engine = ENGINE_ID,
-                        status = if (fullText.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
-                        text = fullText,
-                        modelId = MODEL_ID,
-                        boxes = boxes
-                    )
-                } catch (error: Exception) {
-                    OcrLanguageResult(
-                        languageCode = family.code,
-                        languageName = family.modelName,
+                        languageCode = language.code,
+                        languageName = language.title,
                         engine = ENGINE_ID,
                         status = OcrResultStatus.FAILED,
-                        errorMessage = error.localizedMessage ?: error.message ?: "PP-OCRv5 recognition failed.",
+                        errorMessage = message,
                         modelId = MODEL_ID
                     )
                 }
             }
 
-            // Preserve one cacheable, independently selectable result for every official language.
-            return selectedLanguages.map { language ->
-                familyResults.getValue(language.modelFamily).copy(
-                    languageCode = language.code,
-                    languageName = language.title
-                )
+            if (detectedPolygons.isEmpty()) {
+                return selectedLanguages.map { language ->
+                    OcrLanguageResult(
+                        languageCode = language.code,
+                        languageName = language.title,
+                        engine = ENGINE_ID,
+                        status = OcrResultStatus.EMPTY,
+                        text = "",
+                        modelId = MODEL_ID
+                    )
+                }
+            }
+
+            val cls = getOrCreateClsSession(context)
+            val orientedCrops = ArrayList<Pair<List<OcrPoint>, Bitmap>>(detectedPolygons.size)
+            try {
+                for (polygon in detectedPolygons) {
+                    val crop = cropPolygonRegion(bitmap, polygon) ?: continue
+                    val uprightCrop = if (cls != null && shouldFlip180(cls, crop)) {
+                        rotateBitmap180(crop).also { crop.recycle() }
+                    } else {
+                        crop
+                    }
+                    orientedCrops.add(polygon to uprightCrop)
+                }
+
+                // A language is a distinct user selection/result, but PaddleOCR explicitly assigns
+                // several languages to the same recognition model. Run each family only once.
+                val familyResults = LinkedHashMap<PpOcrV5ModelFamily, OcrLanguageResult>()
+                for (family in selectedLanguages.map { it.modelFamily }.distinct()) {
+                    familyResults[family] = try {
+                        val recSession = getOrCreateRecSession(context, family)
+                        val dict = getOrLoadDictionary(context, family)
+                        val boxes = ArrayList<OcrTextBox>(orientedCrops.size)
+                        for ((polygon, crop) in orientedCrops) {
+                            val (lineText, confidence) = recognizeLine(recSession, dict, crop)
+                            if (lineText.isNotBlank()) {
+                                boxes.add(OcrTextBox(text = lineText, points = polygon, confidence = confidence))
+                            }
+                        }
+                        val fullText = boxes.joinToString("\n") { it.text }.trim()
+                        OcrLanguageResult(
+                            languageCode = family.code,
+                            languageName = family.modelName,
+                            engine = ENGINE_ID,
+                            status = if (fullText.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                            text = fullText,
+                            modelId = MODEL_ID,
+                            boxes = boxes
+                        )
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        OcrLanguageResult(
+                            languageCode = family.code,
+                            languageName = family.modelName,
+                            engine = ENGINE_ID,
+                            status = OcrResultStatus.FAILED,
+                            errorMessage = error.localizedMessage ?: error.message ?: "PP-OCRv5 recognition failed.",
+                            modelId = MODEL_ID
+                        )
+                    }
+                }
+
+                // Preserve one cacheable, independently selectable result for every official language.
+                return selectedLanguages.map { language ->
+                    familyResults.getValue(language.modelFamily).copy(
+                        languageCode = language.code,
+                        languageName = language.title
+                    )
+                }
+            } finally {
+                orientedCrops.forEach { (_, bmp) -> bmp.recycle() }
             }
         } finally {
-            orientedCrops.forEach { (_, bmp) -> bmp.recycle() }
+            readLock.unlock()
         }
     }
 
@@ -519,18 +531,48 @@ object PpOcrV5Engine {
 
     internal fun sortPolygonsReadingOrder(polygons: List<List<OcrPoint>>): List<List<OcrPoint>> {
         if (polygons.size <= 1) return polygons
-        return polygons.sortedWith { a, b ->
-            val aTop = a.minOf { it.y }
-            val bTop = b.minOf { it.y }
-            val aHeight = (a.maxOf { it.y } - aTop).coerceAtLeast(0.005f)
-            val bHeight = (b.maxOf { it.y } - bTop).coerceAtLeast(0.005f)
-            val lineTolerance = min(aHeight, bHeight) * 0.5f
-            if (kotlin.math.abs(aTop - bTop) <= lineTolerance) {
-                a.minOf { it.x }.compareTo(b.minOf { it.x })
+        data class BoxMetric(
+            val polygon: List<OcrPoint>,
+            val top: Float,
+            val left: Float,
+            val height: Float
+        )
+        val metrics = polygons.map { poly ->
+            val top = poly.minOf { it.y }
+            val bottom = poly.maxOf { it.y }
+            BoxMetric(
+                polygon = poly,
+                top = top,
+                left = poly.minOf { it.x },
+                height = (bottom - top).coerceAtLeast(0.005f)
+            )
+        }.sortedWith(compareBy<BoxMetric> { it.top }.thenBy { it.left })
+
+        // Deterministic line clustering avoids non-transitive TimSort comparator crashes on dense pages.
+        val lines = ArrayList<MutableList<BoxMetric>>()
+        for (item in metrics) {
+            val currentLine = lines.lastOrNull()
+            if (currentLine == null) {
+                lines.add(mutableListOf(item))
             } else {
-                aTop.compareTo(bTop)
+                val anchor = currentLine.first()
+                val lineTolerance = min(anchor.height, item.height) * 0.5f
+                if (kotlin.math.abs(item.top - anchor.top) <= lineTolerance) {
+                    currentLine.add(item)
+                } else {
+                    lines.add(mutableListOf(item))
+                }
             }
         }
+
+        val ordered = ArrayList<List<OcrPoint>>(polygons.size)
+        for (line in lines) {
+            line.sortWith(compareBy<BoxMetric> { it.left }.thenBy { it.top })
+            for (item in line) {
+                ordered.add(item.polygon)
+            }
+        }
+        return ordered
     }
 
     internal fun computeDetInputSize(width: Int, height: Int): Pair<Int, Int> {
@@ -653,14 +695,20 @@ object PpOcrV5Engine {
     }
 
     internal fun invalidatePack(packCode: String) {
-        synchronized(sessionLock) {
+        val writeLock = sessionRwLock.writeLock()
+        writeLock.lock()
+        try {
             runCatching { recSessions.remove(packCode)?.close() }
             dictionaries.remove(packCode)
+        } finally {
+            writeLock.unlock()
         }
     }
 
     fun close() {
-        synchronized(sessionLock) {
+        val writeLock = sessionRwLock.writeLock()
+        writeLock.lock()
+        try {
             runCatching { detSession?.close() }
             detSession = null
             runCatching { clsSession?.close() }
@@ -668,6 +716,8 @@ object PpOcrV5Engine {
             recSessions.values.forEach { runCatching { it.close() } }
             recSessions.clear()
             dictionaries.clear()
+        } finally {
+            writeLock.unlock()
         }
     }
 }

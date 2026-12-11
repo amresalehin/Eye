@@ -206,14 +206,16 @@ class IndexingForegroundService : Service() {
             try {
                 var finalError: String? = null
                 when (action) {
-                    ACTION_START_OCR -> runOcr(
-                        languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
-                        mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code) } ?: arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
-                        ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
-                        rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
-                        modelId = intent?.getStringExtra(EXTRA_MODEL) ?: "fast",
-                        engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "tesseract"
-                    )
+                    ACTION_START_OCR -> {
+                        finalError = runOcr(
+                            languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
+                            mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code) } ?: arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
+                            ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
+                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
+                            modelId = intent?.getStringExtra(EXTRA_MODEL) ?: "fast",
+                            engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "tesseract"
+                        )
+                    }
                     ACTION_START_FACE -> runFace(
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                         engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: BuffaloLFaceEngine.ENGINE_ID,
@@ -293,7 +295,7 @@ class IndexingForegroundService : Service() {
         rescanAll: Boolean,
         modelId: String = "fast",
         engineId: String = "tesseract"
-    ) {
+    ): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         val isDeepRead = engineId.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
             engineId.equals("deep_read", ignoreCase = true) ||
@@ -302,6 +304,17 @@ class IndexingForegroundService : Service() {
         val isMlKit = !isDeepRead && !isPpOcr && (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
         val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
         val deepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(this)
+        if (isDeepRead) {
+            if (deepReadModel.supportsGeneralVision) {
+                return "${deepReadModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for Deep Read."
+            }
+            if (!com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(this, deepReadModel)) {
+                return "${deepReadModel.title} is not downloaded. Install it in OCR Settings first."
+            }
+            if (!com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.isAvailable()) {
+                return "On-device llama.cpp runtime is not bundled in this APK."
+            }
+        }
         val photos = OcrIndexingSettings.filterMediaForOcrIndexing(
             context = applicationContext,
             media = loadPhotos()
@@ -355,55 +368,85 @@ class IndexingForegroundService : Service() {
         }
         postProgress("OCR indexing", "Preparing ${pending.size} images ($engineLabel)", photos.size - pending.size, photos.size)
         var completed = photos.size - pending.size
+        var attempted = 0
+        var failedCount = 0
+        var lastFailureMessage: String? = null
         // Unconstrained operation: do not artificially clamp cooldown to at least 30ms.
         // Uses the configured throttle cooldown (0ms for unconstrained/turbo).
         val cooldown = FaceRecognitionSettings.cpuThrottleCooldownMillis(this)
-        for (item in pending) {
-            awaitResume(TASK_OCR)
-            currentCoroutineContext().ensureActive()
-            try {
-                val mediaUri = Uri.parse(item.uri)
-                val results = when {
-                    isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
-                    isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
-                    isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
-                    else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
+        try {
+            for (item in pending) {
+                awaitResume(TASK_OCR)
+                currentCoroutineContext().ensureActive()
+                attempted++
+                var itemSucceeded = false
+                try {
+                    val mediaUri = Uri.parse(item.uri)
+                    val results = when {
+                        isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
+                        isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
+                        isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
+                        else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
+                    }
+                    TesseractOcr.saveCachedResults(this, mediaUri, results)
+                    itemSucceeded = results.isNotEmpty() && results.all {
+                        it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ||
+                            it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY
+                    }
+                    if (!itemSucceeded) {
+                        failedCount++
+                        lastFailureMessage = results.firstOrNull {
+                            it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED
+                        }?.errorMessage ?: lastFailureMessage
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    failedCount++
+                    lastFailureMessage = e.localizedMessage ?: e.message ?: lastFailureMessage
+                    runCatching { android.util.Log.w("IndexingForegroundService", "Suppressed exception: ${e.message}", e) }
+                    // Record the failure so the UI/worker can tell it apart from "not yet processed".
+                    runCatching {
+                        TesseractOcr.saveCachedResults(
+                            this, Uri.parse(item.uri),
+                            selectedCodes.map { code ->
+                                com.amresalehin.emregallery.ocr.OcrLanguageResult(
+                                    languageCode = code, languageName = code, engine = selectedEngineId,
+                                    status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
+                                    errorMessage = e.message, modelId = selectedModelId
+                                )
+                            }
+                        )
+                    }
                 }
-                TesseractOcr.saveCachedResults(this, mediaUri, results)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                runCatching { android.util.Log.w("IndexingForegroundService", "Suppressed exception: ${e.message}", e) }
-                // Record the failure so the UI/worker can tell it apart from "not yet processed".
-                runCatching {
-                    TesseractOcr.saveCachedResults(
-                        this, Uri.parse(item.uri),
-                        selectedCodes.map { code ->
-                            com.amresalehin.emregallery.ocr.OcrLanguageResult(
-                                languageCode = code, languageName = code, engine = selectedEngineId,
-                                status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
-                                errorMessage = e.message, modelId = selectedModelId
-                            )
-                        }
-                    )
+                if (itemSucceeded) {
+                    completed++
                 }
-            }
-            completed++
-            updateState(task = TASK_OCR, processed = completed, total = photos.size)
-            if (completed % 4 == 0 || completed == photos.size) {
-                val titleLabel = when {
-                    isDeepRead -> "Deep Read (${deepReadModel.shortName})"
-                    isPpOcr -> "PP-OCRv5"
-                    isMlKit -> "Google ML Kit"
-                    else -> model.title
+                updateState(task = TASK_OCR, processed = completed, total = photos.size)
+                if (attempted % 4 == 0 || attempted == pending.size) {
+                    val titleLabel = when {
+                        isDeepRead -> "Deep Read (${deepReadModel.shortName})"
+                        isPpOcr -> "PP-OCRv5"
+                        isMlKit -> "Google ML Kit"
+                        else -> model.title
+                    }
+                    postProgress("OCR indexing", "Processed $completed of ${photos.size} images ($titleLabel)", completed, photos.size)
                 }
-                postProgress("OCR indexing", "Processed $completed of ${photos.size} images ($titleLabel)", completed, photos.size)
+                if (cooldown > 0L) {
+                    delay(cooldown)
+                }
+                kotlinx.coroutines.yield()
             }
-            if (cooldown > 0L) {
-                delay(cooldown)
+        } finally {
+            if (isDeepRead && taskJobs[TASK_AI]?.isActive != true && taskJobs[TASK_KNOWLEDGE]?.isActive != true) {
+                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
             }
-            kotlinx.coroutines.yield()
+        }
+        return if (failedCount > 0 && failedCount == pending.size && pending.isNotEmpty()) {
+            lastFailureMessage ?: "OCR failed for $failedCount images."
+        } else {
+            null
         }
     }
 

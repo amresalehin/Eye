@@ -1316,20 +1316,20 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Filter by OCR Text
+        // Filter by OCR Text (single indexed bulk query instead of per-photo SQLite reads)
         candidateList = when (filter.ocrTextFilter) {
             OcrTextFilter.ALL -> candidateList
-            OcrTextFilter.HAS_TEXT -> candidateList.filter { item ->
-                if (item.isVideo) false else {
-                    val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
-                    !ocrText.isNullOrBlank()
-                }
+            OcrTextFilter.HAS_TEXT -> {
+                val urisWithText = runCatching {
+                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                }.getOrDefault(emptySet())
+                candidateList.filter { item -> !item.isVideo && item.uri in urisWithText }
             }
-            OcrTextFilter.NO_TEXT -> candidateList.filter { item ->
-                if (item.isVideo) false else {
-                    val ocrText = TesseractOcr.readCachedResult(context, Uri.parse(item.uri))
-                    ocrText.isNullOrBlank()
-                }
+            OcrTextFilter.NO_TEXT -> {
+                val urisWithText = runCatching {
+                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                }.getOrDefault(emptySet())
+                candidateList.filter { item -> !item.isVideo && item.uri !in urisWithText }
             }
         }
 

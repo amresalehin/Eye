@@ -22,6 +22,15 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     DATABASE_VERSION
 ) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        runCatching { db.enableWriteAheadLogging() }
+        runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() } }
+        runCatching { db.execSQL("PRAGMA synchronous = NORMAL") }
+        runCatching { db.execSQL("PRAGMA temp_store = MEMORY") }
+        runCatching { db.execSQL("PRAGMA cache_size = -8000") }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -80,7 +89,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
-    internal fun isUsingFts5(): Boolean = isFts5Table(readableDatabase)
+    internal fun isUsingFts5(): Boolean = synchronized(DATABASE_LOCK) { isFts5Table(readableDatabase) }
 
     private fun isFts5Table(db: SQLiteDatabase): Boolean =
         db.rawQuery(
@@ -97,8 +106,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
             null
         ).use { it.moveToFirst() }
 
-    @Synchronized
-    fun save(uri: String, text: String) {
+    fun save(uri: String, text: String) = synchronized(DATABASE_LOCK) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -132,9 +140,8 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
      * Imports pre-existing OCR cache files without doing OCR. Empty records are also marked
      * as checked, so future launches do not repeatedly stat the same uncached media paths.
      */
-    @Synchronized
-    fun importLegacyCache(documents: List<Pair<String, String>>): Int {
-        if (documents.isEmpty()) return 0
+    fun importLegacyCache(documents: List<Pair<String, String>>): Int = synchronized(DATABASE_LOCK) {
+        if (documents.isEmpty()) return@synchronized 0
         val db = writableDatabase
         db.beginTransaction()
         var imported = 0
@@ -161,11 +168,10 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
-        return imported
+        imported
     }
 
-    @Synchronized
-    fun searchUris(query: String, limit: Int? = null): Set<String> {
+    fun searchUris(query: String, limit: Int? = null): Set<String> = synchronized(DATABASE_LOCK) {
         val db = readableDatabase
         val matchQuery = buildMatchQuery(query)
         if (hasFullTextDocuments(db) && matchQuery != null) {
@@ -185,15 +191,15 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
                     while (cursor.moveToNext()) results.add(cursor.getString(0))
                 }
             }.isSuccess
-            if (ftsSucceeded && results.isNotEmpty()) return results
+            if (ftsSucceeded && results.isNotEmpty()) return@synchronized results
         }
 
         // Compatibility fallback for SQLite builds without FTS and punctuation-only input.
         val likeResults = searchUrisLike(db, query, limit)
-        if (likeResults.isNotEmpty() || query.trim().length < 4) return likeResults
+        if (likeResults.isNotEmpty() || query.trim().length < 4) return@synchronized likeResults
 
         // Typo-tolerant fuzzy fallback when exact FTS/LIKE finds no OCR text matches.
-        return searchUrisFuzzy(db, query.trim(), limit)
+        searchUrisFuzzy(db, query.trim(), limit)
     }
 
     private fun searchUrisFuzzy(db: SQLiteDatabase, query: String, limit: Int?): Set<String> {
@@ -268,10 +274,9 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    @Synchronized
-    fun deleteBatch(uris: Collection<String>) {
+    fun deleteBatch(uris: Collection<String>) = synchronized(DATABASE_LOCK) {
         val distinct = uris.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
-        if (distinct.isEmpty()) return
+        if (distinct.isEmpty()) return@synchronized
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -289,8 +294,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    @Synchronized
-    fun clear() {
+    fun clear() = synchronized(DATABASE_LOCK) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -302,8 +306,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    @Synchronized
-    fun indexedUris(): Set<String> = indexedUris(readableDatabase)
+    fun indexedUris(): Set<String> = synchronized(DATABASE_LOCK) { indexedUris(readableDatabase) }
 
     private fun indexedUris(db: SQLiteDatabase): Set<String> {
         val results = HashSet<String>()
@@ -335,5 +338,21 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val DATABASE_NAME = "ocr_search.db"
         private const val DATABASE_VERSION = 4
+        private val DATABASE_LOCK = Any()
+
+        @Volatile
+        private var instance: OcrSearchIndex? = null
+
+        fun get(context: Context): OcrSearchIndex =
+            instance ?: synchronized(DATABASE_LOCK) {
+                instance ?: OcrSearchIndex(context.applicationContext).also { instance = it }
+            }
+
+        fun resetInstanceForRestore() {
+            synchronized(DATABASE_LOCK) {
+                instance?.let { runCatching { it.close() } }
+                instance = null
+            }
+        }
     }
 }

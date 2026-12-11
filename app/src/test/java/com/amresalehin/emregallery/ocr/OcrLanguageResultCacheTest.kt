@@ -271,4 +271,95 @@ class OcrLanguageResultCacheTest {
         }
     }
 
+    @Test
+    fun clearCachedResultsForSelectionOnlyDeletesSuppliedMediaUris() {
+        val folderAUri = Uri.parse("content://media/external/images/media/folder-a-1")
+        val folderBUri = Uri.parse("content://media/external/images/media/folder-b-1")
+        val resultA = OcrLanguageResult(
+            languageCode = "eng",
+            languageName = "English",
+            engine = "tesseract",
+            modelId = "fast",
+            status = OcrResultStatus.SUCCESS,
+            text = "Folder A receipt"
+        )
+        val resultB = OcrLanguageResult(
+            languageCode = "eng",
+            languageName = "English",
+            engine = "tesseract",
+            modelId = "fast",
+            status = OcrResultStatus.SUCCESS,
+            text = "Folder B invoice"
+        )
+        TesseractOcr.saveCachedResults(context, folderAUri, listOf(resultA))
+        TesseractOcr.saveCachedResults(context, folderBUri, listOf(resultB))
+
+        val deleted = TesseractOcr.clearCachedResultsForSelection(
+            context = context,
+            mediaUris = listOf(folderAUri.toString()),
+            engine = "tesseract",
+            modelId = "fast",
+            languageCodes = listOf("eng")
+        )
+        assertEquals(1, deleted)
+        assertTrue(TesseractOcr.readCachedResults(context, folderAUri).isEmpty())
+        val remainingB = TesseractOcr.readCachedResults(context, folderBUri)
+        assertEquals(1, remainingB.size)
+        assertEquals("Folder B invoice", remainingB.single().text)
+    }
+
+    @Test
+    fun mediaUrisWithTextAndSyncEventsStayConsistentAcrossMutations() {
+        val textUri = Uri.parse("content://media/external/images/media/sync-text-1")
+        val emptyUri = Uri.parse("content://media/external/images/media/sync-empty-1")
+        val versionBefore = OcrSyncEvents.dataVersion.value
+
+        TesseractOcr.saveCachedResults(
+            context,
+            textUri,
+            listOf(
+                OcrLanguageResult(
+                    languageCode = "latin",
+                    languageName = "Latin",
+                    engine = "google_mlkit",
+                    status = OcrResultStatus.SUCCESS,
+                    text = "Boarding pass 12A"
+                )
+            )
+        )
+        TesseractOcr.saveCachedResults(
+            context,
+            emptyUri,
+            listOf(
+                OcrLanguageResult(
+                    languageCode = "latin",
+                    languageName = "Latin",
+                    engine = "google_mlkit",
+                    status = OcrResultStatus.EMPTY,
+                    text = ""
+                )
+            )
+        )
+
+        assertTrue(OcrSyncEvents.dataVersion.value > versionBefore)
+        val withText = OcrResultStore.get(context).mediaUrisWithText()
+        assertTrue(textUri.toString() in withText)
+        assertFalse(emptyUri.toString() in withText)
+
+        // Verify LRU cache invalidates immediately on update
+        TesseractOcr.saveCachedResults(
+            context,
+            textUri,
+            listOf(
+                OcrLanguageResult(
+                    languageCode = "latin",
+                    languageName = "Latin",
+                    engine = "google_mlkit",
+                    status = OcrResultStatus.SUCCESS,
+                    text = "Boarding pass 14F"
+                )
+            )
+        )
+        assertEquals("Boarding pass 14F", TesseractOcr.readCachedResults(context, textUri).single().text)
+    }
 }

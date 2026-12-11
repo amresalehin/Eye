@@ -1483,7 +1483,7 @@ private fun ExtractedTextCard(
     onCopy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isExpanded by rememberSaveable { mutableStateOf(false) }
+    var isExpanded by rememberSaveable(result?.id) { mutableStateOf(false) }
     var textOverflows by remember(result) { mutableStateOf(false) }
 
     DetailCard(modifier = modifier) {
@@ -1605,7 +1605,10 @@ fun ActionsTabContent(
         mutableStateOf<String?>(null)
     }
 
-    LaunchedEffect(context, viewerTesseractModel) {
+    val ocrModelInventoryVersion by com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
+    val syncedDeepReadModelId by com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsState()
+
+    LaunchedEffect(context, viewerTesseractModel, ocrModelInventoryVersion) {
         readyViewerTesseractLanguages = withContext(Dispatchers.IO) {
             TesseractOcr.supportedLanguages.values.filterTo(mutableSetOf()) { code ->
                 TesseractOcr.isLanguageInstalled(context, code, viewerTesseractModel) ||
@@ -1619,19 +1622,21 @@ fun ActionsTabContent(
         if (preparingViewerTesseractLanguage != null && preparingViewerTesseractLanguage != code) return false
 
         preparingViewerTesseractLanguage = code
-        val success = runCatching {
+        return try {
             withContext(Dispatchers.IO) {
                 TesseractOcr.prepareLanguages(context, listOf(code), viewerTesseractModel)
             }
-        }.isSuccess
-
-        if (success) {
             readyViewerTesseractLanguages = readyViewerTesseractLanguages.orEmpty() + code
+            true
+        } catch (err: Exception) {
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            detailsState.ocrError = err.message ?: "Failed to install language data"
+            false
+        } finally {
+            if (preparingViewerTesseractLanguage == code) {
+                preparingViewerTesseractLanguage = null
+            }
         }
-        if (preparingViewerTesseractLanguage == code) {
-            preparingViewerTesseractLanguage = null
-        }
-        return success
     }
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
@@ -1706,7 +1711,10 @@ fun ActionsTabContent(
                 }
                 var readyDeepReadModels by remember(context) { mutableStateOf<Set<String>?>(null) }
                 var preparingDeepReadModel by remember(context) { mutableStateOf<String?>(null) }
-                LaunchedEffect(context) {
+                LaunchedEffect(syncedDeepReadModelId, detailsState.deepReadModelId) {
+                    selectedDeepReadModel = DeepReadModel.fromId(detailsState.deepReadModelId)
+                }
+                LaunchedEffect(context, ocrModelInventoryVersion) {
                     readyPpOcrPacks = withContext(Dispatchers.IO) {
                         PpOcrV5ModelFamily.entries.filter { PpOcrV5ModelManager.isFamilyReady(context, it) }
                             .mapTo(mutableSetOf()) { it.code }
@@ -1720,34 +1728,38 @@ fun ActionsTabContent(
                     if (model.id in readyDeepReadModels.orEmpty()) return true
                     if (preparingDeepReadModel != null && preparingDeepReadModel != model.id) return false
                     preparingDeepReadModel = model.id
-                    val ok = runCatching {
+                    return try {
                         withContext(Dispatchers.IO) {
                             DeepReadModelManager.downloadModel(context, model)
                         }
+                        readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
                         true
-                    }.onFailure { err ->
+                    } catch (err: Exception) {
+                        if (err is kotlinx.coroutines.CancellationException) throw err
                         detailsState.deepReadError = err.message ?: "Failed to download ${model.shortName}"
-                    }.getOrDefault(false)
-                    if (ok) readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
-                    if (preparingDeepReadModel == model.id) preparingDeepReadModel = null
-                    return ok
+                        false
+                    } finally {
+                        if (preparingDeepReadModel == model.id) preparingDeepReadModel = null
+                    }
                 }
                 suspend fun prepareViewerPpOcrPack(pack: PpOcrV5ScriptPack): Boolean {
                     val familyCode = pack.modelFamily.code
                     if (familyCode in readyPpOcrPacks.orEmpty()) return true
                     if (preparingPpOcrPack != null && preparingPpOcrPack != familyCode) return false
                     preparingPpOcrPack = familyCode
-                    val ok = runCatching {
+                    return try {
                         withContext(Dispatchers.IO) {
                             PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
                         }
+                        readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
                         true
-                    }.onFailure { err ->
+                    } catch (err: Exception) {
+                        if (err is kotlinx.coroutines.CancellationException) throw err
                         detailsState.ocrError = err.message ?: "Failed to install ${pack.title}"
-                    }.getOrDefault(false)
-                    if (ok) readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
-                    if (preparingPpOcrPack == familyCode) preparingPpOcrPack = null
-                    return ok
+                        false
+                    } finally {
+                        if (preparingPpOcrPack == familyCode) preparingPpOcrPack = null
+                    }
                 }
                 val isPreparingLanguage = preparingViewerTesseractLanguage != null ||
                     preparingPpOcrPack != null ||
@@ -1850,7 +1862,7 @@ fun ActionsTabContent(
                             text = "Deep Read",
                             isSelected = isDeepRead,
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = DeepReadOcrEngine.ENGINE_ID
                                     onOcrSettingsChanged()
                                 }
@@ -1867,7 +1879,7 @@ fun ActionsTabContent(
                             text = "PP-OCRv5",
                             isSelected = isPpOcr,
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = PpOcrV5Engine.ENGINE_ID
                                     onOcrSettingsChanged()
                                 }
@@ -1884,7 +1896,7 @@ fun ActionsTabContent(
                             text = "ML Kit",
                             isSelected = isMlKit,
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = "google_mlkit"
                                     onOcrSettingsChanged()
                                 }
@@ -1901,7 +1913,7 @@ fun ActionsTabContent(
                             text = "Tess-Best",
                             isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "best"
                                     onOcrSettingsChanged()
@@ -1919,7 +1931,7 @@ fun ActionsTabContent(
                             text = "Tess-Fast",
                             isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy) {
+                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "fast"
                                     onOcrSettingsChanged()
@@ -2023,7 +2035,7 @@ fun ActionsTabContent(
                                 },
                                 testTag = "viewer_ocr_ppocr_language_${pack.code}",
                                 availability = availability,
-                                enabled = preparingPpOcrPack == null && !detailsState.ocrBusy
+                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
                             )
                         }
                     }
@@ -2054,7 +2066,7 @@ fun ActionsTabContent(
                                     }
                                 },
                                 testTag = "viewer_ocr_lang_${language.code}",
-                                enabled = !detailsState.ocrBusy && !isPreparingLanguage
+                                enabled = !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
                             )
                         }
                     }
@@ -2103,7 +2115,7 @@ fun ActionsTabContent(
                                 },
                                 testTag = "viewer_ocr_lang_${code}",
                                 availability = availability,
-                                enabled = preparingViewerTesseractLanguage == null && !detailsState.ocrBusy
+                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
                             )
                         }
                     }

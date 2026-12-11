@@ -93,6 +93,8 @@ object TesseractOcr {
         File(cacheDirectory(context), "${cacheKey(uri)}.json")
 
     private fun importLegacyCacheFiles(context: Context, uri: Uri) {
+        val legacyDir = File(context.filesDir, "ocr-results")
+        if (!legacyDir.isDirectory) return
         val store = OcrResultStore.get(context)
         val structuredFile = runCatching { cacheResultsFile(context, uri) }.getOrNull()
         if (structuredFile?.isFile == true) {
@@ -164,7 +166,8 @@ object TesseractOcr {
         languageCodes: Collection<String>,
         modelId: String = ""
     ): Set<String>? {
-        val hasLegacyFiles = File(context.filesDir, "ocr-results").listFiles()
+        val legacyDir = File(context.filesDir, "ocr-results")
+        val hasLegacyFiles = legacyDir.isDirectory && legacyDir.listFiles()
             ?.any { it.isFile && (it.extension == "txt" || it.extension == "json") } == true
         if (hasLegacyFiles) return null
         return runCatching {
@@ -217,7 +220,8 @@ object TesseractOcr {
         val (deleted, affectedUris) = OcrResultStore.get(context).deleteSelection(
             engine,
             modelId,
-            languageCodes
+            languageCodes,
+            mediaUris
         )
         refreshSearchIndex(context, affectedUris)
         return deleted
@@ -227,16 +231,12 @@ object TesseractOcr {
         if (mediaUris.isEmpty()) return
         runCatching {
             val store = OcrResultStore.get(context)
-            val index = OcrSearchIndex(context)
-            try {
-                mediaUris.distinct().forEach { mediaUri ->
-                    val searchableText = store.readForMedia(mediaUri)
-                        .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
-                        .joinToString("\n\n") { it.text }
-                    index.save(mediaUri, searchableText)
-                }
-            } finally {
-                index.close()
+            val index = OcrSearchIndex.get(context)
+            mediaUris.distinct().forEach { mediaUri ->
+                val searchableText = store.readForMedia(mediaUri)
+                    .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+                    .joinToString("\n\n") { it.text }
+                index.save(mediaUri, searchableText)
             }
         }
     }
@@ -256,12 +256,7 @@ object TesseractOcr {
         /** Returns media URIs whose already-recognized OCR text matches the query. */
     fun searchCachedResults(context: Context, query: String, limit: Int? = null): Set<String> =
         runCatching {
-            val index = OcrSearchIndex(context)
-            try {
-                index.searchUris(query, limit)
-            } finally {
-                index.close()
-            }
+            OcrSearchIndex.get(context).searchUris(query, limit)
         }.getOrDefault(emptySet())
 
     /**
@@ -270,26 +265,22 @@ object TesseractOcr {
      */
     fun indexExistingCachedResults(context: Context, media: List<MediaItem>): Int {
         if (media.isEmpty()) return 0
-        val index = OcrSearchIndex(context)
-        try {
-            val alreadyIndexed = index.indexedUris()
-            val pending = media.filterNot { it.uri in alreadyIndexed }
-            if (pending.isEmpty()) return 0
+        val index = OcrSearchIndex.get(context)
+        val alreadyIndexed = index.indexedUris()
+        val pending = media.filterNot { it.uri in alreadyIndexed }
+        if (pending.isEmpty()) return 0
 
-            var imported = 0
-            pending.chunked(200).forEach { batch ->
-                val documents = batch.map { item ->
-                    val text = runCatching {
-                        readCachedResult(context, Uri.parse(item.uri)).orEmpty()
-                    }.getOrDefault("")
-                    item.uri to text
-                }
-                imported += index.importLegacyCache(documents)
+        var imported = 0
+        pending.chunked(200).forEach { batch ->
+            val documents = batch.map { item ->
+                val text = runCatching {
+                    readCachedResult(context, Uri.parse(item.uri)).orEmpty()
+                }.getOrDefault("")
+                item.uri to text
             }
-            return imported
-        } finally {
-            index.close()
+            imported += index.importLegacyCache(documents)
         }
+        return imported
     }
 
     val supportedLanguages = linkedMapOf(
@@ -410,7 +401,8 @@ object TesseractOcr {
     fun countCachedResults(context: Context, mediaUris: Collection<String>): Int {
         if (mediaUris.isEmpty()) return 0
         val dbUris = runCatching { OcrResultStore.get(context).cachedMediaUris() }.getOrDefault(emptySet())
-        val hasLegacyFiles = File(context.filesDir, "ocr-results").listFiles()
+        val legacyDir = File(context.filesDir, "ocr-results")
+        val hasLegacyFiles = legacyDir.isDirectory && legacyDir.listFiles()
             ?.any { it.isFile && (it.extension == "txt" || it.extension == "json") } == true
         if (!hasLegacyFiles) {
             return mediaUris.count { it in dbUris }
@@ -426,18 +418,25 @@ object TesseractOcr {
             ?.count { it.isFile && (it.extension == "txt" || it.extension == "json") } ?: 0
         val deletedMediaCount = runCatching { OcrResultStore.get(context).clearAll() }.getOrDefault(0)
         val directory = File(context.filesDir, "ocr-results")
-        directory.listFiles()?.filter {
-            it.isFile && (it.extension == "txt" || it.extension == "json")
-        }?.forEach { it.delete() }
-        runCatching {
-            val index = OcrSearchIndex(context)
-            try { index.clear() } finally { index.close() }
+        if (directory.isDirectory) {
+            directory.listFiles()?.filter {
+                it.isFile && (it.extension == "txt" || it.extension == "json")
+            }?.forEach { it.delete() }
+            if (directory.list()?.isEmpty() == true) {
+                directory.delete()
+            }
         }
+        runCatching {
+            OcrSearchIndex.get(context).clear()
+        }
+        OcrSyncEvents.notifyBulkDataChanged()
         return deletedMediaCount + legacyFileCount
     }
 
     fun deleteModelStorage(context: Context, model: TesseractModel): Boolean =
-        getTessdataDir(context, model).deleteRecursively()
+        getTessdataDir(context, model).deleteRecursively().also {
+            OcrSyncEvents.notifyModelInventoryChanged()
+        }
 
     /**
      * Processes each selected Tesseract model separately against one decoded bitmap.
@@ -459,6 +458,7 @@ object TesseractOcr {
         val bitmap = try {
             decodeBitmap(context, uri)
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
             val message = error.localizedMessage ?: error.message ?: "Could not decode image."
             return validCodes.map { code -> OcrLanguageResult(
                 languageCode = code,
@@ -493,6 +493,7 @@ object TesseractOcr {
                         modelId = model.id
                     )
                 } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     OcrLanguageResult(
                         languageCode = code,
                         languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
@@ -521,12 +522,15 @@ object TesseractOcr {
             .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
             .joinToString("\n\n") { it.text }
 
+    private val trainedDataLock = Any()
+
     private fun copyBundledTrainedData(
         context: Context,
         code: String,
         model: TesseractModel,
         destination: File
-    ) {
+    ) = synchronized(trainedDataLock) {
+        if (destination.isFile && destination.length() >= 1024) return
         val parent = destination.parentFile ?: error("Invalid destination parent directory")
         if (!parent.exists() && !parent.mkdirs()) {
             error("Could not create directory for language: $code")
@@ -589,8 +593,10 @@ object TesseractOcr {
                 temporary.copyTo(destination, overwrite = true)
                 temporary.delete()
             }
+            OcrSyncEvents.notifyModelInventoryChanged()
         } catch (e: Exception) {
             temporary.delete()
+            if (e is kotlinx.coroutines.CancellationException) throw e
             throw IllegalStateException(
                 "OCR data for '$code' (${model.title}) could not be installed: ${e.message}",
                 e

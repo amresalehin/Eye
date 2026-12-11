@@ -143,4 +143,23 @@ class PpOcrV5EngineTest {
         assertEquals(0, h1 % 32)
         assertTrue(w1 <= 960 && h1 <= 960)
     }
+
+    @Test
+    fun sortPolygonsReadingOrderHandlesDenseStaggeredPageWithoutTimSortCrash() {
+        // 48 slightly staggered boxes trigger TimSort merge runs (>=32 elements)
+        // that previously threw IllegalArgumentException with a non-transitive comparator.
+        val polygons = (0 until 48).map { i ->
+            val top = 0.02f + (i * 0.018f)
+            val left = if (i % 2 == 0) 0.55f else 0.05f
+            listOf(
+                OcrPoint(left, top),
+                OcrPoint(left + 0.35f, top),
+                OcrPoint(left + 0.35f, top + 0.045f),
+                OcrPoint(left, top + 0.045f)
+            )
+        }.reversed()
+
+        val sorted = PpOcrV5Engine.sortPolygonsReadingOrder(polygons)
+        assertEquals(48, sorted.size)
+    }
 }

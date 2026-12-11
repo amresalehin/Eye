@@ -60,6 +60,7 @@ fun OcrIndexingCard(
     onToggleLanguage: (String) -> Unit,
     onToggleMlKitLanguage: (String) -> Unit = {},
     onTogglePpOcrScriptPack: (String) -> Unit = {},
+    onDeepReadModelChange: () -> Unit = {},
     onClearCache: () -> Unit,
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
@@ -98,6 +99,7 @@ fun OcrIndexingCard(
 
     var showActionMenu by remember { mutableStateOf(false) }
     var downloadingLanguageCode by remember { mutableStateOf<String?>(null) }
+    var downloadError by remember { mutableStateOf<String?>(null) }
     var readyTesseractLanguages by remember(context, activeTesseractModel) {
         mutableStateOf<Set<String>?>(null)
     }
@@ -110,8 +112,16 @@ fun OcrIndexingCard(
     var readyDeepReadModels by remember(context) {
         mutableStateOf<Set<String>?>(null)
     }
+    val modelInventoryVersion by com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
+    val syncedDeepReadModelId by com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsState()
 
-    LaunchedEffect(context, activeTesseractModel) {
+    LaunchedEffect(syncedDeepReadModelId) {
+        if (syncedDeepReadModelId != null) {
+            selectedDeepReadModel = DeepReadModelManager.getSelectedModel(context)
+        }
+    }
+
+    LaunchedEffect(context, activeTesseractModel, modelInventoryVersion) {
         readyTesseractLanguages = withContext(Dispatchers.IO) {
             TesseractOcr.supportedLanguages.values.filterTo(mutableSetOf()) { code ->
                 TesseractOcr.isLanguageInstalled(context, code, activeTesseractModel) ||
@@ -120,7 +130,7 @@ fun OcrIndexingCard(
         }
     }
 
-    LaunchedEffect(context) {
+    LaunchedEffect(context, modelInventoryVersion) {
         readyPpOcrPacks = withContext(Dispatchers.IO) {
             PpOcrV5ModelFamily.entries.filterTo(mutableSetOf()) { family ->
                 PpOcrV5ModelManager.isFamilyReady(context, family)
@@ -133,65 +143,71 @@ fun OcrIndexingCard(
     }
 
     fun downloadAndSelectDeepReadModel(model: DeepReadModel) {
-        if (downloadingLanguageCode != null) return
+        if (downloadingLanguageCode != null || ocrState.isRunning) return
         downloadingLanguageCode = model.id
+        downloadError = null
         scope.launch {
-            val success = runCatching {
+            try {
                 withContext(Dispatchers.IO) {
                     DeepReadModelManager.downloadModel(context, model)
                 }
-                true
-            }.getOrDefault(false)
-            if (success) {
                 readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
                 selectedDeepReadModel = model
                 DeepReadModelManager.setSelectedModel(context, model)
+                onDeepReadModelChange()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                downloadError = e.message ?: "Failed to download ${model.shortName}."
+            } finally {
+                downloadingLanguageCode = null
             }
-            downloadingLanguageCode = null
         }
     }
 
     fun downloadAndSelectPpOcrPack(pack: PpOcrV5ScriptPack, shouldSelect: Boolean) {
-        if (downloadingLanguageCode != null) return
+        if (downloadingLanguageCode != null || ocrState.isRunning) return
         val familyCode = pack.modelFamily.code
         downloadingLanguageCode = familyCode
+        downloadError = null
         scope.launch {
-            val success = runCatching {
+            try {
                 withContext(Dispatchers.IO) {
                     PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
                 }
-                true
-            }.getOrDefault(false)
-            if (success) {
                 readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
                 if (shouldSelect) onTogglePpOcrScriptPack(pack.code)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                downloadError = e.message ?: "Failed to install ${pack.title}."
+            } finally {
+                downloadingLanguageCode = null
             }
-            downloadingLanguageCode = null
         }
     }
 
     fun downloadAndSelectLanguage(code: String, shouldSelect: Boolean) {
-        if (downloadingLanguageCode != null) return
+        if (downloadingLanguageCode != null || ocrState.isRunning) return
         downloadingLanguageCode = code
+        downloadError = null
         scope.launch {
-            val success = runCatching {
+            try {
                 withContext(Dispatchers.IO) {
                     TesseractOcr.prepareLanguages(context, listOf(code), activeTesseractModel)
                 }
-                true
-            }.getOrDefault(false)
-
-            if (success) {
                 readyTesseractLanguages = readyTesseractLanguages.orEmpty() + code
                 if (shouldSelect) onToggleLanguage(code)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                downloadError = e.message ?: "Failed to install language '$code'."
+            } finally {
+                downloadingLanguageCode = null
             }
-            downloadingLanguageCode = null
         }
     }
 
     val isRunning = ocrState.isRunning && !ocrState.isPaused
     val isPaused = ocrState.isRunning && ocrState.isPaused
-    val isCompleted = indexingPhotoCount > 0 && ocrState.processed >= indexingPhotoCount
+    val isCompleted = !ocrState.isRunning && indexingPhotoCount > 0 && ocrState.processed >= indexingPhotoCount
 
     Card(
         shape = RoundedCornerShape(26.dp),
@@ -644,17 +660,19 @@ fun OcrIndexingCard(
                                 label = model.shortName,
                                 isSelected = isSelected,
                                 onClick = {
-                                    if (downloadingLanguageCode != null) return@LanguageChip
+                                    if (downloadingLanguageCode != null || ocrState.isRunning) return@LanguageChip
+                                    downloadError = null
                                     if (isReady) {
                                         selectedDeepReadModel = model
                                         DeepReadModelManager.setSelectedModel(context, model)
+                                        onDeepReadModelChange()
                                     } else {
                                         downloadAndSelectDeepReadModel(model)
                                     }
                                 },
                                 testTag = "ocr_deep_read_model_${model.id}",
                                 availability = availability,
-                                enabled = downloadingLanguageCode == null
+                                enabled = downloadingLanguageCode == null && !ocrState.isRunning
                             )
                         }
                         }
@@ -682,7 +700,8 @@ fun OcrIndexingCard(
                                 label = pack.title,
                                 isSelected = isSelected,
                                 onClick = {
-                                    if (downloadingLanguageCode != null) return@LanguageChip
+                                    if (downloadingLanguageCode != null || ocrState.isRunning) return@LanguageChip
+                                    downloadError = null
                                     if (isReady) {
                                         onTogglePpOcrScriptPack(pack.code)
                                     } else {
@@ -691,7 +710,7 @@ fun OcrIndexingCard(
                                 },
                                 testTag = "ocr_ppocr_language_${pack.code}",
                                 availability = availability,
-                                enabled = downloadingLanguageCode == null
+                                enabled = downloadingLanguageCode == null && !ocrState.isRunning
                             )
                         }
                     }
@@ -711,8 +730,14 @@ fun OcrIndexingCard(
                             LanguageChip(
                                 label = label,
                                 isSelected = isSelected,
-                                onClick = { onToggleMlKitLanguage(code) },
-                                testTag = "ocr_lang_$code"
+                                onClick = {
+                                    if (!ocrState.isRunning) {
+                                        downloadError = null
+                                        onToggleMlKitLanguage(code)
+                                    }
+                                },
+                                testTag = "ocr_lang_$code",
+                                enabled = !ocrState.isRunning && downloadingLanguageCode == null
                             )
                         }
                     }
@@ -741,7 +766,8 @@ fun OcrIndexingCard(
                                 label = label,
                                 isSelected = isSelected,
                                 onClick = {
-                                    if (downloadingLanguageCode != null) return@LanguageChip
+                                    if (downloadingLanguageCode != null || ocrState.isRunning) return@LanguageChip
+                                    downloadError = null
                                     if (isReady) {
                                         onToggleLanguage(code)
                                     } else {
@@ -753,10 +779,21 @@ fun OcrIndexingCard(
                                 },
                                 testTag = "ocr_lang_$code",
                                 availability = availability,
-                                enabled = downloadingLanguageCode == null
+                                enabled = downloadingLanguageCode == null && !ocrState.isRunning
                             )
                         }
                     }
+                }
+
+                val visibleError = downloadError ?: ocrState.error
+                if (!visibleError.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = visibleError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("ocr_error_text")
+                    )
                 }
 
                 Spacer(Modifier.height(6.dp))

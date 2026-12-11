@@ -23,7 +23,8 @@ data class OcrState(
     val ppOcrScriptPacks: Set<String> = setOf("en"),
     val isAllFolders: Boolean = true,
     val selectedFolders: Set<String> = emptySet(),
-    val scopedTotalPhotos: Int = 0
+    val scopedTotalPhotos: Int = 0,
+    val error: String? = null
 )
 
 data class FaceFindingState(

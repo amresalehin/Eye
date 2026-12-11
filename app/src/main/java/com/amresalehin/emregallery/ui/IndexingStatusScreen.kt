@@ -163,6 +163,7 @@ fun IndexingStatusScreen(
                 onTogglePpOcrScriptPack = { code ->
                     onTogglePpOcrScriptPack?.invoke(code)
                 },
+                onDeepReadModelChange = viewModel::refreshOcrCountsOnly,
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.ocr.isAllFolders
@@ -186,7 +187,7 @@ fun IndexingStatusScreen(
                     scope.launch(Dispatchers.IO) {
                         TesseractOcr.clearCachedResults(context)
                         withContext(Dispatchers.Main) {
-                            viewModel.refreshCounts()
+                            viewModel.refreshOcrCountsOnly()
                         }
                     }
                 }

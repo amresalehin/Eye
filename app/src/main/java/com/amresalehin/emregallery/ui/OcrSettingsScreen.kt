@@ -104,7 +104,12 @@ fun OcrSettingsScreen(
         }
     }
 
-    LaunchedEffect(currentModel) {
+    val ocrDataVersion by com.amresalehin.emregallery.ocr.OcrSyncEvents.dataVersion.collectAsState()
+    val modelInventoryVersion by com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
+    val syncedDeepReadModelId by com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsState()
+
+    LaunchedEffect(currentModel, currentEngine, ocrDataVersion, modelInventoryVersion, syncedDeepReadModelId) {
+        selectedDeepReadModel = DeepReadModelManager.getSelectedModel(context)
         refreshStats()
     }
 
@@ -280,12 +285,12 @@ fun OcrSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "Auto-index while charging & idle",
+                                "Auto-index in background",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Automatically indexes new photos in the background via WorkManager using your active OCR engine without draining battery.",
+                                "Automatically indexes new photos in the background via WorkManager using your active OCR engine when battery isn't low.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1017,6 +1022,7 @@ fun OcrSettingsScreen(
                     ) {
                         RadioButton(
                             selected = isSelected,
+                            enabled = downloadingDeepReadModel == null,
                             onClick = {
                                 selectedDeepReadModel = model
                                 DeepReadModelManager.setSelectedModel(context, model)
@@ -1030,15 +1036,18 @@ fun OcrSettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         when {
                             isDownloading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            isInstalled -> IconButton(onClick = {
-                                scope.launch(Dispatchers.IO) {
-                                    DeepReadModelManager.deleteModel(context, model)
-                                    withContext(Dispatchers.Main) {
-                                        actionMessage = "Removed ${model.shortName}"
-                                        refreshStats()
+                            isInstalled -> IconButton(
+                                enabled = downloadingDeepReadModel == null,
+                                onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        DeepReadModelManager.deleteModel(context, model)
+                                        withContext(Dispatchers.Main) {
+                                            actionMessage = "Removed ${model.shortName}"
+                                            refreshStats()
+                                        }
                                     }
                                 }
-                            }) {
+                            ) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Deep Read model")
                             }
                             else -> IconButton(

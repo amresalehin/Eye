@@ -231,11 +231,16 @@ object PpOcrV5ModelManager {
                     )
                 }
             }
+            var installedAny = false
             for (family in packs.map { it.modelFamily }.distinct()) {
                 if (!isFamilyInstalled(context, family)) {
                     onProgress?.invoke("Installing ${family.modelName}…")
                     ensureFamilyFiles(context, family)
+                    installedAny = true
                 }
+            }
+            if (installedAny) {
+                OcrSyncEvents.notifyModelInventoryChanged()
             }
         }
     }
@@ -247,12 +252,15 @@ object PpOcrV5ModelManager {
         PpOcrV5Engine.invalidatePack(family.code)
         val recDeleted = recModelFile(context, family).let { !it.exists() || it.delete() }
         val dictDeleted = dictFile(context, family).let { !it.exists() || it.delete() }
+        OcrSyncEvents.notifyModelInventoryChanged()
         return recDeleted && dictDeleted
     }
 
     fun deleteAllModels(context: Context): Boolean {
         PpOcrV5Engine.close()
-        return getStorageDir(context).deleteRecursively()
+        return getStorageDir(context).deleteRecursively().also {
+            OcrSyncEvents.notifyModelInventoryChanged()
+        }
     }
 
     private fun ensureSingleFile(

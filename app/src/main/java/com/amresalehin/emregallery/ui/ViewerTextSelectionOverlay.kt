@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,18 +108,23 @@ object ViewerTextSelectionGeometry {
         paddingPx: Float = 8f
     ): Int {
         if (rect.width <= 0f || rect.height <= 0f || boxes.isEmpty()) return -1
+        var paddedHit = -1
         for (i in boxes.indices) {
             val pts = boxes[i].points
             if (pts.size < 3) continue
             val mapped = pts.map { mapNormalizedPoint(it, rect) }
             if (isPointInPolygon(x, y, mapped)) return i
-            val minX = mapped.minOf { it.first } - paddingPx
-            val maxX = mapped.maxOf { it.first } + paddingPx
-            val minY = mapped.minOf { it.second } - paddingPx
-            val maxY = mapped.maxOf { it.second } + paddingPx
-            if (x in minX..maxX && y in minY..maxY) return i
+            if (paddedHit < 0) {
+                val minX = mapped.minOf { it.first } - paddingPx
+                val maxX = mapped.maxOf { it.first } + paddingPx
+                val minY = mapped.minOf { it.second } - paddingPx
+                val maxY = mapped.maxOf { it.second } + paddingPx
+                if (x in minX..maxX && y in minY..maxY) {
+                    paddedHit = i
+                }
+            }
         }
-        return -1
+        return paddedHit
     }
 
     internal fun isPointInPolygon(x: Float, y: Float, vertices: List<Pair<Float, Float>>): Boolean {
@@ -160,6 +166,8 @@ fun ViewerTextSelectionOverlay(
     modifier: Modifier = Modifier
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val currentOnToggleBox by rememberUpdatedState(onToggleBox)
+    val currentOnSelectBox by rememberUpdatedState(onSelectBox)
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     Canvas(
@@ -185,9 +193,6 @@ fun ViewerTextSelectionOverlay(
                     )
                     var dragged = false
                     var multiTouch = false
-                    if (downHit >= 0) {
-                        down.consume()
-                    }
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -200,7 +205,7 @@ fun ViewerTextSelectionOverlay(
                         if (!change.pressed) {
                             if (!dragged && !multiTouch && downHit >= 0) {
                                 change.consume()
-                                onToggleBox(downHit)
+                                currentOnToggleBox(downHit)
                             }
                             break
                         }
@@ -210,7 +215,7 @@ fun ViewerTextSelectionOverlay(
                         ).toFloat()
                         if (moveDist > touchSlop) {
                             dragged = true
-                            if (downHit >= 0) onSelectBox(downHit)
+                            if (downHit >= 0) currentOnSelectBox(downHit)
                         }
                         if (dragged) {
                             val moveHit = ViewerTextSelectionGeometry.hitTestBoxIndex(
@@ -221,7 +226,7 @@ fun ViewerTextSelectionOverlay(
                             )
                             if (moveHit >= 0) {
                                 change.consume()
-                                onSelectBox(moveHit)
+                                currentOnSelectBox(moveHit)
                             } else if (downHit >= 0) {
                                 change.consume()
                             }

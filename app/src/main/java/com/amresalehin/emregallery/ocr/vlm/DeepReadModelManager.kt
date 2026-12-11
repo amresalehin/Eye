@@ -55,6 +55,7 @@ object DeepReadModelManager {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val safeModel = if (model.supportsGeneralVision) DeepReadModel.DEFAULT else model
         prefs.edit().putString(KEY_SELECTED_MODEL, safeModel.id).apply()
+        com.amresalehin.emregallery.ocr.OcrSyncEvents.notifySelectedDeepReadModelChanged(safeModel.id)
     }
 
     fun getCustomOcrPrompt(context: Context): String {
@@ -124,63 +125,82 @@ object DeepReadModelManager {
             stageLabel = "Downloading ${model.title}…",
             onProgress = onProgress
         )
+        com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
     }
 
     fun deleteModel(context: Context, model: DeepReadModel): Boolean {
         LlamaCppBridge.release()
-        return getModelDir(context, model).deleteRecursively()
+        return getModelDir(context, model).deleteRecursively().also {
+            com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+        }
     }
+
+    private val downloadLock = Any()
 
     private fun downloadFile(
         urlString: String,
         destination: File,
         stageLabel: String,
         onProgress: ((Long, Long, String) -> Unit)?
-    ) {
+    ) = synchronized(downloadLock) {
         if (isValidGgufFile(destination)) return
         val partFile = File(destination.parentFile, "${destination.name}.part")
-        val existingBytes = if (partFile.isFile) partFile.length() else 0L
         try {
-            val requestBuilder = Request.Builder()
-                .url(urlString)
-                .header("User-Agent", "EmreGallery/1.0 (Android)")
-            if (existingBytes > 0L) {
-                requestBuilder.header("Range", "bytes=$existingBytes-")
-            }
-
-            httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                val isPartial = response.code == 206 && existingBytes > 0L
-                if (!response.isSuccessful && !isPartial) {
-                    if (response.code == 416 && existingBytes > 0L) {
-                        partFile.delete()
-                    }
-                    error("HTTP ${response.code} while downloading $urlString")
+            var retriedRange = false
+            while (true) {
+                val existingBytes = if (partFile.isFile) partFile.length() else 0L
+                val requestBuilder = Request.Builder()
+                    .url(urlString)
+                    .header("User-Agent", "EmreGallery/1.0 (Android)")
+                if (existingBytes > 0L) {
+                    requestBuilder.header("Range", "bytes=$existingBytes-")
                 }
 
-                val body = response.body ?: error("Empty response body for $urlString")
-                val contentLength = body.contentLength()
-                val resumeOffset = if (isPartial) existingBytes else 0L
-                val totalBytes = if (contentLength > 0L) resumeOffset + contentLength else 0L
+                var shouldRetryFromZero = false
+                httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    val isPartial = response.code == 206 && existingBytes > 0L
+                    if (!response.isSuccessful && !isPartial) {
+                        if (response.code == 416 && existingBytes > 0L && !retriedRange) {
+                            partFile.delete()
+                            retriedRange = true
+                            shouldRetryFromZero = true
+                            return@use
+                        }
+                        if (response.code == 416 && existingBytes > 0L) {
+                            partFile.delete()
+                        }
+                        error("HTTP ${response.code} while downloading $urlString")
+                    }
 
-                var downloaded = resumeOffset
-                var lastReportTime = 0L
-                val buffer = ByteArray(64 * 1024)
+                    val body = response.body ?: error("Empty response body for $urlString")
+                    val contentLength = body.contentLength()
+                    val resumeOffset = if (isPartial) existingBytes else 0L
+                    val totalBytes = if (contentLength > 0L) resumeOffset + contentLength else 0L
 
-                body.byteStream().use { input ->
-                    FileOutputStream(partFile, isPartial).use { output ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportTime >= 250L || (totalBytes > 0L && downloaded >= totalBytes)) {
-                                lastReportTime = now
-                                onProgress?.invoke(downloaded, totalBytes, stageLabel)
+                    var downloaded = resumeOffset
+                    var lastReportTime = 0L
+                    val buffer = ByteArray(64 * 1024)
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile, isPartial).use { output ->
+                            while (true) {
+                                if (Thread.currentThread().isInterrupted) {
+                                    throw kotlinx.coroutines.CancellationException("Deep Read download cancelled")
+                                }
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportTime >= 250L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                                    lastReportTime = now
+                                    onProgress?.invoke(downloaded, totalBytes, stageLabel)
+                                }
                             }
                         }
                     }
                 }
+                if (!shouldRetryFromZero) break
             }
 
             if (!isValidGgufFile(partFile)) {
@@ -193,6 +213,7 @@ object DeepReadModelManager {
                 partFile.delete()
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             throw IllegalStateException("Deep Read download failed: ${e.message}", e)
         }
     }

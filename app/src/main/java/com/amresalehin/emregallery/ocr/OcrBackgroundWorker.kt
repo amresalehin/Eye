@@ -80,9 +80,26 @@ class OcrBackgroundWorker(
         val maxItems = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, DEFAULT_MAX_ITEMS_PER_RUN)
             .coerceIn(1, 500)
 
+        val isDeepRead = partition.engineId == com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
+        if (isDeepRead) {
+            if (selectedDeepReadModel.supportsGeneralVision ||
+                !com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(applicationContext, selectedDeepReadModel) ||
+                !com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.isAvailable()
+            ) {
+                return@withContext Result.success()
+            }
+        }
+
         val doneSet = TesseractOcr.cachedUriSetForSelection(
             applicationContext, partition.engineId, partition.codes, partition.modelId
         )
+        val failedSet = runCatching {
+            OcrResultStore.get(applicationContext).failedMediaUrisForSelection(
+                partition.engineId,
+                partition.modelId,
+                partition.codes
+            )
+        }.getOrDefault(emptySet())
         val pending = photos.asSequence()
             .filterNot { item ->
                 if (doneSet != null) item.uri in doneSet else TesseractOcr.hasCachedResultsForSelection(
@@ -96,62 +113,68 @@ class OcrBackgroundWorker(
             .toList()
             .sortedBy { item ->
                 // Items that already failed for this partition go last so they cannot starve the rest.
-                val failedBefore = runCatching {
-                    TesseractOcr.readCachedResults(applicationContext, Uri.parse(item.uri)).any {
-                        it.status == OcrResultStatus.FAILED && it.engine.equals(partition.engineId, true)
-                    }
-                }.getOrDefault(false)
-                if (failedBefore) 1 else 0
+                if (item.uri in failedSet) 1 else 0
             }
             .take(maxItems)
 
         if (pending.isEmpty()) return@withContext Result.success()
 
         val tesseractModel = TesseractModel.fromId(modelRaw)
-        for (item in pending) {
-            if (isStopped) break
-            currentCoroutineContext().ensureActive()
-            try {
-                val mediaUri = Uri.parse(item.uri)
-                val results = when (partition.engineId) {
-                    com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
-                        listOf(
-                            com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
-                                applicationContext,
-                                mediaUri,
-                                selectedDeepReadModel
+        var yieldedToForeground = false
+        try {
+            for (item in pending) {
+                if (isStopped) break
+                if (isForegroundOcrRunning(applicationContext)) {
+                    yieldedToForeground = true
+                    break
+                }
+                currentCoroutineContext().ensureActive()
+                try {
+                    val mediaUri = Uri.parse(item.uri)
+                    val results = when (partition.engineId) {
+                        com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
+                            listOf(
+                                com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                                    applicationContext,
+                                    mediaUri,
+                                    selectedDeepReadModel
+                                )
                             )
+                        PpOcrV5Engine.ENGINE_ID ->
+                            PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
+                        "google_mlkit" ->
+                            MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
+                        else ->
+                            TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
+                    }
+                    TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
+                    runCatching {
+                        TesseractOcr.saveCachedResults(
+                            applicationContext, Uri.parse(item.uri),
+                            partition.codes.map { code ->
+                                OcrLanguageResult(
+                                    languageCode = code, languageName = code, engine = partition.engineId,
+                                    status = OcrResultStatus.FAILED, errorMessage = e.message, modelId = partition.modelId
+                                )
+                            }
                         )
-                    PpOcrV5Engine.ENGINE_ID ->
-                        PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
-                    "google_mlkit" ->
-                        MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
-                    else ->
-                        TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
+                    }
+                    // Skip individual unreadable images; already-saved items remain checkpointed.
                 }
-                TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
-                runCatching {
-                    TesseractOcr.saveCachedResults(
-                        applicationContext, Uri.parse(item.uri),
-                        partition.codes.map { code ->
-                            OcrLanguageResult(
-                                languageCode = code, languageName = code, engine = partition.engineId,
-                                status = OcrResultStatus.FAILED, errorMessage = e.message, modelId = partition.modelId
-                            )
-                        }
-                    )
-                }
-                // Skip individual unreadable images; already-saved items remain checkpointed.
+                yield()
             }
-            yield()
+        } finally {
+            if (isDeepRead) {
+                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+            }
         }
 
-        Result.success()
+        if (yieldedToForeground) Result.retry() else Result.success()
     }
 
     private fun isForegroundOcrRunning(context: Context): Boolean {

@@ -133,6 +133,7 @@ class ViewerDetailsState(
         ocrResults = withContext(Dispatchers.IO) {
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
+        deepReadModelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
         ocrError = null
         deepReadError = null
         aiOcrError = null
@@ -159,11 +160,11 @@ class ViewerDetailsState(
             isMlKit -> mlKitLanguages.isEmpty()
             else -> ocrLanguages.isEmpty()
         }
-        if (item.isVideo || ocrBusy || noSelection) return
+        if (item.isVideo || ocrBusy || deepReadBusy || noSelection) return
         ocrBusy = true
         ocrError = null
-        val outcome = withContext(Dispatchers.IO) {
-            runCatching {
+        try {
+            val (recognized, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val recognized = when {
                     isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, mediaUri, ppOcrScriptPacks)
@@ -176,49 +177,54 @@ class ViewerDetailsState(
                 TesseractOcr.saveCachedResults(context, mediaUri, recognized)
                 recognized to TesseractOcr.readCachedResults(context, mediaUri)
             }
-        }
-        outcome.onSuccess { (recognized, cached) ->
             ocrResults = cached
             if (recognized.isNotEmpty() && recognized.all { it.status == OcrResultStatus.FAILED }) {
                 ocrError = "All selected OCR recognizers failed. Individual errors are shown below."
             }
-        }.onFailure { error ->
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
             ocrError = error.message ?: "OCR failed. Please try again."
+        } finally {
+            ocrBusy = false
         }
-        ocrBusy = false
     }
 
     suspend fun runDeepRead() {
         if (item.isVideo || deepReadBusy || ocrBusy) return
         deepReadBusy = true
         deepReadError = null
-        val outcome = withContext(Dispatchers.IO) {
-            runCatching {
+        try {
+            val selectedModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.fromId(deepReadModelId)
+            val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
-                val result = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(context, mediaUri)
+                val result = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                    context = context,
+                    uri = mediaUri,
+                    model = selectedModel
+                )
                 if (result.status != OcrResultStatus.FAILED) {
                     TesseractOcr.saveCachedResults(context, mediaUri, listOf(result))
                 }
                 result to TesseractOcr.readCachedResults(context, mediaUri)
             }
-        }
-        outcome.onSuccess { (result, cached) ->
             ocrResults = cached
             if (result.status == OcrResultStatus.FAILED) {
                 deepReadError = result.errorMessage ?: "Deep Read failed."
             }
-        }.onFailure { err ->
+        } catch (err: Exception) {
+            if (err is kotlinx.coroutines.CancellationException) throw err
             deepReadError = err.message ?: "Deep Read failed."
+        } finally {
+            deepReadBusy = false
         }
-        deepReadBusy = false
     }
 
     suspend fun runAiOcrEnrichment(sourceText: String = ocrText) {
         if (item.isVideo || aiOcrBusy || ocrBusy || deepReadBusy || sourceText.isBlank()) return
         aiOcrBusy = true
         aiOcrError = null
-        val outcome = withContext(Dispatchers.IO) {
-            runCatching {
+        try {
+            val (_, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val enrichment = com.amresalehin.emregallery.ocr.vlm.AiOcrEnricher.enrichText(
                     context = context,
@@ -230,13 +236,13 @@ class ViewerDetailsState(
                 }
                 result to TesseractOcr.readCachedResults(context, mediaUri)
             }
-        }
-        outcome.onSuccess { (_, cached) ->
             ocrResults = cached
-        }.onFailure { err ->
+        } catch (err: Exception) {
+            if (err is kotlinx.coroutines.CancellationException) throw err
             aiOcrError = err.message ?: "AI OCR enrichment failed."
+        } finally {
+            aiOcrBusy = false
         }
-        aiOcrBusy = false
     }
 
     fun copyOcrText(result: OcrLanguageResult? = selectedOcrResult) {
@@ -277,6 +283,24 @@ fun rememberViewerDetailsState(
 
     LaunchedEffect(item.uri) {
         state.loadData()
+    }
+
+    LaunchedEffect(item.uri) {
+        com.amresalehin.emregallery.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
+            if (mutatedUri == null || mutatedUri == item.uri) {
+                state.ocrResults = withContext(Dispatchers.IO) {
+                    TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        com.amresalehin.emregallery.ocr.OcrSyncEvents.selectedDeepReadModelId.collect { modelId ->
+            if (modelId != null) {
+                state.deepReadModelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+            }
+        }
     }
 
     return state

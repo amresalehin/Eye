@@ -171,6 +171,50 @@ class DeepReadOcrTest {
         assertTrue(TesseractOcr.searchCachedResults(context, "Darjeeling").contains(uri.toString()))
     }
 
+    @Test
+    fun recognizeDocumentUsesCustomOcrPromptWhenConfigured() {
+        val model = DeepReadModel.PADDLE_OCR_VL_1_6
+        val dir = DeepReadModelManager.getModelDir(context, model).apply { mkdirs() }
+        writeDummyFile(File(dir, model.ggufFileName), "GGUF", 12 * 1024 * 1024L)
+        writeDummyFile(File(dir, model.mmprojFileName), "GGUF", 12 * 1024 * 1024L)
+
+        val imageFile = File(context.cacheDir, "deep_read_custom_prompt_test.png")
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        imageFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        var capturedPrompt = ""
+        val fakeBackend = object : DeepReadBackend {
+            override fun isAvailable(): Boolean = true
+            override fun extractDocument(
+                modelPath: String,
+                mmprojPath: String,
+                imagePath: String,
+                prompt: String,
+                maxTokens: Int,
+                threads: Int
+            ): String {
+                capturedPrompt = prompt
+                return "Custom prompt output"
+            }
+        }
+
+        try {
+            DeepReadModelManager.setCustomOcrPrompt(context, "Extract table as Markdown:")
+            val result = DeepReadOcrEngine.recognizeDocument(
+                context = context,
+                uri = Uri.fromFile(imageFile),
+                model = model,
+                backend = fakeBackend
+            )
+            assertEquals(OcrResultStatus.SUCCESS, result.status)
+            assertEquals("Extract table as Markdown:", capturedPrompt)
+        } finally {
+            DeepReadModelManager.setCustomOcrPrompt(context, "")
+            imageFile.delete()
+        }
+    }
+
     private fun writeDummyFile(file: File, magic: String, sizeBytes: Long) {
         RandomAccessFile(file, "rw").use { raf ->
             raf.setLength(sizeBytes)

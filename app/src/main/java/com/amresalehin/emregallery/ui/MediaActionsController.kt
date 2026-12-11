@@ -490,12 +490,7 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     runCatching { AiMetadataStore.getInstance(context).deleteBatch(uris) }
     runCatching { OcrResultStore.get(context).deleteBatch(uris) }
     runCatching {
-        val ocrIndex = OcrSearchIndex(context)
-        try {
-            ocrIndex.deleteBatch(uris)
-        } finally {
-            ocrIndex.close()
-        }
+        OcrSearchIndex.get(context).deleteBatch(uris)
     }
     runCatching { SemanticEmbeddingStore.getInstance(context).deleteBatch(uris) }
     runCatching { MediaKnowledgeStore.getInstance(context).deleteBatch(uris) }

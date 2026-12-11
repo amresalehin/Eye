@@ -65,4 +65,34 @@ class ViewerTextSelectionGeometryTest {
         )
         assertEquals("Header\nFooter", ViewerTextSelectionGeometry.joinSelectedText(boxes, setOf(2, 0)))
     }
+
+    @Test
+    fun hitTestPrefersExactPolygonMatchOverPreviousBoxPadding() {
+        val rect = FittedImageRect(left = 0f, top = 0f, width = 100f, height = 100f)
+        val boxes = listOf(
+            // Line 0: y in [10, 20] (with default 8px padding reaches y = 28)
+            OcrTextBox(
+                text = "Line 1",
+                points = listOf(
+                    OcrPoint(0.1f, 0.10f),
+                    OcrPoint(0.9f, 0.10f),
+                    OcrPoint(0.9f, 0.20f),
+                    OcrPoint(0.1f, 0.20f)
+                )
+            ),
+            // Line 1: y in [22, 32]
+            OcrTextBox(
+                text = "Line 2",
+                points = listOf(
+                    OcrPoint(0.1f, 0.22f),
+                    OcrPoint(0.9f, 0.22f),
+                    OcrPoint(0.9f, 0.32f),
+                    OcrPoint(0.1f, 0.32f)
+                )
+            )
+        )
+
+        // Tap at y = 25 is strictly inside Line 2's polygon even though it also lies within Line 1's 8px padding.
+        assertEquals(1, ViewerTextSelectionGeometry.hitTestBoxIndex(50f, 25f, boxes, rect))
+    }
 }

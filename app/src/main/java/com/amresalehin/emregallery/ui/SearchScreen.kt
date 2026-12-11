@@ -293,6 +293,21 @@ fun SearchScreen(
         }
     }
 
+    // React immediately (debounced) to live OCR result writes, deletes, and cache clears
+    // from Viewer, Background Worker, Foreground Service, or OCR Settings.
+    LaunchedEffect(context) {
+        var first = true
+        com.amresalehin.emregallery.ocr.OcrSyncEvents.dataVersion
+            .debounce(180L)
+            .collectLatest {
+                if (first) {
+                    first = false
+                    return@collectLatest
+                }
+                ocrIndexTick++
+            }
+    }
+
     // Import OCR cache files created by older app versions into the searchable SQLite FTS
     // index. This runs off the UI thread and is incremental; new OCR results index on save.
     LaunchedEffect(allMedia) {
@@ -311,6 +326,7 @@ fun SearchScreen(
         customPeopleMap,
         favourites,
         aiUpdateTick,
+        ocrIndexTick,
         faceEngineId,
         faceStoreUpdateTick
     ) {

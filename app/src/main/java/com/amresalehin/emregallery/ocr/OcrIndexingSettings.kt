@@ -18,6 +18,7 @@ object OcrIndexingSettings {
 
     fun setIndexAllFolders(context: Context, all: Boolean) {
         preferences(context).edit().putBoolean(KEY_INDEX_ALL_FOLDERS, all).apply()
+        OcrSyncEvents.notifyFolderScopeChanged()
     }
 
     fun getSelectedFolders(context: Context): Set<String> {
@@ -27,6 +28,7 @@ object OcrIndexingSettings {
 
     fun setSelectedFolders(context: Context, folders: Set<String>) {
         preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, HashSet(folders)).apply()
+        OcrSyncEvents.notifyFolderScopeChanged()
     }
 
     fun normalizeFolderPath(relativePath: String): String =

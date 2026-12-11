@@ -16,6 +16,7 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * On-device Optical Character Recognition powered by Google ML Kit Text Recognition v2.
@@ -29,18 +30,23 @@ import java.util.concurrent.TimeUnit
 object MlKitOcr {
 
     private val recognizerCache = ConcurrentHashMap<MlKitLanguage, TextRecognizer>()
+    private val recognizerRwLock = ReentrantReadWriteLock()
+    private val recognizerCreateLock = Any()
 
     /**
      * Obtains or lazily creates a cached [TextRecognizer] client for the specified [language] script.
      */
     fun getRecognizer(language: MlKitLanguage): TextRecognizer {
-        return recognizerCache.computeIfAbsent(language) { lang ->
-            when (lang) {
-                MlKitLanguage.LATIN -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                MlKitLanguage.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-                MlKitLanguage.DEVANAGARI -> TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
-                MlKitLanguage.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
-                MlKitLanguage.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+        recognizerCache[language]?.let { return it }
+        return synchronized(recognizerCreateLock) {
+            recognizerCache.getOrPut(language) {
+                when (language) {
+                    MlKitLanguage.LATIN -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    MlKitLanguage.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+                    MlKitLanguage.DEVANAGARI -> TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+                    MlKitLanguage.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+                    MlKitLanguage.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+                }
             }
         }
     }
@@ -56,17 +62,21 @@ object MlKitOcr {
         val selectedLanguages = MlKitLanguage.resolveSelection(languageCodes)
         var tempBitmap: Bitmap? = null
         val inputImage = try {
-            try {
-                InputImage.fromFilePath(context, uri)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                runCatching { android.util.Log.w("MlKitOcr", "Suppressed exception: ${e.message}", e) }
-                val decoded = FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
-                    ?: error("Could not decode image at URI: $uri")
+            val decoded = runCatching {
+                FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200)
+            }.getOrElse { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                runCatching { android.util.Log.w("MlKitOcr", "Bounded decode fallback: ${error.message}", error) }
+                null
+            }
+            if (decoded != null) {
                 tempBitmap = decoded.bitmap
                 InputImage.fromBitmap(decoded.bitmap, 0)
+            } else {
+                InputImage.fromFilePath(context, uri)
             }
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
             val message = error.localizedMessage ?: error.message ?: "Could not decode image."
             return selectedLanguages.map { lang -> OcrLanguageResult(
                 languageCode = lang.code,
@@ -116,29 +126,40 @@ object MlKitOcr {
         } else {
             inputImage.height
         }
-        return languages.map { language ->
-            try {
-                val recognizer = getRecognizer(language)
-                val result = Tasks.await(recognizer.process(inputImage), 45, TimeUnit.SECONDS)
-                val text = result.text.trim()
-                val boxes = extractLineBoxes(result, uprightWidth, uprightHeight)
-                OcrLanguageResult(
-                    languageCode = language.code,
-                    languageName = language.title,
-                    engine = "google_mlkit",
-                    status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
-                    text = text,
-                    boxes = boxes
-                )
-            } catch (error: Exception) {
-                OcrLanguageResult(
-                    languageCode = language.code,
-                    languageName = language.title,
-                    engine = "google_mlkit",
-                    status = OcrResultStatus.FAILED,
-                    errorMessage = error.localizedMessage ?: error.message ?: "ML Kit recognition failed."
-                )
+        val readLock = recognizerRwLock.readLock()
+        readLock.lock()
+        return try {
+            languages.map { language ->
+                try {
+                    val recognizer = getRecognizer(language)
+                    val result = Tasks.await(recognizer.process(inputImage), 45, TimeUnit.SECONDS)
+                    val text = result.text.trim()
+                    val boxes = extractLineBoxes(result, uprightWidth, uprightHeight)
+                    OcrLanguageResult(
+                        languageCode = language.code,
+                        languageName = language.title,
+                        engine = "google_mlkit",
+                        status = if (text.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
+                        text = text,
+                        boxes = boxes
+                    )
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (error is InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw kotlinx.coroutines.CancellationException("ML Kit recognition interrupted")
+                    }
+                    OcrLanguageResult(
+                        languageCode = language.code,
+                        languageName = language.title,
+                        engine = "google_mlkit",
+                        status = OcrResultStatus.FAILED,
+                        errorMessage = error.localizedMessage ?: error.message ?: "ML Kit recognition failed."
+                    )
+                }
             }
+        } finally {
+            readLock.unlock()
         }
     }
 
@@ -186,9 +207,15 @@ object MlKitOcr {
      * Releases cached recognizer resources.
      */
     fun close() {
-        recognizerCache.values.forEach { recognizer ->
-            runCatching { recognizer.close() }
+        val writeLock = recognizerRwLock.writeLock()
+        writeLock.lock()
+        try {
+            recognizerCache.values.forEach { recognizer ->
+                runCatching { recognizer.close() }
+            }
+            recognizerCache.clear()
+        } finally {
+            writeLock.unlock()
         }
-        recognizerCache.clear()
     }
 }

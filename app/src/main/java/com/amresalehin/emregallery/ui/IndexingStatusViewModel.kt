@@ -410,8 +410,27 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val result = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val ocrDeferred = async {
-                        TesseractOcr.countCachedResults(context, ocrPhotos.map { it.uri }) to
-                            TesseractOcr.cachedResultCount(context)
+                        val partition = com.amresalehin.emregallery.ocr.OcrBackgroundWorker.resolvePartition(
+                            engineId = currentOcrEngine,
+                            tesseractModelId = currentOcrModel,
+                            tesseractLanguages = currentOcrLanguages,
+                            mlKitLanguages = currentMlKitLanguages,
+                            ppOcrPacks = currentPpOcrScriptPacks,
+                            deepReadModelId = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                        )
+                        val selectionSet = TesseractOcr.cachedUriSetForSelection(
+                            context, partition.engineId, partition.codes, partition.modelId
+                        )
+                        val processedForSelection = if (selectionSet != null) {
+                            ocrPhotos.count { it.uri in selectionSet }
+                        } else {
+                            ocrPhotos.count {
+                                TesseractOcr.hasCachedResultsForSelection(
+                                    context, android.net.Uri.parse(it.uri), partition.engineId, partition.codes, partition.modelId
+                                )
+                            }
+                        }
+                        processedForSelection to TesseractOcr.cachedResultCount(context)
                     }
                     val buffaloDeferred = async {
                         faceStore.getEngineIndexingSnapshot(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID) to

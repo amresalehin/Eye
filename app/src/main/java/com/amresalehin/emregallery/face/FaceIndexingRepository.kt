@@ -94,7 +94,8 @@ class FaceIndexingRepository(
             photos.filter { it.uri in targetUrisOnly }
         } else photos
 
-        val pending = candidates.filter { it.uri in forceRescanUris || !store.isMediaIndexed(it.uri, engineId) }
+        val alreadyIndexed = store.indexedMediaUriSet(engineId)
+        val pending = candidates.filter { it.uri in forceRescanUris || it.uri !in alreadyIndexed }
         var processed = 0
         var facesFound = 0
         var photosWithFaces = 0

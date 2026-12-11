@@ -18,9 +18,8 @@ import kotlinx.coroutines.yield
 /**
  * Tier-1 passive background OCR indexer managed by Android Jetpack WorkManager.
  *
- * Scheduled with charging + device-idle constraints by [OcrBackgroundScheduler] so
- * new photos are automatically indexed into [OcrResultStore] and [OcrSearchIndex] (FTS5)
- * without draining battery. Manual "Scan Now" runs continue to use [IndexingForegroundService].
+ * Scheduled by [OcrBackgroundScheduler] (WorkManager default constraints, plus a battery-not-low
+ * requirement) so new photos are automatically indexed into [OcrResultStore] and [OcrSearchIndex] (FTS5). Manual "Scan Now" runs continue to use [IndexingForegroundService].
  */
 class OcrBackgroundWorker(
     appContext: Context,
@@ -81,9 +80,12 @@ class OcrBackgroundWorker(
         val maxItems = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, DEFAULT_MAX_ITEMS_PER_RUN)
             .coerceIn(1, 500)
 
+        val doneSet = TesseractOcr.cachedUriSetForSelection(
+            applicationContext, partition.engineId, partition.codes, partition.modelId
+        )
         val pending = photos.asSequence()
             .filterNot { item ->
-                TesseractOcr.hasCachedResultsForSelection(
+                if (doneSet != null) item.uri in doneSet else TesseractOcr.hasCachedResultsForSelection(
                     context = applicationContext,
                     uri = Uri.parse(item.uri),
                     engine = partition.engineId,

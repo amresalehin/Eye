@@ -210,6 +210,23 @@ internal class OcrResultStore(
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
+    /** Media that already have SUCCESS/EMPTY results for every requested language of one engine/model. */
+    fun mediaUrisForSelection(engineId: String, modelId: String, languageCodes: Collection<String>): Set<String> =
+        synchronized(DATABASE_LOCK) {
+            val codes = languageCodes.map { it.lowercase() }.distinct()
+            if (codes.isEmpty()) return emptySet()
+            val placeholders = codes.joinToString(",") { "?" }
+            val args = arrayOf(engineId.lowercase(), modelId.lowercase(), *codes.toTypedArray())
+            val uris = HashSet<String>()
+            readableDatabase.rawQuery(
+                "SELECT media_uri FROM ocr_results WHERE lower(engine_id)=? AND lower(model_id)=? " +
+                    "AND lower(language_code) IN ($placeholders) AND status IN ('SUCCESS','EMPTY') " +
+                    "GROUP BY media_uri HAVING COUNT(DISTINCT lower(language_code)) = ${codes.size}",
+                args
+            ).use { c -> while (c.moveToNext()) uris.add(c.getString(0)) }
+            uris
+        }
+
     fun cachedMediaUris(): Set<String> = synchronized(DATABASE_LOCK) {
         val uris = HashSet<String>()
         readableDatabase.rawQuery(

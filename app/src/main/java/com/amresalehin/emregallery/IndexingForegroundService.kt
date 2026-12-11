@@ -127,8 +127,10 @@ class IndexingForegroundService : Service() {
 
         if (action == ACTION_CANCEL) {
             val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
+            if (requestedTask == null) RESUMABLE_TASKS.forEach { markAutoTask(applicationContext, it, false) }
             for (t in targets) {
                 taskJobs.remove(t)?.cancel()
+                markAutoTask(applicationContext, t, false)
                 pauseSignalFor(t).value = false
                 updateState(task = t, running = false, paused = false, error = "Cancelled")
             }
@@ -167,7 +169,7 @@ class IndexingForegroundService : Service() {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
                 listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE).forEach { t ->
-                    updateState(task = t, running = false, paused = false)
+                    updateState(task = t, running = false, paused = false, error = null)
                 }
                 stopSelf()
             } else {
@@ -197,9 +199,8 @@ class IndexingForegroundService : Service() {
         }
 
         pauseSignalFor(taskKey).value = false
-        if (taskKey == TASK_SEMANTIC || taskKey == TASK_SEMANTIC_MODEL || taskKey == TASK_KNOWLEDGE) {
-            updateState(task = taskKey, running = true, paused = false, error = null)
-        }
+        updateState(task = taskKey, running = true, paused = false, error = null)
+        if (taskKey in RESUMABLE_TASKS) markAutoTask(applicationContext, taskKey, true)
         val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             try {
                 var finalError: String? = null
@@ -331,7 +332,12 @@ class IndexingForegroundService : Service() {
                 )
             }
         }
-        val pending = photos.filterNot { item ->
+        val doneSet = withContext(Dispatchers.IO) {
+            TesseractOcr.cachedUriSetForSelection(this@IndexingForegroundService, selectedEngineId, selectedCodes, selectedModelId)
+        }
+        val pending = if (doneSet != null) {
+            photos.filterNot { it.uri in doneSet }
+        } else photos.filterNot { item ->
             TesseractOcr.hasCachedResultsForSelection(
                 this, Uri.parse(item.uri), selectedEngineId, selectedCodes, selectedModelId
             )
@@ -646,8 +652,9 @@ class IndexingForegroundService : Service() {
         clusteringProcessed: Int? = null,
         clusteringTotal: Int? = null,
         photosWithFaces: Int? = null,
-        error: String? = null
+        error: String? = KEEP_ERROR
     ) {
+        val keepError = error === KEEP_ERROR
         prefs.edit().apply {
             if (task != null) putString(KEY_TASK, task)
             if (running != null) putBoolean(KEY_RUNNING, running)
@@ -675,7 +682,7 @@ class IndexingForegroundService : Service() {
             if (clusteringState != null) putString(KEY_CLUSTERING_STATE, clusteringState)
             if (clusteringProcessed != null) putInt(KEY_CLUSTERING_PROCESSED, clusteringProcessed)
             if (clusteringTotal != null) putInt(KEY_CLUSTERING_TOTAL, clusteringTotal)
-            putString(KEY_ERROR, error)
+            if (!keepError) putString(KEY_ERROR, error)
             apply()
         }
         val effectiveTask = task ?: prefs.getString(KEY_TASK, "") ?: ""
@@ -708,7 +715,7 @@ class IndexingForegroundService : Service() {
                     clusteringState = clusteringState ?: prev.clusteringState,
                     clusteringProcessed = clusteringProcessed ?: prev.clusteringProcessed,
                     clusteringTotal = clusteringTotal ?: prev.clusteringTotal,
-                    error = error
+                    error = if (keepError) prev.error else error
                 ))
             }
         }
@@ -1186,15 +1193,21 @@ class IndexingForegroundService : Service() {
         var fatalFailure: Throwable? = null
         updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = null)
 
-        fun isFatalEngineError(err: Throwable): Boolean =
-            err is IllegalStateException ||
-                err is UnsatisfiedLinkError ||
-                err is OutOfMemoryError ||
-                err.javaClass.name.contains("OrtException")
+        var errorEvents = 0
+        var consecutiveStateErrors = 0
+        // A lone IllegalStateException (e.g. one undecodable image) is not fatal; three in a row is.
+        fun isFatalEngineError(err: Throwable): Boolean {
+            errorEvents++
+            if (err is UnsatisfiedLinkError || err is OutOfMemoryError || err.javaClass.name.contains("OrtException")) return true
+            if (err is IllegalStateException) { consecutiveStateErrors++; return consecutiveStateErrors >= 3 }
+            return false
+        }
 
         try {
             for (item in allMedia) {
                 currentCoroutineContext().ensureActive()
+                val errorEventsBefore = errorEvents
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
                 if (pauseSignal.value) {
                     updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
@@ -1332,10 +1345,15 @@ class IndexingForegroundService : Service() {
                     }
                 }
 
+                if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
+                // A knowledge embedding that failed non-fatally is retried next run, but must not
+                // leave this run's progress stuck below 100%.
+                if (!knowledgeOk && hasKnowledge && firstError != null && fatalFailure == null) knowledgeOk = true
                 if (knowledgeOk && clipOk && !wasAlreadyCounted) {
                     processed = (processed + 1).coerceAtMost(total)
                 }
                 visited++
+                kotlinx.coroutines.yield()
                 if (visited <= 5 || visited % 4 == 0 || visited == total) {
                     updateState(
                         task = TASK_SEMANTIC,
@@ -1416,6 +1434,8 @@ class IndexingForegroundService : Service() {
         const val KEY_ENGINE_ID = "engine_id"
         const val KEY_PHOTOS_WITH_FACES = "photos_with_faces"
 
+        /** Identity-compared sentinel: "leave the stored error untouched". Pass null to clear it. */
+        private val KEEP_ERROR: String = String(charArrayOf('\u0000', 'k'))
         const val TASK_LOCATION = "location"
         const val TASK_AI = "ai"
         const val TASK_OCR = "ocr"
@@ -1575,14 +1595,54 @@ class IndexingForegroundService : Service() {
             sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, merged).apply()
         }
 
+        private const val KEY_AUTO_TASKS = "auto_catchup_tasks"
+        private const val KEY_LAST_AUTO_PREFIX = "last_auto_run_"
+        private const val AUTO_CATCHUP_MIN_INTERVAL_MS = 20L * 60 * 1000
+
+        /** Remembers which indexers the user turned on so new photos / killed runs are picked up later. */
+        fun markAutoTask(context: Context, task: String, enabled: Boolean) {
+            if (task !in RESUMABLE_TASKS) return
+            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val cur = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
+            val next = if (enabled) cur + task else cur - task
+            if (next != cur) sp.edit().putStringSet(KEY_AUTO_TASKS, next).apply()
+        }
+
+        private fun autoTasksDue(appCtx: Context): List<String> {
+            val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val due = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
+                .filter { it in RESUMABLE_TASKS }
+                .filter { now - sp.getLong(KEY_LAST_AUTO_PREFIX + it, 0L) >= AUTO_CATCHUP_MIN_INTERVAL_MS }
+            if (due.isNotEmpty()) {
+                sp.edit().apply { due.forEach { putLong(KEY_LAST_AUTO_PREFIX + it, now) } }.apply()
+            }
+            return due.filter { canAutoRun(appCtx, it) }
+        }
+
+        /** Cheap preconditions so auto catch-up never produces avoidable error states. */
+        private fun canAutoRun(appCtx: Context, task: String): Boolean = runCatching {
+            when (task) {
+                TASK_AI -> AiPreferencesManager(appCtx).currentConfig().isConfigured
+                TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
+                TASK_KNOWLEDGE -> com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings
+                    .resolveKnowledgeAiConfig(appCtx).let { it.enabled && it.isConfigured }
+                TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
+                    ?.isInstalled(appCtx) == true
+                else -> true
+            }
+        }.getOrDefault(false)
+
         suspend fun resumePendingTimeoutTasksIfAny(context: Context) {
             val appCtx = context.applicationContext
             val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-            val pending = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet())
+            val timedOut = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet())
                 ?.filter { it in RESUMABLE_TASKS }
                 .orEmpty()
+            if (timedOut.isNotEmpty()) sp.edit().remove(KEY_PENDING_RESUME_TASKS).apply()
+            // Also catch up indexers the user enabled earlier (new photos, process death).
+            val pending = (timedOut + autoTasksDue(appCtx)).distinct()
             if (pending.isEmpty()) return
-            sp.edit().remove(KEY_PENDING_RESUME_TASKS).apply()
 
             val prefs = PreferencesRepository.getInstance(appCtx)
             val failed = mutableListOf<String>()

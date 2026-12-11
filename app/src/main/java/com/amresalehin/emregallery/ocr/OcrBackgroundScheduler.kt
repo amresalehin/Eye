@@ -34,14 +34,20 @@ object OcrBackgroundScheduler {
             TimeUnit.HOURS
         )
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
+            .setConstraints(batteryConstraints())
             .addTag(WORK_TAG)
             .build()
+
+    private fun batteryConstraints() = androidx.work.Constraints.Builder()
+        .setRequiresBatteryNotLow(true)
+        .build()
 
     fun buildIdleCatchUpRequest(
         maxItemsPerRun: Int = OcrBackgroundWorker.DEFAULT_MAX_ITEMS_PER_RUN
     ): OneTimeWorkRequest =
         OneTimeWorkRequestBuilder<OcrBackgroundWorker>()
             .setInputData(workDataOf(OcrBackgroundWorker.KEY_MAX_ITEMS_PER_RUN to maxItemsPerRun))
+            .setConstraints(batteryConstraints())
             .addTag(WORK_TAG)
             .build()
 

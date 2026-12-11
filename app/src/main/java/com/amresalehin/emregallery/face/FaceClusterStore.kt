@@ -386,6 +386,15 @@ class FaceClusterStore(context: Context) :
         )
     }
 
+    fun indexedMediaUriSet(engineId: String = BuffaloLFaceEngine.ENGINE_ID): Set<String> {
+        val out = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri FROM indexed_media WHERE engine_id=? AND status='done'",
+            arrayOf(engineId)
+        ).use { c -> while (c.moveToNext()) out.add(c.getString(0)) }
+        return out
+    }
+
     fun isMediaIndexed(uri: String, engineId: String = BuffaloLFaceEngine.ENGINE_ID): Boolean =
         readableDatabase.rawQuery(
             "SELECT 1 FROM indexed_media WHERE media_uri=? AND engine_id=? AND status='done' LIMIT 1",

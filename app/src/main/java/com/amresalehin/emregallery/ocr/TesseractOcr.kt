@@ -154,6 +154,24 @@ object TesseractOcr {
             .joinToString("\n\n") { it.text }
             .takeIf { it.isNotBlank() }
 
+    /**
+     * One-query set of media already processed for this exact engine/model/languages.
+     * Returns null when legacy per-file caches still exist (callers then use the per-item path).
+     */
+    fun cachedUriSetForSelection(
+        context: Context,
+        engine: String,
+        languageCodes: Collection<String>,
+        modelId: String = ""
+    ): Set<String>? {
+        val hasLegacyFiles = File(context.filesDir, "ocr-results").listFiles()
+            ?.any { it.isFile && (it.extension == "txt" || it.extension == "json") } == true
+        if (hasLegacyFiles) return null
+        return runCatching {
+            OcrResultStore.get(context).mediaUrisForSelection(engine, modelId, languageCodes)
+        }.getOrNull()
+    }
+
     fun hasCachedResultsForSelection(
         context: Context,
         uri: Uri,

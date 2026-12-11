@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,20 +69,19 @@ fun FaceRecognitionCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val activeEngineInSettings = FaceRecognitionSettings.getActiveEngine(context)
-    val isFaceRecognitionEnabled = FaceRecognitionSettings.preferences(context)
-        .getBoolean("face_recognition_enabled", true) && activeEngineInSettings != "disabled"
+    val activeEngineInSettings by remember(context) {
+        FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val isFaceRecognitionEnabled by remember(context) {
+        FaceRecognitionSettings.faceRecognitionEnabledFlow(context)
+    }.collectAsStateWithLifecycle()
 
-    var selectedEngineId by remember {
-        mutableStateOf(
-            when {
-                activeEngineInSettings == EnteFaceConstants.ENGINE_ID -> EnteFaceConstants.ENGINE_ID
-                activeEngineInSettings == BuffaloLFaceEngine.ENGINE_ID -> BuffaloLFaceEngine.ENGINE_ID
-                engineState.isBuffaloLInstalled -> BuffaloLFaceEngine.ENGINE_ID
-                engineState.isEnteInstalled -> EnteFaceConstants.ENGINE_ID
-                else -> BuffaloLFaceEngine.ENGINE_ID
-            }
-        )
+    val selectedEngineId = when {
+        activeEngineInSettings == EnteFaceConstants.ENGINE_ID -> EnteFaceConstants.ENGINE_ID
+        activeEngineInSettings == BuffaloLFaceEngine.ENGINE_ID -> BuffaloLFaceEngine.ENGINE_ID
+        engineState.isBuffaloLInstalled -> BuffaloLFaceEngine.ENGINE_ID
+        engineState.isEnteInstalled -> EnteFaceConstants.ENGINE_ID
+        else -> BuffaloLFaceEngine.ENGINE_ID
     }
 
     val selectedOption = when {
@@ -135,30 +135,23 @@ fun FaceRecognitionCard(
                 if (currentDownloadState.isDownloading) {
                     onCancelDownload(selectedEngineId)
                 }
-                FaceRecognitionSettings.preferences(context).edit()
-                    .putBoolean("face_recognition_enabled", false)
-                    .putString(FaceRecognitionSettings.KEY_ACTIVE_ENGINE, "disabled")
-                    .apply()
+                FaceRecognitionSettings.disableFaceRecognition(context)
             }
             "yolo" -> {
                 if (currentDownloadState.isDownloading && selectedEngineId != EnteFaceConstants.ENGINE_ID) {
                     onCancelDownload(selectedEngineId)
                 }
-                selectedEngineId = EnteFaceConstants.ENGINE_ID
-                FaceRecognitionSettings.preferences(context).edit()
-                    .putBoolean("face_recognition_enabled", true)
-                    .apply()
-                FaceRecognitionSettings.setActiveEngine(context, EnteFaceConstants.ENGINE_ID)
+                if (FaceRecognitionSettings.setActiveEngine(context, EnteFaceConstants.ENGINE_ID)) {
+                    FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
+                }
             }
             "buffalo" -> {
                 if (currentDownloadState.isDownloading && selectedEngineId != BuffaloLFaceEngine.ENGINE_ID) {
                     onCancelDownload(selectedEngineId)
                 }
-                selectedEngineId = BuffaloLFaceEngine.ENGINE_ID
-                FaceRecognitionSettings.preferences(context).edit()
-                    .putBoolean("face_recognition_enabled", true)
-                    .apply()
-                FaceRecognitionSettings.setActiveEngine(context, BuffaloLFaceEngine.ENGINE_ID)
+                if (FaceRecognitionSettings.setActiveEngine(context, BuffaloLFaceEngine.ENGINE_ID)) {
+                    FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
+                }
             }
         }
     }

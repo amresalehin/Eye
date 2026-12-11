@@ -27,8 +27,14 @@ import com.amresalehin.emregallery.MainActivity
 import com.amresalehin.emregallery.displayOrientedVideoDimensions
 import com.amresalehin.emregallery.resolvePictureInPictureVideoGeometry
 import com.amresalehin.emregallery.data.StoryGroup
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -354,59 +360,86 @@ fun ViewerScreen(
     var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
     val viewerFaceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
-    val viewerFaceEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
+    val rawViewerFaceEngineId by remember(context) {
+        FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val viewerFaceEngineId = if (rawViewerFaceEngineId == com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID) {
+        com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID
+    } else {
+        com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID
+    }
     var isFaceOverlayActive by remember(item.uri) { mutableStateOf(false) }
-    var viewerOverlayFaces by remember(item.uri) { mutableStateOf<List<ViewerOverlayFace>>(emptyList()) }
+    var viewerOverlayFaces by remember(item.uri, viewerFaceEngineId, restoreVersion) { mutableStateOf<List<ViewerOverlayFace>>(emptyList()) }
     var viewerOverlayImageDims by remember(item.uri) { mutableStateOf(Pair(0, 0)) }
     var viewerOverlayReloadTick by remember(item.uri) { mutableIntStateOf(0) }
     var viewerOverlayFaceToAssign by remember(item.uri) { mutableStateOf<StoredFace?>(null) }
     var viewerOverlayTagBoxOpen by remember(item.uri) { mutableStateOf(false) }
     var viewerOverlayManualBounds by remember(item.uri) { mutableStateOf<RectF?>(null) }
-    var viewerOverlayPeople by remember(viewerFaceEngineId) { mutableStateOf<List<PersonSummary>>(emptyList()) }
+    var viewerOverlayPeople by remember(viewerFaceEngineId, restoreVersion) { mutableStateOf<List<PersonSummary>>(emptyList()) }
+    val overlayRefreshGeneration = remember(item.uri, viewerFaceEngineId, restoreVersion) { AtomicInteger(0) }
 
     LaunchedEffect(item.uri, isFaceOverlayActive, viewerOverlayReloadTick, viewerFaceEngineId, restoreVersion) {
         if (!isFaceOverlayActive || item.isVideo) return@LaunchedEffect
-        val loaded = withContext(Dispatchers.IO) {
-            val faces = viewerFaceStore.facesForMedia(item.uri, viewerFaceEngineId)
-            val people = viewerFaceStore.personSummaries(engineId = viewerFaceEngineId, includeHidden = true)
-            val peopleById = people.associateBy { it.id }
-            val overlay = faces.map { f ->
-                val person = f.personId?.let { peopleById[it] }
-                val stored = StoredFace(
-                    mediaUri = f.mediaUri,
-                    faceIndex = f.faceIndex,
-                    clusterId = f.clusterId,
-                    embedding = FloatArray(0),
-                    personId = f.personId,
-                    boxLeft = f.boxLeft,
-                    boxTop = f.boxTop,
-                    boxRight = f.boxRight,
-                    boxBottom = f.boxBottom,
-                    engineId = f.engineId
-                )
-                val resolvedName = person?.takeIf { it.isNamed }?.displayName
-                    ?: f.displayName.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
-                    ?: ""
-                ViewerOverlayFace(
-                    face = stored,
-                    personId = person?.id ?: f.personId,
-                    displayName = resolvedName,
-                    isNamed = resolvedName.isNotBlank()
-                )
+        suspend fun refreshOverlay() {
+            val request = overlayRefreshGeneration.incrementAndGet()
+            val loaded = withContext(Dispatchers.IO) {
+                val faces = viewerFaceStore.facesForMedia(item.uri, viewerFaceEngineId)
+                val people = viewerFaceStore.personSummaries(engineId = viewerFaceEngineId, includeHidden = true)
+                val peopleById = people.associateBy { it.id }
+                val overlay = faces.map { f ->
+                    val person = f.personId?.let { peopleById[it] }
+                    val stored = StoredFace(
+                        mediaUri = f.mediaUri,
+                        faceIndex = f.faceIndex,
+                        clusterId = f.clusterId,
+                        embedding = FloatArray(0),
+                        personId = f.personId,
+                        boxLeft = f.boxLeft,
+                        boxTop = f.boxTop,
+                        boxRight = f.boxRight,
+                        boxBottom = f.boxBottom,
+                        engineId = f.engineId
+                    )
+                    val resolvedName = person?.takeIf { it.isNamed }?.displayName
+                        ?: f.displayName.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                        ?: ""
+                    ViewerOverlayFace(
+                        face = stored,
+                        personId = person?.id ?: f.personId,
+                        displayName = resolvedName,
+                        isNamed = resolvedName.isNotBlank()
+                    )
+                }
+                val oriented = runCatching {
+                    FaceImageDecoder.decodeOrientedImage(context, android.net.Uri.parse(item.uri), maxDimension = 256)
+                }.getOrNull()
+                val dims = if (oriented != null) {
+                    Pair(oriented.originalWidth, oriented.originalHeight)
+                } else {
+                    Pair(item.width.coerceAtLeast(1), item.height.coerceAtLeast(1))
+                }
+                Triple(overlay, people, dims)
             }
-            val oriented = runCatching {
-                FaceImageDecoder.decodeOrientedImage(context, android.net.Uri.parse(item.uri), maxDimension = 256)
-            }.getOrNull()
-            val dims = if (oriented != null) {
-                Pair(oriented.originalWidth, oriented.originalHeight)
-            } else {
-                Pair(item.width.coerceAtLeast(1), item.height.coerceAtLeast(1))
+            if (request == overlayRefreshGeneration.get()) {
+                viewerOverlayFaces = loaded.first
+                viewerOverlayPeople = loaded.second
+                viewerOverlayImageDims = loaded.third
             }
-            Triple(overlay, people, dims)
         }
-        viewerOverlayFaces = loaded.first
-        viewerOverlayPeople = loaded.second
-        viewerOverlayImageDims = loaded.third
+
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                merge(
+                    com.amresalehin.emregallery.face.FaceStoreEvents.mediaUpdates
+                        .filter { it.isBlank() || it == item.uri }
+                        .map { Unit },
+                    com.amresalehin.emregallery.face.FaceStoreEvents.peopleUpdates
+                ).collectLatest {
+                    refreshOverlay()
+                }
+            }
+            refreshOverlay()
+        }
     }
     var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
     var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }

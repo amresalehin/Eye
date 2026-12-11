@@ -34,8 +34,13 @@ import com.amresalehin.emregallery.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
 
@@ -343,22 +348,39 @@ fun ViewerDetailsDrawer(
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
-    val activeEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
+    val rawActiveEngineId by remember(context) {
+        FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val activeEngineId = if (rawActiveEngineId == EnteFaceConstants.ENGINE_ID) {
+        EnteFaceConstants.ENGINE_ID
+    } else {
+        BuffaloLFaceEngine.ENGINE_ID
+    }
     var selectedDrawerEngineId by rememberSaveable(activeEngineId) { mutableStateOf(activeEngineId) }
+    LaunchedEffect(activeEngineId) {
+        selectedDrawerEngineId = activeEngineId
+    }
     val factory = remember(selectedDrawerEngineId) {
         FaceEngineRegistry.getFactory(selectedDrawerEngineId) ?: BuffaloLFaceEngineFactory
     }
 
-    var detectedFaces by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
-    var allDetectedFaces by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
-    var mediaIndexInfo by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<FaceClusterStore.MediaIndexedInfo?>(null) }
-    var groupingRequired by remember(item.uri, selectedDrawerEngineId) { mutableStateOf(false) }
-    var groupingError by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<String?>(null) }
-    var isLoadingIndexInfo by remember(item.uri, selectedDrawerEngineId) { mutableStateOf(true) }
+    var detectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
+    var allDetectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
+    var mediaIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<FaceClusterStore.MediaIndexedInfo?>(null) }
+    var groupingRequired by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf(false) }
+    var groupingError by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<String?>(null) }
+    var isLoadingIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf(true) }
 
-    var singleScanJob by remember(item.uri) { mutableStateOf<Job?>(null) }
-    var scanPhase by remember(item.uri) { mutableStateOf<String?>(null) }
-    var lastScanError by remember(item.uri) { mutableStateOf<String?>(null) }
+    var singleScanJob by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<Job?>(null) }
+    var scanPhase by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<String?>(null) }
+    var lastScanError by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<String?>(null) }
+    DisposableEffect(item.uri, selectedDrawerEngineId) {
+        onDispose {
+            singleScanJob?.cancel()
+            singleScanJob = null
+            scanPhase = null
+        }
+    }
     var showErrorDetailsDialog by remember { mutableStateOf(false) }
     var showFaceChooserDialog by remember { mutableStateOf(false) }
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
@@ -370,8 +392,10 @@ fun ViewerDetailsDrawer(
     var isInstallingModel by remember { mutableStateOf(false) }
     var modelInstallProgress by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(item.uri, faceReloadKey, selectedDrawerEngineId, factory) {
+    val faceRefreshGeneration = remember(item.uri, selectedDrawerEngineId, restoreVersion) { AtomicInteger(0) }
+    LaunchedEffect(item.uri, faceReloadKey, selectedDrawerEngineId, factory, restoreVersion) {
         suspend fun refreshFaceState() {
+            val request = faceRefreshGeneration.incrementAndGet()
             val snapshot = withContext(Dispatchers.IO) {
                 val allFaces = faceStore.facesForMedia(item.uri, selectedDrawerEngineId)
                 val info = faceStore.getMediaIndexedInfo(item.uri, selectedDrawerEngineId)
@@ -385,24 +409,28 @@ fun ViewerDetailsDrawer(
                 val visibleFaces = allFaces
                 FaceStateSnapshot(allFaces, visibleFaces, info, needsGrouping, error)
             }
-            allDetectedFaces = snapshot.allFaces
-            detectedFaces = snapshot.visibleFaces
-            mediaIndexInfo = snapshot.info
-            groupingRequired = snapshot.groupingRequired
-            groupingError = snapshot.groupingError
-            isLoadingIndexInfo = false
+            if (request == faceRefreshGeneration.get()) {
+                allDetectedFaces = snapshot.allFaces
+                detectedFaces = snapshot.visibleFaces
+                mediaIndexInfo = snapshot.info
+                groupingRequired = snapshot.groupingRequired
+                groupingError = snapshot.groupingError
+                isLoadingIndexInfo = false
+            }
         }
 
         kotlinx.coroutines.coroutineScope {
             launch {
-                FaceStoreEvents.mediaUpdates.collect { updatedUri ->
-                    if (updatedUri.isBlank() || updatedUri == item.uri) refreshFaceState()
+                merge(
+                    FaceStoreEvents.mediaUpdates
+                        .filter { it.isBlank() || it == item.uri }
+                        .map { Unit },
+                    FaceStoreEvents.peopleUpdates
+                ).collectLatest {
+                    refreshFaceState()
                 }
             }
-            launch {
-                FaceStoreEvents.peopleUpdates.collect { refreshFaceState() }
-            }
-            // Start the initial read only after both update collectors have subscribed.
+            // Start the initial read only after the merged update collector has subscribed.
             refreshFaceState()
         }
     }
@@ -531,7 +559,7 @@ fun ViewerDetailsDrawer(
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId
             )
-            mediaIndexInfo?.let { it.status == "done" && it.faceCount == 0 } == true -> ViewerFaceUiState(
+            mediaIndexInfo?.let { it.status == "done" && it.faceCount == 0 } == true && detectedFaces.isEmpty() -> ViewerFaceUiState(
                 state = ViewerFaceState.COMPLETED_NO_FACES,
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId
@@ -600,7 +628,7 @@ fun ViewerDetailsDrawer(
     var renamingFace by remember { mutableStateOf<DetectedMediaFace?>(null) }
     var showManualFaceBoxDialog by remember { mutableStateOf(false) }
     var pendingManualFaceBounds by remember { mutableStateOf<RectF?>(null) }
-    var manualTagPeople by remember(selectedDrawerEngineId) { mutableStateOf<List<PersonSummary>>(emptyList()) }
+    var manualTagPeople by remember(selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<PersonSummary>>(emptyList()) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 

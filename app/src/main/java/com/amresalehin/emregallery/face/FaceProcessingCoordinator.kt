@@ -186,6 +186,7 @@ object FaceProcessingCoordinator {
                 .putString(FaceRecognitionSettings.KEY_ACTIVE_ENGINE, targetEngineId)
                 .apply()
             FaceEngineRegistry.setDirectActiveEngine(targetEngineId)
+            FaceRecognitionSettings.notifyActiveEngineChanged(context, targetEngineId)
             FaceStoreEvents.notifyAllUpdated()
             return true
         }

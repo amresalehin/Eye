@@ -90,7 +90,14 @@ fun AlbumsScreen(
     val context = LocalContext.current
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive
-    var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
+    val rawActiveEngineId by remember(context) {
+        FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val selectedEngineId = if (rawActiveEngineId == com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID) {
+        com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID
+    } else {
+        com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID
+    }
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var detectedPeople by remember(selectedEngineId, restoreVersion) {
@@ -398,10 +405,7 @@ fun AlbumsScreen(
                                     onClick = {
                                         engineMenuExpanded = false
                                         if (!FaceProcessingCoordinator.isBusy(context)) {
-                                            selectedEngineId = com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID
                                             FaceRecognitionSettings.setActiveEngine(context, com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID)
-                                            com.amresalehin.emregallery.face.FaceEngineRegistry.setActiveEngine(com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID)
-                                            FaceStoreEvents.notifyAllUpdated()
                                         }
                                     }
                                 )
@@ -414,10 +418,7 @@ fun AlbumsScreen(
                                     onClick = {
                                         engineMenuExpanded = false
                                         if (!FaceProcessingCoordinator.isBusy(context)) {
-                                            selectedEngineId = com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID
                                             FaceRecognitionSettings.setActiveEngine(context, com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID)
-                                            com.amresalehin.emregallery.face.FaceEngineRegistry.setActiveEngine(com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID)
-                                            FaceStoreEvents.notifyAllUpdated()
                                         }
                                     }
                                 )

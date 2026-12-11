@@ -181,7 +181,7 @@ object FaceThumbnailHelper {
     }
 
     /** Invalidates both decoded and persisted crops associated with a source media URI. */
-    fun invalidate(uri: String) {
+    fun invalidate(uri: String, context: Context? = null) {
         synchronized(baseImageCache) { baseImageCache.remove(uri) }
         synchronized(memoryCache) {
             memoryCache.snapshot().keys
@@ -190,7 +190,8 @@ object FaceThumbnailHelper {
         }
 
         val directory = diskCacheDirectory
-        if (directory != null) {
+            ?: context?.applicationContext?.filesDir?.let { File(it, DISK_CACHE_DIRECTORY) }
+        if (directory != null && directory.isDirectory) {
             val prefix = "${sha256(uri)}_"
             synchronized(diskCacheLock) {
                 directory.listFiles()

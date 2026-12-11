@@ -226,27 +226,31 @@ fun PeopleScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
+    val rawActiveEngineId by remember(context) {
+        FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val selectedEngineId = if (rawActiveEngineId == EnteFaceConstants.ENGINE_ID) {
+        EnteFaceConstants.ENGINE_ID
+    } else {
+        BuffaloLFaceEngine.ENGINE_ID
+    }
     val mediaSignature = remember(photoByUri) {
-        var hash = photoByUri.size * 31
-        photoByUri.keys.firstOrNull()?.let { hash = hash * 31 + it.hashCode() }
-        photoByUri.keys.lastOrNull()?.let { hash = hash * 31 + it.hashCode() }
-        hash
+        photoByUri.keys.hashCode()
     }
     val initialSnapshot = remember(selectedEngineId, restoreVersion) { store.getCachedPeopleScreenSnapshot(selectedEngineId) }
-    var allPeople by remember(selectedEngineId) {
+    var allPeople by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(
             initialSnapshot?.people
                 ?: store.getCachedVisiblePeople(selectedEngineId).orEmpty()
         )
     }
-    var hiddenPeople by remember(selectedEngineId) {
+    var hiddenPeople by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(initialSnapshot?.hiddenPeople.orEmpty())
     }
-    var pendingSuggestions by remember(selectedEngineId) {
+    var pendingSuggestions by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(initialSnapshot?.suggestions.orEmpty())
     }
-    var personMediaIndex by remember(selectedEngineId) {
+    var personMediaIndex by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(initialSnapshot?.mediaIndex.orEmpty())
     }
     val reloadScope = rememberCoroutineScope()
@@ -269,10 +273,11 @@ fun PeopleScreen(
     var showDateRangePickerSheet by remember { mutableStateOf(false) }
 
     var activeSubView by remember(selectedEngineId) { mutableStateOf(PeopleSubView.GRID) }
-    var unknownFaces by remember(selectedEngineId) { mutableStateOf<List<StoredFace>>(emptyList()) }
-    var namedPrototypes by remember(selectedEngineId) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
-    var personFaces by remember(selectedPersonId, selectedEngineId) { mutableStateOf<List<StoredFace>>(emptyList()) }
-    var personClusters by remember(selectedPersonId, selectedEngineId) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
+    var unknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var namedPrototypes by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
+    var personFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var personClusters by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
+    var hasLoadedSecondaryData by remember(selectedEngineId, restoreVersion) { mutableStateOf(false) }
     var isBulkManagingPersonFaces by remember(selectedPersonId) { mutableStateOf(false) }
     var facesToAssign by remember { mutableStateOf<List<FaceKey>?>(null) }
     var assignTargetFace by remember { mutableStateOf<StoredFace?>(null) }
@@ -283,11 +288,11 @@ fun PeopleScreen(
     var showMergeMultipleSheet by remember { mutableStateOf(false) }
     var mergeInitialIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var showSplitPersonSheet by remember { mutableStateOf(false) }
-    var duplicateSuggestions by remember(selectedEngineId) { mutableStateOf<List<DuplicatePersonSuggestion>>(emptyList()) }
+    var duplicateSuggestions by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<DuplicatePersonSuggestion>>(emptyList()) }
     var showDuplicateSuggestionsSheet by remember { mutableStateOf(false) }
     var showPersonProfileSheet by remember { mutableStateOf(false) }
     var showCorrectionHistorySheet by remember { mutableStateOf(false) }
-    var correctionHistory by remember(selectedEngineId) { mutableStateOf<List<CorrectionHistoryEntry>>(emptyList()) }
+    var correctionHistory by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<CorrectionHistoryEntry>>(emptyList()) }
     var selectedCategory by remember(selectedEngineId) { mutableStateOf("all") }
     var personDetailTab by remember(selectedPersonId) { mutableStateOf(PersonDetailTab.ALL) }
     var selectedDetailYear by remember(selectedPersonId) { mutableStateOf<Int?>(null) }
@@ -321,10 +326,7 @@ fun PeopleScreen(
 
     fun setEngine(target: String) {
         if (FaceProcessingCoordinator.isBusy(context)) return
-        selectedEngineId = target
         FaceRecognitionSettings.setActiveEngine(context, target)
-        FaceEngineRegistry.setActiveEngine(target)
-        FaceStoreEvents.notifyAllUpdated()
     }
 
     // Dialog states
@@ -337,11 +339,11 @@ fun PeopleScreen(
 
     fun reload() {
         val request = reloadGeneration.incrementAndGet()
-        val engineId = selectedEngineId
-        val sig = mediaSignature
-        // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
-        val availableUris = photoByUri.keys
         val job = reloadScope.launch(start = CoroutineStart.LAZY) {
+            val engineId = selectedEngineId
+            val sig = mediaSignature
+            // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
+            val availableUris = photoByUri.keys
             val loaded = withContext(Dispatchers.IO) {
                 val snap = store.loadPeopleScreenSnapshotCached(
                     engineId = engineId,
@@ -369,6 +371,7 @@ fun PeopleScreen(
                 unknownFaces = loadedUnknown
                 namedPrototypes = loadedPrototypes
                 duplicateSuggestions = loadedDuplicates
+                hasLoadedSecondaryData = true
                 dataRefreshTick++
             }
         }
@@ -378,6 +381,12 @@ fun PeopleScreen(
         job.start()
     }
 
+    LaunchedEffect(isVisible, initialPersonId) {
+        if (isVisible && initialPersonId != null) {
+            selectedPersonId = initialPersonId
+        }
+    }
+
     LaunchedEffect(selectedEngineId) {
         if (initialPersonId == null) {
             selectedPersonId = null
@@ -385,7 +394,7 @@ fun PeopleScreen(
         activeSubView = PeopleSubView.GRID
     }
 
-    LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, dataRefreshTick) {
+    LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
         val id = selectedPersonId
         if (id == null) {
             personFaces = emptyList()
@@ -446,7 +455,7 @@ fun PeopleScreen(
         isLoadingLocations = false
     }
 
-    LaunchedEffect(selectedEngineId, photoByUri, isVisible) {
+    LaunchedEffect(selectedEngineId, photoByUri, isVisible, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
         val cached = store.getCachedPeopleScreenSnapshot(selectedEngineId)
         if (cached != null) {
@@ -455,7 +464,7 @@ fun PeopleScreen(
             pendingSuggestions = cached.suggestions
             personMediaIndex = cached.mediaIndex
         }
-        if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature)) {
+        if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature) || !hasLoadedSecondaryData) {
             reload()
         }
         kotlinx.coroutines.coroutineScope {
@@ -486,8 +495,8 @@ fun PeopleScreen(
 
     val selectedPerson = remember(visiblePeople, allPeople, hiddenPeople, selectedPersonId, personFaces, selectedEngineId) {
         selectedPersonId?.let { id ->
-            allPeople.firstOrNull { it.id == id }
-                ?: visiblePeople.firstOrNull { it.id == id }
+            visiblePeople.firstOrNull { it.id == id }
+                ?: allPeople.firstOrNull { it.id == id }
                 ?: hiddenPeople.firstOrNull { it.id == id }
                 ?: PersonSummary(
                     id = id,
@@ -730,6 +739,15 @@ fun PeopleScreen(
     }
     val detailYearGroups = remember(detailBaseMedia) {
         PeopleSearchEngine.groupPersonMediaByYear(detailBaseMedia)
+    }
+    LaunchedEffect(detailYearGroups, selectedDetailYear) {
+        val yr = selectedDetailYear
+        if (yr != null && detailYearGroups.none { it.year == yr }) {
+            selectedDetailYear = null
+            if (personDetailTab == PersonDetailTab.YEARS) {
+                personDetailTab = PersonDetailTab.ALL
+            }
+        }
     }
     val detailMedia = remember(detailBaseMedia, personDetailTab, selectedDetailYear, personFaces, detailYearGroups) {
         when (personDetailTab) {
@@ -1554,8 +1572,11 @@ fun PeopleScreen(
                             leadingIcon = { Icon(Icons.Default.Undo, contentDescription = null) },
                             onClick = {
                                 personMenuExpanded = false
-                                reloadScope.launch(Dispatchers.IO) {
-                                    correctionHistory = store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                                reloadScope.launch {
+                                    val loaded = withContext(Dispatchers.IO) {
+                                        store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                                    }
+                                    correctionHistory = loaded
                                 }
                                 showCorrectionHistorySheet = true
                             }
@@ -2227,7 +2248,7 @@ fun PeopleScreen(
                 }
                 reloadScope.launch {
                     val snapshot = withContext(Dispatchers.IO) {
-                        store.mergePeopleWithUndoSnapshot(sourceIds, targetId)
+                        store.mergePeopleWithUndoSnapshot(sourceIds, targetId, engineId = selectedEngineId)
                     }
                     reload()
                     if (snapshot != null) {
@@ -2257,7 +2278,7 @@ fun PeopleScreen(
             onMergePair = { sourceId, targetId ->
                 reloadScope.launch {
                     val snapshot = withContext(Dispatchers.IO) {
-                        store.mergePeopleWithUndoSnapshot(listOf(sourceId), targetId)
+                        store.mergePeopleWithUndoSnapshot(listOf(sourceId), targetId, engineId = selectedEngineId)
                     }
                     reload()
                     if (snapshot != null) {
@@ -2278,7 +2299,7 @@ fun PeopleScreen(
             },
             onDismissPair = { personAId, personBId ->
                 reloadScope.launch(Dispatchers.IO) {
-                    store.dismissMergeSuggestion(personAId, personBId)
+                    store.dismissMergeSuggestion(personAId, personBId, engineId = selectedEngineId)
                     reload()
                 }
             }
@@ -2303,7 +2324,7 @@ fun PeopleScreen(
                         birthday = birthday
                     )
                     store.setPersonPinned(targetId, isPinned)
-                    store.setPersonIsMe(targetId, isMe)
+                    store.setPersonIsMe(targetId, isMe, engineId = selectedEngineId)
                     store.setPersonIsPet(targetId, isPet)
                     store.setPersonShowLess(targetId, showLess)
                     store.setPersonPrivacy(
@@ -2323,9 +2344,12 @@ fun PeopleScreen(
             entries = correctionHistory,
             onDismiss = { showCorrectionHistorySheet = false },
             onUndoEntry = { entry ->
-                reloadScope.launch(Dispatchers.IO) {
-                    store.undoCorrectionById(entry.id)
-                    correctionHistory = store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                reloadScope.launch {
+                    val loaded = withContext(Dispatchers.IO) {
+                        store.undoCorrectionById(entry.id)
+                        store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                    }
+                    correctionHistory = loaded
                     reload()
                 }
             }
@@ -2375,13 +2399,14 @@ fun PeopleScreen(
         PersonCoverFacePickerSheet(
             faces = personFaces,
             currentCoverUri = selectedPerson.portraitUri,
+            currentCoverFaceIndex = selectedPerson.portraitFaceIndex,
             engineId = selectedEngineId,
             onDismiss = { showAvatarPicker = false },
             onSelectFace = { chosenFace ->
                 val targetId = selectedPerson.id
                 showAvatarPicker = false
                 reloadScope.launch(Dispatchers.IO) {
-                    store.setPersonCoverFace(targetId, chosenFace.mediaUri, chosenFace.faceIndex)
+                    store.setPersonCoverFace(targetId, chosenFace.mediaUri, chosenFace.faceIndex, engineId = selectedEngineId)
                     reload()
                 }
             },

@@ -1393,6 +1393,14 @@ internal fun MergeMultiplePeopleSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    LaunchedEffect(allPeople) {
+        val validIds = allPeople.mapTo(HashSet()) { it.id }
+        val pruned = selectedIds.filter { it in validIds }
+        if (pruned.size != selectedIds.size) {
+            selectedIds = pruned
+        }
+    }
+
     LaunchedEffect(selectedIds) {
         if (primaryTargetId == null || primaryTargetId !in selectedIds) {
             primaryTargetId = selectedIds.firstOrNull()
@@ -2569,7 +2577,8 @@ internal fun PersonCoverFacePickerSheet(
     engineId: String,
     onDismiss: () -> Unit,
     onSelectFace: (StoredFace) -> Unit,
-    onResetAuto: () -> Unit
+    onResetAuto: () -> Unit,
+    currentCoverFaceIndex: Int? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -2629,7 +2638,9 @@ internal fun PersonCoverFacePickerSheet(
                         items = faces,
                         key = { "${it.mediaUri}#${it.faceIndex}" }
                     ) { face ->
-                        val isCurrent = currentCoverUri != null && face.mediaUri == currentCoverUri
+                        val isCurrent = currentCoverUri != null &&
+                            face.mediaUri == currentCoverUri &&
+                            (currentCoverFaceIndex == null || face.faceIndex == currentCoverFaceIndex)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

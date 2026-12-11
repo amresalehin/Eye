@@ -1,6 +1,9 @@
 package com.amresalehin.emregallery.face
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Persistent tuning controls used by the Index Status screen and face indexer. */
 object FaceRecognitionSettings {
@@ -19,6 +22,8 @@ object FaceRecognitionSettings {
     const val LOW_DETECTION_CONFIDENCE_THRESHOLD = 0.35f
 
     const val KEY_ACTIVE_ENGINE = "active_face_engine"
+    const val KEY_FACE_RECOGNITION_ENABLED = "face_recognition_enabled"
+    const val ENGINE_DISABLED = "disabled"
     const val KEY_ENTE_DETECTION_CONFIDENCE = "ente_detection_confidence"
     const val KEY_ENTE_RECOGNITION_DISTANCE = "ente_recognition_distance"
     const val KEY_ENTE_MIN_GROUP_FACES = "ente_min_group_faces"
@@ -51,9 +56,60 @@ object FaceRecognitionSettings {
         preferences(context).edit().putBoolean(KEY_CONTEXTUAL_INTELLIGENCE, enabled).apply()
     }
 
+    private val _activeEngineFlow = MutableStateFlow(BuffaloLFaceEngine.ENGINE_ID)
+    private val _faceRecognitionEnabledFlow = MutableStateFlow(true)
+
+    fun activeEngineFlow(context: Context): StateFlow<String> {
+        val current = getActiveEngine(context)
+        if (_activeEngineFlow.value != current) {
+            _activeEngineFlow.value = current
+        }
+        return _activeEngineFlow.asStateFlow()
+    }
+
+    fun isFaceRecognitionEnabled(context: Context): Boolean {
+        val prefs = preferences(context)
+        val activeEngine = getActiveEngine(context)
+        return prefs.getBoolean(KEY_FACE_RECOGNITION_ENABLED, true) && activeEngine != ENGINE_DISABLED
+    }
+
+    fun faceRecognitionEnabledFlow(context: Context): StateFlow<Boolean> {
+        val current = isFaceRecognitionEnabled(context)
+        if (_faceRecognitionEnabledFlow.value != current) {
+            _faceRecognitionEnabledFlow.value = current
+        }
+        return _faceRecognitionEnabledFlow.asStateFlow()
+    }
+
+    fun setFaceRecognitionEnabled(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(KEY_FACE_RECOGNITION_ENABLED, enabled).apply()
+        val effective = enabled && getActiveEngine(context) != ENGINE_DISABLED
+        _faceRecognitionEnabledFlow.value = effective
+    }
+
+    fun disableFaceRecognition(context: Context) {
+        preferences(context).edit()
+            .putBoolean(KEY_FACE_RECOGNITION_ENABLED, false)
+            .putString(KEY_ACTIVE_ENGINE, ENGINE_DISABLED)
+            .apply()
+        _activeEngineFlow.value = ENGINE_DISABLED
+        _faceRecognitionEnabledFlow.value = false
+        FaceStoreEvents.notifyAllUpdated()
+    }
+
+    internal fun notifyActiveEngineChanged(context: Context, engineId: String) {
+        _activeEngineFlow.value = engineId
+        val enabledPref = preferences(context).getBoolean(KEY_FACE_RECOGNITION_ENABLED, true)
+        _faceRecognitionEnabledFlow.value = enabledPref && engineId != ENGINE_DISABLED
+    }
+
     fun getActiveEngine(context: Context): String {
-        return preferences(context).getString(KEY_ACTIVE_ENGINE, BuffaloLFaceEngine.ENGINE_ID)
+        val current = preferences(context).getString(KEY_ACTIVE_ENGINE, BuffaloLFaceEngine.ENGINE_ID)
             ?: BuffaloLFaceEngine.ENGINE_ID
+        if (_activeEngineFlow.value != current) {
+            _activeEngineFlow.value = current
+        }
+        return current
     }
 
     fun setActiveEngine(context: Context, engineId: String): Boolean {

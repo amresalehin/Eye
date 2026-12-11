@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -132,8 +133,13 @@ fun SearchScreen(
     }
 
     val searchEngine = remember { SearchEngine(context) }
-    var faceEngineId by remember(context) {
-        mutableStateOf(FaceRecognitionSettings.getActiveEngine(context))
+    val rawFaceEngineId by remember(context) {
+        FaceRecognitionSettings.activeEngineFlow(context)
+    }.collectAsStateWithLifecycle()
+    val faceEngineId = if (rawFaceEngineId == com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID) {
+        com.amresalehin.emregallery.face.EnteFaceConstants.ENGINE_ID
+    } else {
+        com.amresalehin.emregallery.face.BuffaloLFaceEngine.ENGINE_ID
     }
     var faceStoreUpdateTick by remember { mutableIntStateOf(0) }
 
@@ -278,13 +284,11 @@ fun SearchScreen(
         kotlinx.coroutines.coroutineScope {
             launch {
                 FaceStoreEvents.peopleUpdates.collect {
-                    faceEngineId = FaceRecognitionSettings.getActiveEngine(context)
                     faceStoreUpdateTick++
                 }
             }
             launch {
                 FaceStoreEvents.mediaUpdates.collect {
-                    faceEngineId = FaceRecognitionSettings.getActiveEngine(context)
                     faceStoreUpdateTick++
                 }
             }

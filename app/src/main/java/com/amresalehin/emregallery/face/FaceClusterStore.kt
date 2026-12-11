@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.math.sqrt
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
@@ -21,7 +22,10 @@ object FaceStoreEvents {
 
     fun currentVersion(): Long = mutationVersion.get()
 
-    private val _mediaUpdates = MutableSharedFlow<String>(extraBufferCapacity = 128)
+    private val _mediaUpdates = MutableSharedFlow<String>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val mediaUpdates = _mediaUpdates.asSharedFlow()
 
     fun notifyMediaUpdated(uri: String) {
@@ -29,7 +33,10 @@ object FaceStoreEvents {
         _mediaUpdates.tryEmit(uri)
     }
 
-    private val _peopleUpdates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _peopleUpdates = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val peopleUpdates = _peopleUpdates.asSharedFlow()
 
     fun notifyPeopleUpdated() {
@@ -191,7 +198,14 @@ data class StoredFace(
         if (faceIndex != other.faceIndex) return false
         if (clusterId != other.clusterId) return false
         if (personId != other.personId) return false
+        if (boxLeft != other.boxLeft) return false
+        if (boxTop != other.boxTop) return false
+        if (boxRight != other.boxRight) return false
+        if (boxBottom != other.boxBottom) return false
+        if (confidence != other.confidence) return false
+        if (quality != other.quality) return false
         if (engineId != other.engineId) return false
+        if (modelVersion != other.modelVersion) return false
         if (!embedding.contentEquals(other.embedding)) return false
         return true
     }
@@ -201,7 +215,14 @@ data class StoredFace(
         result = 31 * result + faceIndex
         result = 31 * result + clusterId.hashCode()
         result = 31 * result + (personId?.hashCode() ?: 0)
+        result = 31 * result + boxLeft.hashCode()
+        result = 31 * result + boxTop.hashCode()
+        result = 31 * result + boxRight.hashCode()
+        result = 31 * result + boxBottom.hashCode()
+        result = 31 * result + confidence.hashCode()
+        result = 31 * result + quality.hashCode()
         result = 31 * result + engineId.hashCode()
+        result = 31 * result + modelVersion.hashCode()
         result = 31 * result + embedding.contentHashCode()
         return result
     }
@@ -262,6 +283,8 @@ data class EngineComparisonResult(
 class FaceClusterStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
+    private val appContext: Context = context.applicationContext
+
     private data class CachedSummariesEntry(
         val visiblePeople: List<PersonSummary>,
         val hiddenPeople: List<PersonSummary>,
@@ -276,8 +299,10 @@ class FaceClusterStore(context: Context) :
         peopleScreenCacheByEngine.clear()
     }
 
-    fun getCachedVisiblePeople(engineId: String): List<PersonSummary>? =
-        summaryCacheByEngine[engineId]?.visiblePeople
+    fun getCachedVisiblePeople(engineId: String): List<PersonSummary>? {
+        val entry = summaryCacheByEngine[engineId] ?: return null
+        return if (entry.version == FaceStoreEvents.currentVersion()) entry.visiblePeople else null
+    }
 
     fun isVisiblePeopleCacheFresh(engineId: String): Boolean {
         val entry = summaryCacheByEngine[engineId] ?: return false
@@ -297,8 +322,10 @@ class FaceClusterStore(context: Context) :
         return visible
     }
 
-    fun getCachedPeopleScreenSnapshot(engineId: String): CachedPeopleScreenSnapshot? =
-        peopleScreenCacheByEngine[engineId]
+    fun getCachedPeopleScreenSnapshot(engineId: String): CachedPeopleScreenSnapshot? {
+        val entry = peopleScreenCacheByEngine[engineId] ?: return null
+        return if (entry.version == FaceStoreEvents.currentVersion()) entry else null
+    }
 
     fun isPeopleScreenSnapshotFresh(engineId: String, mediaSignature: Int): Boolean {
         val entry = peopleScreenCacheByEngine[engineId] ?: return false
@@ -501,6 +528,8 @@ class FaceClusterStore(context: Context) :
         } finally {
             db.endTransaction()
         }
+        runCatching { FaceThumbnailHelper.invalidate(mediaUri, appContext) }
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyMediaUpdated(mediaUri)
     }
 
@@ -1132,6 +1161,7 @@ class FaceClusterStore(context: Context) :
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -1184,6 +1214,7 @@ class FaceClusterStore(context: Context) :
             return true
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -1228,6 +1259,7 @@ class FaceClusterStore(context: Context) :
             return newPersonId
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -1317,6 +1349,7 @@ class FaceClusterStore(context: Context) :
             return true
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -1518,6 +1551,7 @@ class FaceClusterStore(context: Context) :
             return updatedCount
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -1671,6 +1705,7 @@ class FaceClusterStore(context: Context) :
             return newPersonId
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -1778,29 +1813,36 @@ class FaceClusterStore(context: Context) :
             put("updated_at", System.currentTimeMillis())
         }
         writableDatabase.update("people", vals, "id=?", arrayOf(personId))
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }
 
     @Synchronized
     fun setPersonCover(personId: String, mediaUri: String) {
         val db = writableDatabase
-        val selectedFaceId = db.rawQuery(
-            """SELECT face_id FROM faces
+        val selectedFace = db.rawQuery(
+            """SELECT face_id, face_index FROM faces
                WHERE person_id=? AND media_uri=?
                ORDER BY quality_score DESC, detection_confidence DESC,
                         ((box_right - box_left) * (box_bottom - box_top)) DESC,
                         face_index ASC
                LIMIT 1""".trimIndent(),
             arrayOf(personId, mediaUri)
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) to cursor.getInt(1) else null
+        }
         val vals = ContentValues().apply {
             put("cover_media_uri", mediaUri)
             // A cover photo is not necessarily a detected face. Only replace the stable
-            // representative-face ID if that photo contains a face for this person.
-            if (selectedFaceId != null) put("cover_face_id", selectedFaceId)
+            // representative-face ID/index if that photo contains a face for this person.
+            if (selectedFace != null) {
+                put("cover_face_id", selectedFace.first)
+                put("cover_face_index", selectedFace.second)
+            }
             put("updated_at", System.currentTimeMillis())
         }
         db.update("people", vals, "id=?", arrayOf(personId))
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }
 
@@ -2250,6 +2292,12 @@ class FaceClusterStore(context: Context) :
     fun deleteMediaCompletely(mediaUris: Collection<String>) {
         if (mediaUris.isEmpty()) return
         val db = writableDatabase
+        val clearCover = ContentValues().apply {
+            putNull("cover_media_uri")
+            putNull("cover_face_id")
+            putNull("cover_face_index")
+            put("updated_at", System.currentTimeMillis())
+        }
         db.beginTransaction()
         try {
             for (uri in mediaUris) {
@@ -2257,11 +2305,19 @@ class FaceClusterStore(context: Context) :
                 db.delete("indexed_media", "media_uri=?", arrayOf(uri))
                 db.delete("review_suggestions", "media_uri=?", arrayOf(uri))
                 db.delete("face_metrics_v2", "media_uri=?", arrayOf(uri))
+                db.delete("pet_detections", "media_uri=?", arrayOf(uri))
+                db.delete("video_face_tracks", "media_uri=?", arrayOf(uri))
+                db.delete("dismissed_face_boxes", "media_uri=?", arrayOf(uri))
+                db.update("people", clearCover, "cover_media_uri=?", arrayOf(uri))
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+        for (uri in mediaUris) {
+            runCatching { FaceThumbnailHelper.invalidate(uri, appContext) }
+        }
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }
 
@@ -2427,6 +2483,7 @@ class FaceClusterStore(context: Context) :
             return true
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -2464,6 +2521,7 @@ class FaceClusterStore(context: Context) :
             return true
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
     }
@@ -2772,6 +2830,8 @@ class FaceClusterStore(context: Context) :
             return tempClusters.size
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
+            FaceStoreEvents.notifyAllUpdated()
         }
     }
 
@@ -2801,6 +2861,7 @@ class FaceClusterStore(context: Context) :
         } finally {
             db.endTransaction()
         }
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }
 
@@ -2815,6 +2876,9 @@ class FaceClusterStore(context: Context) :
             db.delete("face_feedback", null, null)
             db.delete("review_suggestions", null, null)
             db.delete("indexed_media", null, null)
+            db.delete("face_metrics_v2", null, null)
+            db.delete("grouping_state", null, null)
+            db.delete("dismissed_face_boxes", null, null)
             db.delete("pet_detections", null, null)
             db.delete("video_face_tracks", null, null)
             db.delete("correction_history", null, null)
@@ -2822,6 +2886,9 @@ class FaceClusterStore(context: Context) :
         } finally {
             db.endTransaction()
         }
+        runCatching { FaceThumbnailHelper.clearDiskCache(appContext) }
+        clearPeopleMemoryCache()
+        FaceStoreEvents.notifyAllUpdated()
     }
 
     // --- Internal Helpers ---
@@ -2969,6 +3036,7 @@ class FaceClusterStore(context: Context) :
                         arrayOf(cId, mediaUri, faceIndex.toString(), engineId)
                     )
                     db.execSQL("UPDATE clusters SET person_id=? WHERE id=? AND engine_id=?", arrayOf(cId, cId, engineId))
+                    clearPeopleMemoryCache()
                     FaceStoreEvents.notifyAllUpdated()
                     return cId
                 }
@@ -2993,6 +3061,7 @@ class FaceClusterStore(context: Context) :
             "media_uri=? AND face_index=? AND engine_id=?",
             arrayOf(mediaUri, faceIndex.toString(), engineId)
         )
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
         return newPersonId
     }
@@ -3363,6 +3432,7 @@ class FaceClusterStore(context: Context) :
                     )
                 )
             }
+            runCatching { FaceThumbnailHelper.invalidate(mediaUri, appContext) }
             clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
@@ -3396,7 +3466,17 @@ class FaceClusterStore(context: Context) :
             arrayOf(mediaUri, engineId)
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-        val dim = rawEmbedding?.takeIf { it.isNotEmpty() }?.size ?: BuffaloLFaceEngine.EMBEDDING_DIMENSION
+        val resolvedModelVersion = if (engineId == EnteFaceConstants.ENGINE_ID) {
+            EnteFaceConstants.MODEL_VERSION
+        } else {
+            BuffaloLFaceEngine.MODEL_VERSION
+        }
+        val defaultDim = if (engineId == EnteFaceConstants.ENGINE_ID) {
+            EnteFaceConstants.EMBEDDING_DIMENSION
+        } else {
+            BuffaloLFaceEngine.EMBEDDING_DIMENSION
+        }
+        val dim = rawEmbedding?.takeIf { it.isNotEmpty() }?.size ?: defaultDim
         val emb = if (rawEmbedding != null && rawEmbedding.isNotEmpty()) {
             normalize(rawEmbedding)
         } else {
@@ -3405,6 +3485,7 @@ class FaceClusterStore(context: Context) :
 
         val resolvedPersonId = targetPersonId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         var resolvedClusterId: String? = null
+        var reusedExistingCluster = false
 
         db.beginTransaction()
         try {
@@ -3424,7 +3505,12 @@ class FaceClusterStore(context: Context) :
                 db.rawQuery(
                     "SELECT id FROM clusters WHERE person_id=? AND engine_id=? ORDER BY face_count DESC LIMIT 1",
                     arrayOf(resolvedPersonId, engineId)
-                ).use { c -> if (c.moveToFirst()) resolvedClusterId = c.getString(0) }
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        resolvedClusterId = c.getString(0)
+                        reusedExistingCluster = true
+                    }
+                }
             }
 
             if (resolvedClusterId == null) {
@@ -3436,7 +3522,7 @@ class FaceClusterStore(context: Context) :
                     put("centroid", floatsToBytes(emb))
                     put("embedding_dim", dim)
                     put("engine_id", engineId)
-                    put("model_version", BuffaloLFaceEngine.MODEL_VERSION)
+                    put("model_version", resolvedModelVersion)
                     put("face_count", 1)
                     put("created_at", now)
                     put("updated_at", now)
@@ -3452,7 +3538,7 @@ class FaceClusterStore(context: Context) :
                 put("cluster_id", resolvedClusterId)
                 put("person_id", resolvedPersonId)
                 put("embedding", floatsToBytes(emb))
-                put("model_version", BuffaloLFaceEngine.MODEL_VERSION)
+                put("model_version", resolvedModelVersion)
                 put("embedding_dim", dim)
                 put("box_left", safeLeft)
                 put("box_top", safeTop)
@@ -3464,7 +3550,33 @@ class FaceClusterStore(context: Context) :
             }
             db.insertWithOnConflict("faces", null, fVals, SQLiteDatabase.CONFLICT_REPLACE)
             if (rawEmbedding != null && rawEmbedding.isNotEmpty()) {
-                recomputeCentroid(db, resolvedClusterId!!, engineId, BuffaloLFaceEngine.MODEL_VERSION)
+                recomputeCentroid(db, resolvedClusterId!!, engineId, resolvedModelVersion)
+            } else if (reusedExistingCluster) {
+                db.execSQL(
+                    "UPDATE clusters SET face_count = (SELECT COUNT(*) FROM faces WHERE cluster_id = ?), updated_at = ? WHERE id = ?",
+                    arrayOf<Any>(resolvedClusterId!!, now, resolvedClusterId!!)
+                )
+            }
+            val totalMediaFaces = db.rawQuery(
+                "SELECT COUNT(*) FROM faces WHERE media_uri=? AND engine_id=?",
+                arrayOf(mediaUri, engineId)
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 1 }
+            val idxUpdate = ContentValues().apply {
+                put("face_count", totalMediaFaces)
+                put("status", "done")
+                putNull("error_message")
+                put("indexed_at", now)
+            }
+            val updatedIndexed = db.update(
+                "indexed_media",
+                idxUpdate,
+                "media_uri=? AND engine_id=?",
+                arrayOf(mediaUri, engineId)
+            )
+            if (updatedIndexed == 0) {
+                idxUpdate.put("media_uri", mediaUri)
+                idxUpdate.put("engine_id", engineId)
+                db.insertWithOnConflict("indexed_media", null, idxUpdate, SQLiteDatabase.CONFLICT_REPLACE)
             }
             recordFeedback(
                 db = db,
@@ -3573,13 +3685,20 @@ class FaceClusterStore(context: Context) :
         faceIndex: Int,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ) {
+        val db = writableDatabase
+        val resolvedEngineId = db.rawQuery(
+            "SELECT engine_id FROM people WHERE id=? LIMIT 1",
+            arrayOf(personId)
+        ).use { c ->
+            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } ?: engineId else engineId
+        }
         val vals = ContentValues().apply {
-            put("cover_face_id", "$engineId#$mediaUri#$faceIndex")
+            put("cover_face_id", "$resolvedEngineId#$mediaUri#$faceIndex")
             put("cover_media_uri", mediaUri)
             put("cover_face_index", faceIndex)
             put("updated_at", System.currentTimeMillis())
         }
-        writableDatabase.update("people", vals, "id=?", arrayOf(personId))
+        db.update("people", vals, "id=?", arrayOf(personId))
         clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }
@@ -3611,10 +3730,17 @@ class FaceClusterStore(context: Context) :
         if (cleanSources.isEmpty()) return null
 
         val db = readableDatabase
+        val resolvedEngineId = db.rawQuery(
+            "SELECT engine_id FROM people WHERE id=? LIMIT 1",
+            arrayOf(targetPersonId)
+        ).use { c ->
+            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } ?: engineId else engineId
+        }
         val removedPeople = mutableListOf<RestorablePersonRecord>()
         val movedFaces = mutableListOf<StoredFace>()
 
         for (srcId in cleanSources) {
+            var srcEngineId = resolvedEngineId
             db.rawQuery(
                 """SELECT id, name, cover_face_id, cover_media_uri, is_hidden,
                           COALESCE(is_pinned, 0), COALESCE(is_me, 0), COALESCE(is_pet, 0),
@@ -3628,6 +3754,8 @@ class FaceClusterStore(context: Context) :
                 arrayOf(srcId)
             ).use { c ->
                 if (c.moveToFirst()) {
+                    val rowEngine = c.getString(19).orEmpty()
+                    if (rowEngine.isNotBlank()) srcEngineId = rowEngine
                     removedPeople += RestorablePersonRecord(
                         id = c.getString(0),
                         name = c.getString(1).orEmpty(),
@@ -3648,19 +3776,19 @@ class FaceClusterStore(context: Context) :
                         relationship = c.getString(16).orEmpty(),
                         aliases = c.getString(17).orEmpty(),
                         birthday = c.getString(18).orEmpty(),
-                        engineId = c.getString(19).orEmpty(),
+                        engineId = rowEngine,
                         createdAt = c.getLong(20)
                     )
                 }
             }
-            movedFaces += facesForCluster(srcId, engineId)
+            movedFaces += facesForCluster(srcId, srcEngineId)
         }
 
         val merged = mergeMultiplePeople(cleanSources, targetPersonId)
         if (merged == 0) return null
         val snapshot = MergeUndoSnapshot(
             targetPersonId = targetPersonId,
-            engineId = engineId,
+            engineId = resolvedEngineId,
             removedPeople = removedPeople,
             movedFaces = movedFaces
         )
@@ -3853,6 +3981,7 @@ class FaceClusterStore(context: Context) :
             targetId = b,
             engineId = engineId
         )
+        clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }
 
@@ -4211,11 +4340,11 @@ class FaceClusterStore(context: Context) :
             }
             db.insertWithOnConflict("pet_detections", null, detVals, SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful()
-            clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
             return resolvedPersonId
         } finally {
             db.endTransaction()
+            clearPeopleMemoryCache()
+            FaceStoreEvents.notifyAllUpdated()
         }
     }
 

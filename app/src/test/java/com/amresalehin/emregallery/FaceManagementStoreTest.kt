@@ -252,7 +252,7 @@ class FaceManagementStoreTest {
         )
         store.setPersonCoverFace(p1, "content://media/prof1", 0)
 
-        val summaries = store.personSummaries(BuffaloLFaceEngine.ENGINE_ID)
+        val summaries = store.personSummaries(engineId = BuffaloLFaceEngine.ENGINE_ID)
         assertEquals(p2, summaries.first().id) // Pinned person sorts first
         val milo = summaries.first { it.id == p2 }
         val aarav = summaries.first { it.id == p1 }
@@ -284,7 +284,7 @@ class FaceManagementStoreTest {
 
         val suggestions = store.findDuplicatePersonSuggestions(
             engineId = BuffaloLFaceEngine.ENGINE_ID,
-            maxDistance = 0.5f
+            maxCosineDistance = 0.5f
         )
         assertTrue(suggestions.any {
             (it.personAId == p1 && it.personBId == p2) || (it.personAId == p2 && it.personBId == p1)
@@ -293,7 +293,7 @@ class FaceManagementStoreTest {
         store.dismissMergeSuggestion(p1, p2)
         val afterDismiss = store.findDuplicatePersonSuggestions(
             engineId = BuffaloLFaceEngine.ENGINE_ID,
-            maxDistance = 0.5f
+            maxCosineDistance = 0.5f
         )
         assertFalse(afterDismiss.any {
             (it.personAId == p1 && it.personBId == p2) || (it.personAId == p2 && it.personBId == p1)

@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.RectF
 import android.location.Geocoder
 import android.net.Uri
 import androidx.compose.foundation.clickable

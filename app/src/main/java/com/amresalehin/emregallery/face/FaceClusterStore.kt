@@ -2883,7 +2883,10 @@ class FaceClusterStore(context: Context) :
      * Restores previously dismissed faces (Undo Dismiss) and clears their dismissed_face_boxes entries.
      */
     @Synchronized
-    fun restoreDismissedFaces(faces: List<StoredFace>): Int {
+    fun restoreDismissedFaces(
+        faces: List<StoredFace>,
+        engineId: String? = null
+    ): Int {
         if (faces.isEmpty()) return 0
         val db = writableDatabase
         val now = System.currentTimeMillis()
@@ -2893,12 +2896,13 @@ class FaceClusterStore(context: Context) :
         db.beginTransaction()
         try {
             for (face in faces) {
+                val resolvedEngineId = engineId?.takeIf { it.isNotBlank() } ?: face.engineId
                 val pId = face.personId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
                 val cId = face.clusterId.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
                 val pVals = ContentValues().apply {
                     put("id", pId)
                     put("name", "")
-                    put("engine_id", face.engineId)
+                    put("engine_id", resolvedEngineId)
                     put("created_at", now)
                     put("updated_at", now)
                 }
@@ -2910,7 +2914,7 @@ class FaceClusterStore(context: Context) :
                     put("display_name", "")
                     put("centroid", floatsToBytes(face.embedding))
                     put("embedding_dim", face.embedding.size.coerceAtLeast(1))
-                    put("engine_id", face.engineId)
+                    put("engine_id", resolvedEngineId)
                     put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
                     put("face_count", 1)
                     put("created_at", now)
@@ -2921,8 +2925,8 @@ class FaceClusterStore(context: Context) :
                 val fVals = ContentValues().apply {
                     put("media_uri", face.mediaUri)
                     put("face_index", face.faceIndex)
-                    put("engine_id", face.engineId)
-                    put("face_id", "${face.engineId}#${face.mediaUri}#${face.faceIndex}")
+                    put("engine_id", resolvedEngineId)
+                    put("face_id", "$resolvedEngineId#${face.mediaUri}#${face.faceIndex}")
                     put("cluster_id", cId)
                     put("person_id", pId)
                     put("embedding", floatsToBytes(face.embedding))
@@ -2940,9 +2944,9 @@ class FaceClusterStore(context: Context) :
                 db.delete(
                     "dismissed_face_boxes",
                     "media_uri=? AND engine_id=?",
-                    arrayOf(face.mediaUri, face.engineId)
+                    arrayOf(face.mediaUri, resolvedEngineId)
                 )
-                affectedClusters[cId] = face.engineId to face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+                affectedClusters[cId] = resolvedEngineId to face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
                 restored++
             }
             affectedClusters.forEach { (clusterId, meta) ->
@@ -3241,14 +3245,16 @@ class FaceClusterStore(context: Context) :
     @Synchronized
     fun updatePersonProfile(
         personId: String,
-        name: String,
+        name: String? = null,
         relationship: String = "",
         aliases: String = "",
         birthday: String = ""
     ) {
-        val cleanName = name.trim().take(80)
+        val cleanName = name?.trim()?.take(80)
         val vals = ContentValues().apply {
-            put("name", cleanName)
+            if (cleanName != null) {
+                put("name", cleanName)
+            }
             put("relationship", relationship.trim().take(60))
             put("aliases", aliases.trim().take(160))
             put("birthday", birthday.trim().take(40))
@@ -3256,8 +3262,10 @@ class FaceClusterStore(context: Context) :
         }
         val db = writableDatabase
         db.update("people", vals, "id=?", arrayOf(personId))
-        val clusterVals = ContentValues().apply { put("display_name", cleanName) }
-        db.update("clusters", clusterVals, "person_id=?", arrayOf(personId))
+        if (cleanName != null) {
+            val clusterVals = ContentValues().apply { put("display_name", cleanName) }
+            db.update("clusters", clusterVals, "person_id=?", arrayOf(personId))
+        }
         clearPeopleMemoryCache()
         FaceStoreEvents.notifyAllUpdated()
     }

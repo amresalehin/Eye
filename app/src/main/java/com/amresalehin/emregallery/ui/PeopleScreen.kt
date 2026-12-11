@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import com.amresalehin.emregallery.face.FaceEngineRegistry
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
 import androidx.compose.foundation.BorderStroke
@@ -350,7 +351,7 @@ fun PeopleScreen(
             }
             if (request == reloadGeneration.get() && engineId == selectedEngineId) {
                 @Suppress("UNCHECKED_CAST")
-                val snapshot = loaded[0] as com.amresalehin.emregallery.face.PeopleScreenSnapshot
+                val snapshot = loaded[0] as com.amresalehin.emregallery.face.CachedPeopleScreenSnapshot
                 @Suppress("UNCHECKED_CAST")
                 val loadedUnknown = loaded[1] as List<StoredFace>
                 @Suppress("UNCHECKED_CAST")

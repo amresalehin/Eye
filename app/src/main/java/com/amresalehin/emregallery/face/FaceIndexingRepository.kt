@@ -260,7 +260,7 @@ class FaceIndexingRepository(
                             .filterNot { face ->
                                 store.isFaceBoxDismissed(
                                     mediaUri = item.uri,
-                                    bounds = face.boundingBox,
+                                    bounds = face.bounds,
                                     engineId = engineId
                                 )
                             }

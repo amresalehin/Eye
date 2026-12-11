@@ -94,4 +94,18 @@ class NaturalLanguageQueryParserTest {
         assertFalse(result.hasExtractions)
         assertEquals("mountain", result.semanticQuery)
     }
+
+    @Test
+    fun doesNotHijackBareSunAsWeekdayAndUsesInclusiveBoundsForAtLeastAtMost() {
+        val sunQuery = NaturalLanguageQueryParser.parse("bright sun over hills", fixedNowMillis, utc)
+        assertFalse(sunQuery.extractedClauses.any { it.key == SearchOperatorKey.DAY })
+        assertTrue(sunQuery.semanticQuery.contains("sun"))
+
+        val onSun = NaturalLanguageQueryParser.parse("photos on sun", fixedNowMillis, utc)
+        assertTrue(onSun.extractedClauses.any { it.key == SearchOperatorKey.DAY && it.rawValue == "sun" })
+
+        val bounds = NaturalLanguageQueryParser.parse("videos at least 30s and at most 5mb", fixedNowMillis, utc)
+        assertTrue(bounds.extractedClauses.any { it.key == SearchOperatorKey.DURATION && it.rawValue == ">=30s" })
+        assertTrue(bounds.extractedClauses.any { it.key == SearchOperatorKey.SIZE && it.rawValue == "<=5mb" })
+    }
 }

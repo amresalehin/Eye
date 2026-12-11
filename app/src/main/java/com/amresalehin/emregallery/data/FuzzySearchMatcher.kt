@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.data
 
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -7,6 +8,8 @@ import kotlin.math.min
 /**
  * Lightweight, allocation-minimal fuzzy matcher supporting:
  * - Exact, prefix, and substring matches (highest rank)
+ * - Latin diacritic folding (e.g. "cafe" -> "café", "sao paulo" -> "São Paulo")
+ *   while preserving non-Latin scripts (Bengali, Devanagari, CJK, etc.) intact
  * - Multi-word out-of-order token matching
  * - Typo-tolerant Optimal String Alignment (Damerau-Levenshtein) distance
  *   including adjacent transpositions (e.g. "mounatin" -> "mountain", "bech" -> "beach")
@@ -17,26 +20,38 @@ import kotlin.math.min
  */
 object FuzzySearchMatcher {
 
+    private const val SCRATCH_CAPACITY = 65
+
+    private class PreparedQuery(
+        val raw: String,
+        val normalized: String,
+        val tokens: List<String>
+    )
+
+    @Volatile
+    private var lastPreparedQuery: PreparedQuery? = null
+
+    private val dlScratch: ThreadLocal<Array<IntArray>> =
+        ThreadLocal.withInitial { Array(3) { IntArray(SCRATCH_CAPACITY) } }
+
     /** Returns true if [target] matches [query] either directly or fuzzily. */
     fun matches(target: String?, query: String): Boolean = score(target, query) > 0
 
     /** Returns true if any non-blank field in [fields] matches [query]. */
     fun matchesAny(query: String, vararg fields: String?): Boolean {
-        val q = query.trim()
-        if (q.isEmpty()) return true
+        val prepared = prepareQuery(query) ?: return true
         for (field in fields) {
-            if (score(field, q) > 0) return true
+            if (scorePrepared(field, prepared) > 0) return true
         }
         return false
     }
 
     /** Returns the highest fuzzy match score across [fields], or 0 if none match. */
     fun bestScore(query: String, vararg fields: String?): Int {
-        val q = query.trim()
-        if (q.isEmpty()) return 0
+        val prepared = prepareQuery(query) ?: return 0
         var best = 0
         for (field in fields) {
-            val s = score(field, q)
+            val s = scorePrepared(field, prepared)
             if (s > best) best = s
             if (best >= 100) return 100
         }
@@ -49,9 +64,29 @@ object FuzzySearchMatcher {
      */
     fun score(target: String?, query: String): Int {
         if (target.isNullOrBlank()) return 0
-        val q = query.trim().lowercase(Locale.ROOT)
-        if (q.isEmpty()) return 0
-        val t = target.trim().lowercase(Locale.ROOT)
+        val prepared = prepareQuery(query) ?: return 0
+        return scorePrepared(target, prepared)
+    }
+
+    private fun prepareQuery(query: String): PreparedQuery? {
+        if (query.isBlank()) return null
+        val cached = lastPreparedQuery
+        if (cached != null && cached.raw == query) return cached
+        val normalized = normalizeForMatch(query)
+        if (normalized.isEmpty()) return null
+        val prepared = PreparedQuery(
+            raw = query,
+            normalized = normalized,
+            tokens = tokenize(normalized)
+        )
+        lastPreparedQuery = prepared
+        return prepared
+    }
+
+    private fun scorePrepared(target: String?, prepared: PreparedQuery): Int {
+        if (target.isNullOrBlank()) return 0
+        val q = prepared.normalized
+        val t = normalizeForMatch(target)
         if (t.isEmpty()) return 0
 
         // Tier 1: Direct exact / prefix / substring matches preserve top relevance.
@@ -60,7 +95,7 @@ object FuzzySearchMatcher {
         if (t.contains(q)) return 74
 
         // Tier 2: Tokenized & fuzzy matching.
-        val queryTokens = tokenize(q)
+        val queryTokens = prepared.tokens
         if (queryTokens.isEmpty()) return 0
         val targetTokens = tokenize(t)
         if (targetTokens.isEmpty()) return 0
@@ -80,6 +115,34 @@ object FuzzySearchMatcher {
         // Cap below direct substring match (74) so exact hits always rank first.
         val avg = totalTokenScore / queryTokens.size
         return avg.coerceIn(1, 68)
+    }
+
+    /**
+     * Lowercases, trims, and folds Latin combining diacritical marks (U+0300..U+036F)
+     * with a zero-overhead ASCII fast path. Non-Latin scripts (e.g. Bengali, Devanagari)
+     * are preserved intact.
+     */
+    private fun normalizeForMatch(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        var hasNonAscii = false
+        for (i in trimmed.indices) {
+            if (trimmed[i].code >= 128) {
+                hasNonAscii = true
+                break
+            }
+        }
+        if (!hasNonAscii) return trimmed.lowercase(Locale.ROOT)
+
+        val decomposed = Normalizer.normalize(trimmed, Normalizer.Form.NFD)
+        val sb = StringBuilder(decomposed.length)
+        for (i in decomposed.indices) {
+            val ch = decomposed[i]
+            if (ch !in '\u0300'..'\u036F') {
+                sb.append(ch)
+            }
+        }
+        return sb.toString().lowercase(Locale.ROOT)
     }
 
     /**
@@ -145,6 +208,7 @@ object FuzzySearchMatcher {
     /**
      * Optimal String Alignment (restricted Damerau-Levenshtein) distance with early exit
      * when the distance is guaranteed to exceed [maxDist].
+     * Uses thread-local scratch buffers for tokens up to 64 chars to avoid per-call allocations.
      */
     internal fun boundedDamerauLevenshtein(a: String, b: String, maxDist: Int): Int {
         val m = a.length
@@ -153,9 +217,22 @@ object FuzzySearchMatcher {
         if (m == 0) return n
         if (n == 0) return m
 
-        var prev2 = IntArray(n + 1)
-        var prev1 = IntArray(n + 1) { it }
-        var curr = IntArray(n + 1)
+        var prev2: IntArray
+        var prev1: IntArray
+        var curr: IntArray
+        if (n < SCRATCH_CAPACITY) {
+            val rows = dlScratch.get()!!
+            prev2 = rows[0]
+            prev1 = rows[1]
+            curr = rows[2]
+            for (j in 0..n) {
+                prev1[j] = j
+            }
+        } else {
+            prev2 = IntArray(n + 1)
+            prev1 = IntArray(n + 1) { it }
+            curr = IntArray(n + 1)
+        }
 
         for (i in 1..m) {
             curr[0] = i

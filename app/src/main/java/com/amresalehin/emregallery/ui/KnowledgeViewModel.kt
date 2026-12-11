@@ -24,7 +24,9 @@ import com.amresalehin.emregallery.knowledge.KnowledgeInsight
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -270,8 +272,21 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         recallJob = viewModelScope.launch(Dispatchers.IO) {
             delay(140L)
-            val result = recallEngine.recallForQuery(trimmed, maxConcepts = 16, maxMedia = 32, reinforceRecalled = false)
-            _uiState.update { it.copy(recallResult = result) }
+            val result = try {
+                recallEngine.recallForQuery(trimmed, maxConcepts = 16, maxMedia = 32, reinforceRecalled = false)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            ensureActive()
+            _uiState.update { state ->
+                if (state.searchQuery.trim() == trimmed) {
+                    state.copy(recallResult = result)
+                } else {
+                    state
+                }
+            }
         }
     }
 

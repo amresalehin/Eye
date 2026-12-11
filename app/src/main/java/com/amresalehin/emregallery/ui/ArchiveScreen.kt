@@ -54,6 +54,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.data.MediaClassifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import com.amresalehin.emregallery.data.MediaItem
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,13 +72,15 @@ fun filterArchiveItems(items: List<MediaItem>, query: String): List<MediaItem> {
     if (normalizedQuery.isEmpty()) return items
 
     return items.filter { item ->
+        val isGif = !item.isVideo && MediaClassifier.isGif(item)
         FuzzySearchMatcher.matchesAny(
             normalizedQuery,
             item.name,
             item.relativePath,
             item.uri,
             item.mimeType.orEmpty(),
-            if (item.isVideo) "video" else "image"
+            if (item.isVideo) "video" else "image",
+            if (isGif) "gif" else if (!item.isVideo) "photo" else null
         )
     }
 }
@@ -162,7 +168,22 @@ fun ArchiveScreen(
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedUris.isNotEmpty()
     val sortedItems = remember(items, sortOrder) { sortArchiveItems(items, sortOrder) }
-    val visibleItems = remember(sortedItems, searchQuery) { filterArchiveItems(sortedItems, searchQuery) }
+    val visibleItems by produceState(
+        initialValue = if (searchQuery.isBlank()) sortedItems else filterArchiveItems(sortedItems.take(150), searchQuery),
+        sortedItems,
+        searchQuery
+    ) {
+        if (searchQuery.isBlank()) {
+            value = sortedItems
+        } else {
+            if (sortedItems.size > 150) {
+                delay(40L)
+            }
+            value = withContext(Dispatchers.Default) {
+                filterArchiveItems(sortedItems, searchQuery)
+            }
+        }
+    }
     val sections = remember(visibleItems, groupBy) { groupArchiveItems(visibleItems, groupBy) }
     val scrollbarSections = remember(sections) {
         buildGroupedFastScrollSections(sections.map { section -> section.title to section.items.size })

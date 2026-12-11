@@ -783,14 +783,13 @@ object SearchQueryParser {
                 return startOfDay(y)..endOfDay(y)
             }
             "thisweek", "week" -> {
-                val start = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_WEEK, firstDayOfWeek) }
+                val diff = (cal.get(Calendar.DAY_OF_WEEK) - cal.firstDayOfWeek + 7) % 7
+                val start = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -diff) }
                 return startOfDay(start)..endOfDay(cal)
             }
             "lastweek" -> {
-                val start = (cal.clone() as Calendar).apply {
-                    add(Calendar.WEEK_OF_YEAR, -1)
-                    set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
-                }
+                val diff = (cal.get(Calendar.DAY_OF_WEEK) - cal.firstDayOfWeek + 7) % 7
+                val start = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -diff - 7) }
                 val end = (start.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 6) }
                 return startOfDay(start)..endOfDay(end)
             }
@@ -866,9 +865,14 @@ object SearchQueryParser {
                 3 -> {
                     val month = parseMonth(parts[1]) ?: return null
                     val day = parts[2].toIntOrNull() ?: return null
-                    if (day !in 1..31) return null
-                    val c = Calendar.getInstance(timeZone).apply { set(year, month - 1, day) }
-                    startOfDay(c)..endOfDay(c)
+                    val monthCal = Calendar.getInstance(timeZone).apply {
+                        set(Calendar.DAY_OF_MONTH, 1)
+                        set(year, month - 1, 1)
+                    }
+                    val maxDay = monthCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                    if (day !in 1..maxDay) return null
+                    monthCal.set(Calendar.DAY_OF_MONTH, day)
+                    startOfDay(monthCal)..endOfDay(monthCal)
                 }
                 else -> null
             }

@@ -171,50 +171,64 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         imported
     }
 
-    fun searchUris(query: String, limit: Int? = null): Set<String> = synchronized(DATABASE_LOCK) {
-        val db = readableDatabase
-        val matchQuery = buildMatchQuery(query)
-        if (hasFullTextDocuments(db) && matchQuery != null) {
-            val useBm25 = isFts5Table(db)
-            val sql = buildString {
-                append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ")
-                if (useBm25) {
-                    append("ORDER BY bm25(ocr_search_fts) ASC, rowid DESC")
-                } else {
-                    append("ORDER BY rowid DESC")
+    fun searchUris(query: String, limit: Int? = null, allowFuzzy: Boolean = true): Set<String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptySet()
+
+        val fuzzyCandidates: List<Pair<String, String>> = synchronized(DATABASE_LOCK) {
+            val db = readableDatabase
+            val matchQuery = buildMatchQuery(trimmed)
+            if (hasFullTextDocuments(db) && matchQuery != null) {
+                val useBm25 = isFts5Table(db)
+                val sql = buildString {
+                    append("SELECT uri FROM ocr_search_fts WHERE ocr_search_fts MATCH ? ")
+                    if (useBm25) {
+                        append("ORDER BY bm25(ocr_search_fts) ASC, rowid DESC")
+                    } else {
+                        append("ORDER BY rowid DESC")
+                    }
+                    if (limit != null && limit > 0) append(" LIMIT ").append(limit)
                 }
-                if (limit != null && limit > 0) append(" LIMIT ").append(limit)
+                val results = LinkedHashSet<String>()
+                val ftsSucceeded = runCatching {
+                    db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
+                        while (cursor.moveToNext()) results.add(cursor.getString(0))
+                    }
+                }.isSuccess
+                if (ftsSucceeded && results.isNotEmpty()) return results
             }
-            val results = LinkedHashSet<String>()
-            val ftsSucceeded = runCatching {
-                db.rawQuery(sql, arrayOf(matchQuery)).use { cursor ->
-                    while (cursor.moveToNext()) results.add(cursor.getString(0))
+
+            // Compatibility fallback for SQLite builds without FTS and punctuation-only input.
+            val likeResults = searchUrisLike(db, trimmed, limit)
+            if (likeResults.isNotEmpty() || !allowFuzzy || trimmed.length < 4) return likeResults
+
+            // Snapshot non-empty OCR rows under lock, then run CPU-bound fuzzy scoring unlocked.
+            val rows = ArrayList<Pair<String, String>>()
+            db.rawQuery(
+                "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    rows.add(cursor.getString(0) to cursor.getString(1))
                 }
-            }.isSuccess
-            if (ftsSucceeded && results.isNotEmpty()) return@synchronized results
+            }
+            rows
         }
 
-        // Compatibility fallback for SQLite builds without FTS and punctuation-only input.
-        val likeResults = searchUrisLike(db, query, limit)
-        if (likeResults.isNotEmpty() || query.trim().length < 4) return@synchronized likeResults
-
-        // Typo-tolerant fuzzy fallback when exact FTS/LIKE finds no OCR text matches.
-        searchUrisFuzzy(db, query.trim(), limit)
+        if (fuzzyCandidates.isEmpty()) return emptySet()
+        return scoreFuzzyCandidates(fuzzyCandidates, trimmed, limit)
     }
 
-    private fun searchUrisFuzzy(db: SQLiteDatabase, query: String, limit: Int?): Set<String> {
+    private fun scoreFuzzyCandidates(
+        candidates: List<Pair<String, String>>,
+        query: String,
+        limit: Int?
+    ): Set<String> {
         val scored = ArrayList<Pair<String, Int>>()
-        db.rawQuery(
-            "SELECT uri, text FROM ocr_search_documents WHERE text != '' ORDER BY rowid DESC",
-            null
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0)
-                val text = cursor.getString(1)
-                val matchScore = FuzzySearchMatcher.score(text, query)
-                if (matchScore > 0) {
-                    scored.add(uri to matchScore)
-                }
+        for ((uri, text) in candidates) {
+            val matchScore = FuzzySearchMatcher.score(text, query)
+            if (matchScore > 0) {
+                scored.add(uri to matchScore)
             }
         }
         if (scored.isEmpty()) return emptySet()
@@ -228,7 +242,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     private fun searchUrisLike(db: SQLiteDatabase, query: String, limit: Int?): Set<String> {
-        val terms = Regex("[\\p{L}\\p{N}]+")
+        val terms = TOKEN_REGEX
             .findAll(query.lowercase(Locale.ROOT))
             .map { it.value }
             .toList()
@@ -337,6 +351,7 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "ocr_search.db"
+        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
         private const val DATABASE_VERSION = 4
         private val DATABASE_LOCK = Any()
 

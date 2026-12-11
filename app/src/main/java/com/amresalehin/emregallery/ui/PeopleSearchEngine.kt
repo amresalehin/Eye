@@ -563,6 +563,14 @@ object PeopleSearchEngine {
         val structured = SearchQueryParser.parse(trimmed)
         var workingFreeText = structured.freeTextQuery
 
+        val explicitSingleYear = structured.clauses
+            .firstOrNull { !it.negated && it.key == SearchOperatorKey.YEAR }
+            ?.let { SearchQueryParser.parseNumericRange(it.rawValue.trim()) { y -> y.toLongOrNull() } }
+            ?.takeIf { it.min != null && it.min == it.max }
+            ?.min
+            ?.toInt()
+            ?.coerceIn(1970, 2100)
+
         for (clause in structured.clauses) {
             if (clause.negated) continue
             when (clause.key) {
@@ -581,7 +589,7 @@ object PeopleSearchEngine {
                 SearchOperatorKey.MONTH,
                 SearchOperatorKey.AFTER,
                 SearchOperatorKey.BEFORE -> {
-                    extractDateRangeFromClause(clause, nowMillis, timeZone)?.let { (range, label) ->
+                    extractDateRangeFromClause(clause, nowMillis, timeZone, explicitSingleYear)?.let { (range, label) ->
                         intersectDateRange(range, label)
                     }
                 }
@@ -825,7 +833,8 @@ object PeopleSearchEngine {
     private fun extractDateRangeFromClause(
         clause: SearchOperatorClause,
         nowMillis: Long,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        explicitYear: Int? = null
     ): Pair<LongRange, String>? {
         val raw = clause.rawValue.trim()
         if (raw.isEmpty()) return null
@@ -855,7 +864,7 @@ object PeopleSearchEngine {
             SearchOperatorKey.MONTH -> {
                 val month = SearchQueryParser.parseMonth(raw) ?: return null
                 val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
-                val year = cal.get(Calendar.YEAR)
+                val year = explicitYear ?: cal.get(Calendar.YEAR)
                 val startCal = Calendar.getInstance(timeZone).apply {
                     clear()
                     set(year, month - 1, 1, 0, 0, 0)

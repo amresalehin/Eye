@@ -141,4 +141,13 @@ class SearchQueryParserTest {
         assertEquals(SearchOperatorKey.RATIO, ratioCtx!!.canonicalKey)
         assertEquals("16:9", ratioCtx.partialValue)
     }
+
+    @Test
+    fun rejectsInvalidCalendarDatesInsteadOfRollingOver() {
+        val tz = TimeZone.getTimeZone("UTC")
+        assertNull(SearchQueryParser.parseDateRangeMillis("2026-02-31", timeZone = tz))
+        assertNull(SearchQueryParser.parseDateRangeMillis("2026-04-31", timeZone = tz))
+        assertNotNull(SearchQueryParser.parseDateRangeMillis("2024-02-29", timeZone = tz))
+        assertNull(SearchQueryParser.parseDateRangeMillis("2026-02-29", timeZone = tz))
+    }
 }

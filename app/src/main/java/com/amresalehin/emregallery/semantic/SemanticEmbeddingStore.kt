@@ -246,10 +246,12 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
         modelId: String = SemanticSearchConstants.MODEL_ID
     ): List<SemanticSearchHit> {
+        if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
         val vectors = loadAllVectors(modelId)
         if (vectors.isEmpty()) return emptyList()
 
         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
+        if (qNorm.all { it == 0f }) return emptyList()
         val hits = ArrayList<SemanticSearchHit>()
         for ((uri, vec) in vectors) {
             if (candidateUris != null && uri !in candidateUris) continue
@@ -260,7 +262,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             }
         }
         hits.sortByDescending { it.similarity }
-        return if (hits.size > limit) hits.subList(0, limit) else hits
+        return if (hits.size > limit) ArrayList(hits.subList(0, limit)) else hits
     }
 
     /**
@@ -278,6 +280,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         limit: Int = 12,
         modelId: String = SemanticSearchConstants.MODEL_ID
     ): List<SemanticSearchHit> {
+        if (limit <= 0) return emptyList()
         val vectors = loadAllVectors(modelId)
         val queryVec = vectors[mediaUri] ?: return emptyList()
         val hits = ArrayList<SemanticSearchHit>()
@@ -289,7 +292,7 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
             }
         }
         hits.sortByDescending { it.similarity }
-        return if (hits.size > limit) hits.subList(0, limit) else hits
+        return if (hits.size > limit) ArrayList(hits.subList(0, limit)) else hits
     }
 
     fun trimCache() {

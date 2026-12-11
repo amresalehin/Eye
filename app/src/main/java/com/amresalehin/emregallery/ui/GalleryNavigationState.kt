@@ -344,7 +344,8 @@ class GalleryNavigationController {
             it.copy(
                 returnToViewerOnSearchFilterBack = false,
                 searchStage = SearchStage.DISCOVERY,
-                searchQuery = ""
+                searchQuery = "",
+                pendingSearchFilter = null
             )
         }
         navigateTo(Destination.SEARCH)
@@ -404,7 +405,8 @@ class GalleryNavigationController {
             it.copy(
                 returnToViewerOnSearchFilterBack = false,
                 searchQuery = "",
-                searchStage = SearchStage.DISCOVERY
+                searchStage = SearchStage.DISCOVERY,
+                pendingSearchFilter = null
             )
         }
     }

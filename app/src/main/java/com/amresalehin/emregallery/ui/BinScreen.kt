@@ -61,6 +61,10 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.data.MediaClassifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import com.amresalehin.emregallery.data.MediaItem
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,13 +79,15 @@ fun filterBinItems(items: List<MediaItem>, query: String): List<MediaItem> {
     if (normalizedQuery.isEmpty()) return items
 
     return items.filter { item ->
+        val isGif = !item.isVideo && MediaClassifier.isGif(item)
         FuzzySearchMatcher.matchesAny(
             normalizedQuery,
             item.name,
             item.relativePath,
             item.uri,
             item.mimeType.orEmpty(),
-            if (item.isVideo) "video" else "image"
+            if (item.isVideo) "video" else "image",
+            if (isGif) "gif" else if (!item.isVideo) "photo" else null
         )
     }
 }
@@ -180,7 +186,22 @@ fun BinScreen(
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectionMode = selectedUris.isNotEmpty()
     val sortedItems = remember(items, sortOrder) { sortBinItems(items, sortOrder) }
-    val visibleItems = remember(sortedItems, searchQuery) { filterBinItems(sortedItems, searchQuery) }
+    val visibleItems by produceState(
+        initialValue = if (searchQuery.isBlank()) sortedItems else filterBinItems(sortedItems.take(150), searchQuery),
+        sortedItems,
+        searchQuery
+    ) {
+        if (searchQuery.isBlank()) {
+            value = sortedItems
+        } else {
+            if (sortedItems.size > 150) {
+                delay(40L)
+            }
+            value = withContext(Dispatchers.Default) {
+                filterBinItems(sortedItems, searchQuery)
+            }
+        }
+    }
     val sections = remember(visibleItems, groupBy) { groupBinItems(visibleItems, groupBy) }
     val scrollbarSections = remember(sections) {
         buildGroupedFastScrollSections(sections.map { section -> section.title to section.items.size })

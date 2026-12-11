@@ -60,6 +60,9 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import com.amresalehin.emregallery.data.MediaClassifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.data.MediaItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -76,13 +79,15 @@ fun filterLockedFolderItems(items: List<MediaItem>, query: String): List<MediaIt
     if (normalizedQuery.isEmpty()) return items
 
     return items.filter { item ->
+        val isGif = !item.isVideo && MediaClassifier.isGif(item)
         FuzzySearchMatcher.matchesAny(
             normalizedQuery,
             item.name,
             item.relativePath,
             item.uri,
             item.mimeType.orEmpty(),
-            if (item.isVideo) "video" else "image"
+            if (item.isVideo) "video" else "image",
+            if (isGif) "gif" else if (!item.isVideo) "photo" else null
         )
     }
 }
@@ -185,8 +190,21 @@ fun LockedFolderScreen(
     var showAddPhotosSheet by remember { mutableStateOf(false) }
     var confirmBatchMoveToBin by remember { mutableStateOf(false) }
     val sortedItems = remember(items, sortOrder) { sortLockedFolderItems(items, sortOrder) }
-    val visibleItems = remember(sortedItems, searchQuery) {
-        filterLockedFolderItems(sortedItems, searchQuery)
+    val visibleItems by produceState(
+        initialValue = if (searchQuery.isBlank()) sortedItems else filterLockedFolderItems(sortedItems.take(150), searchQuery),
+        sortedItems,
+        searchQuery
+    ) {
+        if (searchQuery.isBlank()) {
+            value = sortedItems
+        } else {
+            if (sortedItems.size > 150) {
+                delay(40L)
+            }
+            value = withContext(Dispatchers.Default) {
+                filterLockedFolderItems(sortedItems, searchQuery)
+            }
+        }
     }
     val sections = remember(visibleItems, groupBy) { groupLockedFolderItems(visibleItems, groupBy) }
     val scrollbarSections = remember(sections) {

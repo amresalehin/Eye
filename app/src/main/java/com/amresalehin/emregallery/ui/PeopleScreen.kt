@@ -56,6 +56,7 @@ import com.amresalehin.emregallery.face.FaceStoreEvents
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
@@ -434,26 +435,39 @@ fun PeopleScreen(
         }
 
         isLoadingLocations = true
-        val resolved = withContext(Dispatchers.IO) {
-            val map = LinkedHashMap<String, String>(initialPlaces)
-            val cachedGps = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
-            for (uri in candidateUris) {
-                if (uri in map) continue
-                val point = cachedGps[uri]?.point ?: continue
-                val place = PlaceLocationResolver.resolvePlace(
-                    context = context.applicationContext,
-                    uri = uri,
-                    lat = point.latitude,
-                    lon = point.longitude
-                )
-                if (!place.isNullOrBlank()) {
-                    map[uri] = place
+        try {
+            val resolved = withContext(Dispatchers.IO) {
+                val map = LinkedHashMap<String, String>(initialPlaces)
+                val cachedGps = runCatching { locationCache.loadAll() }.getOrDefault(emptyMap())
+                var uncachedLookups = 0
+                val maxUncachedLookups = 25
+                for (uri in candidateUris) {
+                    if (uri in map) continue
+                    val point = cachedGps[uri]?.point ?: continue
+                    val isBucketCached = PlaceLocationResolver.hasCachedBucket(
+                        point.latitude,
+                        point.longitude
+                    )
+                    if (!isBucketCached) {
+                        if (uncachedLookups >= maxUncachedLookups) continue
+                        uncachedLookups++
+                    }
+                    val place = PlaceLocationResolver.resolvePlace(
+                        context = context.applicationContext,
+                        uri = uri,
+                        lat = point.latitude,
+                        lon = point.longitude
+                    )
+                    if (!place.isNullOrBlank()) {
+                        map[uri] = place
+                    }
                 }
+                map
             }
-            map
+            placeByUri = resolved
+        } finally {
+            isLoadingLocations = false
         }
-        placeByUri = resolved
-        isLoadingLocations = false
     }
 
     LaunchedEffect(selectedEngineId, photoByUri, isVisible, restoreVersion) {
@@ -557,7 +571,8 @@ fun PeopleScreen(
         selectedDateRangeFilter?.label ?: parsedMainSearch.dateRangeLabel
     }
 
-    val mainSearchMedia = remember(
+    val mainSearchMedia by produceState<List<MediaItem>>(
+        initialValue = emptyList(),
         isMainPhotoSearchActive,
         photoByUri,
         personMediaIndex,
@@ -568,16 +583,21 @@ fun PeopleScreen(
         selectedEngineId
     ) {
         if (!isMainPhotoSearchActive) {
-            emptyList()
+            value = emptyList()
         } else {
-            PeopleSearchEngine.filterPeoplePhotos(
-                photoByUri = photoByUri,
-                personMediaIndex = personMediaIndex,
-                placeByUri = placeByUri,
-                selectedPersonIds = activeMainPeopleIds,
-                locationQuery = activeMainLocation,
-                dateRangeMillis = activeMainDateRangeMillis
-            )
+            if (searchQuery.isNotBlank()) {
+                delay(50L)
+            }
+            value = withContext(Dispatchers.Default) {
+                PeopleSearchEngine.filterPeoplePhotos(
+                    photoByUri = photoByUri,
+                    personMediaIndex = personMediaIndex,
+                    placeByUri = placeByUri,
+                    selectedPersonIds = activeMainPeopleIds,
+                    locationQuery = activeMainLocation,
+                    dateRangeMillis = activeMainDateRangeMillis
+                )
+            }
         }
     }
 
@@ -711,7 +731,8 @@ fun PeopleScreen(
             detailDateRangeFilter != null
     }
 
-    val detailBaseMedia = remember(
+    val detailBaseMedia by produceState<List<MediaItem>>(
+        initialValue = if (!hasActiveDetailFilters) allPersonMedia else emptyList(),
         selectedPersonId,
         allPersonMedia,
         hasActiveDetailFilters,
@@ -723,21 +744,29 @@ fun PeopleScreen(
         activeDetailDateRangeMillis,
         personFaces
     ) {
-        val anchorId = selectedPersonId ?: return@remember emptyList()
-        if (!hasActiveDetailFilters) {
-            allPersonMedia
+        val anchorId = selectedPersonId
+        if (anchorId == null) {
+            value = emptyList()
+        } else if (!hasActiveDetailFilters) {
+            value = allPersonMedia
         } else {
-            PeopleSearchEngine.filterPeoplePhotos(
-                photoByUri = photoByUri,
-                personMediaIndex = personMediaIndex,
-                placeByUri = placeByUri,
-                selectedPersonIds = listOf(anchorId) + activeDetailCoPersonIds,
-                locationQuery = activeDetailLocation,
-                dateRangeMillis = activeDetailDateRangeMillis,
-                fallbackUriLookup = { id ->
-                    if (id == anchorId) personFaces.map { it.mediaUri }.toSet() else emptySet()
-                }
-            )
+            if (detailSearchQuery.isNotBlank()) {
+                delay(50L)
+            }
+            value = withContext(Dispatchers.Default) {
+                val anchorFallbackUris = personFaces.mapTo(HashSet()) { it.mediaUri }
+                PeopleSearchEngine.filterPeoplePhotos(
+                    photoByUri = photoByUri,
+                    personMediaIndex = personMediaIndex,
+                    placeByUri = placeByUri,
+                    selectedPersonIds = listOf(anchorId) + activeDetailCoPersonIds,
+                    locationQuery = activeDetailLocation,
+                    dateRangeMillis = activeDetailDateRangeMillis,
+                    fallbackUriLookup = { id ->
+                        if (id == anchorId) anchorFallbackUris else emptySet()
+                    }
+                )
+            }
         }
     }
     val detailYearGroups = remember(detailBaseMedia) {

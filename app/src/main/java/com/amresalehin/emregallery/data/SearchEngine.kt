@@ -57,6 +57,7 @@ data class SearchSuggestion(
     val thumbnailUri: String? = null,
     val isPersonPortrait: Boolean = false,
     val personFaceIndex: Int? = null,
+    val personEngineId: String? = null,
     val targetQuery: String? = null,
     val targetFilter: SearchFilterState? = null
 )
@@ -189,9 +190,20 @@ data class SearchFilterState(
  * Cache and helper for geocoded place names associated with MediaItem URIs.
  */
 object PlaceLocationResolver {
+    private const val NEGATIVE_CACHE_SENTINEL = ""
     private val uriToPlaceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val coordBucketToPlaceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val placeToUrisCache =
         java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+
+    internal fun coordinateBucket(lat: Double, lon: Double): String {
+        val latBucket = kotlin.math.round(lat * 100.0).toInt()
+        val lonBucket = kotlin.math.round(lon * 100.0).toInt()
+        return "$latBucket,$lonBucket"
+    }
+
+    internal fun hasCachedBucket(lat: Double, lon: Double): Boolean =
+        coordBucketToPlaceCache.containsKey(coordinateBucket(lat, lon))
 
     private fun cachePlace(uri: String, place: String) {
         val normalized = place.trim()
@@ -207,8 +219,14 @@ object PlaceLocationResolver {
 
     suspend fun resolvePlace(context: Context, uri: String, lat: Double, lon: Double): String? {
         uriToPlaceCache[uri]?.let { return it }
+        val bucket = coordinateBucket(lat, lon)
+        coordBucketToPlaceCache[bucket]?.let { cached ->
+            if (cached == NEGATIVE_CACHE_SENTINEL) return null
+            cachePlace(uri, cached)
+            return cached
+        }
         return withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.getDefault())
                     val addresses = geocoder.getFromLocation(lat, lon, 1)
@@ -220,13 +238,21 @@ object PlaceLocationResolver {
                             ?: addr.featureName
                             ?: addr.countryName
                         if (!placeName.isNullOrBlank()) {
-                            cachePlace(uri, placeName)
-                            return@withContext placeName
+                            val trimmed = placeName.trim()
+                            coordBucketToPlaceCache[bucket] = trimmed
+                            cachePlace(uri, trimmed)
+                            return@withContext trimmed
                         }
                     }
                 }
+                coordBucketToPlaceCache.putIfAbsent(bucket, NEGATIVE_CACHE_SENTINEL)
                 null
-            }.getOrNull()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                coordBucketToPlaceCache.putIfAbsent(bucket, NEGATIVE_CACHE_SENTINEL)
+                null
+            }
         }
     }
 
@@ -274,10 +300,24 @@ class SearchEngine(private val context: Context) {
     private val aiPrefs = AiPreferencesManager(appContext)
     private val aiClient = CustomAiClient()
 
+    private inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+
     companion object {
+        private const val MAX_DISCOVERY_GEOCODE_LOOKUPS = 15
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
         fun clearDiscoveryCache() {
             lastDiscoveryData = null
         }
+
+        fun isGif(item: MediaItem): Boolean = MediaClassifier.isGif(item)
     }
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
@@ -295,10 +335,11 @@ class SearchEngine(private val context: Context) {
     ): DiscoveryData {
         val nonTrashMedia = media.filterNot { it.isTrashed }
         val albumItems = customAlbums.filter { it.mediaUris.isNotEmpty() }.map { album ->
+            val albumCount = album.mediaUris.size
             DiscoveryEntityItem(
                 id = album.id,
                 title = album.name,
-                subtitle = "${album.mediaUris.size} items",
+                subtitle = if (albumCount == 1) "1 item" else "$albumCount items",
                 thumbnailUri = album.mediaUris.firstOrNull(),
                 queryAction = album.name,
                 filterAction = SearchFilterState(selectedAlbumId = album.id)
@@ -339,7 +380,7 @@ class SearchEngine(private val context: Context) {
             )
         }
         val categories = mutableListOf<DiscoveryCategory>()
-        val photos = nonTrashMedia.filterNot { it.isVideo }
+        val photos = nonTrashMedia.filterNot { it.isVideo || isGif(it) }
         if (photos.isNotEmpty()) {
             categories.add(
                 DiscoveryCategory(
@@ -440,6 +481,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // Custom people labels follow PeopleScreen's photo-only scope as well.
+        val photoMedia = nonTrashMedia.filterNot { it.isVideo }
         val customPersonNames = customPeopleMap.values.asSequence()
             .flatten()
             .filter { it.isNotBlank() }
@@ -470,11 +512,23 @@ class SearchEngine(private val context: Context) {
         val locatedMedia = nonTrashMedia.filter { item -> cachedLocations[item.uri]?.point != null }
         val placeItems = mutableListOf<DiscoveryEntityItem>()
 
-        // Check if any have reverse-geocoded places
+        // Check reverse-geocoded places using coordinate-bucket caching and a per-pass lookup cap
+        // so opening Search never stalls on hundreds of sequential Geocoder IPC calls.
         val placeGroups = mutableMapOf<String, MutableList<MediaItem>>()
+        var newGeocodeLookups = 0
         for (item in locatedMedia) {
             val point = cachedLocations[item.uri]?.point ?: continue
-            val placeName = PlaceLocationResolver.resolvePlace(context, item.uri, point.latitude, point.longitude)
+            val existingCached = PlaceLocationResolver.getCachedPlace(item.uri)
+            val placeName = if (existingCached != null) {
+                existingCached
+            } else if (PlaceLocationResolver.hasCachedBucket(point.latitude, point.longitude)) {
+                PlaceLocationResolver.resolvePlace(context, item.uri, point.latitude, point.longitude)
+            } else if (newGeocodeLookups < MAX_DISCOVERY_GEOCODE_LOOKUPS) {
+                newGeocodeLookups++
+                PlaceLocationResolver.resolvePlace(context, item.uri, point.latitude, point.longitude)
+            } else {
+                null
+            }
             if (!placeName.isNullOrBlank()) {
                 placeGroups.getOrPut(placeName) { mutableListOf() }.add(item)
             }
@@ -485,7 +539,7 @@ class SearchEngine(private val context: Context) {
                 DiscoveryEntityItem(
                     id = "place_$placeName",
                     title = placeName,
-                    subtitle = "${items.size} photos",
+                    subtitle = if (items.size == 1) "1 photo" else "${items.size} photos",
                     thumbnailUri = items.firstOrNull()?.uri,
                     queryAction = placeName,
                     filterAction = SearchFilterState(selectedPlace = placeName)
@@ -559,7 +613,7 @@ class SearchEngine(private val context: Context) {
 
         // 5. Category Shortcuts: Photos, Videos, Documents (OCR text items), AI Analyzed, Favourites
         val categories = mutableListOf<DiscoveryCategory>()
-        val photos = nonTrashMedia.filterNot { it.isVideo }
+        val photos = nonTrashMedia.filterNot { it.isVideo || isGif(it) }
         if (photos.isNotEmpty()) {
             categories.add(
                 DiscoveryCategory(
@@ -585,14 +639,14 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // Documents: single bulk SQLite URI lookup instead of per-file disk/hash checks
-        val cachedOcrUris = runCatching {
-            com.amresalehin.emregallery.ocr.OcrResultStore.get(context).cachedMediaUris()
+        // Documents: single bulk SQLite lookup of photos that actually contain recognized OCR text
+        val ocrUrisWithText = runCatchingNonCancellation {
+            com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
         }.getOrDefault(emptySet())
-        val documentItems = if (cachedOcrUris.isEmpty()) {
+        val documentItems = if (ocrUrisWithText.isEmpty()) {
             emptyList()
         } else {
-            nonTrashMedia.filter { it.uri in cachedOcrUris }
+            nonTrashMedia.filter { !it.isVideo && it.uri in ocrUrisWithText }
         }
         if (documentItems.isNotEmpty()) {
             categories.add(
@@ -601,7 +655,7 @@ class SearchEngine(private val context: Context) {
                     title = "Documents",
                     itemCount = documentItems.size,
                     sampleUris = documentItems.take(3).map { it.uri },
-                    queryAction = "document"
+                    filterAction = SearchFilterState(ocrTextFilter = OcrTextFilter.HAS_TEXT)
                 )
             )
         }
@@ -669,7 +723,12 @@ class SearchEngine(private val context: Context) {
         if (q.isEmpty()) return@withContext emptyList()
 
         val suggestions = mutableListOf<SearchSuggestion>()
-        val mediaLookup = mediaByUri ?: media.associateBy { it.uri }
+        val nonTrashMedia = media.filterNot { it.isTrashed }
+        val mediaLookup = if (mediaByUri != null) {
+            mediaByUri.filterValues { !it.isTrashed }
+        } else {
+            nonTrashMedia.associateBy { it.uri }
+        }
         val parsed = SearchQueryParser.parse(q)
         val completion = SearchQueryParser.inspectCompletion(query)
         val effectiveQuery = if (parsed.hasStructuredOperators) parsed.freeTextQuery else q
@@ -711,15 +770,15 @@ class SearchEngine(private val context: Context) {
         // These independent local indexes are queried concurrently. Results are then
         // assembled on this I/O dispatcher without scanning the media list.
         val liveIndexHits = coroutineScope {
-            val people = async { runCatching {
+            val people = async { runCatchingNonCancellation {
                 faceStore.loadVisiblePeopleCached(faceEngineId)
                     .filter { it.allowSearch }
             }.getOrDefault(emptyList()) }
-            val ocr = async { runCatching {
-                TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 2)
+            val ocr = async { runCatchingNonCancellation {
+                TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 2, allowFuzzy = false)
             }.getOrDefault(emptySet()) }
-            val ai = async { runCatching {
-                aiStore.searchCompleted(effectiveQuery, limit = 8)
+            val ai = async { runCatchingNonCancellation {
+                aiStore.searchCompleted(effectiveQuery, limit = 8, allowFuzzy = false)
             }.getOrDefault(emptyMap()) }
             LiveSuggestionIndexHits(
                 people = people.await(),
@@ -750,36 +809,41 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 2. Matching People. Apply the same visible-photo scope and group threshold
-        // as discovery and PeopleScreen; face detections are not photo counts.
-        val personSummaries = liveIndexHits.people
-        val visiblePhotoUris = media.asSequence()
-            .map { it.uri }
-            .distinct()
-            .toList()
-        val availablePhotoUris = visiblePhotoUris.toHashSet()
-        val personMediaIndex = runCatching {
-            faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)
-        }.getOrDefault(emptyMap())
-        val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
-        val matchingPeople = personSummaries.mapNotNull { person ->
+        // 2. Matching People. Filter by name before querying SQLite personMediaIndex.
+        val nameMatchedPeople = liveIndexHits.people.mapNotNull { person ->
             if (person.displayName.isBlank()) return@mapNotNull null
             val nameScore = FuzzySearchMatcher.score(person.displayName, effectiveQuery)
-            if (nameScore <= 0) return@mapNotNull null
-            val index = personMediaIndex[person.id] ?: return@mapNotNull null
-            if (index.faceCount <= 0 || (!person.isNamed && index.faceCount < minimumGroupFaces)) {
-                return@mapNotNull null
-            }
-            val sampleUri = person.sampleUri
-                ?.takeIf { it in availablePhotoUris }
-                ?: index.mediaUris.firstOrNull()
-                ?: return@mapNotNull null
-            Pair(Triple(person, index, sampleUri), nameScore)
-        }.sortedWith(
-            compareByDescending<Pair<Triple<PersonSummary, PersonMediaIndex, String>, Int>> { it.second }
-                .thenByDescending { it.first.second.faceCount }
-                .thenBy { it.first.first.displayName.lowercase(Locale.ROOT) }
-        ).map { it.first }.take(8)
+            if (nameScore > 0) person to nameScore else null
+        }
+        val matchingPeople = if (nameMatchedPeople.isEmpty()) {
+            emptyList()
+        } else {
+            val visiblePhotoUris = nonTrashMedia.asSequence()
+                .filterNot { it.isVideo }
+                .map { it.uri }
+                .distinct()
+                .toList()
+            val availablePhotoUris = visiblePhotoUris.toHashSet()
+            val personMediaIndex = runCatchingNonCancellation {
+                faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)
+            }.getOrDefault(emptyMap())
+            val minimumGroupFaces = FaceRecognitionSettings.minGroupFaces(context, faceEngineId)
+            nameMatchedPeople.mapNotNull { (person, nameScore) ->
+                val index = personMediaIndex[person.id] ?: return@mapNotNull null
+                if (index.faceCount <= 0 || (!person.isNamed && index.faceCount < minimumGroupFaces)) {
+                    return@mapNotNull null
+                }
+                val sampleUri = person.sampleUri
+                    ?.takeIf { it in availablePhotoUris }
+                    ?: index.mediaUris.firstOrNull()
+                    ?: return@mapNotNull null
+                Pair(Triple(person, index, sampleUri), nameScore)
+            }.sortedWith(
+                compareByDescending<Pair<Triple<PersonSummary, PersonMediaIndex, String>, Int>> { it.second }
+                    .thenByDescending { it.first.second.faceCount }
+                    .thenBy { it.first.first.displayName.lowercase(Locale.ROOT) }
+            ).map { it.first }.take(2)
+        }
 
         for ((person, index, sampleUri) in matchingPeople) {
             val photoCount = index.mediaUris.size
@@ -792,18 +856,18 @@ class SearchEngine(private val context: Context) {
                     thumbnailUri = sampleUri,
                     isPersonPortrait = true,
                     personFaceIndex = person.portraitFaceIndex,
+                    personEngineId = person.engineId.ifBlank { faceEngineId },
                     targetQuery = person.displayName,
                     targetFilter = SearchFilterState(selectedPersonId = person.id)
                 )
             )
         }
 
-        // Custom people suggestions use matching URIs from FTS when the enrichment
-        // index is ready. Before its first sync, retain the in-memory compatibility path.
-        if (matchingPeople.size < 8) {
+        // Custom people suggestions fill remaining person slots (max 2 total per category).
+        if (matchingPeople.size < 2) {
             val peopleUris = customPeopleMap.keys.filter { mediaLookup[it]?.isVideo == false }
             val peopleNames = customPeopleMap.values.asSequence().flatten()
-            val remainingSlots = (8 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
+            val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
             peopleNames.distinct()
                 .mapNotNull { name ->
                     val s = FuzzySearchMatcher.score(name, effectiveQuery)
@@ -880,25 +944,27 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 4b. Matching Device Folders
-        val matchingFolders = media.asSequence()
-            .filterNot { it.isTrashed }
-            .groupBy { it.relativePath.trim().trim('/') }
-            .entries
-            .mapNotNull { (folderPath, folderMedia) ->
-                val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
-                val score = maxOf(
-                    FuzzySearchMatcher.score(folderName, effectiveQuery),
-                    FuzzySearchMatcher.score(folderPath, effectiveQuery)
+        // 4b. Matching Device Folders (respects max-2 per category alongside custom albums)
+        val remainingAlbumSlots = (2 - matchingAlbums.size).coerceAtLeast(0)
+        val matchingFolders = if (remainingAlbumSlots == 0) emptyList() else {
+            nonTrashMedia.asSequence()
+                .groupBy { it.relativePath.trim().trim('/') }
+                .entries
+                .mapNotNull { (folderPath, folderMedia) ->
+                    val folderName = folderPath.substringAfterLast('/').ifBlank { "Internal storage" }
+                    val score = maxOf(
+                        FuzzySearchMatcher.score(folderName, effectiveQuery),
+                        FuzzySearchMatcher.score(folderPath, effectiveQuery)
+                    )
+                    if (score > 0 && folderMedia.isNotEmpty()) Triple(folderPath, folderName, folderMedia) to score else null
+                }
+                .sortedWith(
+                    compareByDescending<Pair<Triple<String, String, List<MediaItem>>, Int>> { it.second }
+                        .thenByDescending { it.first.third.size }
                 )
-                if (score > 0 && folderMedia.isNotEmpty()) Triple(folderPath, folderName, folderMedia) to score else null
-            }
-            .sortedWith(
-                compareByDescending<Pair<Triple<String, String, List<MediaItem>>, Int>> { it.second }
-                    .thenByDescending { it.first.third.size }
-            )
-            .map { it.first }
-            .take(8)
+                .map { it.first }
+                .take(remainingAlbumSlots)
+        }
         for ((folderPath, folderName, folderMedia) in matchingFolders) {
             suggestions.add(
                 SearchSuggestion(
@@ -914,7 +980,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // 5. Matching files are resolved from the current MediaStore-backed snapshot (exact + fuzzy).
-        val matchingFiles = media.asSequence()
+        val matchingFiles = nonTrashMedia.asSequence()
             .mapNotNull { item ->
                 val s = FuzzySearchMatcher.bestScore(effectiveQuery, item.name, item.relativePath)
                 if (s > 0) item to s else null
@@ -1041,16 +1107,20 @@ class SearchEngine(private val context: Context) {
 
         // Layer 1 (On-device Natural Language Query Parser): extract structured intents,
         // dates, traits, negations, sorting, and known library entities from free text.
+        val visibleNamedPeople: List<PersonSummary> = if (rawParsedQuery.freeTextQuery.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatchingNonCancellation {
+                    faceStore.loadVisiblePeopleCached(faceEngineId)
+                        .filter { it.allowSearch && it.isNamed && it.displayName.isNotBlank() }
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
+        }
         val knownEntities = if (rawParsedQuery.freeTextQuery.isNotBlank()) {
             val knownPeople = buildSet {
                 customPeopleMap.values.forEach { addAll(it) }
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        faceStore.loadVisiblePeopleCached(faceEngineId)
-                            .filter { it.allowSearch && it.isNamed && it.displayName.isNotBlank() }
-                            .forEach { add(it.displayName) }
-                    }
-                }
+                visibleNamedPeople.forEach { add(it.displayName) }
             }
             NaturalLanguageKnownEntities(
                 peopleNames = knownPeople,
@@ -1191,6 +1261,29 @@ class SearchEngine(private val context: Context) {
                 .map { it.key }
                 .toSet()
         }
+        val facePersonMatchUris: Set<String> = if (freeText.isBlank() || visibleNamedPeople.isEmpty()) {
+            emptySet()
+        } else {
+            val matchedIds = visibleNamedPeople
+                .filter { FuzzySearchMatcher.matches(it.displayName, freeText) }
+                .map { it.id }
+                .toSet()
+            if (matchedIds.isEmpty()) {
+                emptySet()
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatchingNonCancellation {
+                        val allPhotoUris = media.asSequence()
+                            .filterNot { it.isTrashed || it.isVideo }
+                            .map { it.uri }
+                            .distinct()
+                            .toList()
+                        val idx = faceStore.personMediaIndex(faceEngineId, allPhotoUris)
+                        matchedIds.flatMapTo(HashSet()) { id -> idx[id]?.mediaUris.orEmpty() }
+                    }.getOrDefault(emptySet())
+                }
+            }
+        }
         val nonTrashSource = if (freeText.isBlank()) {
             media
         } else {
@@ -1199,6 +1292,7 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(aiQueryMatches.keys)
             matchingUris.addAll(ocrMatchUris)
             matchingUris.addAll(customMetadataMatchUris)
+            matchingUris.addAll(facePersonMatchUris)
             matchingUris.addAll(semanticScoresByUri.keys)
             matchingUris.addAll(knowledgeScoresByUri.keys)
             customAlbums.asSequence()
@@ -1256,8 +1350,10 @@ class SearchEngine(private val context: Context) {
                 }
             } else {
                 val album = customAlbums.find { it.id == filter.selectedAlbumId }
-                if (album != null) {
-                    candidateList = candidateList.filter { it.uri in album.mediaUris }
+                candidateList = if (album != null) {
+                    candidateList.filter { it.uri in album.mediaUris }
+                } else {
+                    emptyList()
                 }
             }
         }
@@ -1404,7 +1500,8 @@ class SearchEngine(private val context: Context) {
                     customTagsMap = customTagsMap,
                     customPeopleMap = customPeopleMap,
                     aiAnalysis = aiQueryMatches[item.uri],
-                    ocrMatched = item.uri in ocrMatchUris
+                    ocrMatched = item.uri in ocrMatchUris,
+                    facePersonMatched = item.uri in facePersonMatchUris
                 )
                 val semanticSim = semanticScoresByUri[item.uri]
                 val semanticScore = if (semanticSim != null) {
@@ -1508,12 +1605,12 @@ class SearchEngine(private val context: Context) {
             q.isNotBlank() &&
             !rawParsedQuery.hasStructuredOperators
         ) {
-            val aiConfig = runCatching { withContext(Dispatchers.IO) { aiPrefs.currentConfig() } }.getOrNull()
+            val aiConfig = runCatchingNonCancellation { withContext(Dispatchers.IO) { aiPrefs.currentConfig() } }.getOrNull()
             if (aiConfig != null && aiConfig.enabled && aiConfig.isConfigured) {
                 val topCandidates = rankedFinalList.take(24)
                 if (topCandidates.isNotEmpty()) {
                     val storedDocs = withContext(Dispatchers.IO) {
-                        runCatching { knowledgeStore.getDocumentTexts(topCandidates.map { it.uri }) }
+                        runCatchingNonCancellation { knowledgeStore.getDocumentTexts(topCandidates.map { it.uri }) }
                             .getOrDefault(emptyMap())
                     }
                     val retrievedDocs = topCandidates.map { item ->
@@ -1541,14 +1638,14 @@ class SearchEngine(private val context: Context) {
                         item.uri to enrichedText
                     }
                     val graphContext = withContext(Dispatchers.IO) {
-                        runCatching {
+                        runCatchingNonCancellation {
                             associativeRecall.buildGroundedGraphContext(
                                 query = q,
                                 candidateMediaUris = topCandidates.map { it.uri }
                             )
                         }.getOrDefault("")
                     }
-                    val kbAnswer = runCatching {
+                    val kbAnswer = runCatchingNonCancellation {
                         aiClient.answerFromMediaKnowledge(
                             query = q,
                             retrievedDocuments = retrievedDocs,
@@ -1562,9 +1659,12 @@ class SearchEngine(private val context: Context) {
                             groundedKnowledgeAnswer = kbAnswer.answer
                         }
                         if (kbAnswer.matchingUris.isNotEmpty()) {
-                            val boosted = kbAnswer.matchingUris.mapNotNull(mediaLookup::get)
-                            val boostedSet = kbAnswer.matchingUris.toHashSet()
-                            rankedFinalList = boosted + rankedFinalList.filterNot { it.uri in boostedSet }
+                            val rankedLookup = rankedFinalList.associateBy { it.uri }
+                            val boosted = kbAnswer.matchingUris.distinct().mapNotNull(rankedLookup::get)
+                            if (boosted.isNotEmpty()) {
+                                val boostedSet = boosted.mapTo(HashSet()) { it.uri }
+                                rankedFinalList = boosted + rankedFinalList.filterNot { it.uri in boostedSet }
+                            }
                         }
                     }
                 }
@@ -1631,7 +1731,8 @@ class SearchEngine(private val context: Context) {
         customTagsMap: Map<String, Set<String>>,
         customPeopleMap: Map<String, Set<String>>,
         aiAnalysis: AiMediaAnalysis? = null,
-        ocrMatched: Boolean = false
+        ocrMatched: Boolean = false,
+        facePersonMatched: Boolean = false
     ): Int {
         val q = query.lowercase(Locale.ROOT)
         var score = 0
@@ -1642,11 +1743,12 @@ class SearchEngine(private val context: Context) {
         else if (tags.any { it.contains(q, ignoreCase = true) }) score += 40
         else if (tags.any { FuzzySearchMatcher.matches(it, q) }) score += 28
 
-        // Custom people
+        // Custom & face-cluster people
         val people = customPeopleMap[item.uri] ?: emptySet()
         if (people.any { it.equals(q, ignoreCase = true) }) score += 90
         else if (people.any { it.contains(q, ignoreCase = true) }) score += 45
         else if (people.any { FuzzySearchMatcher.matches(it, q) }) score += 32
+        else if (facePersonMatched) score += 75
 
         // Custom album
         val matchingAlbum = customAlbums.any { it.mediaUris.contains(item.uri) && it.name.contains(q, ignoreCase = true) }
@@ -1678,7 +1780,7 @@ class SearchEngine(private val context: Context) {
             else if (FuzzySearchMatcher.matches(aiAnalysis.description, q)) aiScore += 32
 
             // Multi-word natural query token match across AI fields
-            val tokens = q.split(Regex("\\s+")).filter { it.length >= 3 }
+            val tokens = q.split(WHITESPACE_REGEX).filter { it.length >= 3 }
             if (tokens.size > 1) {
                 val combinedAiText = buildString {
                     append(aiAnalysis.title).append(' ')
@@ -1758,7 +1860,7 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        return chips.take(6)
+        return chips.sortedByDescending { it.count }.take(6)
     }
 
     private suspend fun applyStructuredQueryClauses(
@@ -1807,8 +1909,8 @@ class SearchEngine(private val context: Context) {
         }
         val ocrCachedUris: Set<String> = if (needsOcrPresence) {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).cachedMediaUris()
+                runCatchingNonCancellation {
+                    com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
                 }.getOrDefault(emptySet())
             }
         } else {
@@ -1948,6 +2050,81 @@ class SearchEngine(private val context: Context) {
             emptySet()
         }
 
+        // Pre-parse structured numeric/date/double ranges once per query instead of per media item.
+        val parsedNumericRanges = HashMap<Pair<SearchOperatorKey, String>, NumericRange?>()
+        val parsedDoubleRanges = HashMap<Pair<SearchOperatorKey, String>, DoubleRange?>()
+        val parsedDateRanges = HashMap<String, LongRange?>()
+        val parsedBeforeCutoffs = HashMap<String, Long?>()
+        val parsedAfterCutoffs = HashMap<String, Long?>()
+        val parsedWeekdays = HashMap<String, Set<Int>?>()
+        val parsedQuarters = HashMap<String, Int?>()
+
+        for (clause in clauses) {
+            for (alt in clause.alternatives) {
+                val v = alt.trim()
+                if (v.isEmpty()) continue
+                val keyPair = clause.key to v
+                when (clause.key) {
+                    SearchOperatorKey.YEAR, SearchOperatorKey.DAY, SearchOperatorKey.FACES, SearchOperatorKey.ISO ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
+                        }
+                    SearchOperatorKey.MONTH ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { SearchQueryParser.parseMonth(it)?.toLong() }
+                        }
+                    SearchOperatorKey.AGE ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseAgeMillis(it) }
+                        }
+                    SearchOperatorKey.SIZE ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseSizeBytes(it) }
+                        }
+                    SearchOperatorKey.DURATION ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseDurationMillis(it) }
+                        }
+                    SearchOperatorKey.WIDTH, SearchOperatorKey.HEIGHT ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v) { it.toLongOrNull() }
+                        }
+                    SearchOperatorKey.MP ->
+                        parsedNumericRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseNumericRange(v) { rawNum -> rawNum.toDoubleOrNull()?.let { (it * 10.0).toLong() } }
+                        }
+                    SearchOperatorKey.RATIO ->
+                        parsedDoubleRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.04) { SearchQueryParser.parseAspectRatio(it) }
+                        }
+                    SearchOperatorKey.APERTURE ->
+                        parsedDoubleRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.03) { SearchQueryParser.parseAperture(it) }
+                        }
+                    SearchOperatorKey.SHUTTER ->
+                        parsedDoubleRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.05) { SearchQueryParser.parseShutterSeconds(it) }
+                        }
+                    SearchOperatorKey.FOCAL ->
+                        parsedDoubleRanges.getOrPut(keyPair) {
+                            SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.05) { SearchQueryParser.parseFocalLengthMm(it) }
+                        }
+                    SearchOperatorKey.DATE, SearchOperatorKey.ADDED, SearchOperatorKey.MODIFIED ->
+                        parsedDateRanges.getOrPut(v) { SearchQueryParser.parseDateRangeMillis(v, nowMillis) }
+                    SearchOperatorKey.BEFORE ->
+                        parsedBeforeCutoffs.getOrPut(v) { SearchQueryParser.parseBeforeMillis(v, nowMillis) }
+                    SearchOperatorKey.AFTER ->
+                        parsedAfterCutoffs.getOrPut(v) { SearchQueryParser.parseAfterMillis(v, nowMillis) }
+                    SearchOperatorKey.QUARTER ->
+                        parsedQuarters.getOrPut(v) { SearchQueryParser.parseQuarter(v) }
+                    else -> Unit
+                }
+                if (clause.key == SearchOperatorKey.DAY) {
+                    parsedWeekdays.getOrPut(v) { SearchQueryParser.parseDayOfWeek(v) }
+                }
+            }
+        }
+
         val cal = Calendar.getInstance()
 
         return candidates.filter { item ->
@@ -1964,6 +2141,16 @@ class SearchEngine(private val context: Context) {
 
             // 1. Evaluate all structured clauses (AND across clauses, OR across `|` alternatives)
             for (clause in clauses) {
+                // Without ACCESS_MEDIA_LOCATION, leave candidates untouched for both `has:gps` and `-has:gps`
+                if (!hasLocationPermission &&
+                    clause.key == SearchOperatorKey.HAS &&
+                    clause.alternatives.all {
+                        val lower = it.trim().lowercase(Locale.ROOT)
+                        lower == "gps" || lower == "location" || lower == "loc"
+                    }
+                ) {
+                    continue
+                }
                 val matched = clause.alternatives.any { alt ->
                     matchesOperatorAlternative(
                         item = item,
@@ -1992,7 +2179,14 @@ class SearchEngine(private val context: Context) {
                         ocrQueryHitMap = ocrQueryHitMap,
                         aiQueryHitMap = aiQueryHitMap,
                         compiledRegexMap = compiledRegexMap,
-                        albumMemberUris = albumMemberUris
+                        albumMemberUris = albumMemberUris,
+                        parsedNumericRanges = parsedNumericRanges,
+                        parsedDoubleRanges = parsedDoubleRanges,
+                        parsedDateRanges = parsedDateRanges,
+                        parsedBeforeCutoffs = parsedBeforeCutoffs,
+                        parsedAfterCutoffs = parsedAfterCutoffs,
+                        parsedWeekdays = parsedWeekdays,
+                        parsedQuarters = parsedQuarters
                     )
                 }
                 if (if (clause.negated) matched else !matched) {
@@ -2048,7 +2242,14 @@ class SearchEngine(private val context: Context) {
         ocrQueryHitMap: Map<String, Set<String>>,
         aiQueryHitMap: Map<String, Set<String>>,
         compiledRegexMap: Map<String, Regex?>,
-        albumMemberUris: Set<String>
+        albumMemberUris: Set<String>,
+        parsedNumericRanges: Map<Pair<SearchOperatorKey, String>, NumericRange?> = emptyMap(),
+        parsedDoubleRanges: Map<Pair<SearchOperatorKey, String>, DoubleRange?> = emptyMap(),
+        parsedDateRanges: Map<String, LongRange?> = emptyMap(),
+        parsedBeforeCutoffs: Map<String, Long?> = emptyMap(),
+        parsedAfterCutoffs: Map<String, Long?> = emptyMap(),
+        parsedWeekdays: Map<String, Set<Int>?> = emptyMap(),
+        parsedQuarters: Map<String, Int?> = emptyMap()
     ): Boolean {
         val v = alt.trim()
         if (v.isEmpty()) return true
@@ -2063,46 +2264,42 @@ class SearchEngine(private val context: Context) {
         return when (key) {
             SearchOperatorKey.YEAR -> {
                 if (!hasTimestamp) return false
-                val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
-                    ?: return false
+                val range = parsedNumericRanges[key to v] ?: return false
                 range.matches(itemYear.toLong())
             }
 
             SearchOperatorKey.MONTH -> {
                 if (!hasTimestamp) return false
-                val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) {
-                    SearchQueryParser.parseMonth(it)?.toLong()
-                } ?: return false
+                val range = parsedNumericRanges[key to v] ?: return false
                 range.matches(itemMonth.toLong())
             }
 
             SearchOperatorKey.DAY -> {
                 if (!hasTimestamp) return false
-                val weekdays = SearchQueryParser.parseDayOfWeek(v)
+                val weekdays = parsedWeekdays[v]
                 if (weekdays != null) {
                     itemDayOfWeek in weekdays
                 } else {
-                    val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
-                        ?: return false
+                    val range = parsedNumericRanges[key to v] ?: return false
                     range.matches(itemDay.toLong())
                 }
             }
 
             SearchOperatorKey.DATE -> {
                 if (!hasTimestamp) return false
-                val range = SearchQueryParser.parseDateRangeMillis(v, nowMillis) ?: return false
+                val range = parsedDateRanges[v] ?: return false
                 timestamp in range
             }
 
             SearchOperatorKey.BEFORE -> {
                 if (!hasTimestamp) return false
-                val cutoff = SearchQueryParser.parseBeforeMillis(v, nowMillis) ?: return false
+                val cutoff = parsedBeforeCutoffs[v] ?: return false
                 timestamp < cutoff
             }
 
             SearchOperatorKey.AFTER -> {
                 if (!hasTimestamp) return false
-                val cutoff = SearchQueryParser.parseAfterMillis(v, nowMillis) ?: return false
+                val cutoff = parsedAfterCutoffs[v] ?: return false
                 timestamp > cutoff
             }
 
@@ -2118,7 +2315,7 @@ class SearchEngine(private val context: Context) {
 
             SearchOperatorKey.QUARTER -> {
                 if (!hasTimestamp || itemMonth !in 1..12) return false
-                val q = SearchQueryParser.parseQuarter(v) ?: return false
+                val q = parsedQuarters[v] ?: return false
                 val itemQuarter = ((itemMonth - 1) / 3) + 1
                 itemQuarter == q
             }
@@ -2126,22 +2323,21 @@ class SearchEngine(private val context: Context) {
             SearchOperatorKey.ADDED -> {
                 val addedMillis = item.dateAddedSeconds * 1000L
                 if (addedMillis <= 0L) return false
-                val range = SearchQueryParser.parseDateRangeMillis(v, nowMillis) ?: return false
+                val range = parsedDateRanges[v] ?: return false
                 addedMillis in range
             }
 
             SearchOperatorKey.MODIFIED -> {
                 val modMillis = item.dateModifiedSeconds * 1000L
                 if (modMillis <= 0L) return false
-                val range = SearchQueryParser.parseDateRangeMillis(v, nowMillis) ?: return false
+                val range = parsedDateRanges[v] ?: return false
                 modMillis in range
             }
 
             SearchOperatorKey.AGE -> {
                 if (!hasTimestamp) return false
                 val ageMillis = (nowMillis - timestamp).coerceAtLeast(0L)
-                val range = SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseAgeMillis(it) }
-                    ?: return false
+                val range = parsedNumericRanges[key to v] ?: return false
                 range.matches(ageMillis)
             }
 
@@ -2198,8 +2394,7 @@ class SearchEngine(private val context: Context) {
                     "group" -> count >= 3
                     "crowd" -> count >= 5
                     else -> {
-                        val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
-                            ?: return false
+                        val range = parsedNumericRanges[key to v] ?: return false
                         range.matches(count.toLong())
                     }
                 }
@@ -2296,8 +2491,7 @@ class SearchEngine(private val context: Context) {
                     "medium" -> item.sizeBytes in (500L * 1024L)..(5L * 1024L * 1024L)
                     "small", "tiny" -> item.sizeBytes in 1L until (500L * 1024L)
                     else -> {
-                        val range = SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseSizeBytes(it) }
-                            ?: return false
+                        val range = parsedNumericRanges[key to v] ?: return false
                         range.matches(item.sizeBytes)
                     }
                 }
@@ -2310,8 +2504,7 @@ class SearchEngine(private val context: Context) {
                     "medium" -> item.durationMillis in 15_001L..60_000L
                     "long" -> item.durationMillis >= 60_000L
                     else -> {
-                        val range = SearchQueryParser.parseNumericRange(v) { SearchQueryParser.parseDurationMillis(it) }
-                            ?: return false
+                        val range = parsedNumericRanges[key to v] ?: return false
                         range.matches(item.durationMillis)
                     }
                 }
@@ -2320,14 +2513,14 @@ class SearchEngine(private val context: Context) {
             SearchOperatorKey.WIDTH -> {
                 val (w, _) = SearchQueryParser.effectiveDimensions(item)
                 if (w <= 0) return false
-                val range = SearchQueryParser.parseNumericRange(v) { it.toLongOrNull() } ?: return false
+                val range = parsedNumericRanges[key to v] ?: return false
                 range.matches(w.toLong())
             }
 
             SearchOperatorKey.HEIGHT -> {
                 val (_, h) = SearchQueryParser.effectiveDimensions(item)
                 if (h <= 0) return false
-                val range = SearchQueryParser.parseNumericRange(v) { it.toLongOrNull() } ?: return false
+                val range = parsedNumericRanges[key to v] ?: return false
                 range.matches(h.toLong())
             }
 
@@ -2350,9 +2543,7 @@ class SearchEngine(private val context: Context) {
                     "cinema", "cinematic", "ultrawide" -> actual >= 2.0
                     "tall" -> actual <= 0.65
                     else -> {
-                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.04) {
-                            SearchQueryParser.parseAspectRatio(it)
-                        } ?: return false
+                        val range = parsedDoubleRanges[key to v] ?: return false
                         range.matches(actual)
                     }
                 }
@@ -2377,9 +2568,7 @@ class SearchEngine(private val context: Context) {
                 val (w, h) = SearchQueryParser.effectiveDimensions(item)
                 if (w <= 0 || h <= 0) return false
                 val itemDeciMp = (w.toLong() * h.toLong()) / 100_000L
-                val range = SearchQueryParser.parseNumericRange(v) { rawNum ->
-                    rawNum.toDoubleOrNull()?.let { (it * 10.0).toLong() }
-                } ?: return false
+                val range = parsedNumericRanges[key to v] ?: return false
                 range.matches(itemDeciMp)
             }
 
@@ -2416,8 +2605,7 @@ class SearchEngine(private val context: Context) {
                     "medium" -> iso in 201..1599
                     "high" -> iso >= 1600
                     else -> {
-                        val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
-                            ?: return false
+                        val range = parsedNumericRanges[key to v] ?: return false
                         range.matches(iso.toLong())
                     }
                 }
@@ -2429,9 +2617,7 @@ class SearchEngine(private val context: Context) {
                     "wide", "fast", "bokeh" -> ap <= 2.2
                     "narrow", "sharp" -> ap >= 8.0
                     else -> {
-                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.03) {
-                            SearchQueryParser.parseAperture(it)
-                        } ?: return false
+                        val range = parsedDoubleRanges[key to v] ?: return false
                         range.matches(ap)
                     }
                 }
@@ -2443,9 +2629,7 @@ class SearchEngine(private val context: Context) {
                     "fast" -> sec <= 1.0 / 500.0
                     "slow", "long" -> sec >= 0.5
                     else -> {
-                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.05) {
-                            SearchQueryParser.parseShutterSeconds(it)
-                        } ?: return false
+                        val range = parsedDoubleRanges[key to v] ?: return false
                         range.matches(sec)
                     }
                 }
@@ -2460,9 +2644,7 @@ class SearchEngine(private val context: Context) {
                     "normal", "standard" -> fl in 35.0..60.0
                     "tele", "telephoto", "zoom" -> fl >= 70.0
                     else -> {
-                        val range = SearchQueryParser.parseDoubleRange(v, toleranceFraction = 0.05) {
-                            SearchQueryParser.parseFocalLengthMm(it)
-                        } ?: return false
+                        val range = parsedDoubleRanges[key to v] ?: return false
                         range.matches(fl)
                     }
                 }
@@ -3061,9 +3243,6 @@ class SearchEngine(private val context: Context) {
         return fmt.format(Date(t))
     }
 
-    companion object {
-        fun isGif(item: MediaItem): Boolean = MediaClassifier.isGif(item)
-    }
 }
 
 enum class ChipKind {

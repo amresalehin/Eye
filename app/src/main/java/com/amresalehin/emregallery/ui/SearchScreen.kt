@@ -217,7 +217,6 @@ fun SearchScreen(
 
     // Live Suggestions for State B
     var liveSuggestions by remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
-    var suggestionsJob by remember { mutableStateOf<Job?>(null) }
 
     // Search Results for State C
     var searchResultsData by remember {
@@ -227,6 +226,7 @@ fun SearchScreen(
 
     // Load Discovery Data when entering Search / changing media / updating AI metadata
     var aiUpdateTick by remember { mutableIntStateOf(0) }
+    var semanticUpdateTick by remember { mutableIntStateOf(0) }
     var ocrIndexTick by remember { mutableIntStateOf(0) }
 
     // A request key changes immediately when any search input changes, so stale empty
@@ -242,6 +242,7 @@ fun SearchScreen(
         customPeopleMap,
         favourites,
         aiUpdateTick,
+        semanticUpdateTick,
         ocrIndexTick,
         faceEngineId,
         faceStoreUpdateTick,
@@ -276,7 +277,7 @@ fun SearchScreen(
                     val current = pending.value
                     if (current != lastHandled) {
                         lastHandled = current
-                        aiUpdateTick++
+                        semanticUpdateTick++
                     }
                 }
             }
@@ -320,6 +321,7 @@ fun SearchScreen(
         }
     }
     LaunchedEffect(
+        stage,
         allMedia,
         customAlbums,
         customTagsMap,
@@ -330,14 +332,16 @@ fun SearchScreen(
         faceEngineId,
         faceStoreUpdateTick
     ) {
-        discoveryData = searchEngine.getDiscoveryContent(
-            media = allMedia,
-            customAlbums = customAlbums,
-            customTagsMap = customTagsMap,
-            customPeopleMap = customPeopleMap,
-            favourites = favourites,
-            faceEngineId = faceEngineId
-        )
+        if (stage == SearchStage.DISCOVERY || discoveryData == null) {
+            discoveryData = searchEngine.getDiscoveryContent(
+                media = allMedia,
+                customAlbums = customAlbums,
+                customTagsMap = customTagsMap,
+                customPeopleMap = customPeopleMap,
+                favourites = favourites,
+                faceEngineId = faceEngineId
+            )
+        }
     }
 
     // Auto-focus input when in Discovery or Typing mode
@@ -368,21 +372,19 @@ fun SearchScreen(
         faceStoreUpdateTick
     ) {
         if (stage == SearchStage.TYPING && query.isNotBlank()) {
-            suggestionsJob?.cancel()
-            suggestionsJob = scope.launch {
-                delay(80) // Debounce typing
-                val suggestions = searchEngine.getLiveSuggestions(
-                    query = query,
-                    media = allMedia,
-                    recentSearches = recentSearches,
-                    customAlbums = customAlbums,
-                    customTagsMap = customTagsMap,
-                    customPeopleMap = customPeopleMap,
-                    mediaByUri = allMediaByUri,
-                    faceEngineId = faceEngineId
-                )
-                liveSuggestions = suggestions
-            }
+            delay(80) // Debounce typing; LaunchedEffect automatically cancels stale requests
+            val suggestions = searchEngine.getLiveSuggestions(
+                query = query,
+                media = allMedia,
+                recentSearches = recentSearches,
+                customAlbums = customAlbums,
+                customTagsMap = customTagsMap,
+                customPeopleMap = customPeopleMap,
+                mediaByUri = allMediaByUri,
+                faceEngineId = faceEngineId
+            )
+            currentCoroutineContext().ensureActive()
+            liveSuggestions = suggestions
         } else {
             liveSuggestions = emptyList()
         }
@@ -494,12 +496,14 @@ fun SearchScreen(
                 onBack = {
                     focusManager.clearFocus()
                     keyboardController?.hide()
-                    if (!filterState.isDefault) {
-                        clearFilterAndReturnToDiscoveryIfNeeded()
-                    } else if (stage == SearchStage.RESULTS) {
-                        onQueryChange("")
-                    } else {
-                        onBack()
+                    when {
+                        shouldExitSearchToOriginOnBack(
+                            returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
+                            hasActiveFilter = !filterState.isDefault
+                        ) -> onBack()
+                        !filterState.isDefault -> clearFilterAndReturnToDiscoveryIfNeeded()
+                        stage == SearchStage.RESULTS -> onQueryChange("")
+                        else -> onBack()
                     }
                 },
                 showResultActions = isResultsScreen,
@@ -531,7 +535,7 @@ fun SearchScreen(
                     SearchFilterChipsRow(
                         filterState = filterState,
                         onFilterChange = { newFilter -> applyFilter(newFilter) },
-                        dynamicChips = if (stage == SearchStage.RESULTS) searchResultsData.dynamicChips else emptyList(),
+                        dynamicChips = if (isResultsScreen) searchResultsData.dynamicChips else emptyList(),
                         onToggleDynamicChip = { chip ->
                             // Toggle active dynamic entity chip
                             filterState = when (chip.kind) {
@@ -623,7 +627,19 @@ fun SearchScreen(
                             gridStyle = gridStyle,
                             listView = listView,
                             hasActiveFilters = !filterState.isDefault,
-                            onResetFilters = { filterState = SearchFilterState() },
+                            activeFilterTitle = when {
+                                filterState.selectedPlace != null -> filterState.selectedPlace
+                                filterState.selectedTag != null -> "#${filterState.selectedTag}"
+                                filterState.selectedAiCollection != null -> filterState.selectedAiCollection
+                                filterState.ocrTextFilter == OcrTextFilter.HAS_TEXT -> "Documents"
+                                filterState.aiFilter == AiFilter.AI_ANALYZED -> "AI Analyzed"
+                                filterState.favoritesOnly -> "Favorites"
+                                filterState.mediaType == MediaTypeFilter.PHOTOS -> "Photos"
+                                filterState.mediaType == MediaTypeFilter.VIDEOS -> "Videos"
+                                filterState.mediaType == MediaTypeFilter.GIFS -> "GIFs"
+                                else -> null
+                            },
+                            onResetFilters = { clearFilterAndReturnToDiscoveryIfNeeded() },
                             collapsedGroups = collapsedGroups,
                             onToggleGroupCollapse = { key ->
                                 collapsedGroups[key] = !(collapsedGroups[key] ?: false)
@@ -682,7 +698,8 @@ fun SearchScreen(
                                     suggestion.targetFilter != null -> {
                                         // Places, tags, and manually named people open directly
                                         // into their filtered media results.
-                                        filterState = suggestion.targetFilter
+                                        applyFilter(suggestion.targetFilter)
+                                        onQueryChange("")
                                         onSubmitSearch("")
                                     }
                                     suggestion.type == SuggestionType.OPERATOR -> {
@@ -864,7 +881,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(recentSearches.take(8)) { recentQuery ->
+                        items(recentSearches.take(8), key = { it }) { recentQuery ->
                             Surface(
                                 modifier = Modifier
                                     .height(36.dp)
@@ -1021,7 +1038,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(discoveryData.people) { person ->
+                        items(discoveryData.people, key = { it.id }) { person ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -1114,7 +1131,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(discoveryData.places) { place ->
+                        items(discoveryData.places, key = { it.id }) { place ->
                             Surface(
                                 modifier = Modifier
                                     .width(118.dp)
@@ -1190,7 +1207,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(discoveryData.albums) { album ->
+                        items(discoveryData.albums, key = { it.id }) { album ->
                             Surface(
                                 modifier = Modifier
                                     .width(118.dp)
@@ -1266,7 +1283,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(discoveryData.folders) { folder ->
+                        items(discoveryData.folders, key = { it.id }) { folder ->
                             Surface(
                                 modifier = Modifier
                                     .width(118.dp)
@@ -1343,7 +1360,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(discoveryData.tags) { tag ->
+                        items(discoveryData.tags, key = { it.id }) { tag ->
                             Surface(
                                 modifier = Modifier
                                     .height(34.dp)
@@ -1487,6 +1504,7 @@ private fun SubmittedResultsContent(
     gridStyle: String,
     listView: Boolean,
     hasActiveFilters: Boolean,
+    activeFilterTitle: String? = null,
     onResetFilters: () -> Unit,
     collapsedGroups: Map<Long, Boolean>,
     onToggleGroupCollapse: (Long) -> Unit,
@@ -1497,8 +1515,25 @@ private fun SubmittedResultsContent(
     onAddSelectedToAlbum: (List<MediaItem>) -> Unit,
     isDark: Boolean = false
 ) {
-    // Keep the results surface completely blank until the current request completes.
-    if (isSearching) return
+    // Show a subtle delayed progress bar only if search takes >180ms so fast local queries never flicker.
+    if (isSearching) {
+        var showProgress by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(180L)
+            showProgress = true
+        }
+        if (showProgress) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.Transparent
+            )
+        }
+        return
+    }
 
     val results = resultsData.items
     val totalCount = results.size
@@ -1748,11 +1783,12 @@ private fun SubmittedResultsContent(
         ) {
             item(key = "search_results_header", contentType = "header") {
                 SearchResultsHeader(
-                    queryTitle = query.ifBlank { "All results" },
+                    queryTitle = query.ifBlank { activeFilterTitle ?: "All results" },
                     totalCount = totalCount,
                     photosCount = resultsData.totalPhotosCount,
                     videosCount = resultsData.totalVideosCount,
-                    isDark = isDark
+                    isDark = isDark,
+                    parsedSummary = resultsData.parsedSummary
                 )
             }
 
@@ -2108,7 +2144,7 @@ private fun CustomDateRangeDialog(
                     Pair("Past month (30 days)", 30 to 0),
                     Pair("Past 6 months (180 days)", 180 to 0),
                     Pair("Past year (365 days)", 365 to 0),
-                    Pair("Older than 1 year", 3650 to 365)
+                    Pair("Older than 1 year", -1 to 365)
                 ).forEach { (label, range) ->
                     val isSelected = startDaysAgo == range.first && endDaysAgo == range.second
                     Row(
@@ -2139,13 +2175,13 @@ private fun CustomDateRangeDialog(
             Button(
                 onClick = {
                     val now = System.currentTimeMillis()
-                    val startMillis = now - (startDaysAgo.toLong() * 24 * 60 * 60 * 1000L)
+                    val startMillis = if (startDaysAgo < 0) 0L else now - (startDaysAgo.toLong() * 24 * 60 * 60 * 1000L)
                     val endMillis = now - (endDaysAgo.toLong() * 24 * 60 * 60 * 1000L)
                     onDateRangeSelected(startMillis, endMillis)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = textColor,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
+                    contentColor = searchBgColor(isDark)
                 )
             ) {
                 Text("Apply")

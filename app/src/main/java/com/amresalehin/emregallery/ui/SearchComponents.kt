@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.*
+import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -528,6 +529,41 @@ fun SearchFilterChipsRow(
             dividerCol = dividerCol
         )
 
+        // 10c. DATE / TIME RANGE Pill
+        val isTimeSelected = filterState.timeRange != TimeRangeFilter.AllTime
+        val timeLabel = when (val tr = filterState.timeRange) {
+            is TimeRangeFilter.AllTime -> "Date"
+            is TimeRangeFilter.Last30Days -> "30d"
+            is TimeRangeFilter.Last90Days -> "90d"
+            is TimeRangeFilter.Custom -> {
+                if (tr.startMillis <= 0L) "Older >1y"
+                else {
+                    val fmt = SimpleDateFormat("MMM d", Locale.getDefault())
+                    "${fmt.format(Date(tr.startMillis))}–${fmt.format(Date(tr.endMillis))}"
+                }
+            }
+        }
+        SearchFilterPill(
+            label = timeLabel,
+            isSelected = isTimeSelected,
+            onToggle = {
+                if (isTimeSelected) {
+                    onFilterChange(filterState.copy(timeRange = TimeRangeFilter.AllTime))
+                } else {
+                    onRequestCustomDatePicker()
+                }
+            },
+            icon = Icons.Default.DateRange,
+            contentDescription = "Date range",
+            showLabel = isTimeSelected,
+            testTag = "filter_pill_date",
+            textColor = textColor,
+            secondaryText = secondaryText,
+            cardSurface = cardSurface,
+            selectedSurface = selectedSurface,
+            dividerCol = dividerCol
+        )
+
         // 11. Dynamic Entity Chips (Strictly derived from matching results)
         dynamicChips.forEach { chip ->
             val isChipSelected = when (chip.kind) {
@@ -679,7 +715,8 @@ fun SearchResultsHeader(
     photosCount: Int,
     videosCount: Int,
     modifier: Modifier = Modifier,
-    isDark: Boolean = false
+    isDark: Boolean = false,
+    parsedSummary: String? = null
 ) {
     val textColor = searchPrimaryTextColor(isDark)
     val secondaryText = searchSecondaryTextColor(isDark)
@@ -703,12 +740,19 @@ fun SearchResultsHeader(
             )
 
             val summaryParts = mutableListOf<String>()
-            if (photosCount > 0) summaryParts.add("$photosCount photos")
-            if (videosCount > 0) summaryParts.add("$videosCount videos")
-            val summaryText = if (summaryParts.isNotEmpty()) {
-                "$totalCount items · " + summaryParts.joinToString(", ")
-            } else {
-                "$totalCount items"
+            if (photosCount > 0) summaryParts.add(if (photosCount == 1) "1 photo" else "$photosCount photos")
+            if (videosCount > 0) summaryParts.add(if (videosCount == 1) "1 video" else "$videosCount videos")
+            val countLabel = if (totalCount == 1) "1 item" else "$totalCount items"
+            val summaryText = buildString {
+                append(countLabel)
+                if (summaryParts.isNotEmpty()) {
+                    append(" · ")
+                    append(summaryParts.joinToString(", "))
+                }
+                if (!parsedSummary.isNullOrBlank()) {
+                    append(" · ")
+                    append(parsedSummary)
+                }
             }
 
             Text(
@@ -754,7 +798,18 @@ fun SearchSuggestionRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Leading Thumbnail or Category Icon
-            if (suggestion.thumbnailUri != null) {
+            if (suggestion.isPersonPortrait && suggestion.thumbnailUri != null && suggestion.personFaceIndex != null) {
+                FaceCropThumbnail(
+                    mediaUri = suggestion.thumbnailUri,
+                    faceIndex = suggestion.personFaceIndex,
+                    engineId = suggestion.personEngineId ?: FaceRecognitionSettings.getActiveEngine(context),
+                    contentDescription = suggestion.title.takeIf { it.isNotBlank() } ?: "Person",
+                    fallbackText = suggestion.title.takeIf { it.isNotBlank() },
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                )
+            } else if (suggestion.thumbnailUri != null) {
                 AsyncImage(
                     model = remember(suggestion.thumbnailUri, context) {
                         ThumbnailUtils.buildThumbnailRequest(context, suggestion.thumbnailUri)
@@ -865,7 +920,7 @@ fun SearchDateGroupHeader(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            text = "$count items",
+            text = if (count == 1) "1 item" else "$count items",
             style = MaterialTheme.typography.bodySmall,
             color = secondaryText,
             maxLines = 1

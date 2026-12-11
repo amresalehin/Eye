@@ -254,9 +254,14 @@ object TesseractOcr {
     }
 
         /** Returns media URIs whose already-recognized OCR text matches the query. */
-    fun searchCachedResults(context: Context, query: String, limit: Int? = null): Set<String> =
+    fun searchCachedResults(
+        context: Context,
+        query: String,
+        limit: Int? = null,
+        allowFuzzy: Boolean = true
+    ): Set<String> =
         runCatching {
-            OcrSearchIndex.get(context).searchUris(query, limit)
+            OcrSearchIndex.get(context).searchUris(query, limit, allowFuzzy)
         }.getOrDefault(emptySet())
 
     /**

@@ -69,7 +69,28 @@ object NaturalLanguageQueryParser {
     private val MONTHS_PATTERN =
         "(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)"
     private val SEASONS_PATTERN = "(?:spring|summer|monsoon|rainy|autumn|fall|winter)"
-    private val WEEKDAYS_PATTERN = "(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|weekends|weekend|weekdays|weekday)"
+    private val FULL_WEEKDAYS_PATTERN = "(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|weekends|weekend|weekdays|weekday)"
+    private val SHORT_WEEKDAYS_PATTERN = "(?:sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat)"
+    private val PUNCT_REGEX = Regex("[?!;()\\[\\]{}]")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val DURATION_MIN_REGEX = Regex(
+        """\b(longer\s+than|over|more\s+than|above|at\s+least)\s+(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DURATION_MAX_REGEX = Regex(
+        """\b(shorter\s+than|under|less\s+than|below|at\s+most)\s+(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SIZE_MIN_REGEX = Regex(
+        """\b(larger\s+than|bigger\s+than|over|more\s+than|above|at\s+least)\s+(\d+(?:\.\d+)?)\s*(kb|mb|gb|b)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SIZE_MAX_REGEX = Regex(
+        """\b(smaller\s+than|under|less\s+than|below|at\s+most)\s+(\d+(?:\.\d+)?)\s*(kb|mb|gb|b)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FULL_WEEKDAY_REGEX = Regex("""\b(?:on\s+|during\s+|every\s+)?($FULL_WEEKDAYS_PATTERN)\b""", RegexOption.IGNORE_CASE)
+    private val SHORT_WEEKDAY_REGEX = Regex("""\b(?:on|during|every)\s+($SHORT_WEEKDAYS_PATTERN)\b""", RegexOption.IGNORE_CASE)
 
     private fun clause(key: SearchOperatorKey, value: String, negated: Boolean = false): SearchOperatorClause =
         SearchOperatorClause(
@@ -96,8 +117,8 @@ object NaturalLanguageQueryParser {
 
         // Normalize punctuation while keeping dots inside decimals/extensions, hyphens, and apostrophes.
         var working = original
-            .replace(Regex("[?!;()\\[\\]{}]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(PUNCT_REGEX, " ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
 
         val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
@@ -107,7 +128,7 @@ object NaturalLanguageQueryParser {
         fun consume(regex: Regex, handler: (MatchResult) -> Boolean) {
             working = regex.replace(working) { match ->
                 if (handler(match)) " " else match.value
-            }.replace(Regex("\\s+"), " ").trim()
+            }.replace(MULTI_SPACE_REGEX, " ").trim()
         }
 
         // ---- 1. Sorting & Limits ----
@@ -189,44 +210,28 @@ object NaturalLanguageQueryParser {
         }
 
         // ---- 4. Duration & Size Ranges ----
-        consume(
-            Regex(
-                """\b(?:longer\s+than|over|more\s+than|above|at\s+least)\s+(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b""",
-                RegexOption.IGNORE_CASE
-            )
-        ) { m ->
-            val num = m.groupValues[1]
-            val unit = normalizeDurationUnit(m.groupValues[2])
-            clauses.add(clause(SearchOperatorKey.DURATION, ">$num$unit"))
+        consume(DURATION_MIN_REGEX) { m ->
+            val op = if (m.groupValues[1].lowercase(Locale.ROOT).startsWith("at")) ">=" else ">"
+            val num = m.groupValues[2]
+            val unit = normalizeDurationUnit(m.groupValues[3])
+            clauses.add(clause(SearchOperatorKey.DURATION, "$op$num$unit"))
             true
         }
-        consume(
-            Regex(
-                """\b(?:shorter\s+than|under|less\s+than|below|at\s+most)\s+(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b""",
-                RegexOption.IGNORE_CASE
-            )
-        ) { m ->
-            val num = m.groupValues[1]
-            val unit = normalizeDurationUnit(m.groupValues[2])
-            clauses.add(clause(SearchOperatorKey.DURATION, "<$num$unit"))
+        consume(DURATION_MAX_REGEX) { m ->
+            val op = if (m.groupValues[1].lowercase(Locale.ROOT).startsWith("at")) "<=" else "<"
+            val num = m.groupValues[2]
+            val unit = normalizeDurationUnit(m.groupValues[3])
+            clauses.add(clause(SearchOperatorKey.DURATION, "$op$num$unit"))
             true
         }
-        consume(
-            Regex(
-                """\b(?:larger\s+than|bigger\s+than|over|more\s+than|above)\s+(\d+(?:\.\d+)?)\s*(kb|mb|gb|b)\b""",
-                RegexOption.IGNORE_CASE
-            )
-        ) { m ->
-            clauses.add(clause(SearchOperatorKey.SIZE, ">${m.groupValues[1]}${m.groupValues[2].lowercase(Locale.ROOT)}"))
+        consume(SIZE_MIN_REGEX) { m ->
+            val op = if (m.groupValues[1].lowercase(Locale.ROOT).startsWith("at")) ">=" else ">"
+            clauses.add(clause(SearchOperatorKey.SIZE, "$op${m.groupValues[2]}${m.groupValues[3].lowercase(Locale.ROOT)}"))
             true
         }
-        consume(
-            Regex(
-                """\b(?:smaller\s+than|under|less\s+than|below)\s+(\d+(?:\.\d+)?)\s*(kb|mb|gb|b)\b""",
-                RegexOption.IGNORE_CASE
-            )
-        ) { m ->
-            clauses.add(clause(SearchOperatorKey.SIZE, "<${m.groupValues[1]}${m.groupValues[2].lowercase(Locale.ROOT)}"))
+        consume(SIZE_MAX_REGEX) { m ->
+            val op = if (m.groupValues[1].lowercase(Locale.ROOT).startsWith("at")) "<=" else "<"
+            clauses.add(clause(SearchOperatorKey.SIZE, "$op${m.groupValues[2]}${m.groupValues[3].lowercase(Locale.ROOT)}"))
             true
         }
         consume(Regex("""\bshort\s+(?:videos?|clips?)\b""", RegexOption.IGNORE_CASE)) {
@@ -377,8 +382,16 @@ object NaturalLanguageQueryParser {
             }
         }
 
-        // Weekdays & weekends ("on weekends", "on Sunday", "weekend")
-        consume(Regex("""\b(?:on\s+|during\s+)?($WEEKDAYS_PATTERN)\b""", RegexOption.IGNORE_CASE)) { m ->
+        // Weekdays & weekends ("on weekends", "on Sunday", "weekend").
+        // Short 3-letter abbreviations ("sun", "mon", ...) require an explicit preposition so words like "sun" aren't hijacked.
+        consume(FULL_WEEKDAY_REGEX) { m ->
+            val raw = m.groupValues[1].lowercase(Locale.ROOT)
+            if (SearchQueryParser.parseDayOfWeek(raw) != null) {
+                clauses.add(clause(SearchOperatorKey.DAY, raw))
+                true
+            } else false
+        }
+        consume(SHORT_WEEKDAY_REGEX) { m ->
             val raw = m.groupValues[1].lowercase(Locale.ROOT)
             if (SearchQueryParser.parseDayOfWeek(raw) != null) {
                 clauses.add(clause(SearchOperatorKey.DAY, raw))

@@ -93,29 +93,35 @@ fun filterSavedMediaStacks(
     if (normalizedQuery.isEmpty()) return savedStacks
 
     return savedStacks.filter { stack ->
-        val stackMatches = listOf(
+        val stackMatches = FuzzySearchMatcher.matchesAny(
+            normalizedQuery,
             stack.title,
             stack.sourceDomain,
             stack.sourceUrl,
             stack.description
-        ).any { value -> value.contains(normalizedQuery, ignoreCase = true) }
+        )
 
-        val downloadedItemMatches = stack.items
-            .asSequence()
-            .filter { item -> item.localUri.isNotBlank() }
-            .any { item ->
-                val localFileName = item.localUri
-                    .substringBefore('?')
-                    .substringBefore('#')
-                    .substringAfterLast('/')
-                listOf(
-                    item.title,
-                    item.format,
-                    item.sourceUrl,
-                    item.localUri,
-                    localFileName
-                ).any { value -> value.contains(normalizedQuery, ignoreCase = true) }
-            }
+        val downloadedItemMatches = if (stackMatches) {
+            true
+        } else {
+            stack.items
+                .asSequence()
+                .filter { item -> item.localUri.isNotBlank() }
+                .any { item ->
+                    val localFileName = item.localUri
+                        .substringBefore('?')
+                        .substringBefore('#')
+                        .substringAfterLast('/')
+                    FuzzySearchMatcher.matchesAny(
+                        normalizedQuery,
+                        item.title,
+                        item.format,
+                        item.sourceUrl,
+                        item.localUri,
+                        localFileName
+                    )
+                }
+        }
 
         stackMatches || downloadedItemMatches
     }

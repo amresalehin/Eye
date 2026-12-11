@@ -281,4 +281,21 @@ class PeopleSearchEngineTest {
         assertEquals(listOf(2025, 2024), byYear.map { it.year })
         assertEquals(2, byYear.first().media.size)
     }
+
+    @Test
+    fun parseQueryCombinesExplicitYearAndMonthWithoutEmptyRange() {
+        val now = millis(2026, 12, 1)
+        val parsed = PeopleSearchEngine.parseQuery(
+            rawQuery = "Alice Roy year:2024 month:mar",
+            people = allPeople,
+            knownPlaces = placeByUri.values.toSet(),
+            nowMillis = now,
+            timeZone = utc
+        )
+        assertNotNull(parsed.dateRangeMillis)
+        val range = parsed.dateRangeMillis!!
+        assertTrue(range.first <= range.last)
+        assertTrue(millis(2024, 3, 15) in range)
+        assertFalse(millis(2025, 3, 15) in range)
+    }
 }

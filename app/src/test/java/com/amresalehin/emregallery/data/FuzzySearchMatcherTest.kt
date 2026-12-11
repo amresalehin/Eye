@@ -32,4 +32,21 @@ class FuzzySearchMatcherTest {
         assertFalse(FuzzySearchMatcher.matches("Beach_Day.jpg", "elephant"))
         assertFalse(FuzzySearchMatcher.matches("Camera", "xyz"))
     }
+
+    @Test
+    fun foldsLatinDiacriticsWhilePreservingNonLatinScripts() {
+        assertTrue(FuzzySearchMatcher.matches("Café_Paris.jpg", "cafe"))
+        assertTrue(FuzzySearchMatcher.matches("São Paulo Trip", "sao paulo"))
+        assertTrue(FuzzySearchMatcher.matches("Résumé_2026.pdf", "resume"))
+        assertTrue(FuzzySearchMatcher.matches("বাংলা রসিদ", "বাংলা"))
+        assertFalse(FuzzySearchMatcher.matches("বাংলা রসিদ", "হিন্দি"))
+    }
+
+    @Test
+    fun scratchBufferReuseProducesConsistentEditDistances() {
+        assertTrue(FuzzySearchMatcher.boundedDamerauLevenshtein("mounatin", "mountain", 2) == 1)
+        assertTrue(FuzzySearchMatcher.boundedDamerauLevenshtein("bech", "beach", 1) == 1)
+        assertTrue(FuzzySearchMatcher.boundedDamerauLevenshtein("cat", "dog", 1) > 1)
+        assertTrue(FuzzySearchMatcher.boundedDamerauLevenshtein("screenshots", "screnshots", 2) == 1)
+    }
 }

@@ -481,10 +481,12 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         limit: Int = SemanticSearchConstants.DEFAULT_MAX_RESULTS,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
     ): List<KnowledgeSearchHit> {
+        if (limit <= 0 || queryEmbedding.isEmpty()) return emptyList()
         val chunksByUri = loadAllChunkVectors(modelId)
         if (chunksByUri.isEmpty()) return emptyList()
 
         val qNorm = SemanticVectorMath.l2Normalize(queryEmbedding)
+        if (qNorm.all { it == 0f }) return emptyList()
         data class RawHit(val uri: String, val chunkIndex: Int, val similarity: Float)
         val bestHits = ArrayList<RawHit>()
 

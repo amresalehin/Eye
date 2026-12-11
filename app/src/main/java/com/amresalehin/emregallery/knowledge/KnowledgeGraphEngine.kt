@@ -585,7 +585,7 @@ object KnowledgeGraphEngine {
         val validUris = media.asSequence()
             .filterNot { it.uri in mutedUris }
             .mapTo(HashSet(media.size)) { it.uri }
-        store.pruneRemovedMedia(validUris)
+        if (validUris.isNotEmpty()) store.pruneRemovedMedia(validUris)
 
         val unmutedMedia = if (mutedUris.isEmpty()) media else media.filterNot { it.uri in mutedUris }
         val targetMedia = if (folderScoped) {

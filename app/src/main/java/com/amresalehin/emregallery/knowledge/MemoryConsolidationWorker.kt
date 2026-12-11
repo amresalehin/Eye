@@ -56,13 +56,18 @@ class MemoryConsolidationWorker(
         val mutedUris = store.getMutedMediaUris()
 
         val liveUris = runCatching {
-            MediaRepository(applicationContext.contentResolver).loadMedia()
+            MediaRepository(applicationContext.contentResolver).loadMediaOrThrow()
                 .asSequence()
                 .filterNot {
                     it.isTrashed || it.uri in hiddenUris || it.uri in binUris || it.uri in mutedUris
                 }
                 .mapTo(HashSet()) { it.uri }
         }.getOrElse {
+            return@withContext Result.retry()
+        }
+
+        if (liveUris.isEmpty()) {
+            // Empty library view (permission change / transient failure): never prune against it.
             return@withContext Result.retry()
         }
 

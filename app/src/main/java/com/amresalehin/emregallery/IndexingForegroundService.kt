@@ -366,7 +366,19 @@ class IndexingForegroundService : Service() {
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 runCatching { android.util.Log.w("IndexingForegroundService", "Suppressed exception: ${e.message}", e) }
-                // Failed images are attempted once per run; successful results remain checkpointed.
+                // Record the failure so the UI/worker can tell it apart from "not yet processed".
+                runCatching {
+                    TesseractOcr.saveCachedResults(
+                        this, Uri.parse(item.uri),
+                        selectedCodes.map { code ->
+                            com.amresalehin.emregallery.ocr.OcrLanguageResult(
+                                languageCode = code, languageName = code, engine = selectedEngineId,
+                                status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
+                                errorMessage = e.message, modelId = selectedModelId
+                            )
+                        }
+                    )
+                }
             }
             completed++
             updateState(task = TASK_OCR, processed = completed, total = photos.size)
@@ -438,7 +450,7 @@ class IndexingForegroundService : Service() {
             val relevantPhotos = if (targetUris != null) photos.filter { it.uri in targetUris } else photos
             val relevantUris = relevantPhotos.map { it.uri }
             val alreadyDone = if (retryFailedOnly) 0 else store.indexedMediaCount(relevantUris, engineId = engineId)
-            val initialPaused = prefs.getBoolean(KEY_PAUSED, false)
+            val initialPaused = false
             pauseSignalFor(TASK_FACE).value = initialPaused
 
             updateState(
@@ -792,7 +804,8 @@ class IndexingForegroundService : Service() {
                     photos.filter { it.uri in failedUris }
                 } else {
                     val completedUris = aiStore.getCompletedUris()
-                    photos.filterNot { it.uri in completedUris }
+                    val failedUris = aiStore.getFailedUris()
+                    photos.filterNot { it.uri in completedUris || it.uri in failedUris }
                 }
             }
             val alreadyDone = withContext(Dispatchers.IO) {
@@ -1092,17 +1105,21 @@ class IndexingForegroundService : Service() {
         }
         val clipStore = SemanticEmbeddingStore.getInstance(applicationContext)
         val knowledgeStore = MediaKnowledgeStore.getInstance(applicationContext)
+        val mediaLoadOk = runCatching { MediaRepository(contentResolver).loadMediaOrThrow() }.isSuccess
         val visibleMedia = loadAllVisibleMedia()
         val visibleUriSet = visibleMedia.mapTo(HashSet(visibleMedia.size)) { it.uri }
 
         // Prune stale embeddings for media that have been deleted, trashed, or hidden.
-        val staleClipUris = clipStore.getIndexedUris(profile.visionModelId).filter { it !in visibleUriSet }
-        if (staleClipUris.isNotEmpty()) {
-            clipStore.deleteBatch(staleClipUris, profile.visionModelId)
-        }
-        val staleKnowledgeUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { it !in visibleUriSet }
-        if (staleKnowledgeUris.isNotEmpty()) {
-            knowledgeStore.deleteBatch(staleKnowledgeUris, profile.knowledgeModelId)
+        // Never prune when the media query failed or returned nothing: that would wipe the whole index.
+        if (mediaLoadOk && visibleUriSet.isNotEmpty()) {
+            val staleClipUris = clipStore.getIndexedUris(profile.visionModelId).filter { it !in visibleUriSet }
+            if (staleClipUris.isNotEmpty()) {
+                clipStore.deleteBatch(staleClipUris, profile.visionModelId)
+            }
+            val staleKnowledgeUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { it !in visibleUriSet }
+            if (staleKnowledgeUris.isNotEmpty()) {
+                knowledgeStore.deleteBatch(staleKnowledgeUris, profile.knowledgeModelId)
+            }
         }
 
         val allMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(

@@ -146,6 +146,18 @@ class MediaRepository(
 
     suspend fun loadMedia(): List<MediaItem> = loadMediaResult().items
 
+    /**
+     * Like [loadMedia] but throws when the MediaStore query failed, so callers that PRUNE
+     * derived data never mistake a failed query for "the library is empty".
+     */
+    suspend fun loadMediaOrThrow(): List<MediaItem> {
+        val result = loadMediaResult()
+        if (result.successfulCollections <= 0) {
+            throw java.io.IOException("MediaStore query failed")
+        }
+        return result.items
+    }
+
     suspend fun loadMediaInitialResult(limitPerCollection: Int = 60): MediaLoadResult =
         withContext(Dispatchers.IO) {
             val limit = limitPerCollection.coerceAtLeast(0)

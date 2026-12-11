@@ -91,8 +91,17 @@ class OcrBackgroundWorker(
                     modelId = partition.modelId
                 )
             }
-            .take(maxItems)
             .toList()
+            .sortedBy { item ->
+                // Items that already failed for this partition go last so they cannot starve the rest.
+                val failedBefore = runCatching {
+                    TesseractOcr.readCachedResults(applicationContext, Uri.parse(item.uri)).any {
+                        it.status == OcrResultStatus.FAILED && it.engine.equals(partition.engineId, true)
+                    }
+                }.getOrDefault(false)
+                if (failedBefore) 1 else 0
+            }
+            .take(maxItems)
 
         if (pending.isEmpty()) return@withContext Result.success()
 
@@ -124,6 +133,17 @@ class OcrBackgroundWorker(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
+                runCatching {
+                    TesseractOcr.saveCachedResults(
+                        applicationContext, Uri.parse(item.uri),
+                        partition.codes.map { code ->
+                            OcrLanguageResult(
+                                languageCode = code, languageName = code, engine = partition.engineId,
+                                status = OcrResultStatus.FAILED, errorMessage = e.message, modelId = partition.modelId
+                            )
+                        }
+                    )
+                }
                 // Skip individual unreadable images; already-saved items remain checkpointed.
             }
             yield()

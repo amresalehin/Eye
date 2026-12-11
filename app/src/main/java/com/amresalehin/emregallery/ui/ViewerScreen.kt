@@ -352,7 +352,8 @@ fun ViewerScreen(
     // Interactive on-photo OCR text selection overlay state (Step 4)
     var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.ocr.OcrTextBox>>(emptyList()) }
     var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
-    val viewerFaceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
+    val viewerFaceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     val viewerFaceEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
     var isFaceOverlayActive by remember(item.uri) { mutableStateOf(false) }
     var viewerOverlayFaces by remember(item.uri) { mutableStateOf<List<ViewerOverlayFace>>(emptyList()) }
@@ -363,7 +364,7 @@ fun ViewerScreen(
     var viewerOverlayManualBounds by remember(item.uri) { mutableStateOf<RectF?>(null) }
     var viewerOverlayPeople by remember(viewerFaceEngineId) { mutableStateOf<List<PersonSummary>>(emptyList()) }
 
-    LaunchedEffect(item.uri, isFaceOverlayActive, viewerOverlayReloadTick, viewerFaceEngineId) {
+    LaunchedEffect(item.uri, isFaceOverlayActive, viewerOverlayReloadTick, viewerFaceEngineId, restoreVersion) {
         if (!isFaceOverlayActive || item.isVideo) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             val faces = viewerFaceStore.facesForMedia(item.uri, viewerFaceEngineId)

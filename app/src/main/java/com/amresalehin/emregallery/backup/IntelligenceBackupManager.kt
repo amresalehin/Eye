@@ -11,18 +11,22 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.preferences.MediaCollectionsPreferencesManager
 import com.amresalehin.emregallery.face.FaceClusterStore
-import com.amresalehin.emregallery.ocr.OcrResultStore
 import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
+import com.amresalehin.emregallery.ocr.OcrResultStore
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -41,6 +45,8 @@ object IntelligenceBackupManager {
     private const val COLLECTIONS_ENTRY = "collections.json"
     private const val DATABASES_PREFIX = "databases/"
     private const val BUFFER_BYTES = 64 * 1024
+
+    private val operationMutex = Mutex()
 
     @Volatile
     private var cachedLocalSummary: LocalIntelligenceSummary? = null
@@ -106,134 +112,139 @@ object IntelligenceBackupManager {
         currentMedia: List<MediaItem>,
         options: BackupOptions,
         onProgress: (BackupProgress) -> Unit = {}
-    ): BackupExportResult = withContext(Dispatchers.IO) {
-        val appCtx = context.applicationContext
-        val categories = options.categories
-        require(categories.isNotEmpty()) { "Select at least one category to back up." }
+    ): BackupExportResult = operationMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            val categories = options.categories
+            require(categories.isNotEmpty()) { "Select at least one category to back up." }
 
-        val stagingDir = createStagingDir(appCtx, "export")
-        try {
-            onProgress(BackupProgress("Preparing local databases…", 0.1f))
-            val stagedDbFiles = LinkedHashMap<String, File>()
-            val referencedUris = LinkedHashSet<String>()
+            val stagingDir = createStagingDir(appCtx, "export")
+            try {
+                onProgress(BackupProgress("Preparing local databases…", 0.1f))
+                val stagedDbFiles = LinkedHashMap<String, File>()
+                val referencedUris = LinkedHashSet<String>()
 
-            // Checkpoint WAL journals and copy each selected database to staging.
-            val dbNamesToExport = categories.flatMap { it.dbFileNames }.distinct()
-            for ((idx, dbName) in dbNamesToExport.withIndex()) {
-                val liveDb = appCtx.getDatabasePath(dbName)
-                if (!liveDb.isFile || liveDb.length() == 0L) continue
-                checkpointDatabase(liveDb)
-                val stagedDb = File(stagingDir, dbName)
-                liveDb.copyTo(stagedDb, overwrite = true)
-                stagedDbFiles[dbName] = stagedDb
-                referencedUris.addAll(BackupDatabaseRewriter.collectReferencedUris(stagedDb, dbName))
-                val frac = 0.1f + 0.35f * ((idx + 1).toFloat() / dbNamesToExport.size.coerceAtLeast(1))
-                onProgress(BackupProgress("Snapshotting $dbName…", frac))
-            }
-
-            // Read user collections if selected.
-            val collectionsSnapshot = if (BackupCategory.COLLECTIONS in categories) {
-                onProgress(BackupProgress("Reading albums & curation…", 0.5f))
-                val prefs = MediaCollectionsPreferencesManager(appCtx)
-                BackupCollectionsSnapshot(
-                    favourites = prefs.favourites.first(),
-                    archive = prefs.archive.first(),
-                    customAlbums = prefs.customAlbums.first(),
-                    customTagsMap = prefs.customTagsMap.first(),
-                    customPeopleMap = prefs.customPeopleMap.first(),
-                    recentSearches = prefs.recentSearches.first()
-                ).also { snap ->
-                    referencedUris.addAll(snap.allReferencedUris())
+                // Create WAL-safe, self-contained SQLite snapshots of each selected database.
+                val dbNamesToExport = categories.flatMap { it.dbFileNames }.distinct()
+                for ((idx, dbName) in dbNamesToExport.withIndex()) {
+                    val liveDb = appCtx.getDatabasePath(dbName)
+                    if (!liveDb.isFile || liveDb.length() == 0L) continue
+                    val stagedDb = File(stagingDir, dbName)
+                    snapshotDatabaseForExport(liveDb, stagedDb)
+                    if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
+                        stagedDb.delete()
+                        throw IllegalStateException("Local database '$dbName' could not be snapshotted cleanly.")
+                    }
+                    stagedDbFiles[dbName] = stagedDb
+                    referencedUris.addAll(BackupDatabaseRewriter.collectReferencedUris(stagedDb, dbName))
+                    val frac = 0.1f + 0.35f * ((idx + 1).toFloat() / dbNamesToExport.size.coerceAtLeast(1))
+                    onProgress(BackupProgress("Snapshotting $dbName…", frac))
                 }
-            } else null
 
-            // Build portable media fingerprints for all referenced URIs found in currentMedia.
-            onProgress(BackupProgress("Building portable media fingerprints…", 0.6f))
-            val mediaByUri = currentMedia.associateBy { it.uri }
-            val fingerprints = LinkedHashMap<String, MediaFingerprint>(referencedUris.size)
-            for (uri in referencedUris) {
-                val item = mediaByUri[uri] ?: continue
-                fingerprints[uri] = MediaFingerprint(
-                    uri = item.uri,
-                    name = item.name,
-                    relativePath = item.relativePath,
-                    sizeBytes = item.sizeBytes,
-                    dateTakenMillis = item.dateTakenMillis,
-                    dateModifiedSeconds = item.dateModifiedSeconds,
-                    mimeType = item.mimeType
+                // Read user collections if selected.
+                val collectionsSnapshot = if (BackupCategory.COLLECTIONS in categories) {
+                    onProgress(BackupProgress("Reading albums & curation…", 0.5f))
+                    val prefs = MediaCollectionsPreferencesManager(appCtx)
+                    BackupCollectionsSnapshot(
+                        favourites = prefs.favourites.first(),
+                        archive = prefs.archive.first(),
+                        customAlbums = prefs.customAlbums.first(),
+                        customTagsMap = prefs.customTagsMap.first(),
+                        customPeopleMap = prefs.customPeopleMap.first(),
+                        recentSearches = prefs.recentSearches.first()
+                    ).also { snap ->
+                        referencedUris.addAll(snap.allReferencedUris())
+                    }
+                } else null
+
+                // Build portable media fingerprints for all referenced URIs found in currentMedia.
+                onProgress(BackupProgress("Building portable media fingerprints…", 0.6f))
+                val mediaByUri = currentMedia.associateBy { it.uri }
+                val fingerprints = LinkedHashMap<String, MediaFingerprint>(referencedUris.size)
+                for (uri in referencedUris) {
+                    val item = mediaByUri[uri] ?: continue
+                    fingerprints[uri] = MediaFingerprint(
+                        uri = item.uri,
+                        name = item.name,
+                        relativePath = item.relativePath,
+                        sizeBytes = item.sizeBytes,
+                        dateTakenMillis = item.dateTakenMillis,
+                        dateModifiedSeconds = item.dateModifiedSeconds,
+                        mimeType = item.mimeType
+                    )
+                }
+
+                val summaryCounts = buildMap {
+                    collectionsSnapshot?.let {
+                        put("albums", it.customAlbums.size)
+                        put("favourites", it.favourites.size)
+                        put("archive", it.archive.size)
+                    }
+                    if (BackupCategory.FACES in categories) {
+                        put("people", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM people WHERE TRIM(name) != ''"))
+                        put("faces", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM faces"))
+                    }
+                    if (BackupCategory.OCR in categories) {
+                        put("ocr", queryCountSafe(appCtx, "ocr_search.db", "SELECT COUNT(*) FROM ocr_search_documents"))
+                    }
+                    if (BackupCategory.AI_METADATA in categories) {
+                        put("ai", queryCountSafe(appCtx, "emre_ai_metadata.db", "SELECT COUNT(*) FROM ai_media_analysis"))
+                    }
+                    if (BackupCategory.SEMANTIC in categories) {
+                        put("semantic", queryCountSafe(appCtx, "emre_semantic_embeddings.db", "SELECT COUNT(DISTINCT media_uri) FROM semantic_embeddings"))
+                    }
+                }
+
+                val appVersion = runCatching {
+                    appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "0.1.0"
+                }.getOrDefault("0.1.0")
+
+                val encrypted = !options.passphrase.isNullOrEmpty()
+                val manifest = BackupManifest(
+                    createdAtMillis = System.currentTimeMillis(),
+                    appVersionName = appVersion,
+                    deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                    encrypted = encrypted,
+                    categories = categories.map { it.id },
+                    databaseFiles = stagedDbFiles.keys.toList(),
+                    mediaFingerprintCount = fingerprints.size,
+                    summaryCounts = summaryCounts
                 )
-            }
 
-            val summaryCounts = buildMap {
-                collectionsSnapshot?.let {
-                    put("albums", it.customAlbums.size)
-                    put("favourites", it.favourites.size)
-                    put("archive", it.archive.size)
+                // Assemble plain ZIP into staging.
+                onProgress(BackupProgress("Compressing archive…", 0.72f))
+                val plainZipFile = File(stagingDir, "payload.zip")
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(plainZipFile), BUFFER_BYTES)).use { zipOut ->
+                    writeTextZipEntry(zipOut, MANIFEST_ENTRY, BackupJsonCodec.encodeManifest(manifest))
+                    writeTextZipEntry(zipOut, MEDIA_MANIFEST_ENTRY, BackupJsonCodec.encodeMediaFingerprints(fingerprints))
+                    if (collectionsSnapshot != null) {
+                        writeTextZipEntry(zipOut, COLLECTIONS_ENTRY, BackupJsonCodec.encodeCollections(collectionsSnapshot))
+                    }
+                    for ((dbName, dbFile) in stagedDbFiles) {
+                        writeFileZipEntry(zipOut, "$DATABASES_PREFIX$dbName", dbFile)
+                    }
                 }
-                if (BackupCategory.FACES in categories) {
-                    put("people", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM people WHERE TRIM(name) != ''"))
-                    put("faces", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM faces"))
-                }
-                if (BackupCategory.OCR in categories) {
-                    put("ocr", queryCountSafe(appCtx, "ocr_search.db", "SELECT COUNT(*) FROM ocr_search_documents"))
-                }
-                if (BackupCategory.AI_METADATA in categories) {
-                    put("ai", queryCountSafe(appCtx, "emre_ai_metadata.db", "SELECT COUNT(*) FROM ai_media_analysis"))
-                }
-                if (BackupCategory.SEMANTIC in categories) {
-                    put("semantic", queryCountSafe(appCtx, "emre_semantic_embeddings.db", "SELECT COUNT(DISTINCT media_uri) FROM semantic_embeddings"))
-                }
-            }
 
-            val appVersion = runCatching {
-                appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "0.1.0"
-            }.getOrDefault("0.1.0")
-
-            val encrypted = !options.passphrase.isNullOrEmpty()
-            val manifest = BackupManifest(
-                createdAtMillis = System.currentTimeMillis(),
-                appVersionName = appVersion,
-                deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-                encrypted = encrypted,
-                categories = categories.map { it.id },
-                databaseFiles = stagedDbFiles.keys.toList(),
-                mediaFingerprintCount = fingerprints.size,
-                summaryCounts = summaryCounts
-            )
-
-            // Assemble plain ZIP into staging.
-            onProgress(BackupProgress("Compressing archive…", 0.72f))
-            val plainZipFile = File(stagingDir, "payload.zip")
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(plainZipFile), BUFFER_BYTES)).use { zipOut ->
-                writeTextZipEntry(zipOut, MANIFEST_ENTRY, BackupJsonCodec.encodeManifest(manifest))
-                writeTextZipEntry(zipOut, MEDIA_MANIFEST_ENTRY, BackupJsonCodec.encodeMediaFingerprints(fingerprints))
-                if (collectionsSnapshot != null) {
-                    writeTextZipEntry(zipOut, COLLECTIONS_ENTRY, BackupJsonCodec.encodeCollections(collectionsSnapshot))
-                }
-                for ((dbName, dbFile) in stagedDbFiles) {
-                    writeFileZipEntry(zipOut, "$DATABASES_PREFIX$dbName", dbFile)
-                }
-            }
-
-            // Stream plain or encrypted payload to destination SAF Uri.
-            onProgress(
-                BackupProgress(
-                    if (encrypted) "Encrypting & writing backup…" else "Writing backup file…",
-                    0.88f
+                // Stream plain or encrypted payload to destination SAF Uri.
+                onProgress(
+                    BackupProgress(
+                        if (encrypted) "Encrypting & writing backup…" else "Writing backup file…",
+                        0.88f
+                    )
                 )
-            )
-            val bytesWritten = writeOutputArchive(appCtx, outputUri, plainZipFile, options.passphrase)
-            onProgress(BackupProgress("Backup complete", 1f))
+                val bytesWritten = writeOutputArchive(appCtx, outputUri, plainZipFile, options.passphrase)
+                onProgress(BackupProgress("Backup complete", 1f))
 
-            BackupExportResult(
-                bytesWritten = bytesWritten,
-                includedCategories = categories,
-                databaseCount = stagedDbFiles.size,
-                fingerprintedMediaCount = fingerprints.size,
-                encrypted = encrypted
-            )
-        } finally {
-            stagingDir.deleteRecursively()
+                BackupExportResult(
+                    bytesWritten = bytesWritten,
+                    includedCategories = categories,
+                    databaseCount = stagedDbFiles.size,
+                    fingerprintedMediaCount = fingerprints.size,
+                    encrypted = encrypted
+                )
+            } finally {
+                stagingDir.deleteRecursively()
+            }
         }
     }
 
@@ -245,15 +256,18 @@ object IntelligenceBackupManager {
     suspend fun inspectBackupFile(
         context: Context,
         inputUri: Uri,
-        passphrase: String? = null
+        passphrase: String? = null,
+        onProgress: (BackupProgress) -> Unit = {}
     ): BackupPreview = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val stagingDir = createStagingDir(appCtx, "inspect")
         try {
+            onProgress(BackupProgress("Reading backup file…", 0.2f))
             val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
             val isEncrypted = IntelligenceBackupCrypto.isEncryptedFile(copiedInput)
             val plainZip = if (isEncrypted) {
                 if (passphrase.isNullOrEmpty()) throw BackupPassphraseRequiredException()
+                onProgress(BackupProgress("Decrypting backup…", 0.5f))
                 val decrypted = File(stagingDir, "decrypted.zip")
                 IntelligenceBackupCrypto.decryptFileToFile(copiedInput, decrypted, passphrase.toCharArray())
                 decrypted
@@ -261,10 +275,17 @@ object IntelligenceBackupManager {
                 copiedInput
             }
 
+            if (!isZipArchive(plainZip)) {
+                throw InvalidBackupArchiveException("Selected file is not a valid Emre Gallery backup (.emrebak).")
+            }
+
+            onProgress(BackupProgress("Reading backup manifest…", 0.85f))
             val manifestJson = readZipTextEntry(plainZip, MANIFEST_ENTRY)
                 ?: throw InvalidBackupArchiveException("Backup file is missing manifest.json.")
             val manifest = runCatching { BackupJsonCodec.decodeManifest(manifestJson) }
                 .getOrElse { throw InvalidBackupArchiveException("Invalid backup manifest.", it) }
+            validateManifest(manifest)
+            onProgress(BackupProgress("Inspection complete", 1f))
 
             BackupPreview(
                 manifest = manifest,
@@ -289,112 +310,249 @@ object IntelligenceBackupManager {
         restoreMode: RestoreMode = RestoreMode.REPLACE,
         selectedCategories: Set<BackupCategory> = BackupCategory.entries.toSet(),
         onProgress: (BackupProgress) -> Unit = {}
-    ): BackupRestoreResult = withContext(Dispatchers.IO) {
-        val appCtx = context.applicationContext
-        val stagingDir = createStagingDir(appCtx, "restore")
+    ): BackupRestoreResult = operationMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            val stagingDir = createStagingDir(appCtx, "restore")
+            try {
+                onProgress(BackupProgress("Reading backup archive…", 0.1f))
+                val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
+                val isEncrypted = IntelligenceBackupCrypto.isEncryptedFile(copiedInput)
+                val plainZip = if (isEncrypted) {
+                    if (passphrase.isNullOrEmpty()) throw BackupPassphraseRequiredException()
+                    onProgress(BackupProgress("Decrypting backup…", 0.2f))
+                    val decrypted = File(stagingDir, "decrypted.zip")
+                    IntelligenceBackupCrypto.decryptFileToFile(copiedInput, decrypted, passphrase.toCharArray())
+                    decrypted
+                } else {
+                    copiedInput
+                }
+
+                if (!isZipArchive(plainZip)) {
+                    throw InvalidBackupArchiveException("Selected file is not a valid Emre Gallery backup (.emrebak).")
+                }
+
+                // Extract archive entries into staging.
+                onProgress(BackupProgress("Extracting snapshot…", 0.32f))
+                val extractedDir = File(stagingDir, "extracted").apply { mkdirs() }
+                extractZipSafely(plainZip, extractedDir)
+
+                val manifestFile = File(extractedDir, MANIFEST_ENTRY)
+                if (!manifestFile.isFile) {
+                    throw InvalidBackupArchiveException("Backup archive is missing manifest.json.")
+                }
+                val manifest = runCatching {
+                    BackupJsonCodec.decodeManifest(manifestFile.readText(Charsets.UTF_8))
+                }.getOrElse {
+                    throw InvalidBackupArchiveException("Invalid backup manifest.", it)
+                }
+                validateManifest(manifest)
+
+                val availableCategories = manifest.categories.mapNotNull { BackupCategory.fromId(it) }.toSet()
+                val effectiveCategories = availableCategories.intersect(selectedCategories)
+                if (effectiveCategories.isEmpty()) {
+                    throw InvalidBackupArchiveException("None of the selected categories exist in this backup.")
+                }
+
+                // Compute portable URI remapping against the current device's library.
+                onProgress(BackupProgress("Matching media library on this device…", 0.45f))
+                val fingerprintsFile = File(extractedDir, MEDIA_MANIFEST_ENTRY)
+                val fingerprints = if (fingerprintsFile.isFile) {
+                    runCatching {
+                        BackupJsonCodec.decodeMediaFingerprints(fingerprintsFile.readText(Charsets.UTF_8))
+                    }.getOrDefault(emptyMap())
+                } else emptyMap()
+                val remapResult = BackupUriRemapper.buildRemap(fingerprints, currentMedia)
+
+                // Validate and remap all selected staged SQLite databases BEFORE touching live DBs.
+                val stagedDbsDir = File(extractedDir, "databases")
+                val validStagedDbs = LinkedHashMap<String, File>()
+                val dbNamesToRestore = effectiveCategories.flatMap { it.dbFileNames }.distinct()
+                for ((idx, dbName) in dbNamesToRestore.withIndex()) {
+                    val stagedDb = File(stagedDbsDir, dbName)
+                    if (!stagedDb.isFile || stagedDb.length() == 0L) continue
+                    if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
+                        throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
+                    }
+                    if (remapResult.uriMap.isNotEmpty()) {
+                        BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
+                    }
+                    validStagedDbs[dbName] = stagedDb
+                    val frac = 0.50f + 0.30f * ((idx + 1).toFloat() / dbNamesToRestore.size.coerceAtLeast(1))
+                    onProgress(BackupProgress("Remapping $dbName…", frac))
+                }
+
+                // Once we begin swapping live databases and applying collections, run under
+                // NonCancellable so navigating away or coroutine cancellation cannot leave
+                // the user's databases in a half-restored state.
+                val collectionsRestored = withContext(NonCancellable) {
+                    onProgress(BackupProgress("Applying restored databases…", 0.84f))
+                    resetAllStoreSingletons()
+
+                    swapStagedDatabasesWithRollback(appCtx, validStagedDbs)
+
+                    // Restore user collections if selected and present.
+                    var restoredCollections = false
+                    val collectionsFile = File(extractedDir, COLLECTIONS_ENTRY)
+                    if (BackupCategory.COLLECTIONS in effectiveCategories && collectionsFile.isFile) {
+                        onProgress(BackupProgress("Restoring albums & curation…", 0.94f))
+                        val decoded = BackupJsonCodec.decodeCollections(collectionsFile.readText(Charsets.UTF_8))
+                        val remapped = BackupJsonCodec.remapCollections(decoded, remapResult.uriMap)
+                        val prefs = MediaCollectionsPreferencesManager(appCtx)
+                        prefs.restoreSnapshot(remapped, replaceExisting = (restoreMode == RestoreMode.REPLACE))
+                        restoredCollections = true
+                    }
+
+                    // Invalidate all in-memory/persistent caches and notify every store event bus
+                    // so all mounted ViewModels, SearchEngine, and UI screens resync immediately.
+                    cachedLocalSummary = null
+                    runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
+                    runCatching { com.amresalehin.emregallery.ui.KnowledgeOverviewSnapshotCache.clear(appCtx) }
+                    runCatching { com.amresalehin.emregallery.ui.KnowledgeViewModel.clearCachedState() }
+                    runCatching { com.amresalehin.emregallery.data.SearchEngine.clearDiscoveryCache() }
+                    runCatching { com.amresalehin.emregallery.ui.PhotoMapBackgroundIndexer.resetForRestore() }
+                    runCatching { com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache() }
+                    runCatching { AiStoreEvents.notifyMediaUpdated() }
+                    runCatching { com.amresalehin.emregallery.face.FaceStoreEvents.notifyAllUpdated() }
+                    runCatching { com.amresalehin.emregallery.semantic.SemanticStoreEvents.notifyUpdated() }
+                    runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEvents.notifyUpdated() }
+                    runCatching { com.amresalehin.emregallery.knowledge.KnowledgeGraphEvents.notifyUpdated() }
+                    runCatching { BackupRestoreEvents.notifyRestoreCompleted(effectiveCategories) }
+                    restoredCollections
+                }
+
+                onProgress(BackupProgress("Restore complete", 1f))
+
+                BackupRestoreResult(
+                    restoredCategories = effectiveCategories,
+                    restoredDatabaseCount = validStagedDbs.size,
+                    collectionsRestored = collectionsRestored,
+                    exactMatches = remapResult.exactCount,
+                    remappedMatches = remapResult.remappedCount,
+                    unmatchedCount = remapResult.unmatchedCount
+                )
+            } finally {
+                stagingDir.deleteRecursively()
+            }
+        }
+    }
+
+    private fun validateManifest(manifest: BackupManifest) {
+        if (manifest.formatVersion > BackupManifest.CURRENT_FORMAT_VERSION) {
+            throw InvalidBackupArchiveException(
+                "This backup requires a newer version of Emre Gallery (format v${manifest.formatVersion})."
+            )
+        }
+        val supportedCategories = manifest.categories.mapNotNull { BackupCategory.fromId(it) }
+        if (supportedCategories.isEmpty()) {
+            throw InvalidBackupArchiveException("This backup contains no supported categories to restore.")
+        }
+    }
+
+    private fun swapStagedDatabasesWithRollback(
+        appCtx: Context,
+        validStagedDbs: Map<String, File>
+    ) {
+        val rollbackRecords = ArrayList<Pair<File, File?>>(validStagedDbs.size)
         try {
-            onProgress(BackupProgress("Reading backup archive…", 0.1f))
-            val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
-            val isEncrypted = IntelligenceBackupCrypto.isEncryptedFile(copiedInput)
-            val plainZip = if (isEncrypted) {
-                if (passphrase.isNullOrEmpty()) throw BackupPassphraseRequiredException()
-                onProgress(BackupProgress("Decrypting backup…", 0.2f))
-                val decrypted = File(stagingDir, "decrypted.zip")
-                IntelligenceBackupCrypto.decryptFileToFile(copiedInput, decrypted, passphrase.toCharArray())
-                decrypted
-            } else {
-                copiedInput
-            }
-
-            // Extract archive entries into staging.
-            onProgress(BackupProgress("Extracting snapshot…", 0.32f))
-            val extractedDir = File(stagingDir, "extracted").apply { mkdirs() }
-            extractZipSafely(plainZip, extractedDir)
-
-            val manifestFile = File(extractedDir, MANIFEST_ENTRY)
-            if (!manifestFile.isFile) {
-                throw InvalidBackupArchiveException("Backup archive is missing manifest.json.")
-            }
-            val manifest = BackupJsonCodec.decodeManifest(manifestFile.readText(Charsets.UTF_8))
-            val availableCategories = manifest.categories.mapNotNull { BackupCategory.fromId(it) }.toSet()
-            val effectiveCategories = availableCategories.intersect(selectedCategories)
-            if (effectiveCategories.isEmpty()) {
-                throw InvalidBackupArchiveException("None of the selected categories exist in this backup.")
-            }
-
-            // Compute portable URI remapping against the current device's library.
-            onProgress(BackupProgress("Matching media library on this device…", 0.45f))
-            val fingerprintsFile = File(extractedDir, MEDIA_MANIFEST_ENTRY)
-            val fingerprints = if (fingerprintsFile.isFile) {
-                runCatching {
-                    BackupJsonCodec.decodeMediaFingerprints(fingerprintsFile.readText(Charsets.UTF_8))
-                }.getOrDefault(emptyMap())
-            } else emptyMap()
-            val remapResult = BackupUriRemapper.buildRemap(fingerprints, currentMedia)
-
-            // Validate and remap all selected staged SQLite databases BEFORE touching live DBs.
-            val stagedDbsDir = File(extractedDir, "databases")
-            val validStagedDbs = LinkedHashMap<String, File>()
-            val dbNamesToRestore = effectiveCategories.flatMap { it.dbFileNames }.distinct()
-            for ((idx, dbName) in dbNamesToRestore.withIndex()) {
-                val stagedDb = File(stagedDbsDir, dbName)
-                if (!stagedDb.isFile || stagedDb.length() == 0L) continue
-                if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
-                    throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
-                }
-                if (remapResult.uriMap.isNotEmpty()) {
-                    BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
-                }
-                validStagedDbs[dbName] = stagedDb
-                val frac = 0.50f + 0.30f * ((idx + 1).toFloat() / dbNamesToRestore.size.coerceAtLeast(1))
-                onProgress(BackupProgress("Remapping $dbName…", frac))
-            }
-
-            // Close and reset all live SQLite store singletons so no open descriptors remain.
-            onProgress(BackupProgress("Applying restored databases…", 0.84f))
-            resetAllStoreSingletons()
-
             for ((dbName, stagedDb) in validStagedDbs) {
                 val liveDb = appCtx.getDatabasePath(dbName)
-                liveDb.parentFile?.mkdirs()
+                val parent = liveDb.parentFile
+                parent?.mkdirs()
                 deleteSqliteSidecars(liveDb)
-                val tmpTarget = File(liveDb.parentFile, "$dbName.restore.tmp")
+
+                val tmpTarget = File(parent, "$dbName.restore.tmp")
+                val preRestoreBak = File(parent, "$dbName.pre_restore.bak")
+                if (tmpTarget.exists()) tmpTarget.delete()
+                if (preRestoreBak.exists()) preRestoreBak.delete()
+
                 stagedDb.copyTo(tmpTarget, overwrite = true)
-                if (liveDb.exists()) liveDb.delete()
+
+                val hadExisting = liveDb.exists()
+                var backupFile: File? = null
+                if (hadExisting) {
+                    if (liveDb.renameTo(preRestoreBak)) {
+                        backupFile = preRestoreBak
+                    } else {
+                        liveDb.copyTo(preRestoreBak, overwrite = true)
+                        backupFile = preRestoreBak
+                        liveDb.delete()
+                    }
+                }
+                rollbackRecords.add(liveDb to backupFile)
+
                 if (!tmpTarget.renameTo(liveDb)) {
                     tmpTarget.copyTo(liveDb, overwrite = true)
                     tmpTarget.delete()
                 }
             }
-
-            // Restore user collections if selected and present.
-            var collectionsRestored = false
-            val collectionsFile = File(extractedDir, COLLECTIONS_ENTRY)
-            if (BackupCategory.COLLECTIONS in effectiveCategories && collectionsFile.isFile) {
-                onProgress(BackupProgress("Restoring albums & curation…", 0.94f))
-                val decoded = BackupJsonCodec.decodeCollections(collectionsFile.readText(Charsets.UTF_8))
-                val remapped = BackupJsonCodec.remapCollections(decoded, remapResult.uriMap)
-                val prefs = MediaCollectionsPreferencesManager(appCtx)
-                prefs.restoreSnapshot(remapped, replaceExisting = (restoreMode == RestoreMode.REPLACE))
-                collectionsRestored = true
+            // All swaps succeeded: clean up pre-restore backups.
+            for ((_, backupFile) in rollbackRecords) {
+                runCatching { backupFile?.delete() }
             }
+        } catch (t: Throwable) {
+            // Roll back any databases already swapped so the user's existing data stays intact.
+            for ((liveDb, backupFile) in rollbackRecords.asReversed()) {
+                runCatching {
+                    deleteSqliteSidecars(liveDb)
+                    if (liveDb.exists()) liveDb.delete()
+                    if (backupFile != null && backupFile.exists()) {
+                        if (!backupFile.renameTo(liveDb)) {
+                            backupFile.copyTo(liveDb, overwrite = true)
+                            backupFile.delete()
+                        }
+                    }
+                }
+            }
+            throw t
+        }
+    }
 
-            // Invalidate cold-start indexing counts cache and notify observers so UI refreshes immediately.
-            runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
-            runCatching { AiStoreEvents.notifyMediaUpdated() }
-            runCatching { com.amresalehin.emregallery.face.FaceStoreEvents.notifyAllUpdated() }
-            onProgress(BackupProgress("Restore complete", 1f))
+    private fun snapshotDatabaseForExport(liveDb: File, stagedDb: File) {
+        // Prefer SQLite VACUUM INTO (API 30+ / SQLite 3.27+) which produces a transactionally
+        // consistent, WAL-free snapshot even while other readers are active.
+        val vacuumSucceeded = runCatching {
+            if (stagedDb.exists()) stagedDb.delete()
+            SQLiteDatabase.openDatabase(
+                liveDb.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.execSQL("VACUUM INTO ?", arrayOf<Any>(stagedDb.absolutePath))
+            }
+            stagedDb.isFile && stagedDb.length() > 0L
+        }.getOrDefault(false)
 
-            BackupRestoreResult(
-                restoredCategories = effectiveCategories,
-                restoredDatabaseCount = validStagedDbs.size,
-                collectionsRestored = collectionsRestored,
-                exactMatches = remapResult.exactCount,
-                remappedMatches = remapResult.remappedCount,
-                unmatchedCount = remapResult.unmatchedCount
-            )
-        } finally {
-            stagingDir.deleteRecursively()
+        if (vacuumSucceeded) {
+            deleteSqliteSidecars(stagedDb)
+            return
+        }
+
+        // Fallback for older SQLite builds: checkpoint live DB, copy main + WAL/SHM into
+        // staging, then fold the WAL into the staged copy via journal_mode=DELETE.
+        runCatching { stagedDb.delete() }
+        deleteSqliteSidecars(stagedDb)
+        checkpointDatabase(liveDb)
+        liveDb.copyTo(stagedDb, overwrite = true)
+
+        val liveWal = File("${liveDb.absolutePath}-wal")
+        val liveShm = File("${liveDb.absolutePath}-shm")
+        if (liveWal.isFile && liveWal.length() > 0L) {
+            liveWal.copyTo(File("${stagedDb.absolutePath}-wal"), overwrite = true)
+            if (liveShm.isFile) {
+                liveShm.copyTo(File("${stagedDb.absolutePath}-shm"), overwrite = true)
+            }
+            runCatching {
+                SQLiteDatabase.openDatabase(
+                    stagedDb.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READWRITE
+                ).use { db ->
+                    db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                    db.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() }
+                }
+            }
+            deleteSqliteSidecars(stagedDb)
         }
     }
 
@@ -455,7 +613,22 @@ object IntelligenceBackupManager {
 
     private fun createStagingDir(context: Context, prefix: String): File {
         val root = File(context.cacheDir, "emre_backup_staging").apply { mkdirs() }
-        return File(root, "${prefix}_${System.currentTimeMillis()}").apply { mkdirs() }
+        return File(root, "${prefix}_${UUID.randomUUID()}").apply { mkdirs() }
+    }
+
+    private fun isZipArchive(file: File): Boolean {
+        if (!file.isFile || file.length() < 4L) return false
+        return runCatching {
+            FileInputStream(file).use { input ->
+                val magic = ByteArray(4)
+                val read = input.read(magic)
+                read == 4 &&
+                    magic[0] == 'P'.code.toByte() &&
+                    magic[1] == 'K'.code.toByte() &&
+                    ((magic[2] == 0x03.toByte() && magic[3] == 0x04.toByte()) ||
+                        (magic[2] == 0x05.toByte() && magic[3] == 0x06.toByte()))
+            }
+        }.getOrDefault(false)
     }
 
     private fun writeTextZipEntry(zipOut: ZipOutputStream, name: String, content: String) {
@@ -488,7 +661,7 @@ object IntelligenceBackupManager {
             plainZipFile
         }
 
-        val stream = context.contentResolver.openOutputStream(outputUri, "wt")
+        val stream = runCatching { context.contentResolver.openOutputStream(outputUri, "wt") }.getOrNull()
             ?: context.contentResolver.openOutputStream(outputUri)
             ?: throw IllegalStateException("Unable to open destination file for writing.")
         stream.use { dest ->

@@ -25,7 +25,8 @@ internal object BackupDatabaseRewriter {
             UriColumnSpec("review_suggestions", "media_uri", isPrimaryKeyColumn = false),
             UriColumnSpec("people", "cover_media_uri", isPrimaryKeyColumn = false),
             UriColumnSpec("pet_detections", "media_uri", isPrimaryKeyColumn = true),
-            UriColumnSpec("video_face_tracks", "media_uri", isPrimaryKeyColumn = true)
+            UriColumnSpec("video_face_tracks", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("dismissed_face_boxes", "media_uri", isPrimaryKeyColumn = false)
         ),
         "ocr_results.db" to listOf(
             UriColumnSpec("ocr_results", "media_uri", isPrimaryKeyColumn = true)
@@ -112,7 +113,7 @@ internal object BackupDatabaseRewriter {
                 }
 
                 if (dbName == "face_index.db") {
-                    remapFaceIdColumn(db, "faces", "face_id", uriMap)
+                    remapFaceIdColumn(db, "faces", "face_id", uriMap, isUniqueColumn = true)
                     remapFaceIdColumn(db, "people", "cover_face_id", uriMap)
                     remapFaceIdColumn(db, "clusters", "representative_face_id", uriMap)
                     remapFaceIdColumn(db, "review_suggestions", "face_id", uriMap)
@@ -206,7 +207,8 @@ internal object BackupDatabaseRewriter {
         db: SQLiteDatabase,
         table: String,
         column: String,
-        uriMap: Map<String, String>
+        uriMap: Map<String, String>,
+        isUniqueColumn: Boolean = false
     ) {
         if (!tableExists(db, table)) return
         val updates = ArrayList<Pair<String, String>>()
@@ -223,20 +225,21 @@ internal object BackupDatabaseRewriter {
             }
         }
         if (updates.isEmpty()) return
+        val updateVerb = if (isUniqueColumn) "UPDATE OR REPLACE" else "UPDATE"
         val tempPrefix = "__emrebak_fid_${System.nanoTime()}__"
         val tempToFinal = ArrayList<Pair<String, String>>(updates.size)
         for ((index, pair) in updates.withIndex()) {
             val (oldId, newId) = pair
             val tempId = "$tempPrefix$index"
             db.execSQL(
-                "UPDATE $table SET $column = ? WHERE $column = ?",
+                "$updateVerb $table SET $column = ? WHERE $column = ?",
                 arrayOf<Any>(tempId, oldId)
             )
             tempToFinal.add(tempId to newId)
         }
         for ((tempId, newId) in tempToFinal) {
             db.execSQL(
-                "UPDATE $table SET $column = ? WHERE $column = ?",
+                "$updateVerb $table SET $column = ? WHERE $column = ?",
                 arrayOf<Any>(newId, tempId)
             )
         }

@@ -48,6 +48,18 @@ object PhotoMapBackgroundIndexer {
     private val _snapshot = MutableStateFlow(MapBackgroundIndexSnapshot())
     val snapshot: StateFlow<MapBackgroundIndexSnapshot> = _snapshot.asStateFlow()
 
+    fun resetForRestore() {
+        synchronized(lock) {
+            indexingJob?.cancel()
+            indexingJob = null
+            lastSubmittedCount = -1
+            lastSubmittedFirstUri = null
+            _snapshot.update { prev ->
+                MapBackgroundIndexSnapshot(version = prev.version + 1L)
+            }
+        }
+    }
+
     fun ensureIndexing(
         context: Context,
         media: List<MediaItem>,
@@ -130,13 +142,27 @@ object PhotoMapBackgroundIndexer {
 
 class PhotoMapViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val locationCache = PhotoMapLocationCache.getInstance(application.applicationContext)
+    private val appContext = application.applicationContext
+    private val locationCache get() = PhotoMapLocationCache.getInstance(appContext)
     private val placeNameCache = ConcurrentHashMap<String, String>()
     private var observeJob: Job? = null
     private var currentMedia: List<MediaItem> = emptyList()
 
     private val _uiState = MutableStateFlow(PhotoMapUiState())
     val uiState: StateFlow<PhotoMapUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
+                placeNameCache.clear()
+                if (currentMedia.isNotEmpty()) {
+                    loadAndScanMedia(currentMedia, forceRescan = false)
+                } else {
+                    _uiState.update { it.copy(locatedMedia = emptyList()) }
+                }
+            }
+        }
+    }
 
     suspend fun getLocationForMedia(context: Context, item: MediaItem): GeoPoint? {
         return withContext(Dispatchers.IO) {

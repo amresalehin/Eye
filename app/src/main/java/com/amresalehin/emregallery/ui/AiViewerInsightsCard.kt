@@ -48,8 +48,9 @@ fun AiViewerInsightsCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
-    val aiStore = remember(context) { AiMetadataStore.getInstance(context.applicationContext) }
-    val kgStore = remember(context) { KnowledgeGraphStore.getInstance(context.applicationContext) }
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
+    val kgStore = remember(context, restoreVersion) { KnowledgeGraphStore.getInstance(context.applicationContext) }
     val aiClient = remember { CustomAiClient() }
     val aiConfig by prefs.aiConfig.collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -65,7 +66,7 @@ fun AiViewerInsightsCard(
     var showCorrectionDialog by remember(item.uri) { mutableStateOf(false) }
 
 
-    LaunchedEffect(item.uri) {
+    LaunchedEffect(item.uri, restoreVersion) {
         suspend fun loadCached() {
             analysis = withContext(Dispatchers.IO) { aiStore.getAnalysis(item.uri) }
         }
@@ -77,7 +78,7 @@ fun AiViewerInsightsCard(
         }
     }
 
-    LaunchedEffect(item.uri) {
+    LaunchedEffect(item.uri, restoreVersion) {
         suspend fun loadUserOverrides() {
             val snapshot = withContext(Dispatchers.IO) {
                 val muted = kgStore.isMediaMuted(item.uri)

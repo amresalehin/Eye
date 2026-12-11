@@ -1,6 +1,13 @@
 package com.amresalehin.emregallery.backup
 
 import com.amresalehin.emregallery.data.CustomAlbum
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class BackupCategory(
     val id: String,
@@ -159,3 +166,22 @@ class InvalidBackupPassphraseException(cause: Throwable? = null) :
     Exception("Incorrect passphrase or corrupted backup file.", cause)
 class InvalidBackupArchiveException(message: String, cause: Throwable? = null) :
     Exception(message, cause)
+
+/**
+ * Process-wide reactive event bus emitted whenever a backup restore replaces local
+ * intelligence databases or collections. ViewModels, SearchEngine, and Compose screens
+ * observe [restoreVersion] / [restoreCompleted] to drop stale SQLiteOpenHelper instances,
+ * clear in-memory caches, and reload restored data immediately without restarting the app.
+ */
+object BackupRestoreEvents {
+    private val _restoreVersion = MutableStateFlow(0L)
+    val restoreVersion: StateFlow<Long> = _restoreVersion.asStateFlow()
+
+    private val _restoreCompleted = MutableSharedFlow<Set<BackupCategory>>(extraBufferCapacity = 16)
+    val restoreCompleted: SharedFlow<Set<BackupCategory>> = _restoreCompleted.asSharedFlow()
+
+    fun notifyRestoreCompleted(categories: Set<BackupCategory>) {
+        _restoreVersion.update { it + 1L }
+        _restoreCompleted.tryEmit(categories)
+    }
+}

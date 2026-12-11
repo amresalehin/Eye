@@ -14,9 +14,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
-import javax.crypto.CipherOutputStream
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -51,10 +50,12 @@ object IntelligenceBackupCrypto {
     private const val SALT_BYTES = 16
     private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
+    private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
     private const val BUFFER_BYTES = 64 * 1024
 
     fun isEncryptedFile(file: File): Boolean {
-        if (!file.isFile || file.length() < MAGIC_HEADER_V2.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES) {
+        val minEnvelopeSize = MAGIC_HEADER_V2.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES
+        if (!file.isFile || file.length() < minEnvelopeSize) {
             return false
         }
         return runCatching {
@@ -104,13 +105,25 @@ object IntelligenceBackupCrypto {
 
         val bufferedOut = BufferedOutputStream(outputStream, BUFFER_BYTES)
         bufferedOut.write(headerBytes)
-        bufferedOut.flush()
 
-        CipherOutputStream(bufferedOut, cipher).use { cipherOut ->
-            BufferedInputStream(FileInputStream(plainZipFile), BUFFER_BYTES).use { plainIn ->
-                plainIn.copyTo(cipherOut, BUFFER_BYTES)
+        // Stream explicitly through cipher.update / cipher.doFinal instead of CipherOutputStream
+        // so crypto errors are never masked on close().
+        BufferedInputStream(FileInputStream(plainZipFile), BUFFER_BYTES).use { plainIn ->
+            val buffer = ByteArray(BUFFER_BYTES)
+            while (true) {
+                val read = plainIn.read(buffer)
+                if (read == -1) break
+                val encryptedChunk = cipher.update(buffer, 0, read)
+                if (encryptedChunk != null && encryptedChunk.isNotEmpty()) {
+                    bufferedOut.write(encryptedChunk)
+                }
+            }
+            val finalChunk = cipher.doFinal()
+            if (finalChunk != null && finalChunk.isNotEmpty()) {
+                bufferedOut.write(finalChunk)
             }
         }
+        bufferedOut.flush()
     }
 
     fun decryptFileToFile(
@@ -119,6 +132,11 @@ object IntelligenceBackupCrypto {
         passphrase: CharArray
     ) {
         if (passphrase.isEmpty()) throw BackupPassphraseRequiredException()
+
+        val minEncryptedSize = MAGIC_HEADER_V2.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES + GCM_TAG_BYTES
+        if (!encryptedFile.isFile || encryptedFile.length() < minEncryptedSize) {
+            throw InvalidBackupArchiveException("Backup archive is truncated or corrupted.")
+        }
 
         try {
             BufferedInputStream(FileInputStream(encryptedFile), BUFFER_BYTES).use { bufferedIn ->
@@ -150,10 +168,24 @@ object IntelligenceBackupCrypto {
                     cipher.updateAAD(buildHeaderBytes(magic, flags, iterations, salt, iv))
                 }
 
+                // Stream directly via cipher.update + cipher.doFinal so AEADBadTagException is
+                // always thrown deterministically on every Android API level (26+), avoiding
+                // CipherInputStream's silent EOF swallowing on older Conscrypt builds.
                 BufferedOutputStream(FileOutputStream(destPlainZipFile), BUFFER_BYTES).use { out ->
-                    CipherInputStream(bufferedIn, cipher).use { cipherIn ->
-                        cipherIn.copyTo(out, BUFFER_BYTES)
+                    val buffer = ByteArray(BUFFER_BYTES)
+                    while (true) {
+                        val read = bufferedIn.read(buffer)
+                        if (read == -1) break
+                        val decryptedChunk = cipher.update(buffer, 0, read)
+                        if (decryptedChunk != null && decryptedChunk.isNotEmpty()) {
+                            out.write(decryptedChunk)
+                        }
                     }
+                    val finalChunk = cipher.doFinal()
+                    if (finalChunk != null && finalChunk.isNotEmpty()) {
+                        out.write(finalChunk)
+                    }
+                    out.flush()
                 }
             }
         } catch (e: BackupPassphraseRequiredException) {
@@ -171,27 +203,35 @@ object IntelligenceBackupCrypto {
                 throw InvalidBackupArchiveException("Backup archive is truncated or corrupted.", t)
             }
             if (t is IOException) {
-                throw InvalidBackupArchiveException("I/O error while decrypting backup archive: ${t.localizedMessage ?: "storage error"}", t)
+                throw InvalidBackupArchiveException(
+                    "I/O error while decrypting backup archive: ${t.localizedMessage ?: "storage error"}",
+                    t
+                )
             }
-            throw InvalidBackupArchiveException("Failed to decrypt backup archive: ${t.localizedMessage ?: t.javaClass.simpleName}", t)
+            throw InvalidBackupArchiveException(
+                "Failed to decrypt backup archive: ${t.localizedMessage ?: t.javaClass.simpleName}",
+                t
+            )
         }
     }
 
     private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int): SecretKeySpec {
         val spec = PBEKeySpec(passphrase, salt, iterations, KEY_LENGTH_BITS)
+        var keyBytes: ByteArray? = null
         try {
             val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
-            val keyBytes = factory.generateSecret(spec).encoded
+            keyBytes = factory.generateSecret(spec).encoded
             return SecretKeySpec(keyBytes, "AES")
         } finally {
             spec.clearPassword()
+            keyBytes?.fill(0)
         }
     }
 
     private fun isAuthenticationFailure(t: Throwable): Boolean {
         var cur: Throwable? = t
         while (cur != null) {
-            if (cur is AEADBadTagException) return true
+            if (cur is AEADBadTagException || cur is BadPaddingException) return true
             cur = cur.cause
         }
         return false

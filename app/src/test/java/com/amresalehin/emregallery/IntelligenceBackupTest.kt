@@ -4,9 +4,11 @@ import com.amresalehin.emregallery.backup.*
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
@@ -15,6 +17,11 @@ import java.nio.file.Files
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class IntelligenceBackupTest {
+
+    @Before
+    fun setUp() {
+        BackupRestoreUiController.resetForTests()
+    }
 
     @Test
     fun cryptoRoundTripAndWrongPassphraseRejection() {
@@ -59,6 +66,23 @@ class IntelligenceBackupTest {
                 assertFalse(badDecrypted.exists())
             }
 
+            // Tampered GCM tag must fail authentication deterministically
+            val tampered = File(tempDir, "tampered.emrebak").apply {
+                val bytes = encrypted.readBytes()
+                bytes[bytes.lastIndex] = (bytes[bytes.lastIndex].toInt() xor 0xFF).toByte()
+                writeBytes(bytes)
+            }
+            try {
+                IntelligenceBackupCrypto.decryptFileToFile(
+                    encryptedFile = tampered,
+                    destPlainZipFile = badDecrypted,
+                    passphrase = "correct-horse-battery".toCharArray()
+                )
+                fail("Expected InvalidBackupPassphraseException for tampered ciphertext")
+            } catch (_: InvalidBackupPassphraseException) {
+                assertFalse(badDecrypted.exists())
+            }
+
             // Blank passphrase must throw BackupPassphraseRequiredException
             try {
                 IntelligenceBackupCrypto.decryptFileToFile(
@@ -88,6 +112,82 @@ class IntelligenceBackupTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun uiControllerGuardsDoublePickerLaunchAndPreservesExportOptions() {
+        val ctx = RuntimeEnvironment.getApplication()
+        BackupRestoreUiController.toggleSelectAllExportCategories()
+        assertTrue(BackupRestoreUiController.uiState.value.selectedExportCategories.isEmpty())
+        assertFalse(BackupRestoreUiController.prepareExportPicker("", ""))
+
+        BackupRestoreUiController.toggleExportCategory(BackupCategory.COLLECTIONS)
+        BackupRestoreUiController.setEncryptBackup(true)
+
+        // Short or mismatched passphrase must be rejected
+        assertFalse(BackupRestoreUiController.prepareExportPicker("abc", "abc"))
+        assertFalse(BackupRestoreUiController.prepareExportPicker("abcd", "abce"))
+
+        // Valid encrypted export captures snapshot and blocks concurrent second launch
+        assertTrue(BackupRestoreUiController.prepareExportPicker("secret-pass", "secret-pass"))
+        assertTrue(BackupRestoreUiController.uiState.value.isLaunchingPicker)
+        assertEquals(
+            setOf(BackupCategory.COLLECTIONS),
+            BackupRestoreUiController.uiState.value.pendingExportRequest?.categories
+        )
+        assertEquals(
+            "secret-pass",
+            BackupRestoreUiController.uiState.value.pendingExportRequest?.passphrase
+        )
+        assertFalse(BackupRestoreUiController.prepareExportPicker("secret-pass", "secret-pass"))
+        assertFalse(BackupRestoreUiController.prepareImportPicker())
+
+        // Cancelling the SAF picker clears launching flag and pending request
+        BackupRestoreUiController.onExportPickerResult(ctx, uri = null, media = emptyList())
+        assertFalse(BackupRestoreUiController.uiState.value.isLaunchingPicker)
+        assertNull(BackupRestoreUiController.uiState.value.pendingExportRequest)
+
+        // Picker launch failure surfaces error and clears lock
+        assertTrue(BackupRestoreUiController.prepareImportPicker())
+        BackupRestoreUiController.onPickerLaunchFailed("No file manager")
+        assertFalse(BackupRestoreUiController.uiState.value.isLaunchingPicker)
+        assertEquals("No file manager", BackupRestoreUiController.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun uiControllerFormatsCollectionsOnlyRestoreMessageCleanly() {
+        val collectionsOnly = BackupRestoreResult(
+            restoredCategories = setOf(BackupCategory.COLLECTIONS),
+            restoredDatabaseCount = 0,
+            collectionsRestored = true,
+            exactMatches = 12,
+            remappedMatches = 3,
+            unmatchedCount = 1
+        )
+        assertEquals(
+            "Restored albums & curation · 12 matched · 3 remapped · 1 unmatched",
+            BackupRestoreUiController.formatRestoreSuccessMessage(collectionsOnly)
+        )
+
+        val dbsAndCollections = BackupRestoreResult(
+            restoredCategories = setOf(BackupCategory.COLLECTIONS, BackupCategory.FACES),
+            restoredDatabaseCount = 1,
+            collectionsRestored = true,
+            exactMatches = 5,
+            remappedMatches = 0,
+            unmatchedCount = 0
+        )
+        assertEquals(
+            "Restored 1 database & curation · 5 matched",
+            BackupRestoreUiController.formatRestoreSuccessMessage(dbsAndCollections)
+        )
+    }
+
+    @Test
+    fun backupRestoreEventsIncrementsVersionForAllCallSites() {
+        val before = BackupRestoreEvents.restoreVersion.value
+        BackupRestoreEvents.notifyRestoreCompleted(setOf(BackupCategory.FACES, BackupCategory.SEMANTIC))
+        assertEquals(before + 1L, BackupRestoreEvents.restoreVersion.value)
     }
 
     @Test

@@ -66,7 +66,8 @@ fun IndexingStatusScreen(
         true
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val faceStore = remember { FaceClusterStore.getInstance(context.applicationContext) }
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
 
     var activeTargetEngineId by remember { mutableStateOf(BuffaloLFaceEngine.ENGINE_ID) }
     var showFaceScanOptions by remember { mutableStateOf(false) }

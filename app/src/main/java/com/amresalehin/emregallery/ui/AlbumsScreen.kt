@@ -91,8 +91,9 @@ fun AlbumsScreen(
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive
     var selectedEngineId by remember { mutableStateOf(FaceRecognitionSettings.getActiveEngine(context)) }
-    val faceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
-    var detectedPeople by remember(selectedEngineId) {
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
+    var detectedPeople by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(faceStore.getCachedVisiblePeople(selectedEngineId).orEmpty())
     }
     var engineMenuExpanded by remember { mutableStateOf(false) }
@@ -103,7 +104,7 @@ fun AlbumsScreen(
     val pullRefreshState = rememberPullToRefreshState()
 
     // Face database reads and update subscriptions are needed only while Albums is visible.
-    LaunchedEffect(isVisible, selectedEngineId) {
+    LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
         suspend fun refreshPeople() {
             detectedPeople = withContext(Dispatchers.IO) {

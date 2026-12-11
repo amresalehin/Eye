@@ -219,7 +219,8 @@ fun PeopleScreen(
     onOpenPersonMedia: ((MediaItem, List<MediaItem>) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val store = remember { FaceClusterStore.getInstance(context.applicationContext) }
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val store = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     val photoByUri = remember(media) { media.associateBy { it.uri } }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -232,7 +233,7 @@ fun PeopleScreen(
         photoByUri.keys.lastOrNull()?.let { hash = hash * 31 + it.hashCode() }
         hash
     }
-    val initialSnapshot = remember(selectedEngineId) { store.getCachedPeopleScreenSnapshot(selectedEngineId) }
+    val initialSnapshot = remember(selectedEngineId, restoreVersion) { store.getCachedPeopleScreenSnapshot(selectedEngineId) }
     var allPeople by remember(selectedEngineId) {
         mutableStateOf(
             initialSnapshot?.people
@@ -292,7 +293,7 @@ fun PeopleScreen(
     var selectedDetailYear by remember(selectedPersonId) { mutableStateOf<Int?>(null) }
     var dataRefreshTick by remember { mutableIntStateOf(0) }
 
-    val locationCache = remember { PhotoMapLocationCache.getInstance(context.applicationContext) }
+    val locationCache = remember(context, restoreVersion) { PhotoMapLocationCache.getInstance(context.applicationContext) }
     var placeByUri by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var isLoadingLocations by remember { mutableStateOf(false) }
 

@@ -54,11 +54,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private val context: Context get() = getApplication()
-    private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
-    private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
-    private val semanticStore = SemanticEmbeddingStore.getInstance(context.applicationContext)
-    private val knowledgeStore = MediaKnowledgeStore.getInstance(context.applicationContext)
-    private val kgStore = KnowledgeGraphStore.getInstance(context.applicationContext)
+    private val faceStore get() = FaceClusterStore.getInstance(context.applicationContext)
+    private val aiStore get() = AiMetadataStore.getInstance(context.applicationContext)
+    private val semanticStore get() = SemanticEmbeddingStore.getInstance(context.applicationContext)
+    private val knowledgeStore get() = MediaKnowledgeStore.getInstance(context.applicationContext)
+    private val kgStore get() = KnowledgeGraphStore.getInstance(context.applicationContext)
     private val aiPrefs = AiPreferencesManager(context.applicationContext)
 
     private val _uiState = MutableStateFlow(buildInitialUiState(application.applicationContext))
@@ -166,6 +166,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     init {
         updateEngineState()
         startServiceMonitoring()
+        viewModelScope.launch {
+            com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
+                updateEngineState()
+                refreshCounts()
+            }
+        }
         viewModelScope.launch {
             aiPrefs.aiConfig.collect { cfg ->
                 val kgCfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)

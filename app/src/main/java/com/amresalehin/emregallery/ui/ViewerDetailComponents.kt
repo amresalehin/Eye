@@ -773,10 +773,11 @@ fun OverviewTabContent(
         buildMetadataRows(item, metadata, localPath)
     }
 
-    val aiStore = remember(context) { AiMetadataStore.getInstance(context.applicationContext) }
-    var aiTitle by remember(item.uri) { mutableStateOf<String?>(null) }
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
+    val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
+    var aiTitle by remember(item.uri, restoreVersion) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(item.uri) {
+    LaunchedEffect(item.uri, restoreVersion) {
         suspend fun loadTitle() {
             aiTitle = withContext(Dispatchers.IO) {
                 aiStore.getAnalysis(item.uri)

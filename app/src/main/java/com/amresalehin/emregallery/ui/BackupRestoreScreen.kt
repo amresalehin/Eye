@@ -1,7 +1,8 @@
 package com.amresalehin.emregallery.ui
 
-import android.net.Uri
+import android.content.ActivityNotFoundException
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,17 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.backup.*
 import com.amresalehin.emregallery.data.MediaItem
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
-
-private enum class BackupOperation {
-    EXPORT,
-    INSPECT,
-    RESTORE
-}
 
 @Composable
 fun BackupRestoreScreen(
@@ -57,133 +53,86 @@ fun BackupRestoreScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val scrollState = rememberScrollState()
 
-    var summary by remember { mutableStateOf(IntelligenceBackupManager.peekCachedLocalSummary()) }
-    var selectedExportCategories by remember { mutableStateOf(BackupCategory.entries.toSet()) }
-    var encryptBackup by remember { mutableStateOf(false) }
+    val uiState by BackupRestoreUiController.uiState.collectAsState()
+    val currentMedia by rememberUpdatedState(media)
+    val currentOnRestoreComplete by rememberUpdatedState(onRestoreComplete)
+
+    // Keep sensitive passphrase inputs in transient UI state rather than SavedState Bundle;
+    // active export passphrases are captured in BackupRestoreUiController before SAF launches.
     var exportPassphrase by remember { mutableStateOf("") }
     var exportPassphraseConfirm by remember { mutableStateOf("") }
     var showExportPassphrase by remember { mutableStateOf(false) }
 
-    var activeOperation by remember { mutableStateOf<BackupOperation?>(null) }
-    var progress by remember { mutableStateOf<BackupProgress?>(null) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    // Pending restore state
-    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingRestorePassphrase by remember { mutableStateOf<String?>(null) }
-    var pendingPreview by remember { mutableStateOf<BackupPreview?>(null) }
-    var pendingRestoreCategories by remember { mutableStateOf(BackupCategory.entries.toSet()) }
-    var pendingRestoreMode by remember { mutableStateOf(RestoreMode.REPLACE) }
-
-    // Passphrase prompt dialog state (when inspecting an encrypted archive)
-    var showPassphrasePrompt by remember { mutableStateOf(false) }
     var restorePassphraseInput by remember { mutableStateOf("") }
     var showRestorePassphrase by remember { mutableStateOf(false) }
-    var passphrasePromptError by remember { mutableStateOf<String?>(null) }
 
-    fun refreshSummary() {
-        scope.launch {
-            val fresh = runCatching { IntelligenceBackupManager.inspectLocalSummary(context) }.getOrNull()
-            if (fresh != null && fresh != summary) {
-                summary = fresh
-            }
+    LaunchedEffect(Unit) {
+        BackupRestoreUiController.refreshSummary(context)
+    }
+
+    // Clear sensitive restore passphrase input whenever the passphrase prompt closes.
+    LaunchedEffect(uiState.showPassphrasePrompt) {
+        if (!uiState.showPassphrasePrompt) {
+            restorePassphraseInput = ""
+            showRestorePassphrase = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        refreshSummary()
+    // Scroll feedback banner into view when a new status or error message appears.
+    LaunchedEffect(uiState.statusMessage, uiState.errorMessage) {
+        if (uiState.statusMessage != null || uiState.errorMessage != null) {
+            scrollState.animateScrollTo(0)
+        }
     }
 
-    val isBusy = progress != null
-    val isExporting = activeOperation == BackupOperation.EXPORT && progress != null
-    val isRestoring = (activeOperation == BackupOperation.INSPECT || activeOperation == BackupOperation.RESTORE) && progress != null
+    val summary = uiState.summary
+    val selectedExportCategories = uiState.selectedExportCategories
+    val encryptBackup = uiState.encryptBackup
+    val progress = uiState.progress
+    val isBusy = uiState.isBusy
+    val isExporting = uiState.isExporting
+    val isInspecting = uiState.isInspecting
+    val isRestoring = uiState.isRestoring
+    val controlsEnabled = !isBusy && !uiState.isLaunchingPicker
     val allCategoriesSelected = selectedExportCategories.size == BackupCategory.entries.size
 
+    // Block system back gestures while an export, inspection, or restore is in progress
+    // so it matches the disabled floating Back button.
+    BackHandler(enabled = isBusy) { /* Intentionally blocked while operation runs */ }
+
+    val passphraseTooShort = encryptBackup &&
+        exportPassphrase.isNotEmpty() &&
+        exportPassphrase.length < 4
     val passphraseMismatch = encryptBackup &&
         exportPassphraseConfirm.isNotEmpty() &&
         exportPassphrase != exportPassphraseConfirm
-    val canExport = !isBusy &&
+    val canExport = controlsEnabled &&
         selectedExportCategories.isNotEmpty() &&
         (!encryptBackup || (exportPassphrase.length >= 4 && exportPassphrase == exportPassphraseConfirm))
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
         keyboardController?.hide()
-        errorMessage = null
-        statusMessage = null
-        activeOperation = BackupOperation.EXPORT
-        scope.launch {
-            try {
-                val result = IntelligenceBackupManager.exportBackup(
-                    context = context,
-                    outputUri = uri,
-                    currentMedia = media,
-                    options = BackupOptions(
-                        categories = selectedExportCategories,
-                        passphrase = if (encryptBackup) exportPassphrase else null
-                    ),
-                    onProgress = { progress = it }
-                )
-                val sizeText = Formatter.formatShortFileSize(context, result.bytesWritten)
-                val lockNote = if (result.encrypted) " · Encrypted" else ""
-                statusMessage = "Exported $sizeText$lockNote · ${pluralize(result.databaseCount, "database")} · ${pluralize(result.fingerprintedMediaCount, "media link")}"
-                if (encryptBackup) {
-                    exportPassphrase = ""
-                    exportPassphraseConfirm = ""
-                }
-            } catch (t: Throwable) {
-                errorMessage = t.message ?: "Failed to export backup."
-            } finally {
-                progress = null
-                activeOperation = null
+        BackupRestoreUiController.onExportPickerResult(
+            context = context,
+            uri = uri,
+            media = currentMedia,
+            onEncryptedExportSucceeded = {
+                exportPassphrase = ""
+                exportPassphraseConfirm = ""
+                showExportPassphrase = false
             }
-        }
-    }
-
-    fun inspectPickedBackup(uri: Uri, passphrase: String?) {
-        errorMessage = null
-        statusMessage = null
-        passphrasePromptError = null
-        activeOperation = BackupOperation.INSPECT
-        scope.launch {
-            progress = BackupProgress("Inspecting backup…", 0.35f)
-            try {
-                val preview = IntelligenceBackupManager.inspectBackupFile(context, uri, passphrase)
-                pendingRestoreUri = uri
-                pendingRestorePassphrase = passphrase
-                pendingPreview = preview
-                pendingRestoreCategories = preview.manifest.categories
-                    .mapNotNull { BackupCategory.fromId(it) }
-                    .toSet()
-                showPassphrasePrompt = false
-                restorePassphraseInput = ""
-            } catch (_: BackupPassphraseRequiredException) {
-                pendingRestoreUri = uri
-                showPassphrasePrompt = true
-            } catch (e: InvalidBackupPassphraseException) {
-                pendingRestoreUri = uri
-                showPassphrasePrompt = true
-                passphrasePromptError = e.message ?: "Incorrect passphrase."
-            } catch (t: Throwable) {
-                errorMessage = t.message ?: "Could not read backup file."
-            } finally {
-                progress = null
-                activeOperation = null
-            }
-        }
+        )
     }
 
     val openBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        inspectPickedBackup(uri, passphrase = null)
+        BackupRestoreUiController.onImportPickerResult(context = context, uri = uri)
     }
 
     // Match IndexingStatusScreen & AiSettingsScreen surface tokens
@@ -205,10 +154,10 @@ fun BackupRestoreScreen(
             selectedExportCategories.sumOf { cat -> s.databaseSizeByCategory[cat] ?: 0L }
         }
     }
-    val backupHeaderSubtitle = remember(summary, selectedExportCategories, allCategoriesSelected, selectedBytes) {
+    val backupHeaderSubtitle = remember(summary, uiState.isRefreshingSummary, selectedExportCategories, allCategoriesSelected, selectedBytes) {
         val s = summary
         when {
-            s == null -> ""
+            s == null -> if (uiState.isRefreshingSummary) "Calculating…" else ""
             allCategoriesSelected -> Formatter.formatShortFileSize(context, s.totalDatabaseBytes)
             selectedExportCategories.isEmpty() -> "0 selected"
             else -> "${selectedExportCategories.size} of ${BackupCategory.entries.size} · ${Formatter.formatShortFileSize(context, selectedBytes ?: 0L)}"
@@ -223,7 +172,7 @@ fun BackupRestoreScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -231,9 +180,9 @@ fun BackupRestoreScreen(
             Spacer(Modifier.height(56.dp))
 
             // Dismissible completion or error feedback card
-            AnimatedVisibility(visible = statusMessage != null || errorMessage != null) {
-                val isError = errorMessage != null
-                val message = errorMessage ?: statusMessage.orEmpty()
+            AnimatedVisibility(visible = uiState.statusMessage != null || uiState.errorMessage != null) {
+                val isError = uiState.errorMessage != null
+                val message = uiState.errorMessage ?: uiState.statusMessage.orEmpty()
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
@@ -274,10 +223,7 @@ fun BackupRestoreScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = {
-                                statusMessage = null
-                                errorMessage = null
-                            },
+                            onClick = { BackupRestoreUiController.dismissFeedback() },
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
@@ -361,8 +307,21 @@ fun BackupRestoreScreen(
                             enabled = canExport,
                             onClick = {
                                 keyboardController?.hide()
+                                if (!BackupRestoreUiController.prepareExportPicker(exportPassphrase, exportPassphraseConfirm)) {
+                                    return@BackupActionCornerPill
+                                }
                                 val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                                createBackupLauncher.launch("emre-gallery-backup-$stamp.emrebak")
+                                try {
+                                    createBackupLauncher.launch("emre-gallery-backup-$stamp.emrebak")
+                                } catch (_: ActivityNotFoundException) {
+                                    BackupRestoreUiController.onPickerLaunchFailed(
+                                        "No file manager is available to save backup files."
+                                    )
+                                } catch (_: SecurityException) {
+                                    BackupRestoreUiController.onPickerLaunchFailed(
+                                        "Storage access was denied by the system file picker."
+                                    )
+                                }
                             },
                             testTag = "backup_export_pill"
                         )
@@ -430,12 +389,8 @@ fun BackupRestoreScreen(
                                 modifier = Modifier
                                     .height(34.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = !isBusy) {
-                                        selectedExportCategories = if (allCategoriesSelected) {
-                                            emptySet()
-                                        } else {
-                                            BackupCategory.entries.toSet()
-                                        }
+                                    .clickable(enabled = controlsEnabled) {
+                                        BackupRestoreUiController.toggleSelectAllExportCategories()
                                     }
                                     .testTag("backup_select_all_pill")
                             ) {
@@ -470,12 +425,8 @@ fun BackupRestoreScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable(enabled = !isBusy) {
-                                            selectedExportCategories = if (checked) {
-                                                selectedExportCategories - category
-                                            } else {
-                                                selectedExportCategories + category
-                                            }
+                                        .clickable(enabled = controlsEnabled) {
+                                            BackupRestoreUiController.toggleExportCategory(category)
                                         }
                                         .padding(horizontal = 4.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -535,12 +486,13 @@ fun BackupRestoreScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable(enabled = !isBusy) {
+                                .clickable(enabled = controlsEnabled) {
                                     val next = !encryptBackup
-                                    encryptBackup = next
+                                    BackupRestoreUiController.setEncryptBackup(next)
                                     if (!next) {
                                         exportPassphrase = ""
                                         exportPassphraseConfirm = ""
+                                        showExportPassphrase = false
                                     }
                                 }
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -568,13 +520,14 @@ fun BackupRestoreScreen(
                             Switch(
                                 checked = encryptBackup,
                                 onCheckedChange = { enabled ->
-                                    encryptBackup = enabled
+                                    BackupRestoreUiController.setEncryptBackup(enabled)
                                     if (!enabled) {
                                         exportPassphrase = ""
                                         exportPassphraseConfirm = ""
+                                        showExportPassphrase = false
                                     }
                                 },
-                                enabled = !isBusy
+                                enabled = controlsEnabled
                             )
                         }
 
@@ -588,9 +541,17 @@ fun BackupRestoreScreen(
                                     onValueChange = { exportPassphrase = it },
                                     label = { Text("Passphrase (min 4 characters)") },
                                     singleLine = true,
-                                    enabled = !isBusy,
+                                    enabled = controlsEnabled,
+                                    isError = passphraseTooShort,
+                                    supportingText = if (passphraseTooShort) {
+                                        { Text("At least 4 characters required") }
+                                    } else null,
                                     shape = RoundedCornerShape(14.dp),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Next
+                                    ),
                                     visualTransformation = if (showExportPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
                                     trailingIcon = {
                                         IconButton(onClick = { showExportPassphrase = !showExportPassphrase }) {
@@ -607,10 +568,17 @@ fun BackupRestoreScreen(
                                     onValueChange = { exportPassphraseConfirm = it },
                                     label = { Text("Confirm passphrase") },
                                     singleLine = true,
-                                    enabled = !isBusy,
+                                    enabled = controlsEnabled,
                                     isError = passphraseMismatch,
                                     shape = RoundedCornerShape(14.dp),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = { keyboardController?.hide() }
+                                    ),
                                     supportingText = if (passphraseMismatch) {
                                         { Text("Passphrases do not match") }
                                     } else null,
@@ -684,8 +652,24 @@ fun BackupRestoreScreen(
                             label = if (isRestoring) "${(restoreProgress * 100f).roundToInt()}%" else "Import",
                             icon = Icons.Default.FolderOpen,
                             isActive = isRestoring,
-                            enabled = !isBusy,
-                            onClick = { openBackupLauncher.launch(arrayOf("*/*")) },
+                            enabled = controlsEnabled,
+                            onClick = {
+                                keyboardController?.hide()
+                                if (!BackupRestoreUiController.prepareImportPicker()) {
+                                    return@BackupActionCornerPill
+                                }
+                                try {
+                                    openBackupLauncher.launch(arrayOf("*/*"))
+                                } catch (_: ActivityNotFoundException) {
+                                    BackupRestoreUiController.onPickerLaunchFailed(
+                                        "No file manager is available to choose a backup file."
+                                    )
+                                } catch (_: SecurityException) {
+                                    BackupRestoreUiController.onPickerLaunchFailed(
+                                        "Storage access was denied by the system file picker."
+                                    )
+                                }
+                            },
                             testTag = "restore_choose_file_pill"
                         )
                     }
@@ -746,8 +730,8 @@ fun BackupRestoreScreen(
             }
 
             Surface(
-                onClick = { refreshSummary() },
-                enabled = !isBusy,
+                onClick = { BackupRestoreUiController.refreshSummary(context) },
+                enabled = !isBusy && !uiState.isRefreshingSummary,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
@@ -758,25 +742,46 @@ fun BackupRestoreScreen(
                     .testTag("backup_restore_refresh_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh storage summary",
-                        tint = if (!isBusy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (uiState.isRefreshingSummary) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh storage summary",
+                            tint = if (!isBusy) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
     }
 
     // Passphrase Prompt Dialog for encrypted restore archives
-    if (showPassphrasePrompt && pendingRestoreUri != null) {
+    val passphraseUri = uiState.pendingRestoreUri
+    if (uiState.showPassphrasePrompt && passphraseUri != null) {
+        val submitPassphrase = {
+            if (restorePassphraseInput.isNotEmpty() && !isBusy) {
+                keyboardController?.hide()
+                BackupRestoreUiController.inspectPickedBackup(
+                    context = context,
+                    uri = passphraseUri,
+                    passphrase = restorePassphraseInput,
+                    onUnlocked = {
+                        restorePassphraseInput = ""
+                        showRestorePassphrase = false
+                    }
+                )
+            }
+        }
         AlertDialog(
             onDismissRequest = {
                 if (!isBusy) {
-                    showPassphrasePrompt = false
-                    restorePassphraseInput = ""
-                    passphrasePromptError = null
+                    BackupRestoreUiController.dismissPassphrasePrompt()
                 }
             },
             icon = { Icon(Icons.Default.Key, contentDescription = null) },
@@ -787,16 +792,30 @@ fun BackupRestoreScreen(
                         value = restorePassphraseInput,
                         onValueChange = {
                             restorePassphraseInput = it
-                            passphrasePromptError = null
+                            if (uiState.passphrasePromptError != null) {
+                                BackupRestoreUiController.clearPassphrasePromptError()
+                            }
                         },
                         label = { Text("Passphrase") },
                         singleLine = true,
+                        enabled = !isBusy,
                         shape = RoundedCornerShape(14.dp),
-                        isError = passphrasePromptError != null,
-                        supportingText = passphrasePromptError?.let { msg -> { Text(msg) } },
+                        isError = uiState.passphrasePromptError != null,
+                        supportingText = uiState.passphrasePromptError?.let { msg -> { Text(msg) } },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { submitPassphrase() }
+                        ),
                         visualTransformation = if (showRestorePassphrase) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            IconButton(onClick = { showRestorePassphrase = !showRestorePassphrase }) {
+                            IconButton(
+                                onClick = { showRestorePassphrase = !showRestorePassphrase },
+                                enabled = !isBusy
+                            ) {
                                 Icon(
                                     imageVector = if (showRestorePassphrase) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                     contentDescription = "Toggle passphrase visibility"
@@ -810,23 +829,24 @@ fun BackupRestoreScreen(
             confirmButton = {
                 TextButton(
                     enabled = restorePassphraseInput.isNotEmpty() && !isBusy,
-                    onClick = {
-                        pendingRestoreUri?.let { uri ->
-                            inspectPickedBackup(uri, restorePassphraseInput)
-                        }
-                    }
+                    onClick = submitPassphrase
                 ) {
-                    Text("Unlock")
+                    if (isInspecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Unlocking…")
+                    } else {
+                        Text("Unlock")
+                    }
                 }
             },
             dismissButton = {
                 TextButton(
                     enabled = !isBusy,
-                    onClick = {
-                        showPassphrasePrompt = false
-                        restorePassphraseInput = ""
-                        passphrasePromptError = null
-                    }
+                    onClick = { BackupRestoreUiController.dismissPassphrasePrompt() }
                 ) {
                     Text("Cancel")
                 }
@@ -835,8 +855,8 @@ fun BackupRestoreScreen(
     }
 
     // Backup Preview & Confirmation Dialog
-    val preview = pendingPreview
-    val restoreUri = pendingRestoreUri
+    val preview = uiState.pendingPreview
+    val restoreUri = uiState.pendingRestoreUri
     if (preview != null && restoreUri != null) {
         val dateText = remember(preview.manifest.createdAtMillis) {
             if (preview.manifest.createdAtMillis > 0L) {
@@ -851,8 +871,7 @@ fun BackupRestoreScreen(
         AlertDialog(
             onDismissRequest = {
                 if (!isBusy) {
-                    pendingPreview = null
-                    pendingRestorePassphrase = null
+                    BackupRestoreUiController.dismissRestorePreview()
                 }
             },
             icon = { Icon(Icons.Default.Restore, contentDescription = null) },
@@ -877,17 +896,13 @@ fun BackupRestoreScreen(
                     // Category selector for restore
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         availableCats.forEach { cat ->
-                            val checked = cat in pendingRestoreCategories
+                            val checked = cat in uiState.pendingRestoreCategories
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        pendingRestoreCategories = if (checked) {
-                                            pendingRestoreCategories - cat
-                                        } else {
-                                            pendingRestoreCategories + cat
-                                        }
+                                    .clickable(enabled = !isBusy) {
+                                        BackupRestoreUiController.togglePendingRestoreCategory(cat)
                                     }
                                     .padding(horizontal = 4.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -905,7 +920,7 @@ fun BackupRestoreScreen(
                     }
 
                     // Curation merge vs replace toggle when collections are selected
-                    if (BackupCategory.COLLECTIONS in pendingRestoreCategories) {
+                    if (BackupCategory.COLLECTIONS in uiState.pendingRestoreCategories) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -914,9 +929,10 @@ fun BackupRestoreScreen(
                                 RestoreMode.REPLACE to "Replace",
                                 RestoreMode.MERGE to "Merge"
                             ).forEach { (mode, label) ->
-                                val selected = pendingRestoreMode == mode
+                                val selected = uiState.pendingRestoreMode == mode
                                 Surface(
-                                    onClick = { pendingRestoreMode = mode },
+                                    onClick = { BackupRestoreUiController.setPendingRestoreMode(mode) },
+                                    enabled = !isBusy,
                                     shape = RoundedCornerShape(16.dp),
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.inverseSurface
@@ -960,43 +976,13 @@ fun BackupRestoreScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = pendingRestoreCategories.isNotEmpty() && !isBusy,
+                    enabled = uiState.pendingRestoreCategories.isNotEmpty() && !isBusy,
                     onClick = {
-                        val catsToRestore = pendingRestoreCategories
-                        val modeToUse = pendingRestoreMode
-                        val passToUse = pendingRestorePassphrase
-                        pendingPreview = null
-                        pendingRestorePassphrase = null
-                        errorMessage = null
-                        statusMessage = null
-                        activeOperation = BackupOperation.RESTORE
-                        scope.launch {
-                            try {
-                                val res = IntelligenceBackupManager.restoreBackup(
-                                    context = context,
-                                    inputUri = restoreUri,
-                                    currentMedia = media,
-                                    passphrase = passToUse,
-                                    restoreMode = modeToUse,
-                                    selectedCategories = catsToRestore,
-                                    onProgress = { progress = it }
-                                )
-                                statusMessage = buildString {
-                                    append("Restored ${pluralize(res.restoredDatabaseCount, "database")}")
-                                    if (res.collectionsRestored) append(" & curation")
-                                    append(" · ${res.exactMatches} matched")
-                                    if (res.remappedMatches > 0) append(" · ${res.remappedMatches} remapped")
-                                    if (res.unmatchedCount > 0) append(" · ${res.unmatchedCount} unmatched")
-                                }
-                                refreshSummary()
-                                onRestoreComplete()
-                            } catch (t: Throwable) {
-                                errorMessage = t.message ?: "Restore failed."
-                            } finally {
-                                progress = null
-                                activeOperation = null
-                            }
-                        }
+                        BackupRestoreUiController.startRestore(
+                            context = context,
+                            media = currentMedia,
+                            onRestoreComplete = { currentOnRestoreComplete() }
+                        )
                     }
                 ) {
                     Text("Restore")
@@ -1005,10 +991,7 @@ fun BackupRestoreScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isBusy,
-                    onClick = {
-                        pendingPreview = null
-                        pendingRestorePassphrase = null
-                    }
+                    onClick = { BackupRestoreUiController.dismissRestorePreview() }
                 ) {
                     Text("Cancel")
                 }

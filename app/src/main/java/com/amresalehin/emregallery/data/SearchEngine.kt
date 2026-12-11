@@ -263,15 +263,22 @@ private const val SEARCH_ENGINE_TAG = "SearchEngine"
 
 class SearchEngine(private val context: Context) {
 
-    private val faceStore = FaceClusterStore.getInstance(context.applicationContext)
-    private val locationCache = PhotoMapLocationCache.getInstance(context.applicationContext)
-    private val aiStore = AiMetadataStore.getInstance(context.applicationContext)
-    private val exifCache = ExifMetadataCache.getInstance(context.applicationContext)
-    private val semanticStore = SemanticEmbeddingStore.getInstance(context.applicationContext)
-    private val knowledgeStore = MediaKnowledgeStore.getInstance(context.applicationContext)
-    private val associativeRecall = AssociativeRecallEngine(KnowledgeGraphStore.getInstance(context.applicationContext))
-    private val aiPrefs = AiPreferencesManager(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val faceStore get() = FaceClusterStore.getInstance(appContext)
+    private val locationCache get() = PhotoMapLocationCache.getInstance(appContext)
+    private val aiStore get() = AiMetadataStore.getInstance(appContext)
+    private val exifCache get() = ExifMetadataCache.getInstance(appContext)
+    private val semanticStore get() = SemanticEmbeddingStore.getInstance(appContext)
+    private val knowledgeStore get() = MediaKnowledgeStore.getInstance(appContext)
+    private val associativeRecall get() = AssociativeRecallEngine(KnowledgeGraphStore.getInstance(appContext))
+    private val aiPrefs = AiPreferencesManager(appContext)
     private val aiClient = CustomAiClient()
+
+    companion object {
+        fun clearDiscoveryCache() {
+            lastDiscoveryData = null
+        }
+    }
     /**
      * Builds real discovery sections for State A (Search opened, no query entered).
      * OMIT categories and sections for which the library has no data!

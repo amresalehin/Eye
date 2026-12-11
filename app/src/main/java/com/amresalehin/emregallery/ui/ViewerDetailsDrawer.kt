@@ -340,7 +340,8 @@ fun ViewerDetailsDrawer(
     }
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
-    val faceStore = remember(context) { FaceClusterStore.getInstance(context.applicationContext) }
+    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
+    val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
     val activeEngineId = remember(context) { FaceRecognitionSettings.getActiveEngine(context) }
     var selectedDrawerEngineId by rememberSaveable(activeEngineId) { mutableStateOf(activeEngineId) }

@@ -244,6 +244,13 @@ fun SearchScreen(
         AiStoreEvents.updates.collect { aiUpdateTick++ }
     }
     LaunchedEffect(Unit) {
+        com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
+            ocrIndexTick++
+            aiUpdateTick++
+            faceStoreUpdateTick++
+        }
+    }
+    LaunchedEffect(Unit) {
         val pending = kotlinx.coroutines.flow.MutableStateFlow(0L)
         kotlinx.coroutines.coroutineScope {
             launch {

@@ -101,6 +101,13 @@ internal object KnowledgeOverviewSnapshotCache {
             .putBoolean("ai_configured", counts.aiConfigured)
             .apply()
     }
+
+    fun clear(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+    }
 }
 
 data class KnowledgeUiState(
@@ -135,13 +142,17 @@ data class KnowledgeUiState(
 class KnowledgeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appCtx = application.applicationContext
-    private val store = KnowledgeGraphStore.getInstance(appCtx)
-    private val recallEngine = AssociativeRecallEngine(store)
+    private val store get() = KnowledgeGraphStore.getInstance(appCtx)
+    private val recallEngine get() = AssociativeRecallEngine(store)
     private val aiPrefs = AiPreferencesManager(appCtx)
 
     companion object {
         @Volatile
         private var lastLoadedState: KnowledgeUiState? = null
+
+        fun clearCachedState() {
+            lastLoadedState = null
+        }
     }
 
     private fun buildInitialUiState(): KnowledgeUiState {

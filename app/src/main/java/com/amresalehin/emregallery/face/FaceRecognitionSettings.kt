@@ -23,8 +23,33 @@ object FaceRecognitionSettings {
     const val KEY_ENTE_RECOGNITION_DISTANCE = "ente_recognition_distance"
     const val KEY_ENTE_MIN_GROUP_FACES = "ente_min_group_faces"
 
+    const val KEY_AUTO_PET_RECOGNITION = "auto_pet_recognition_enabled"
+    const val KEY_VIDEO_RECOGNITION = "video_recognition_enabled"
+    const val KEY_CONTEXTUAL_INTELLIGENCE = "contextual_intelligence_enabled"
+
     fun preferences(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun isAutoPetRecognitionEnabled(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_AUTO_PET_RECOGNITION, true)
+
+    fun setAutoPetRecognitionEnabled(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(KEY_AUTO_PET_RECOGNITION, enabled).apply()
+    }
+
+    fun isVideoRecognitionEnabled(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_VIDEO_RECOGNITION, true)
+
+    fun setVideoRecognitionEnabled(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(KEY_VIDEO_RECOGNITION, enabled).apply()
+    }
+
+    fun isContextualIntelligenceEnabled(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_CONTEXTUAL_INTELLIGENCE, true)
+
+    fun setContextualIntelligenceEnabled(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(KEY_CONTEXTUAL_INTELLIGENCE, enabled).apply()
+    }
 
     fun getActiveEngine(context: Context): String {
         return preferences(context).getString(KEY_ACTIVE_ENGINE, BuffaloLFaceEngine.ENGINE_ID)

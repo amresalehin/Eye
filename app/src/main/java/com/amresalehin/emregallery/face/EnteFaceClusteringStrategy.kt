@@ -128,24 +128,98 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                 }
             }
 
-            // 3. Load user-assigned person names, hidden flags, and covers
+            // 3. Load full person metadata (v5/v6 columns preserved across recluster),
+            // privacy flags (allow_recognition), and pet isolation (entity_type = 'pet').
+            data class PreservedPersonMeta(
+                val name: String,
+                val isHidden: Int,
+                val coverMediaUri: String?,
+                val coverFaceId: String?,
+                val isPinned: Int,
+                val isMe: Int,
+                val isPet: Int,
+                val entityType: String,
+                val petSpecies: String,
+                val autoDetectedPet: Int,
+                val petConfidence: Float,
+                val showLess: Int,
+                val allowRecognition: Int,
+                val allowMemories: Int,
+                val allowSearch: Int,
+                val relationship: String,
+                val aliases: String,
+                val birthday: String,
+                val createdAt: Long
+            )
+
+            val preservedPeopleMeta = mutableMapOf<String, PreservedPersonMeta>()
             val userNamedPeople = mutableMapOf<String, String>()
             val hiddenPeople = mutableSetOf<String>()
             val userCoverMedia = mutableMapOf<String, String>()
             val lockedPeople = mutableSetOf<String>()
+            val recognitionDisabledOrPetPeople = mutableSetOf<String>()
 
-            db.rawQuery("SELECT id, name, is_hidden, cover_media_uri FROM people WHERE engine_id=?", arrayOf(engineId)).use { cursor ->
+            db.rawQuery(
+                """SELECT id, name, is_hidden, cover_media_uri, cover_face_id,
+                          is_pinned, is_me, is_pet, entity_type, pet_species, auto_detected_pet, pet_confidence,
+                          show_less, allow_recognition, allow_memories, allow_search,
+                          relationship, aliases, birthday, created_at
+                   FROM people WHERE engine_id=?""",
+                arrayOf(engineId)
+            ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(0)
                     val name = cursor.getString(1).orEmpty()
-                    val hidden = cursor.getInt(2) == 1
+                    val hidden = cursor.getInt(2)
                     val cover = if (cursor.isNull(3)) null else cursor.getString(3)
+                    val coverFaceId = if (cursor.isNull(4)) null else cursor.getString(4)
+                    val isPinned = if (cursor.isNull(5)) 0 else cursor.getInt(5)
+                    val isMe = if (cursor.isNull(6)) 0 else cursor.getInt(6)
+                    val isPet = if (cursor.isNull(7)) 0 else cursor.getInt(7)
+                    val entityType = if (cursor.isNull(8)) "human" else cursor.getString(8).orEmpty().ifBlank { "human" }
+                    val petSpecies = if (cursor.isNull(9)) "" else cursor.getString(9).orEmpty()
+                    val autoDetectedPet = if (cursor.isNull(10)) 0 else cursor.getInt(10)
+                    val petConfidence = if (cursor.isNull(11)) 0f else cursor.getFloat(11)
+                    val showLess = if (cursor.isNull(12)) 0 else cursor.getInt(12)
+                    val allowRecognition = if (cursor.isNull(13)) 1 else cursor.getInt(13)
+                    val allowMemories = if (cursor.isNull(14)) 1 else cursor.getInt(14)
+                    val allowSearch = if (cursor.isNull(15)) 1 else cursor.getInt(15)
+                    val relationship = if (cursor.isNull(16)) "" else cursor.getString(16).orEmpty()
+                    val aliases = if (cursor.isNull(17)) "" else cursor.getString(17).orEmpty()
+                    val birthday = if (cursor.isNull(18)) "" else cursor.getString(18).orEmpty()
+                    val createdAt = if (cursor.isNull(19)) System.currentTimeMillis() else cursor.getLong(19)
+
+                    preservedPeopleMeta[id] = PreservedPersonMeta(
+                        name = name,
+                        isHidden = hidden,
+                        coverMediaUri = cover,
+                        coverFaceId = coverFaceId,
+                        isPinned = isPinned,
+                        isMe = isMe,
+                        isPet = isPet,
+                        entityType = entityType,
+                        petSpecies = petSpecies,
+                        autoDetectedPet = autoDetectedPet,
+                        petConfidence = petConfidence,
+                        showLess = showLess,
+                        allowRecognition = allowRecognition,
+                        allowMemories = allowMemories,
+                        allowSearch = allowSearch,
+                        relationship = relationship,
+                        aliases = aliases,
+                        birthday = birthday,
+                        createdAt = createdAt
+                    )
                     if (name.isNotBlank() && !name.equals("Unknown", ignoreCase = true)) {
                         userNamedPeople[id] = name
                         lockedPeople.add(id)
                     }
-                    if (hidden) {
+                    if (hidden == 1) {
                         hiddenPeople.add(id)
+                        lockedPeople.add(id)
+                    }
+                    if (allowRecognition == 0 || entityType.equals("pet", ignoreCase = true)) {
+                        recognitionDisabledOrPetPeople.add(id)
                         lockedPeople.add(id)
                     }
                     if (!cover.isNullOrBlank()) {
@@ -215,11 +289,18 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
 
             // 5. Linear Incremental Pass on remaining faces in chronological order
             val suggestionsToInsert = mutableListOf<ContentValues>()
+            val mediaContexts = store.loadMediaRecognitionContexts(db, engineId)
 
             onProgress(lockedObs.size, observations.size)
             for ((facePosition, face) in fluidObs.withIndex()) {
                 val normEmb = FaceClusterStore.normalize(face.embedding)
                 val excludedForFace = exclusions[face.faceId] ?: emptySet()
+                val faceContext = mediaContexts[face.mediaUri]
+
+                // Dynamic threshold based on face quality:
+                // Lower quality faces require stricter proximity to prevent noise pollution.
+                val qualityScale = (0.75f + 0.25f * face.quality.coerceIn(0f, 1f))
+                val effectiveThresh = maxDistance * qualityScale
 
                 var bestCluster: WorkingCluster? = null
                 var bestDistance = Float.POSITIVE_INFINITY
@@ -227,11 +308,40 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
 
                 for (c in workingClusters) {
                     if (c.personId in excludedForFace) continue
+                    if (c.personId in recognitionDisabledOrPetPeople) continue
 
                     // In Ente pipeline, compare with cluster representative & centroid
                     val distRep = FaceClusterStore.cosineDistance(normEmb, c.representativeEmbedding)
                     val distCentroid = FaceClusterStore.cosineDistance(normEmb, c.centroid)
-                    val effectiveDist = minOf(distRep, distCentroid)
+                    val visualDist = minOf(distRep, distCentroid)
+
+                    // Contextual intelligence: time & location act ONLY as bounded supporting evidence,
+                    // never as proof of identity, and enforce same-photo mutual exclusion.
+                    val candidateCtx = if (faceContext != null) {
+                        val clusterUris = c.faces.mapTo(HashSet(c.faces.size)) { it.mediaUri }
+                        val clusterMediaCtxs = clusterUris.mapNotNull { mediaContexts[it] }
+                        CandidateClusterContext(
+                            clusterId = c.clusterId,
+                            personId = c.personId,
+                            mediaUris = clusterUris,
+                            mediaContexts = clusterMediaCtxs
+                        )
+                    } else {
+                        CandidateClusterContext(
+                            clusterId = c.clusterId,
+                            personId = c.personId,
+                            mediaUris = c.faces.mapTo(HashSet(c.faces.size)) { it.mediaUri },
+                            mediaContexts = emptyList()
+                        )
+                    }
+                    val eval = RecognitionContextScorer.evaluate(
+                        visualDistance = visualDist,
+                        baseThreshold = effectiveThresh,
+                        observationContext = faceContext,
+                        candidate = candidateCtx
+                    )
+                    if (eval.blockedBySamePhotoConflict) continue
+                    val effectiveDist = eval.effectiveDistance
 
                     if (effectiveDist < bestDistance) {
                         secondBestDistance = bestDistance
@@ -241,11 +351,6 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                         secondBestDistance = effectiveDist
                     }
                 }
-
-                // Dynamic threshold based on face quality:
-                // Lower quality faces require stricter proximity to prevent noise pollution.
-                val qualityScale = (0.75f + 0.25f * face.quality.coerceIn(0f, 1f))
-                val effectiveThresh = maxDistance * qualityScale
 
                 val isMatch = bestCluster != null && bestDistance <= effectiveThresh
                 val isAmbiguous = isMatch && ((secondBestDistance - bestDistance) < AMBIGUITY_MARGIN)
@@ -345,17 +450,33 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
             val dim = observations.first().embedding.size
 
             for (c in workingClusters) {
-                val preservedName = userNamedPeople[c.personId].orEmpty()
-                val isHidden = if (hiddenPeople.contains(c.personId)) 1 else 0
-                val coverMedia = userCoverMedia[c.personId] ?: (c.faces.maxByOrNull { it.quality }?.mediaUri ?: c.faces.first().mediaUri)
+                val preserved = preservedPeopleMeta[c.personId]
+                val preservedName = userNamedPeople[c.personId] ?: preserved?.name.orEmpty()
+                val isHidden = preserved?.isHidden ?: if (hiddenPeople.contains(c.personId)) 1 else 0
+                val coverMedia = userCoverMedia[c.personId] ?: preserved?.coverMediaUri ?: (c.faces.maxByOrNull { it.quality }?.mediaUri ?: c.faces.first().mediaUri)
 
                 val personVals = ContentValues().apply {
                     put("id", c.personId)
                     put("name", preservedName)
                     put("cover_media_uri", coverMedia)
+                    put("cover_face_id", preserved?.coverFaceId)
                     put("is_hidden", isHidden)
+                    put("is_pinned", preserved?.isPinned ?: 0)
+                    put("is_me", preserved?.isMe ?: 0)
+                    put("is_pet", preserved?.isPet ?: 0)
+                    put("entity_type", preserved?.entityType ?: "human")
+                    put("pet_species", preserved?.petSpecies ?: "")
+                    put("auto_detected_pet", preserved?.autoDetectedPet ?: 0)
+                    put("pet_confidence", preserved?.petConfidence ?: 0f)
+                    put("show_less", preserved?.showLess ?: 0)
+                    put("allow_recognition", preserved?.allowRecognition ?: 1)
+                    put("allow_memories", preserved?.allowMemories ?: 1)
+                    put("allow_search", preserved?.allowSearch ?: 1)
+                    put("relationship", preserved?.relationship ?: "")
+                    put("aliases", preserved?.aliases ?: "")
+                    put("birthday", preserved?.birthday ?: "")
                     put("engine_id", engineId)
-                    put("created_at", now)
+                    put("created_at", preserved?.createdAt ?: now)
                     put("updated_at", now)
                 }
                 db.insertWithOnConflict("people", null, personVals, SQLiteDatabase.CONFLICT_REPLACE)

@@ -390,21 +390,20 @@ class SearchEngine(private val context: Context) {
         faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): DiscoveryData = withContext(Dispatchers.IO) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
-        val photoMedia = nonTrashMedia.filterNot { it.isVideo }.distinctBy { it.uri }
-        // Photo counts are optional display metadata only; they never determine
+        val indexableMedia = nonTrashMedia.distinctBy { it.uri }
+        // Photo/video counts are optional display metadata only; they never determine
         // whether a face-card person is included in Search discovery.
         val personPhotoCounts = runCatching {
-            faceStore.personMediaIndex(faceEngineId, photoMedia.map { it.uri })
+            faceStore.personMediaIndex(faceEngineId, indexableMedia.map { it.uri })
         }.onFailure { error ->
             Log.w(SEARCH_ENGINE_TAG, "Unable to calculate optional People photo counts", error)
         }.getOrDefault(emptyMap())
 
-        // Use the exact people source used by AlbumsScreen's face card. That card
-        // displays FaceClusterStore.personSummaries() directly; Search must not add
-        // a media-index eligibility requirement or a stricter minimum-face threshold.
-        // In particular, a single-face cluster is still a valid card entry.
+        // Use the exact people source used by AlbumsScreen's face card, honoring
+        // per-person granular search privacy (`allowSearch`).
         val personSummaries = try {
             faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                .filter { it.allowSearch }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -674,6 +673,7 @@ class SearchEngine(private val context: Context) {
             val personSummaries = if (completion.canonicalKey == SearchOperatorKey.PERSON) {
                 runCatching {
                     faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
+                        .filter { it.allowSearch }
                 }.getOrDefault(emptyList())
             } else {
                 emptyList()
@@ -708,7 +708,7 @@ class SearchEngine(private val context: Context) {
                 faceStore.personSummaries(
                     includeHidden = false,
                     engineId = faceEngineId
-                )
+                ).filter { it.allowSearch }
             }.getOrDefault(emptyList()) }
             val ocr = async { runCatching {
                 TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 2)
@@ -749,7 +749,6 @@ class SearchEngine(private val context: Context) {
         // as discovery and PeopleScreen; face detections are not photo counts.
         val personSummaries = liveIndexHits.people
         val visiblePhotoUris = media.asSequence()
-            .filterNot { it.isVideo }
             .map { it.uri }
             .distinct()
             .toList()
@@ -1043,7 +1042,7 @@ class SearchEngine(private val context: Context) {
                 withContext(Dispatchers.IO) {
                     runCatching {
                         faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
-                            .filter { it.isNamed && it.displayName.isNotBlank() }
+                            .filter { it.allowSearch && it.isNamed && it.displayName.isNotBlank() }
                             .forEach { add(it.displayName) }
                     }
                 }
@@ -1264,17 +1263,16 @@ class SearchEngine(private val context: Context) {
                 val personName = filter.selectedPersonId.removePrefix("name:")
                 candidateList = candidateList.filter { customPeopleMap[it.uri]?.contains(personName) == true }
             } else {
-                val visiblePhotoUris = candidateList.asSequence()
-                    .filterNot { it.isVideo }
+                val visibleMediaUris = candidateList.asSequence()
                     .map { it.uri }
                     .distinct()
                     .toList()
                 val personUris = runCatching {
-                    faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)[filter.selectedPersonId]
+                    faceStore.personMediaIndex(faceEngineId, visibleMediaUris)[filter.selectedPersonId]
                         ?.mediaUris
                         .orEmpty()
                 }.getOrDefault(emptySet())
-                candidateList = candidateList.filter { !it.isVideo && it.uri in personUris }
+                candidateList = candidateList.filter { it.uri in personUris }
             }
         }
 
@@ -1880,9 +1878,8 @@ class SearchEngine(private val context: Context) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val summaries = faceStore.personSummaries(includeHidden = false, engineId = faceEngineId)
-                        .filter { it.displayName.isNotBlank() }
+                        .filter { it.allowSearch && it.displayName.isNotBlank() }
                     val photoUris = candidates.asSequence()
-                        .filterNot { it.isVideo }
                         .map { it.uri }
                         .distinct()
                         .toList()

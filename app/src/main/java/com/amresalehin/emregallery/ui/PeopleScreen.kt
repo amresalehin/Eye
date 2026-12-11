@@ -73,6 +73,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import com.amresalehin.emregallery.face.CorrectionHistoryEntry
 import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.NamedPersonPrototype
@@ -284,6 +285,8 @@ fun PeopleScreen(
     var duplicateSuggestions by remember(selectedEngineId) { mutableStateOf<List<DuplicatePersonSuggestion>>(emptyList()) }
     var showDuplicateSuggestionsSheet by remember { mutableStateOf(false) }
     var showPersonProfileSheet by remember { mutableStateOf(false) }
+    var showCorrectionHistorySheet by remember { mutableStateOf(false) }
+    var correctionHistory by remember(selectedEngineId) { mutableStateOf<List<CorrectionHistoryEntry>>(emptyList()) }
     var selectedCategory by remember(selectedEngineId) { mutableStateOf("all") }
     var personDetailTab by remember(selectedPersonId) { mutableStateOf(PersonDetailTab.ALL) }
     var selectedDetailYear by remember(selectedPersonId) { mutableStateOf<Int?>(null) }
@@ -1546,6 +1549,17 @@ fun PeopleScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Correction history") },
+                            leadingIcon = { Icon(Icons.Default.Undo, contentDescription = null) },
+                            onClick = {
+                                personMenuExpanded = false
+                                reloadScope.launch(Dispatchers.IO) {
+                                    correctionHistory = store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                                }
+                                showCorrectionHistorySheet = true
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text(if (selectedPerson?.isHidden == true) "Restore person" else "Hide person") },
                             leadingIcon = {
                                 Icon(
@@ -2274,7 +2288,7 @@ fun PeopleScreen(
         PersonProfileSheet(
             person = selectedPerson,
             onDismiss = { showPersonProfileSheet = false },
-            onSave = { name, relationship, aliases, birthday, isPinned, isMe, isPet, showLess ->
+            onSave = { name, relationship, aliases, birthday, isPinned, isMe, isPet, showLess, allowRecognition, allowMemories, allowSearch ->
                 val targetId = selectedPerson.id
                 showPersonProfileSheet = false
                 reloadScope.launch(Dispatchers.IO) {
@@ -2291,6 +2305,26 @@ fun PeopleScreen(
                     store.setPersonIsMe(targetId, isMe)
                     store.setPersonIsPet(targetId, isPet)
                     store.setPersonShowLess(targetId, showLess)
+                    store.setPersonPrivacy(
+                        personId = targetId,
+                        allowRecognition = allowRecognition,
+                        allowMemories = allowMemories,
+                        allowSearch = allowSearch
+                    )
+                    reload()
+                }
+            }
+        )
+    }
+
+    if (showCorrectionHistorySheet) {
+        CorrectionHistorySheet(
+            entries = correctionHistory,
+            onDismiss = { showCorrectionHistorySheet = false },
+            onUndoEntry = { entry ->
+                reloadScope.launch(Dispatchers.IO) {
+                    store.undoCorrectionById(entry.id)
+                    correctionHistory = store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
                     reload()
                 }
             }

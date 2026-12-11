@@ -37,12 +37,27 @@ object MemoryStoryBuilder {
         locations: Map<String, StoryLocation>,
         peopleByUri: Map<String, Set<String>> = emptyMap(),
         tagsByUri: Map<String, Set<String>> = emptyMap(),
-        cachedPlaceNames: Map<String, String> = emptyMap()
+        cachedPlaceNames: Map<String, String> = emptyMap(),
+        excludedPeopleNames: Set<String> = emptySet(),
+        excludedMediaUris: Set<String> = emptySet()
     ): List<StoryGroup> {
         if (source.isEmpty()) return emptyList()
 
+        val normalizedExcludedNames = excludedPeopleNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val effectivePeopleByUri = if (normalizedExcludedNames.isEmpty()) {
+            peopleByUri
+        } else {
+            peopleByUri.mapValues { (_, names) ->
+                names.filterNot { it.trim().lowercase() in normalizedExcludedNames }.toSet()
+            }
+        }
+
         val sorted = source.asSequence()
-            .filterNot { it.isTrashed }
+            .filterNot { item ->
+                item.isTrashed ||
+                    item.uri in excludedMediaUris ||
+                    (normalizedExcludedNames.isNotEmpty() && peopleByUri[item.uri].orEmpty().any { it.trim().lowercase() in normalizedExcludedNames })
+            }
             .mapNotNull { item ->
                 val timestamp = timestampOf(item)
                 if (timestamp > 0L) item to timestamp else null
@@ -57,7 +72,7 @@ object MemoryStoryBuilder {
             if (cluster.size < MIN_STORY_ITEMS) return
             val items = cluster.map { it.first }
             val uriSet = items.mapTo(HashSet()) { it.uri }
-            val people = countSignals(uriSet, peopleByUri)
+            val people = countSignals(uriSet, effectivePeopleByUri)
             val tags = countSignals(uriSet, tagsByUri)
             val hasLocationStory = items.count { item ->
                 locations[item.uri]?.let(::isValidLocation) == true
@@ -119,7 +134,7 @@ object MemoryStoryBuilder {
                     eventStartTimestamp = current.first().second,
                     currentEventHasGps = currentEventHasGps,
                     locations = locations,
-                    peopleByUri = peopleByUri,
+                    peopleByUri = effectivePeopleByUri,
                     tagsByUri = tagsByUri
                 )
             ) {
@@ -242,7 +257,8 @@ object MemoryStoryBuilder {
         source: List<MediaItem>,
         signalsByUri: Map<String, ProactiveSignalInput>,
         mutedUris: Set<String> = emptySet(),
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        excludedMediaUris: Set<String> = emptySet()
     ): List<StoryGroup> {
         if (source.isEmpty() || signalsByUri.isEmpty()) return emptyList()
         val minForgottenAgeMs = 3L * 24L * 60L * 60L * 1000L
@@ -253,7 +269,7 @@ object MemoryStoryBuilder {
         val interesting = mutableListOf<Pair<MediaItem, Float>>()
 
         for (item in source) {
-            if (item.isTrashed || item.uri in mutedUris) continue
+            if (item.isTrashed || item.uri in mutedUris || item.uri in excludedMediaUris) continue
             val sig = signalsByUri[item.uri] ?: continue
             val ts = timestampOf(item)
             val ageMs = if (ts > 0L && nowMillis > ts) nowMillis - ts else 0L

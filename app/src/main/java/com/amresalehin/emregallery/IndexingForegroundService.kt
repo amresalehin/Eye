@@ -413,7 +413,7 @@ class IndexingForegroundService : Service() {
     ) {
         val prevPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        val allPhotos = loadPhotos()
+        val allPhotos = if (FaceRecognitionSettings.isVideoRecognitionEnabled(applicationContext)) loadAllVisibleMedia() else loadPhotos()
         val photos = if (folderFilter != null && folderFilter.isNotEmpty()) {
             allPhotos.filter { FaceRecognitionSettings.normalizeFolderPath(it.relativePath) in folderFilter }
         } else {

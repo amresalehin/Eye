@@ -23,7 +23,9 @@ internal object BackupDatabaseRewriter {
             UriColumnSpec("indexed_media", "media_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("face_metrics_v2", "media_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("review_suggestions", "media_uri", isPrimaryKeyColumn = false),
-            UriColumnSpec("people", "cover_media_uri", isPrimaryKeyColumn = false)
+            UriColumnSpec("people", "cover_media_uri", isPrimaryKeyColumn = false),
+            UriColumnSpec("pet_detections", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("video_face_tracks", "media_uri", isPrimaryKeyColumn = true)
         ),
         "ocr_results.db" to listOf(
             UriColumnSpec("ocr_results", "media_uri", isPrimaryKeyColumn = true)

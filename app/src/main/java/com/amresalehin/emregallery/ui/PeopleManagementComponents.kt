@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.amresalehin.emregallery.face.CorrectionHistoryEntry
 import com.amresalehin.emregallery.face.DuplicatePersonSuggestion
 import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.FaceImageDecoder
@@ -2352,7 +2353,10 @@ internal fun PersonProfileSheet(
         isPinned: Boolean,
         isMe: Boolean,
         isPet: Boolean,
-        showLess: Boolean
+        showLess: Boolean,
+        allowRecognition: Boolean,
+        allowMemories: Boolean,
+        allowSearch: Boolean
     ) -> Unit
 ) {
     var name by remember(person.id, person.displayName) {
@@ -2365,6 +2369,9 @@ internal fun PersonProfileSheet(
     var isMe by remember(person.id, person.isMe) { mutableStateOf(person.isMe) }
     var isPet by remember(person.id, person.isPet) { mutableStateOf(person.isPet) }
     var showLess by remember(person.id, person.showLess) { mutableStateOf(person.showLess) }
+    var allowRecognition by remember(person.id, person.allowRecognition) { mutableStateOf(person.allowRecognition) }
+    var allowMemories by remember(person.id, person.allowMemories) { mutableStateOf(person.allowMemories) }
+    var allowSearch by remember(person.id, person.allowSearch) { mutableStateOf(person.allowSearch) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -2441,7 +2448,11 @@ internal fun PersonProfileSheet(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     PersonProfileToggleRow(
-                        label = "Pet",
+                        label = if (person.isAutoDetectedPet && person.petSpecies.isNotBlank()) {
+                            "Pet (auto-detected ${person.petSpecies})"
+                        } else {
+                            "Categorize as pet"
+                        },
                         checked = isPet,
                         onCheckedChange = {
                             isPet = it
@@ -2453,6 +2464,40 @@ internal fun PersonProfileSheet(
                         label = "Show less",
                         checked = showLess,
                         onCheckedChange = { showLess = it }
+                    )
+                }
+            }
+
+            Text(
+                text = "Privacy",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PersonProfileToggleRow(
+                        label = "Auto-recognition",
+                        checked = allowRecognition,
+                        onCheckedChange = { allowRecognition = it }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    PersonProfileToggleRow(
+                        label = "Show in memories",
+                        checked = allowMemories,
+                        onCheckedChange = { allowMemories = it }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    PersonProfileToggleRow(
+                        label = "Show in search",
+                        checked = allowSearch,
+                        onCheckedChange = { allowSearch = it }
                     )
                 }
             }
@@ -2473,7 +2518,10 @@ internal fun PersonProfileSheet(
                             isPinned,
                             isMe,
                             isPet,
-                            showLess
+                            showLess,
+                            allowRecognition,
+                            allowMemories,
+                            allowSearch
                         )
                     }
                 ) {
@@ -2694,6 +2742,100 @@ internal fun ViewerFaceBoxesOverlay(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Persistent correction history sheet allowing users to inspect and undo past face/person
+ * corrections even after app restarts.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CorrectionHistorySheet(
+    entries: List<CorrectionHistoryEntry>,
+    onDismiss: () -> Unit,
+    onUndoEntry: (CorrectionHistoryEntry) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Correction history",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            if (entries.isEmpty()) {
+                Text(
+                    text = "No recoverable corrections recorded yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(entries, key = { it.id }) { entry ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = entry.summary.ifBlank { entry.actionType.name },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (entry.undoneAt != null) "Undone" else entry.actionType.name.lowercase().replace('_', ' '),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (entry.undoneAt == null) {
+                                    TextButton(onClick = { onUndoEntry(entry) }) {
+                                        Text("Undo")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

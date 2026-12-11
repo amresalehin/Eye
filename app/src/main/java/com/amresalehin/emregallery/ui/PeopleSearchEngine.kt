@@ -284,7 +284,7 @@ object PeopleSearchEngine {
     ): List<PersonSummary> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return people
-        return people.mapNotNull { person ->
+        return people.filter { it.allowSearch }.mapNotNull { person ->
             val score = scorePersonMatch(person, trimmed)
             if (score > 0) person to score else null
         }.sortedWith(
@@ -397,7 +397,7 @@ object PeopleSearchEngine {
         if (baseUris.isEmpty()) return emptyList()
 
         return allPeople.mapNotNull { candidate ->
-            if (candidate.id in selectedSet) return@mapNotNull null
+            if (candidate.id in selectedSet || !candidate.allowSearch) return@mapNotNull null
             val candidateUris = personMediaIndex[candidate.id]?.mediaUris ?: return@mapNotNull null
             var shared = 0
             for (uri in baseUris) {
@@ -529,10 +529,12 @@ object PeopleSearchEngine {
         }
 
         val namedPeople = people.filter {
-            (it.isNamed && it.displayName.isNotBlank()) ||
-                it.isMe ||
-                it.relationship.isNotBlank() ||
-                it.aliases.isNotBlank()
+            it.allowSearch && (
+                (it.isNamed && it.displayName.isNotBlank()) ||
+                    it.isMe ||
+                    it.relationship.isNotBlank() ||
+                    it.aliases.isNotBlank()
+                )
         }
         val knownPeopleNames = namedPeople
             .flatMap { personSearchTerms(it) }

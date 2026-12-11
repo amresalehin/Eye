@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.face
 import android.content.Context
 import android.net.Uri
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -81,7 +82,15 @@ class FaceIndexingRepository(
         runCatching {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
         }
-        val photos = media.filterNot { it.isVideo }
+        val videoRecognitionEnabled = FaceRecognitionSettings.isVideoRecognitionEnabled(context)
+        val autoPetRecognitionEnabled = FaceRecognitionSettings.isAutoPetRecognitionEnabled(context)
+        val contextualIntelligenceEnabled = FaceRecognitionSettings.isContextualIntelligenceEnabled(context)
+        val cachedLocations = if (contextualIntelligenceEnabled) {
+            runCatching { PhotoMapLocationCache.getInstance(context).loadAll() }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+        val photos = if (videoRecognitionEnabled) media else media.filterNot { it.isVideo }
         val engineId = engineFactory.engineId
         val cooldownMillis = FaceRecognitionSettings.cpuThrottleCooldownMillis(context)
         val operationHandle = FaceProcessingCoordinator.beginOperation(
@@ -191,7 +200,48 @@ class FaceIndexingRepository(
                 try {
                     val activeEngine = engine ?: error("Face recognition engine is not ready.")
                     val uri = Uri.parse(item.uri)
+                    val captureTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
+                    val cachedPoint = cachedLocations[item.uri]?.point
+                    val mediaContext = if (contextualIntelligenceEnabled) {
+                        MediaRecognitionContext(
+                            mediaUri = item.uri,
+                            captureTimeMs = captureTimeMs,
+                            latitude = cachedPoint?.latitude,
+                            longitude = cachedPoint?.longitude,
+                            isVideo = item.isVideo
+                        )
+                    } else null
 
+                    if (item.isVideo) {
+                        // Video Recognition Pipeline: adaptive frame sampling -> multi-frame tracking -> identity association
+                        lastItemStatus = "Sampling video frames & tracking faces…"
+                        val videoTracks = VideoFaceRecognizer.recognizeVideo(
+                            context = context,
+                            videoUri = item.uri,
+                            durationMillis = item.durationMillis,
+                            engine = activeEngine,
+                            store = store,
+                            provenance = provenance,
+                            maxDistance = recognitionDistance,
+                            mediaContext = mediaContext,
+                            useRawObservations = (engineFactory.clusteringStrategy != null)
+                        )
+                        currentItemFacesCount = videoTracks.size
+                        detectionStage = StageProgress(
+                            state = if (index + 1 >= totalPending) StageState.COMPLETED else StageState.RUNNING,
+                            processed = index + 1,
+                            total = totalPending,
+                            percentage = if (totalPending > 0) ((index + 1) * 100 / totalPending) else 100
+                        )
+                        if (videoTracks.isNotEmpty()) {
+                            facesFound += videoTracks.size
+                            photosWithFaces++
+                            photosWithFacesSincePublish++
+                            lastItemStatus = "Tracked ${videoTracks.size} face identity${if (videoTracks.size > 1) "s" else ""} in video"
+                        } else {
+                            lastItemStatus = "0 faces tracked in video"
+                        }
+                    } else {
                     // Phase 1: Face Detection
                     val rawDetections = activeEngine.detectFaces(uri)
                     val detectedCount = rawDetections.size
@@ -206,7 +256,15 @@ class FaceIndexingRepository(
 
                     if (detectedCount == 0) {
                         // 0 faces found - completed for this item
-                        store.markMediaIndexed(item.uri, 0, engineId)
+                        store.markMediaIndexed(
+                            mediaUri = item.uri,
+                            faceCount = 0,
+                            engineId = engineId,
+                            captureTimeMs = captureTimeMs,
+                            latitude = cachedPoint?.latitude,
+                            longitude = cachedPoint?.longitude,
+                            isVideo = false
+                        )
                         store.pruneStaleFacesForMedia(item.uri, engineId, 0)
                         lastItemStatus = "0 faces found"
                         embeddingStage = StageProgress(
@@ -286,11 +344,20 @@ class FaceIndexingRepository(
                                     confidence = face.score,
                                     quality = face.quality,
                                     provenance = provenance,
-                                    qualityMetrics = face.qualityMetrics
+                                    qualityMetrics = face.qualityMetrics,
+                                    mediaContext = mediaContext
                                 )
                             }
                         }
-                        store.markMediaIndexed(item.uri, detections.size, engineId)
+                        store.markMediaIndexed(
+                            mediaUri = item.uri,
+                            faceCount = detections.size,
+                            engineId = engineId,
+                            captureTimeMs = captureTimeMs,
+                            latitude = cachedPoint?.latitude,
+                            longitude = cachedPoint?.longitude,
+                            isVideo = false
+                        )
                         store.pruneStaleFacesForMedia(item.uri, engineId, detections.map { it.faceIndex })
                         facesFound += detections.size
                         photosWithFaces++
@@ -323,6 +390,7 @@ class FaceIndexingRepository(
                             FaceStoreEvents.notifyAllUpdated()
                         }
                     }
+                    } // end photo vs video branch
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (err: Exception) {
@@ -449,6 +517,22 @@ class FaceIndexingRepository(
                 }
             } else if(totalPending>0) {
                 clusteringStage=StageProgress(StageState.COMPLETED,totalPending,totalPending,100)
+            }
+
+            // Automatic pet recognition: run on-device animal detection + species-partitioned pet clustering
+            // independently of manual profile categorisation (is_pet).
+            if (autoPetRecognitionEnabled && media.isNotEmpty()) {
+                runCatching {
+                    val petResult = PetRecognitionEngine.detectAndClusterPets(
+                        context = context,
+                        store = store,
+                        candidateUris = media.filterNot { it.isVideo }.map { it.uri },
+                        engineId = engineId
+                    )
+                    if (petResult.detectedPetCount > 0) {
+                        FaceStoreEvents.notifyAllUpdated()
+                    }
+                }
             }
         } finally {
             engine?.close()

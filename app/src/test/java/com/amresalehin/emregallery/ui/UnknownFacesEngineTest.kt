@@ -1,0 +1,122 @@
+package com.amresalehin.emregallery.ui
+
+import com.amresalehin.emregallery.face.NamedPersonPrototype
+import com.amresalehin.emregallery.face.StoredFace
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UnknownFacesEngineTest {
+
+    private fun face(
+        uri: String,
+        index: Int = 0,
+        embedding: FloatArray = floatArrayOf(1f, 0f, 0f, 0f),
+        quality: Float = 0.8f,
+        confidence: Float = 0.9f,
+        clusterId: String = "c_$uri"
+    ): StoredFace = StoredFace(
+        mediaUri = uri,
+        faceIndex = index,
+        clusterId = clusterId,
+        embedding = embedding,
+        personId = null,
+        boxLeft = 10f,
+        boxTop = 20f,
+        boxRight = 110f,
+        boxBottom = 120f,
+        confidence = confidence,
+        quality = quality,
+        engineId = "buffalo_l",
+        modelVersion = "1.0"
+    )
+
+    @Test
+    fun filterUnknownFaces_filtersByQualityAndConfidence() {
+        val faces = listOf(
+            face("content://media/1", quality = 0.90f, confidence = 0.95f),
+            face("content://media/2", quality = 0.55f, confidence = 0.75f),
+            face("content://media/3", quality = 0.25f, confidence = 0.50f),
+            face("content://media/4", quality = 0.85f, confidence = 0.60f)
+        )
+
+        val highQuality = UnknownFacesEngine.filterUnknownFaces(faces, qualityFilter = FaceQualityFilter.HIGH)
+        assertEquals(listOf("content://media/1", "content://media/4"), highQuality.map { it.mediaUri })
+
+        val highBoth = UnknownFacesEngine.filterUnknownFaces(
+            faces,
+            qualityFilter = FaceQualityFilter.HIGH,
+            confidenceFilter = FaceConfidenceFilter.HIGH
+        )
+        assertEquals(listOf("content://media/1"), highBoth.map { it.mediaUri })
+
+        val lowConfidence = UnknownFacesEngine.filterUnknownFaces(faces, confidenceFilter = FaceConfidenceFilter.LOW)
+        assertEquals(listOf("content://media/3", "content://media/4"), lowConfidence.map { it.mediaUri })
+    }
+
+    @Test
+    fun suggestIdentitiesForFace_ranksClosestNamedPeopleWithinThreshold() {
+        val prototypes = listOf(
+            NamedPersonPrototype("p_alice", "Alice", listOf(floatArrayOf(1f, 0f, 0f, 0f))),
+            NamedPersonPrototype("p_bob", "Bob", listOf(floatArrayOf(0.8f, 0.6f, 0f, 0f))),
+            NamedPersonPrototype("p_far", "FarAway", listOf(floatArrayOf(0f, 0f, 0f, 1f)))
+        )
+        val unknown = face("content://media/10", embedding = floatArrayOf(0.98f, 0.2f, 0f, 0f))
+
+        val suggestions = UnknownFacesEngine.suggestIdentitiesForFace(
+            face = unknown,
+            namedPrototypes = prototypes,
+            maxSuggestions = 3,
+            maxCosineDistance = 0.58f
+        )
+
+        assertEquals(2, suggestions.size)
+        assertEquals("p_alice", suggestions[0].personId)
+        assertEquals("p_bob", suggestions[1].personId)
+        assertTrue(suggestions[0].similarityPercent > suggestions[1].similarityPercent)
+    }
+
+    @Test
+    fun groupDuplicateUnknownFaces_groupsNearIdenticalObservations() {
+        val f1 = face("content://media/a", embedding = floatArrayOf(1f, 0.05f, 0f, 0f), quality = 0.85f)
+        val f2 = face("content://media/b", embedding = floatArrayOf(0.99f, 0.12f, 0f, 0f), quality = 0.72f)
+        val f3 = face("content://media/c", embedding = floatArrayOf(0f, 0f, 1f, 0f), quality = 0.90f)
+        val prototypes = listOf(
+            NamedPersonPrototype("p_alice", "Alice", listOf(floatArrayOf(1f, 0f, 0f, 0f)))
+        )
+
+        val groups = UnknownFacesEngine.groupDuplicateUnknownFaces(
+            faces = listOf(f1, f2, f3),
+            namedPrototypes = prototypes
+        )
+
+        assertEquals(2, groups.size)
+        assertEquals(2, groups[0].size)
+        assertEquals("p_alice", groups[0].suggestions.firstOrNull()?.personId)
+        assertEquals(1, groups[1].size)
+        assertEquals("content://media/c", groups[1].primaryFace.mediaUri)
+    }
+
+    @Test
+    fun findAmbiguousIdentityMatches_flagsOnlyCloseCompetingCandidates() {
+        val prototypes = listOf(
+            NamedPersonPrototype("p_alice", "Alice", listOf(floatArrayOf(1f, 0f, 0f, 0f))),
+            NamedPersonPrototype("p_bob", "Bob", listOf(floatArrayOf(0.707f, 0.707f, 0f, 0f)))
+        )
+        // Halfway between Alice and Bob -> ambiguous
+        val ambiguousFace = face("content://media/amb", embedding = floatArrayOf(0.92f, 0.39f, 0f, 0f))
+        // Clearly Alice -> not ambiguous
+        val clearFace = face("content://media/clear", embedding = floatArrayOf(1f, 0f, 0f, 0f))
+
+        val matches = UnknownFacesEngine.findAmbiguousIdentityMatches(
+            unknownFaces = listOf(ambiguousFace, clearFace),
+            namedPrototypes = prototypes,
+            maxCosineDistance = 0.58f,
+            maxMargin = 0.12f
+        )
+
+        assertEquals(1, matches.size)
+        assertEquals("content://media/amb", matches.first().face.mediaUri)
+        assertEquals(2, matches.first().candidates.size)
+    }
+}

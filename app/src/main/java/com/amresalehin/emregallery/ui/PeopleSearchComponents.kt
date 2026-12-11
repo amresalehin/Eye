@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +9,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -15,11 +19,227 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
+
+/**
+ * Shared minimal floating capsule top bar matching FavouritesScreen / BinScreen.
+ */
+@Composable
+internal fun PeopleFloatingTopBar(
+    title: String,
+    onBack: () -> Unit,
+    leadingIcon: ImageVector = Icons.Default.ArrowBack,
+    leadingContentDescription: String = "Back",
+    actions: @Composable RowScope.() -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 4.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = leadingContentDescription,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp)
+                )
+                actions()
+            }
+        }
+    }
+}
+
+/**
+ * Compact monochrome capsule search input used inside modal sheets.
+ */
+@Composable
+internal fun PeopleSheetSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    leadingIcon: ImageVector = Icons.Default.Search,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {}),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Minimal monochrome pill matching Emre Gallery's restrained Material 3 styling.
+ */
+@Composable
+internal fun PeopleMinimalPill(
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    onClear: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.outline
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.height(34.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = if (leadingIcon != null) 10.dp else 12.dp,
+                end = if (onClear != null) 8.dp else 12.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (onClear != null) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear",
+                    tint = contentColor,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clickable(onClick = onClear)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PeopleSearchFilterRow(
@@ -34,6 +254,15 @@ internal fun PeopleSearchFilterRow(
     onClearLocation: () -> Unit,
     onClearDateRange: () -> Unit,
     onClearAll: () -> Unit,
+    showManagementShortcuts: Boolean = false,
+    unknownFaceCount: Int = 0,
+    reviewCount: Int = 0,
+    hiddenCount: Int = 0,
+    canMerge: Boolean = false,
+    onOpenUnknownFaces: () -> Unit = {},
+    onOpenReviewQueue: () -> Unit = {},
+    onOpenMergePeople: () -> Unit = {},
+    onOpenHiddenPeople: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasActiveFilter = selectedPeople.isNotEmpty() ||
@@ -41,20 +270,17 @@ internal fun PeopleSearchFilterRow(
         !selectedDateRangeLabel.isNullOrBlank()
 
     val peopleChipLabel = when {
-        selectedPeople.isEmpty() -> if (isPersonDetailMode) "With..." else "Together"
+        selectedPeople.isEmpty() -> if (isPersonDetailMode) "With" else "Together"
         selectedPeople.size == 1 -> {
-            val name = selectedPeople.first().displayName.ifBlank { "Person" }
+            val name = selectedPeople.first().displayName.ifBlank { "Unnamed" }
             if (isPersonDetailMode) "With $name" else name
         }
         selectedPeople.size == 2 -> {
-            val a = selectedPeople[0].displayName.ifBlank { "Person" }
-            val b = selectedPeople[1].displayName.ifBlank { "Person" }
-            if (isPersonDetailMode) "With $a & $b" else "$a & $b"
+            val a = selectedPeople[0].displayName.ifBlank { "Unnamed" }
+            val b = selectedPeople[1].displayName.ifBlank { "Unnamed" }
+            if (isPersonDetailMode) "$a & $b" else "$a & $b"
         }
-        else -> {
-            if (isPersonDetailMode) "With ${selectedPeople.size} people"
-            else "${selectedPeople.size} people"
-        }
+        else -> "${selectedPeople.size} people"
     }
 
     LazyRow(
@@ -64,113 +290,87 @@ internal fun PeopleSearchFilterRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         item(key = "chip_people_together") {
-            FilterChip(
+            PeopleMinimalPill(
+                label = peopleChipLabel,
                 selected = selectedPeople.isNotEmpty(),
+                leadingIcon = Icons.Default.PersonAdd,
                 onClick = onOpenPeoplePicker,
-                label = {
-                    Text(
-                        text = peopleChipLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.PersonAdd,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = if (selectedPeople.isNotEmpty()) {
-                    {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear people filter",
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onClearPeople)
-                        )
-                    }
-                } else null
+                onClear = if (selectedPeople.isNotEmpty()) onClearPeople else null
             )
         }
 
         item(key = "chip_location") {
-            FilterChip(
+            PeopleMinimalPill(
+                label = selectedLocation?.takeIf { it.isNotBlank() } ?: "Location",
                 selected = !selectedLocation.isNullOrBlank(),
+                leadingIcon = Icons.Default.LocationOn,
                 onClick = onOpenLocationPicker,
-                label = {
-                    Text(
-                        text = selectedLocation?.takeIf { it.isNotBlank() } ?: "Location",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = if (!selectedLocation.isNullOrBlank()) {
-                    {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear location filter",
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onClearLocation)
-                        )
-                    }
-                } else null
+                onClear = if (!selectedLocation.isNullOrBlank()) onClearLocation else null
             )
         }
 
         item(key = "chip_date_range") {
-            FilterChip(
+            PeopleMinimalPill(
+                label = selectedDateRangeLabel?.takeIf { it.isNotBlank() } ?: "Date",
                 selected = !selectedDateRangeLabel.isNullOrBlank(),
+                leadingIcon = Icons.Default.DateRange,
                 onClick = onOpenDateRangePicker,
-                label = {
-                    Text(
-                        text = selectedDateRangeLabel?.takeIf { it.isNotBlank() } ?: "Date range",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.DateRange,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = if (!selectedDateRangeLabel.isNullOrBlank()) {
-                    {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear date range filter",
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onClearDateRange)
-                        )
-                    }
-                } else null
+                onClear = if (!selectedDateRangeLabel.isNullOrBlank()) onClearDateRange else null
             )
         }
 
         if (hasActiveFilter) {
             item(key = "chip_clear_all") {
-                AssistChip(
-                    onClick = onClearAll,
-                    label = { Text("Clear") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                PeopleMinimalPill(
+                    label = "Clear",
+                    leadingIcon = Icons.Default.Close,
+                    onClick = onClearAll
+                )
+            }
+        }
+
+        if (showManagementShortcuts) {
+            item(key = "chip_divider") {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                )
+            }
+
+            item(key = "mgmt_unknown") {
+                PeopleMinimalPill(
+                    label = if (unknownFaceCount > 0) "Unknown · $unknownFaceCount" else "Unknown",
+                    leadingIcon = Icons.Default.Face,
+                    onClick = onOpenUnknownFaces
+                )
+            }
+
+            item(key = "mgmt_review") {
+                PeopleMinimalPill(
+                    label = if (reviewCount > 0) "Review · $reviewCount" else "Review",
+                    selected = reviewCount > 0,
+                    leadingIcon = Icons.Default.AutoAwesome,
+                    onClick = onOpenReviewQueue
+                )
+            }
+
+            if (canMerge) {
+                item(key = "mgmt_merge") {
+                    PeopleMinimalPill(
+                        label = "Merge",
+                        leadingIcon = Icons.Default.MergeType,
+                        onClick = onOpenMergePeople
+                    )
+                }
+            }
+
+            item(key = "mgmt_hidden") {
+                PeopleMinimalPill(
+                    label = if (hiddenCount > 0) "Hidden · $hiddenCount" else "Hidden",
+                    leadingIcon = Icons.Default.VisibilityOff,
+                    onClick = onOpenHiddenPeople
                 )
             }
         }
@@ -187,31 +387,31 @@ internal fun PeopleSearchResultsHeader(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (people.isNotEmpty()) {
                 val shown = people.take(3)
                 Box(
-                    modifier = Modifier.width((36 + (shown.size - 1) * 20).dp),
+                    modifier = Modifier.width((32 + (shown.size - 1) * 18).dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     shown.forEachIndexed { index, person ->
                         Surface(
                             shape = CircleShape,
-                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier = Modifier.offset(x = (index * 20).dp)
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surfaceContainerLow),
+                            modifier = Modifier.offset(x = (index * 18).dp)
                         ) {
-                            PersonAvatar(person = person, size = 36.dp)
+                            PersonAvatar(person = person, size = 32.dp)
                         }
                     }
                 }
@@ -219,11 +419,11 @@ internal fun PeopleSearchResultsHeader(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 val title = when {
-                    people.isEmpty() -> "People photos"
-                    people.size == 1 -> people.first().displayName.ifBlank { "Unnamed person" }
+                    people.isEmpty() -> "Photos"
+                    people.size == 1 -> people.first().displayName.ifBlank { "Unnamed" }
                     people.size == 2 -> "${people[0].displayName.ifBlank { "Unnamed" }} & ${people[1].displayName.ifBlank { "Unnamed" }}"
                     else -> "${people[0].displayName.ifBlank { "Unnamed" }}, ${people[1].displayName.ifBlank { "Unnamed" }} +${people.size - 2}"
                 }
@@ -231,6 +431,7 @@ internal fun PeopleSearchResultsHeader(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -238,20 +439,28 @@ internal fun PeopleSearchResultsHeader(
                 val details = buildList {
                     if (!locationLabel.isNullOrBlank()) add(locationLabel)
                     if (!dateRangeLabel.isNullOrBlank()) add(dateRangeLabel)
-                    add("$resultCount ${if (resultCount == 1) "photo" else "photos"}")
+                    add("$resultCount")
                 }.joinToString(" · ")
 
                 Text(
                     text = details,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            TextButton(onClick = onClear) {
-                Text("Clear")
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -261,7 +470,7 @@ internal fun PeopleSearchResultsHeader(
 @Composable
 internal fun PeopleMultiSelectSheet(
     title: String,
-    subtitle: String,
+    @Suppress("UNUSED_PARAMETER") subtitle: String,
     allPeople: List<PersonSummary>,
     pinnedPersonIds: Set<String>,
     initialSelectedIds: List<String>,
@@ -274,6 +483,7 @@ internal fun PeopleMultiSelectSheet(
     var draftSelectedIds by remember(initialSelectedIds) {
         mutableStateOf(initialSelectedIds.distinct())
     }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val effectiveAnchorIds = remember(pinnedPersonIds, draftSelectedIds) {
         (pinnedPersonIds + draftSelectedIds).toSet()
@@ -322,48 +532,41 @@ internal fun PeopleMultiSelectSheet(
     }
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    text = if (sharedPreviewCount != null) "$title · $sharedPreviewCount" else title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = if (sharedPreviewCount != null) {
-                        "$sharedPreviewCount ${if (sharedPreviewCount == 1) "photo" else "photos"} together"
-                    } else {
-                        subtitle
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (draftSelectedIds.isNotEmpty()) {
+                    TextButton(onClick = { draftSelectedIds = emptyList() }) {
+                        Text("Clear")
+                    }
+                }
             }
 
-            OutlinedTextField(
+            PeopleSheetSearchField(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
-                singleLine = true,
-                placeholder = { Text("Filter by person name") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (filterQuery.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { filterQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear name filter")
-                        }
-                    }
-                } else null,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "Search people"
             )
 
             if (selectedSummaries.isNotEmpty()) {
@@ -372,23 +575,11 @@ internal fun PeopleMultiSelectSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(selectedSummaries, key = { "selected_${it.id}" }) { person ->
-                        InputChip(
+                        PeopleMinimalPill(
+                            label = if (person.isNamed) person.displayName else "Unnamed",
                             selected = true,
                             onClick = { draftSelectedIds = draftSelectedIds.filterNot { id -> id == person.id } },
-                            label = {
-                                Text(
-                                    text = if (person.isNamed) person.displayName else "Unnamed",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            trailingIcon = {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Remove ${person.displayName}",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                            onClear = { draftSelectedIds = draftSelectedIds.filterNot { id -> id == person.id } }
                         )
                     }
                 }
@@ -397,30 +588,30 @@ internal fun PeopleMultiSelectSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 340.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(candidatePeople, key = { it.id }) { person ->
                     val isSelected = person.id in draftSelectedIds
                     val sharedCount = coAppearanceMap[person.id]?.sharedPhotoCount
-                    val secondaryLabel = when {
-                        isSelected -> "Selected"
-                        effectiveAnchorIds.isNotEmpty() && sharedCount != null ->
-                            "$sharedCount ${if (sharedCount == 1) "shared photo" else "shared photos"}"
-                        effectiveAnchorIds.isNotEmpty() -> "No shared photos"
-                        else -> "${person.faceCount} ${if (person.faceCount == 1) "photo" else "photos"}"
+                    val countText = when {
+                        effectiveAnchorIds.isNotEmpty() && sharedCount != null -> "$sharedCount"
+                        effectiveAnchorIds.isNotEmpty() -> "0"
+                        else -> "${person.faceCount}"
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            if (isSelected) 1.5.dp else 1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.outline
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 draftSelectedIds = if (isSelected) {
                                     draftSelectedIds.filterNot { it == person.id }
@@ -436,31 +627,29 @@ internal fun PeopleMultiSelectSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            PersonAvatar(person = person, size = 40.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (person.isNamed) person.displayName else "Unnamed person",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = secondaryLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            PersonAvatar(person = person, size = 38.dp)
+                            Text(
+                                text = if (person.isNamed) person.displayName else "Unnamed",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = countText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { checked ->
-                                    draftSelectedIds = if (checked) {
-                                        (draftSelectedIds + person.id).distinct()
-                                    } else {
-                                        draftSelectedIds.filterNot { it == person.id }
-                                    }
-                                }
-                            )
                         }
                     }
                 }
@@ -468,18 +657,16 @@ internal fun PeopleMultiSelectSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (draftSelectedIds.isNotEmpty()) {
-                    TextButton(onClick = { draftSelectedIds = emptyList() }) {
-                        Text("Clear")
-                    }
-                }
                 TextButton(onClick = onDismiss) {
                     Text("Cancel")
                 }
-                Button(onClick = { onApply(draftSelectedIds) }) {
+                Button(
+                    onClick = { onApply(draftSelectedIds) },
+                    shape = CircleShape
+                ) {
                     Text("Apply")
                 }
             }
@@ -497,6 +684,7 @@ internal fun PeopleLocationPickerSheet(
     onSelectLocation: (String?) -> Unit
 ) {
     var query by remember(selectedLocation) { mutableStateOf(selectedLocation.orEmpty()) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val filteredLocations = remember(locations, query) {
         val trimmed = query.trim()
@@ -508,14 +696,17 @@ internal fun PeopleLocationPickerSheet(
     }
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -524,9 +715,10 @@ internal fun PeopleLocationPickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Filter by location",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    text = "Location",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 if (!selectedLocation.isNullOrBlank()) {
                     TextButton(onClick = { onSelectLocation(null) }) {
@@ -535,48 +727,33 @@ internal fun PeopleLocationPickerSheet(
                 }
             }
 
-            OutlinedTextField(
+            PeopleSheetSearchField(
                 value = query,
                 onValueChange = { query = it },
-                singleLine = true,
-                placeholder = { Text("Search city, place, or folder") },
-                leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear location input")
-                        }
-                    }
-                } else null,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "Place or folder",
+                leadingIcon = Icons.Default.LocationOn
             )
 
             if (isLoadingLocations && locations.isEmpty()) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text(
-                        text = "Resolving photo locations...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
 
             val trimmedQuery = query.trim()
             if (trimmedQuery.isNotEmpty() && filteredLocations.none { it.name.equals(trimmedQuery, ignoreCase = true) }) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onSelectLocation(trimmedQuery) }
                 ) {
                     Row(
@@ -589,29 +766,32 @@ internal fun PeopleLocationPickerSheet(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Filter by \"$trimmedQuery\"",
+                            text = trimmedQuery,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                 }
             }
 
             if (filteredLocations.isEmpty() && !isLoadingLocations) {
-                Text(
-                    text = if (locations.isEmpty()) {
-                        "No geotagged places found yet. You can still type a place or folder name above."
-                    } else {
-                        "No saved places match \"$trimmedQuery\"."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No locations",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -622,15 +802,17 @@ internal fun PeopleLocationPickerSheet(
                     items(filteredLocations, key = { it.name }) { option ->
                         val isSelected = selectedLocation.equals(option.name, ignoreCase = true)
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                if (isSelected) 1.5.dp else 1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.outline
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable { onSelectLocation(option.name) }
                         ) {
                             Row(
@@ -638,36 +820,35 @@ internal fun PeopleLocationPickerSheet(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.LocationOn,
                                     contentDescription = null,
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = option.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${option.photoCount} ${if (option.photoCount == 1) "photo" else "photos"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = option.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${option.photoCount}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Selected",
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -687,16 +868,20 @@ internal fun PeopleDateRangePickerSheet(
     onSelectDateRange: (PeopleDateRange?) -> Unit
 ) {
     var showCustomCalendarDialog by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -705,9 +890,10 @@ internal fun PeopleDateRangePickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Filter by date range",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    text = "Date",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 if (selectedDateRange != null) {
                     TextButton(onClick = { onSelectDateRange(null) }) {
@@ -719,15 +905,17 @@ internal fun PeopleDateRangePickerSheet(
             PeopleDateRange.presets.forEach { preset ->
                 val isSelected = selectedDateRange == preset
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        if (isSelected) 1.5.dp else 1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.outline
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onSelectDateRange(preset) }
                 ) {
                     Row(
@@ -735,29 +923,28 @@ internal fun PeopleDateRangePickerSheet(
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.CalendarToday,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = if (isSelected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            modifier = Modifier.size(18.dp),
+                            tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = preset.label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -766,15 +953,17 @@ internal fun PeopleDateRangePickerSheet(
 
             val isCustomSelected = selectedDateRange is PeopleDateRange.Custom
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isCustomSelected) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
+                shape = RoundedCornerShape(14.dp),
+                color = if (isCustomSelected) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    if (isCustomSelected) 1.5.dp else 1.dp,
+                    if (isCustomSelected) MaterialTheme.colorScheme.outline
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable { showCustomCalendarDialog = true }
             ) {
                 Row(
@@ -782,36 +971,27 @@ internal fun PeopleDateRangePickerSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.CalendarMonth,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = if (isCustomSelected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
+                        modifier = Modifier.size(18.dp),
+                        tint = if (isCustomSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurface
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Custom date range...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        if (selectedDateRange is PeopleDateRange.Custom) {
-                            Text(
-                                text = selectedDateRange.label,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
+                    Text(
+                        text = (selectedDateRange as? PeopleDateRange.Custom)?.label ?: "Custom range",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isCustomSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

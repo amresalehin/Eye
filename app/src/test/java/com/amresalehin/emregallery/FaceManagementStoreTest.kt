@@ -103,4 +103,60 @@ class FaceManagementStoreTest {
         assertEquals(2, merged)
         assertEquals(3, store.facesForCluster(p1, BuffaloLFaceEngine.ENGINE_ID).size)
     }
+
+    @Test
+    fun dismissFacesRemovesFalseDetectionsAndCleansEmptyGroups() {
+        addFaceAndPersonId("content://media/false1", 1)
+        addFaceAndPersonId("content://media/false2", 2)
+        addFaceAndPersonId("content://media/keep", 3)
+
+        val dismissed = store.dismissFaces(
+            faces = listOf("content://media/false1" to 0, "content://media/false2" to 0),
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+        assertEquals(2, dismissed)
+
+        val remaining = store.getUnknownFaces(BuffaloLFaceEngine.ENGINE_ID)
+        assertEquals(listOf("content://media/keep"), remaining.map { it.mediaUri })
+    }
+
+    @Test
+    fun updateFaceBoundingBoxPersistsCorrectedCoordinates() {
+        addFaceAndPersonId("content://media/box", 1)
+
+        val updated = store.updateFaceBoundingBox(
+            mediaUri = "content://media/box",
+            faceIndex = 0,
+            left = 40f,
+            top = 60f,
+            right = 240f,
+            bottom = 280f,
+            engineId = BuffaloLFaceEngine.ENGINE_ID
+        )
+        assertTrue(updated)
+
+        val face = store.facesForMedia("content://media/box", BuffaloLFaceEngine.ENGINE_ID).first()
+        assertEquals(40f, face.boxLeft, 0.01f)
+        assertEquals(60f, face.boxTop, 0.01f)
+        assertEquals(240f, face.boxRight, 0.01f)
+        assertEquals(280f, face.boxBottom, 0.01f)
+    }
+
+    @Test
+    fun getNamedPersonCentroidsReturnsOnlyNamedVisiblePeople() {
+        val pAlice = addFaceAndPersonId("content://media/1", 1)
+        store.renamePerson(pAlice, "Alice")
+
+        val pHidden = addFaceAndPersonId("content://media/2", 2)
+        store.renamePerson(pHidden, "HiddenPerson")
+        store.setPersonHidden(pHidden, true)
+
+        addFaceAndPersonId("content://media/3", 3) // Unnamed
+
+        val prototypes = store.getNamedPersonCentroids(BuffaloLFaceEngine.ENGINE_ID)
+        assertEquals(1, prototypes.size)
+        assertEquals(pAlice, prototypes.first().personId)
+        assertEquals("Alice", prototypes.first().displayName)
+        assertTrue(prototypes.first().centroids.isNotEmpty())
+    }
 }

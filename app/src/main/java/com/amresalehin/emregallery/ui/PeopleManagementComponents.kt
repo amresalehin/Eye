@@ -1,14 +1,18 @@
 package com.amresalehin.emregallery.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -25,19 +29,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.amresalehin.emregallery.face.FaceClusterSummary
 import com.amresalehin.emregallery.face.FaceThumbnailHelper
+import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 internal typealias FaceKey = Pair<String, Int>
 
@@ -53,7 +70,7 @@ internal fun FaceCropThumbnail(
     engineId: String,
     bounds: RectF? = null,
     size: Dp? = 84.dp,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(14.dp),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -93,7 +110,7 @@ internal fun FaceCropThumbnail(
     if (imageBitmap != null) {
         Image(
             bitmap = imageBitmap,
-            contentDescription = "Detected face",
+            contentDescription = "Face",
             contentScale = ContentScale.Crop,
             modifier = sizedModifier.clip(shape)
         )
@@ -101,196 +118,236 @@ internal fun FaceCropThumbnail(
         Surface(
             modifier = sizedModifier,
             shape = shape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest
+            color = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Face,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun PeopleManagementShortcutsRow(
-    unknownFaceCount: Int,
-    reviewCount: Int,
-    hiddenCount: Int,
-    canMerge: Boolean,
-    onOpenUnknownFaces: () -> Unit,
-    onOpenReviewQueue: () -> Unit,
-    onOpenMergePeople: () -> Unit,
-    onOpenHiddenPeople: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        item(key = "mgmt_unknown") {
-            AssistChip(
-                onClick = onOpenUnknownFaces,
-                label = {
-                    Text(
-                        if (unknownFaceCount > 0) "Unknown ($unknownFaceCount)" else "Unknown faces",
-                        maxLines = 1
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Face,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
-        }
-
-        item(key = "mgmt_review") {
-            FilterChip(
-                selected = reviewCount > 0,
-                onClick = onOpenReviewQueue,
-                label = {
-                    Text(
-                        if (reviewCount > 0) "Review ($reviewCount)" else "Review queue",
-                        maxLines = 1
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
-        }
-
-        if (canMerge) {
-            item(key = "mgmt_merge") {
-                AssistChip(
-                    onClick = onOpenMergePeople,
-                    label = { Text("Merge people", maxLines = 1) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.MergeType,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
-            }
-        }
-
-        item(key = "mgmt_hidden") {
-            AssistChip(
-                onClick = onOpenHiddenPeople,
-                label = {
-                    Text(
-                        if (hiddenCount > 0) "Hidden ($hiddenCount)" else "Hidden people",
-                        maxLines = 1
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.VisibilityOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
         }
     }
 }
 
 /**
- * 1. Dedicated Unknown Faces collection + 6. Bulk Face Management.
+ * 1. Dedicated Unknown Faces management view matching Emre Gallery's monochrome minimalism.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UnknownFacesCollectionView(
     unknownFaces: List<StoredFace>,
+    namedPrototypes: List<NamedPersonPrototype>,
+    peopleById: Map<String, PersonSummary>,
     engineId: String,
     onBack: () -> Unit,
     onAssignSingleFace: (StoredFace) -> Unit,
+    onQuickAssignFaces: (List<FaceKey>, String) -> Unit,
     onBulkAssignFaces: (List<FaceKey>) -> Unit,
-    onBulkCreatePerson: (List<FaceKey>) -> Unit
+    onBulkCreatePerson: (List<FaceKey>) -> Unit,
+    onDismissFaces: (List<FaceKey>) -> Unit,
+    onEditFaceBox: (StoredFace) -> Unit
 ) {
     var selectionMode by remember { mutableStateOf(false) }
     var selectedKeys by remember { mutableStateOf<Set<FaceKey>>(emptySet()) }
+    var qualityFilter by remember { mutableStateOf(FaceQualityFilter.ALL) }
+    var confidenceFilter by remember { mutableStateOf(FaceConfidenceFilter.ALL) }
+    var groupDuplicates by remember { mutableStateOf(false) }
+    var showQualityMenu by remember { mutableStateOf(false) }
+    var showConfidenceMenu by remember { mutableStateOf(false) }
+    var showAmbiguousSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(unknownFaces) {
-        val valid = unknownFaces.map { it.toFaceKey() }.toSet()
+    val filteredFaces = remember(unknownFaces, qualityFilter, confidenceFilter) {
+        UnknownFacesEngine.filterUnknownFaces(
+            faces = unknownFaces,
+            qualityFilter = qualityFilter,
+            confidenceFilter = confidenceFilter
+        )
+    }
+
+    val suggestionsByFaceKey = remember(filteredFaces, namedPrototypes) {
+        if (namedPrototypes.isEmpty()) emptyMap()
+        else filteredFaces.associate { face ->
+            face.toFaceKey() to UnknownFacesEngine.suggestIdentitiesForFace(
+                face = face,
+                namedPrototypes = namedPrototypes,
+                maxSuggestions = 2
+            )
+        }
+    }
+
+    val duplicateGroups = remember(filteredFaces, namedPrototypes, groupDuplicates) {
+        if (!groupDuplicates) emptyList()
+        else UnknownFacesEngine.groupDuplicateUnknownFaces(
+            faces = filteredFaces,
+            namedPrototypes = namedPrototypes
+        )
+    }
+
+    val ambiguousMatches = remember(unknownFaces, namedPrototypes) {
+        UnknownFacesEngine.findAmbiguousIdentityMatches(
+            unknownFaces = unknownFaces,
+            namedPrototypes = namedPrototypes
+        )
+    }
+
+    val hasActiveFilters = qualityFilter != FaceQualityFilter.ALL || confidenceFilter != FaceConfidenceFilter.ALL
+
+    LaunchedEffect(filteredFaces) {
+        val valid = filteredFaces.map { it.toFaceKey() }.toSet()
         selectedKeys = selectedKeys.intersect(valid)
         if (selectedKeys.isEmpty()) selectionMode = false
     }
 
+    val topBarTitle = when {
+        selectionMode -> "${selectedKeys.size} selected"
+        hasActiveFilters -> "Unknown · ${filteredFaces.size}/${unknownFaces.size}"
+        unknownFaces.isNotEmpty() -> "Unknown · ${unknownFaces.size}"
+        else -> "Unknown"
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(
-                onClick = {
+        PeopleFloatingTopBar(
+            title = topBarTitle,
+            leadingIcon = if (selectionMode) Icons.Default.Close else Icons.Default.ArrowBack,
+            leadingContentDescription = if (selectionMode) "Exit selection" else "Back",
+            onBack = {
+                if (selectionMode) {
+                    selectionMode = false
+                    selectedKeys = emptySet()
+                } else {
+                    onBack()
+                }
+            },
+            actions = {
+                if (filteredFaces.isNotEmpty() && !groupDuplicates) {
                     if (selectionMode) {
-                        selectionMode = false
-                        selectedKeys = emptySet()
+                        val allSelected = selectedKeys.size == filteredFaces.size
+                        IconButton(
+                            onClick = {
+                                selectedKeys = if (allSelected) emptySet()
+                                else filteredFaces.map { it.toFaceKey() }.toSet()
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
+                                contentDescription = if (allSelected) "Deselect all" else "Select all",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     } else {
-                        onBack()
+                        IconButton(
+                            onClick = { selectionMode = true },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SelectAll,
+                                contentDescription = "Select",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
+            }
+        )
+
+        if (unknownFaces.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (selectionMode) Icons.Default.Close else Icons.Default.ArrowBack,
-                    contentDescription = if (selectionMode) "Exit selection" else "Back to people"
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (selectionMode) "${selectedKeys.size} selected" else "Unknown Faces",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (selectionMode) {
-                        "Assign or group selected faces"
-                    } else {
-                        "${unknownFaces.size} unidentified ${if (unknownFaces.size == 1) "face" else "faces"}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (unknownFaces.isNotEmpty()) {
-                if (selectionMode) {
-                    val allSelected = selectedKeys.size == unknownFaces.size
-                    IconButton(
+                item(key = "uf_group_toggle") {
+                    PeopleMinimalPill(
+                        label = "Group similar",
+                        selected = groupDuplicates,
+                        leadingIcon = Icons.Default.Layers,
                         onClick = {
-                            selectedKeys = if (allSelected) emptySet()
-                            else unknownFaces.map { it.toFaceKey() }.toSet()
+                            groupDuplicates = !groupDuplicates
+                            selectionMode = false
+                            selectedKeys = emptySet()
                         }
-                    ) {
-                        Icon(
-                            imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                            contentDescription = if (allSelected) "Deselect all" else "Select all"
+                    )
+                }
+
+                if (ambiguousMatches.isNotEmpty()) {
+                    item(key = "uf_ambiguous") {
+                        PeopleMinimalPill(
+                            label = "Ambiguous · ${ambiguousMatches.size}",
+                            selected = showAmbiguousSheet,
+                            leadingIcon = Icons.Default.CompareArrows,
+                            onClick = { showAmbiguousSheet = true }
                         )
                     }
-                } else {
-                    TextButton(onClick = { selectionMode = true }) {
-                        Text("Select")
+                }
+
+                item(key = "uf_quality") {
+                    Box {
+                        PeopleMinimalPill(
+                            label = if (qualityFilter == FaceQualityFilter.ALL) "Quality" else qualityFilter.label,
+                            selected = qualityFilter != FaceQualityFilter.ALL,
+                            leadingIcon = Icons.Default.Tune,
+                            onClick = { showQualityMenu = true },
+                            onClear = if (qualityFilter != FaceQualityFilter.ALL) {
+                                { qualityFilter = FaceQualityFilter.ALL }
+                            } else null
+                        )
+                        DropdownMenu(
+                            expanded = showQualityMenu,
+                            onDismissRequest = { showQualityMenu = false }
+                        ) {
+                            FaceQualityFilter.entries.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text(preset.label) },
+                                    trailingIcon = if (qualityFilter == preset) {
+                                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        qualityFilter = preset
+                                        showQualityMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "uf_confidence") {
+                    Box {
+                        PeopleMinimalPill(
+                            label = if (confidenceFilter == FaceConfidenceFilter.ALL) "Confidence" else confidenceFilter.label,
+                            selected = confidenceFilter != FaceConfidenceFilter.ALL,
+                            leadingIcon = Icons.Default.FilterList,
+                            onClick = { showConfidenceMenu = true },
+                            onClear = if (confidenceFilter != FaceConfidenceFilter.ALL) {
+                                { confidenceFilter = FaceConfidenceFilter.ALL }
+                            } else null
+                        )
+                        DropdownMenu(
+                            expanded = showConfidenceMenu,
+                            onDismissRequest = { showConfidenceMenu = false }
+                        ) {
+                            FaceConfidenceFilter.entries.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text(preset.label) },
+                                    trailingIcon = if (confidenceFilter == preset) {
+                                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        confidenceFilter = preset
+                                        showConfidenceMenu = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -300,31 +357,195 @@ internal fun UnknownFacesCollectionView(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(28.dp),
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Face,
                         contentDescription = null,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(36.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "No unknown faces",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else if (filteredFaces.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FilterList,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "All detected faces are already assigned to named people.",
+                        text = "No matches",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    TextButton(
+                        onClick = {
+                            qualityFilter = FaceQualityFilter.ALL
+                            confidenceFilter = FaceConfidenceFilter.ALL
+                        }
+                    ) {
+                        Text("Reset")
+                    }
+                }
+            }
+        } else if (groupDuplicates) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(duplicateGroups, key = { it.id }) { group ->
+                    val groupKeys = group.faces.map { it.toFaceKey() }
+                    val topSuggestion = group.suggestions.firstOrNull()
+                    val qPct = (group.averageQuality * 100f).roundToInt()
+                    val cPct = (group.averageConfidence * 100f).roundToInt()
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${group.size} · Q$qPct · C$cPct",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (topSuggestion != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${topSuggestion.displayName} ${topSuggestion.similarityPercent}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items(group.faces, key = { "${it.mediaUri}#${it.faceIndex}" }) { face ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onAssignSingleFace(face) }
+                                    ) {
+                                        FaceCropThumbnail(
+                                            mediaUri = face.mediaUri,
+                                            faceIndex = face.faceIndex,
+                                            engineId = engineId,
+                                            bounds = face.toBoundsRect(),
+                                            size = 64.dp,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { onDismissFaces(groupKeys) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Dismiss",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                if (topSuggestion != null) {
+                                    Button(
+                                        onClick = { onQuickAssignFaces(groupKeys, topSuggestion.personId) },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Text(
+                                            text = topSuggestion.displayName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onBulkAssignFaces(groupKeys) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.height(40.dp)
+                                    ) {
+                                        Text("Other", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { onBulkCreatePerson(groupKeys) },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Text("New", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = { onBulkAssignFaces(groupKeys) },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                    ) {
+                                        Text("Assign", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -333,26 +554,29 @@ internal fun UnknownFacesCollectionView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 gridItems(
-                    items = unknownFaces,
+                    items = filteredFaces,
                     key = { "${it.mediaUri}#${it.faceIndex}" }
                 ) { face ->
                     val key = face.toFaceKey()
                     val isSelected = key in selectedKeys
+                    val topSuggestion = suggestionsByFaceKey[key]?.firstOrNull()
+                    val qPct = (face.quality.coerceIn(0f, 1f) * 100f).roundToInt()
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .then(
                                 if (isSelected) {
                                     Modifier.border(
-                                        width = 2.5.dp,
+                                        width = 2.dp,
                                         color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(14.dp)
+                                        shape = RoundedCornerShape(12.dp)
                                     )
                                 } else Modifier
                             )
@@ -376,14 +600,53 @@ internal fun UnknownFacesCollectionView(
                             engineId = engineId,
                             bounds = face.toBoundsRect(),
                             size = null,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        if (!selectionMode) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(5.dp)
+                            ) {
+                                Text(
+                                    text = "$qPct%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        if (topSuggestion != null && !selectionMode) {
+                            Surface(
+                                shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
+                                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.78f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${topSuggestion.displayName} ${topSuggestion.similarityPercent}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
                         if (selectionMode) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(6.dp)
-                                    .size(24.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (isSelected) MaterialTheme.colorScheme.primary
@@ -396,7 +659,7 @@ internal fun UnknownFacesCollectionView(
                                     contentDescription = null,
                                     tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
@@ -407,36 +670,69 @@ internal fun UnknownFacesCollectionView(
 
         if (selectionMode && selectedKeys.isNotEmpty()) {
             Surface(
-                tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = { onBulkCreatePerson(selectedKeys.toList()) },
-                        modifier = Modifier.weight(1f)
+                        onClick = {
+                            val keys = selectedKeys.toList()
+                            selectionMode = false
+                            selectedKeys = emptySet()
+                            onDismissFaces(keys)
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.height(42.dp)
                     ) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("New person", maxLines = 1)
+                        Text("Dismiss", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onBulkCreatePerson(selectedKeys.toList()) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                    ) {
+                        Text("New", maxLines = 1)
                     }
                     Button(
                         onClick = { onBulkAssignFaces(selectedKeys.toList()) },
-                        modifier = Modifier.weight(1f)
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
                     ) {
-                        Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
                         Text("Assign (${selectedKeys.size})", maxLines = 1)
                     }
                 }
             }
         }
+    }
+
+    if (showAmbiguousSheet) {
+        AmbiguousMatchesReviewSheet(
+            matches = ambiguousMatches,
+            peopleById = peopleById,
+            engineId = engineId,
+            onDismiss = { showAmbiguousSheet = false },
+            onSelectPerson = { face, personId ->
+                onQuickAssignFaces(listOf(face.toFaceKey()), personId)
+            },
+            onDismissFace = { face ->
+                onDismissFaces(listOf(face.toFaceKey()))
+            },
+            onEditBox = { face ->
+                showAmbiguousSheet = false
+                onEditFaceBox(face)
+            }
+        )
     }
 }
 
@@ -454,82 +750,55 @@ internal fun FaceReviewQueueView(
     onAssignOther: (ReviewSuggestion) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back to people")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Face Review Queue",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${suggestions.size} pending ${if (suggestions.size == 1) "match" else "matches"} to review",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        PeopleFloatingTopBar(
+            title = if (suggestions.isNotEmpty()) "Review · ${suggestions.size}" else "Review",
+            onBack = onBack
+        )
 
         if (suggestions.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(28.dp),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.primary
+                        modifier = Modifier.size(36.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "All caught up",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "There are no uncertain face matches waiting for review right now.",
+                        text = "No pending reviews",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(suggestions, key = { it.id }) { suggestion ->
                     val targetPerson = peopleById[suggestion.suggestedPersonId]
                     val targetName = targetPerson?.takeIf { it.isNamed }?.displayName
-                        ?: suggestion.suggestedPersonName.ifBlank { "this person" }
+                        ?: suggestion.suggestedPersonName.ifBlank { "Unnamed" }
                     val similarityPct = ((1f - suggestion.distance).coerceIn(0f, 1f) * 100f).toInt()
 
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
@@ -541,7 +810,7 @@ internal fun FaceReviewQueueView(
                                     mediaUri = suggestion.mediaUri,
                                     faceIndex = suggestion.faceIndex,
                                     engineId = engineId,
-                                    size = 72.dp,
+                                    size = 64.dp,
                                     shape = CircleShape
                                 )
 
@@ -551,11 +820,12 @@ internal fun FaceReviewQueueView(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "Is this $targetName?",
+                                        text = targetName,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         textAlign = TextAlign.Center,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Surface(
@@ -563,27 +833,27 @@ internal fun FaceReviewQueueView(
                                         color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
                                         Text(
-                                            text = "$similarityPct% similarity",
+                                            text = "$similarityPct%",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
 
                                 if (targetPerson != null) {
-                                    PersonAvatar(person = targetPerson, size = 72.dp)
+                                    PersonAvatar(person = targetPerson, size = 64.dp)
                                 } else {
                                     Surface(
-                                        modifier = Modifier.size(72.dp),
+                                        modifier = Modifier.size(64.dp),
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer
+                                        color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 Icons.Default.Person,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
                                             )
                                         }
                                     }
@@ -596,24 +866,29 @@ internal fun FaceReviewQueueView(
                             ) {
                                 OutlinedButton(
                                     onClick = { onReject(suggestion) },
-                                    modifier = Modifier.weight(1f)
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
                                     Text("No", maxLines = 1)
                                 }
                                 OutlinedButton(
                                     onClick = { onAssignOther(suggestion) },
-                                    modifier = Modifier.weight(1f)
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
                                 ) {
-                                    Text("Other...", maxLines = 1)
+                                    Text("Other", maxLines = 1)
                                 }
                                 Button(
                                     onClick = { onAccept(suggestion) },
-                                    modifier = Modifier.weight(1f)
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
                                 ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
                                     Text("Yes", maxLines = 1)
                                 }
                             }
@@ -626,7 +901,7 @@ internal fun FaceReviewQueueView(
 }
 
 /**
- * 5. Dedicated Hidden People Management section to view and restore hidden people.
+ * 5. Dedicated Hidden People Management section.
  */
 @Composable
 internal fun HiddenPeopleManagementView(
@@ -637,106 +912,93 @@ internal fun HiddenPeopleManagementView(
     onRestoreAll: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back to people")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Hidden People",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${hiddenPeople.size} hidden ${if (hiddenPeople.size == 1) "person" else "people"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (hiddenPeople.size > 1) {
-                TextButton(onClick = onRestoreAll) {
-                    Text("Restore all")
+        PeopleFloatingTopBar(
+            title = if (hiddenPeople.isNotEmpty()) "Hidden · ${hiddenPeople.size}" else "Hidden",
+            onBack = onBack,
+            actions = {
+                if (hiddenPeople.size > 1) {
+                    IconButton(
+                        onClick = onRestoreAll,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Restore,
+                            contentDescription = "Restore all",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
-        }
+        )
 
         if (hiddenPeople.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(28.dp),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.VisibilityOff,
                         contentDescription = null,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(36.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "No hidden people",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "People you hide from the main grid will appear here so you can restore them anytime.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(hiddenPeople, key = { it.id }) { person ->
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onInspectPerson(person) }
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            PersonAvatar(person = person, size = 52.dp)
+                            PersonAvatar(person = person, size = 46.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (person.isNamed) person.displayName else "Unnamed person",
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    text = if (person.isNamed) person.displayName else "Unnamed",
+                                    style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${person.faceCount} ${if (person.faceCount == 1) "face" else "faces"}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "${person.faceCount}",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            FilledTonalButton(onClick = { onRestorePerson(person) }) {
-                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Restore")
+                            OutlinedButton(
+                                onClick = { onRestorePerson(person) },
+                                shape = CircleShape,
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text("Restore", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -767,45 +1029,31 @@ internal fun PersonBulkFaceManagerView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            IconButton(onClick = onExit) {
-                Icon(Icons.Default.Close, contentDescription = "Exit bulk manage")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (selectedKeys.isEmpty()) "Select faces" else "${selectedKeys.size} selected",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Manage faces in $personName",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (faces.isNotEmpty()) {
-                val allSelected = selectedKeys.size == faces.size
-                IconButton(
-                    onClick = {
-                        selectedKeys = if (allSelected) emptySet()
-                        else faces.map { it.toFaceKey() }.toSet()
+        PeopleFloatingTopBar(
+            title = if (selectedKeys.isEmpty()) personName else "${selectedKeys.size} selected",
+            leadingIcon = Icons.Default.Close,
+            leadingContentDescription = "Close",
+            onBack = onExit,
+            actions = {
+                if (faces.isNotEmpty()) {
+                    val allSelected = selectedKeys.size == faces.size
+                    IconButton(
+                        onClick = {
+                            selectedKeys = if (allSelected) emptySet()
+                            else faces.map { it.toFaceKey() }.toSet()
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
+                            contentDescription = if (allSelected) "Deselect all" else "Select all",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                        contentDescription = if (allSelected) "Deselect all" else "Select all"
-                    )
                 }
             }
-        }
+        )
 
         if (faces.isEmpty()) {
             Box(
@@ -815,7 +1063,8 @@ internal fun PersonBulkFaceManagerView(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No faces in this group",
+                    text = "No faces",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -825,7 +1074,7 @@ internal fun PersonBulkFaceManagerView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -838,13 +1087,13 @@ internal fun PersonBulkFaceManagerView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .then(
                                 if (isSelected) {
                                     Modifier.border(
-                                        width = 2.5.dp,
+                                        width = 2.dp,
                                         color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(14.dp)
+                                        shape = RoundedCornerShape(12.dp)
                                     )
                                 } else Modifier
                             )
@@ -858,13 +1107,14 @@ internal fun PersonBulkFaceManagerView(
                             engineId = engineId,
                             bounds = face.toBoundsRect(),
                             size = null,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(6.dp)
-                                .size(24.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (isSelected) MaterialTheme.colorScheme.primary
@@ -877,7 +1127,7 @@ internal fun PersonBulkFaceManagerView(
                                 contentDescription = null,
                                 tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -886,35 +1136,44 @@ internal fun PersonBulkFaceManagerView(
         }
 
         Surface(
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     enabled = selectedKeys.isNotEmpty(),
                     onClick = { onBulkRemove(selectedKeys.toList()) },
-                    modifier = Modifier.weight(1f)
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
                 ) {
                     Text("Remove", maxLines = 1)
                 }
                 OutlinedButton(
                     enabled = selectedKeys.isNotEmpty(),
                     onClick = { onBulkSplit(selectedKeys.toList()) },
-                    modifier = Modifier.weight(1f)
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
                 ) {
                     Text("Split", maxLines = 1)
                 }
                 Button(
                     enabled = selectedKeys.isNotEmpty(),
                     onClick = { onBulkReassign(selectedKeys.toList()) },
-                    modifier = Modifier.weight(1f)
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
                 ) {
                     Text("Reassign", maxLines = 1)
                 }
@@ -924,8 +1183,7 @@ internal fun PersonBulkFaceManagerView(
 }
 
 /**
- * 3. Manual Face Assignment sheet — assign or reassign 1 or more faces to an existing person
- *    or create a new named person.
+ * 3. Manual Face Assignment sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -933,26 +1191,33 @@ internal fun AssignFacesSheet(
     faceCount: Int,
     allPeople: List<PersonSummary>,
     excludePersonId: String? = null,
+    suggestedIdentities: List<IdentitySuggestion> = emptyList(),
     onOpenPhoto: (() -> Unit)? = null,
+    onEditBoundingBox: (() -> Unit)? = null,
+    onDismissDetection: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onAssignToExisting: (PersonSummary) -> Unit,
     onCreateNewPerson: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val candidates = remember(allPeople, excludePersonId, query) {
         val base = allPeople.filter { it.id != excludePersonId }
         if (query.isBlank()) base else PeopleSearchEngine.filterPeopleByName(base, query)
     }
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -960,50 +1225,74 @@ internal fun AssignFacesSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (faceCount == 1) "Assign face to person" else "Assign $faceCount faces",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Choose an existing person or type a new name",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = if (faceCount == 1) "Assign face" else "Assign $faceCount faces",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 if (onOpenPhoto != null) {
                     TextButton(onClick = onOpenPhoto) {
-                        Text("View photo")
+                        Text("Photo")
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                placeholder = { Text("Search or type new person name") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear")
+            if (onEditBoundingBox != null || onDismissDetection != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onEditBoundingBox != null) {
+                        PeopleMinimalPill(
+                            label = "Edit box",
+                            leadingIcon = Icons.Default.FilterCenterFocus,
+                            onClick = onEditBoundingBox
+                        )
+                    }
+                    if (onDismissDetection != null) {
+                        PeopleMinimalPill(
+                            label = "Dismiss",
+                            leadingIcon = Icons.Default.DeleteOutline,
+                            onClick = onDismissDetection
+                        )
+                    }
+                }
+            }
+
+            if (suggestedIdentities.isNotEmpty() && query.isBlank()) {
+                val peopleLookup = remember(allPeople) { allPeople.associateBy { it.id } }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(suggestedIdentities, key = { "sug_${it.personId}" }) { suggestion ->
+                        val person = peopleLookup[suggestion.personId]
+                        if (person != null) {
+                            PeopleMinimalPill(
+                                label = "${suggestion.displayName} · ${suggestion.similarityPercent}%",
+                                selected = true,
+                                leadingIcon = Icons.Default.AutoAwesome,
+                                onClick = { onAssignToExisting(person) }
+                            )
                         }
                     }
-                } else null,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                }
+            }
+
+            PeopleSheetSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Name"
             )
 
             val trimmed = query.trim()
             if (trimmed.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onCreateNewPerson(trimmed) }
                 ) {
                     Row(
@@ -1016,13 +1305,14 @@ internal fun AssignFacesSheet(
                         Icon(
                             Icons.Default.PersonAdd,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Create new person \"$trimmed\"",
+                            text = "New \"$trimmed\"",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                 }
@@ -1036,11 +1326,12 @@ internal fun AssignFacesSheet(
             ) {
                 items(candidates, key = { it.id }) { person ->
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onAssignToExisting(person) }
                     ) {
                         Row(
@@ -1050,25 +1341,26 @@ internal fun AssignFacesSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            PersonAvatar(person = person, size = 40.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (person.isNamed) person.displayName else "Unnamed person",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${person.faceCount} ${if (person.faceCount == 1) "face" else "faces"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            PersonAvatar(person = person, size = 38.dp)
+                            Text(
+                                text = if (person.isNamed) person.displayName else "Unnamed",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${person.faceCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Icon(
                                 Icons.Default.ChevronRight,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1079,7 +1371,7 @@ internal fun AssignFacesSheet(
 }
 
 /**
- * 4a. Split & Merge UI — Multi-person Merge sheet to merge 2+ duplicate people.
+ * 4a. Multi-person Merge sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1094,6 +1386,7 @@ internal fun MergeMultiplePeopleSheet(
     var primaryTargetId by remember(initialSelectedIds) {
         mutableStateOf(initialSelectedIds.firstOrNull())
     }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(selectedIds) {
         if (primaryTargetId == null || primaryTargetId !in selectedIds) {
@@ -1110,59 +1403,41 @@ internal fun MergeMultiplePeopleSheet(
     }
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Merge duplicate people",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Select 2 or more people to combine into one identity",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Merge people",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-            OutlinedTextField(
+            PeopleSheetSearchField(
                 value = query,
                 onValueChange = { query = it },
-                singleLine = true,
-                placeholder = { Text("Search people") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "Search people"
             )
 
             if (selectedPeople.size >= 2) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Keep name & profile from:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(selectedPeople, key = { "primary_${it.id}" }) { person ->
-                            FilterChip(
-                                selected = primaryTargetId == person.id,
-                                onClick = { primaryTargetId = person.id },
-                                label = {
-                                    Text(
-                                        if (person.isNamed) person.displayName else "Unnamed (${person.faceCount})",
-                                        maxLines = 1
-                                    )
-                                }
-                            )
-                        }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(selectedPeople, key = { "primary_${it.id}" }) { person ->
+                        PeopleMinimalPill(
+                            label = if (person.isNamed) person.displayName else "Unnamed · ${person.faceCount}",
+                            selected = primaryTargetId == person.id,
+                            leadingIcon = if (primaryTargetId == person.id) Icons.Default.Check else null,
+                            onClick = { primaryTargetId = person.id }
+                        )
                     }
                 }
             }
@@ -1176,12 +1451,17 @@ internal fun MergeMultiplePeopleSheet(
                 items(filteredPeople, key = { it.id }) { person ->
                     val isSelected = person.id in selectedIds
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            if (isSelected) 1.5.dp else 1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.outline
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 selectedIds = if (isSelected) selectedIds.filterNot { it == person.id }
                                 else selectedIds + person.id
@@ -1194,28 +1474,29 @@ internal fun MergeMultiplePeopleSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            PersonAvatar(person = person, size = 40.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (person.isNamed) person.displayName else "Unnamed person",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${person.faceCount} ${if (person.faceCount == 1) "face" else "faces"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            PersonAvatar(person = person, size = 38.dp)
+                            Text(
+                                text = if (person.isNamed) person.displayName else "Unnamed",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${person.faceCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { checked ->
-                                    selectedIds = if (checked) (selectedIds + person.id).distinct()
-                                    else selectedIds.filterNot { it == person.id }
-                                }
-                            )
                         }
                     }
                 }
@@ -1228,6 +1509,7 @@ internal fun MergeMultiplePeopleSheet(
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Button(
                     enabled = selectedIds.size >= 2 && primaryTargetId != null,
+                    shape = CircleShape,
                     onClick = {
                         val target = primaryTargetId ?: return@Button
                         val sources = selectedIds.filterNot { it == target }
@@ -1242,7 +1524,7 @@ internal fun MergeMultiplePeopleSheet(
 }
 
 /**
- * 4b. Split & Merge UI — Split incorrect sub-clusters or launch face-level split selection.
+ * 4b. Split group sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1256,45 +1538,42 @@ internal fun SplitPersonGroupSheet(
 ) {
     var pendingClusterId by remember { mutableStateOf<String?>(null) }
     var newName by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
+        sheetState = sheetState,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = "Split $personName",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Separate mixed faces into a new person group.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
 
             Button(
                 onClick = onSelectFacesToSplit,
-                modifier = Modifier.fillMaxWidth()
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
             ) {
-                Icon(Icons.Default.CheckBox, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Select specific faces to split")
+                Text("Select faces")
             }
 
             if (clusters.size > 1) {
-                HorizontalDivider()
-                Text(
-                    text = "Sub-clusters (${clusters.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1303,8 +1582,9 @@ internal fun SplitPersonGroupSheet(
                 ) {
                     items(clusters, key = { it.id }) { cluster ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1319,29 +1599,26 @@ internal fun SplitPersonGroupSheet(
                                         mediaUri = cluster.sampleUri,
                                         faceIndex = 0,
                                         engineId = engineId,
-                                        size = 44.dp,
+                                        size = 42.dp,
                                         shape = CircleShape
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${cluster.faceCount} ${if (cluster.faceCount == 1) "face" else "faces"}",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = "Sub-cluster",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                FilledTonalButton(
+                                Text(
+                                    text = "${cluster.faceCount} ${if (cluster.faceCount == 1) "face" else "faces"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
                                     onClick = {
                                         pendingClusterId = cluster.id
                                         newName = ""
-                                    }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier.height(36.dp)
                                 ) {
-                                    Text("Split")
+                                    Text("Split", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -1354,8 +1631,8 @@ internal fun SplitPersonGroupSheet(
     val activeClusterId = pendingClusterId
     if (activeClusterId != null) {
         SplitIntoNewPersonDialog(
-            title = "Split sub-cluster",
-            description = "Optionally name the new person created from this sub-cluster.",
+            title = "New person",
+            description = "",
             initialName = newName,
             onDismiss = { pendingClusterId = null },
             onConfirm = { chosenName ->
@@ -1369,7 +1646,7 @@ internal fun SplitPersonGroupSheet(
 @Composable
 internal fun SplitIntoNewPersonDialog(
     title: String,
-    description: String,
+    @Suppress("UNUSED_PARAMETER") description: String = "",
     initialName: String = "",
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
@@ -1377,25 +1654,29 @@ internal fun SplitIntoNewPersonDialog(
     var name by remember(initialName) { mutableStateOf(initialName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    label = { Text("New person name (optional)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            PeopleSheetSearchField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = "Name (optional)",
+                leadingIcon = Icons.Default.Person
+            )
         },
         confirmButton = {
-            Button(onClick = { onConfirm(name.trim()) }) {
+            Button(
+                onClick = { onConfirm(name.trim()) },
+                shape = CircleShape
+            ) {
                 Text("Create")
             }
         },
@@ -1403,4 +1684,480 @@ internal fun SplitIntoNewPersonDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+/**
+ * Review sheet for ambiguous unknown face matches where 2+ named people compete closely.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AmbiguousMatchesReviewSheet(
+    matches: List<AmbiguousFaceMatch>,
+    peopleById: Map<String, PersonSummary>,
+    engineId: String,
+    onDismiss: () -> Unit,
+    onSelectPerson: (StoredFace, String) -> Unit,
+    onDismissFace: (StoredFace) -> Unit,
+    onEditBox: (StoredFace) -> Unit
+) {
+    var skippedKeys by remember { mutableStateOf<Set<FaceKey>>(emptySet()) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val visibleMatches = remember(matches, skippedKeys) {
+        matches.filter { it.face.toFaceKey() !in skippedKeys }
+    }
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (visibleMatches.isNotEmpty()) "Ambiguous · ${visibleMatches.size}" else "Ambiguous",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            if (visibleMatches.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No ambiguous matches",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(visibleMatches, key = { "${it.face.mediaUri}#${it.face.faceIndex}" }) { match ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    FaceCropThumbnail(
+                                        mediaUri = match.face.mediaUri,
+                                        faceIndex = match.face.faceIndex,
+                                        engineId = engineId,
+                                        bounds = match.face.toBoundsRect(),
+                                        size = 56.dp,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    Text(
+                                        text = "Q${(match.face.quality * 100f).roundToInt()} · C${(match.face.confidence * 100f).roundToInt()}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onEditBox(match.face) },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FilterCenterFocus,
+                                            contentDescription = "Edit box",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    match.candidates.forEach { candidate ->
+                                        val person = peopleById[candidate.personId]
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onSelectPerson(match.face, candidate.personId) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                if (person != null) {
+                                                    PersonAvatar(person = person, size = 32.dp)
+                                                } else {
+                                                    Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(20.dp))
+                                                }
+                                                Text(
+                                                    text = candidate.displayName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${candidate.similarityPercent}%",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = { skippedKeys = skippedKeys + match.face.toFaceKey() },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Skip")
+                                    }
+                                    TextButton(
+                                        onClick = { onDismissFace(match.face) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class DecodedPreviewImage(
+    val bitmap: Bitmap,
+    val originalWidth: Float,
+    val originalHeight: Float
+)
+
+/**
+ * Interactive dialog for manually correcting a detected face's bounding box.
+ */
+@Composable
+internal fun FaceBoundingBoxEditorDialog(
+    face: StoredFace,
+    onDismiss: () -> Unit,
+    onSave: (left: Float, top: Float, right: Float, bottom: Float) -> Unit
+) {
+    val context = LocalContext.current
+    var decoded by remember(face.mediaUri) { mutableStateOf<DecodedPreviewImage?>(null) }
+    var loadFailed by remember(face.mediaUri) { mutableStateOf(false) }
+
+    var normLeft by remember(face) { mutableFloatStateOf(0.25f) }
+    var normTop by remember(face) { mutableFloatStateOf(0.25f) }
+    var normRight by remember(face) { mutableFloatStateOf(0.75f) }
+    var normBottom by remember(face) { mutableFloatStateOf(0.75f) }
+    var initialNorm by remember(face) { mutableStateOf(RectF(0.25f, 0.25f, 0.75f, 0.75f)) }
+
+    LaunchedEffect(face.mediaUri, face.faceIndex, face.boxLeft, face.boxTop, face.boxRight, face.boxBottom) {
+        loadFailed = false
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(face.mediaUri)
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                }
+                val origW = boundsOpts.outWidth.coerceAtLeast(1)
+                val origH = boundsOpts.outHeight.coerceAtLeast(1)
+                var sampleSize = 1
+                val maxSide = maxOf(origW, origH)
+                while (maxSide / sampleSize > 1080) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@runCatching null
+                DecodedPreviewImage(
+                    bitmap = bmp,
+                    originalWidth = origW.toFloat(),
+                    originalHeight = origH.toFloat()
+                )
+            }.getOrNull()
+        }
+
+        if (result == null) {
+            loadFailed = true
+        } else {
+            decoded = result
+            val hasStoredBox = face.boxRight > face.boxLeft && face.boxBottom > face.boxTop
+            val l = if (hasStoredBox) (face.boxLeft / result.originalWidth).coerceIn(0f, 0.92f) else 0.25f
+            val t = if (hasStoredBox) (face.boxTop / result.originalHeight).coerceIn(0f, 0.92f) else 0.25f
+            val r = if (hasStoredBox) (face.boxRight / result.originalWidth).coerceIn((l + 0.05f).coerceAtMost(1f), 1f) else 0.75f
+            val b = if (hasStoredBox) (face.boxBottom / result.originalHeight).coerceIn((t + 0.05f).coerceAtMost(1f), 1f) else 0.75f
+            normLeft = l
+            normTop = t
+            normRight = r
+            normBottom = b
+            initialNorm = RectF(l, t, r, b)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Edit box",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                val currentImage = decoded
+                if (loadFailed) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Photo unavailable",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (currentImage == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(strokeWidth = 2.dp)
+                    }
+                } else {
+                    val aspect = (currentImage.originalWidth / currentImage.originalHeight).coerceIn(0.55f, 1.85f)
+                    var boxCanvasSize by remember { mutableStateOf(IntSize.Zero) }
+                    val imageBitmap = remember(currentImage.bitmap) { currentImage.bitmap.asImageBitmap() }
+                    val strokeColor = MaterialTheme.colorScheme.inverseSurface
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .aspectRatio(aspect, matchHeightConstraintsFirst = true)
+                            .align(Alignment.CenterHorizontally)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black)
+                            .onSizeChanged { boxCanvasSize = it }
+                            .pointerInput(currentImage) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val w = boxCanvasSize.width.toFloat().coerceAtLeast(1f)
+                                    val h = boxCanvasSize.height.toFloat().coerceAtLeast(1f)
+                                    val dx = dragAmount.x / w
+                                    val dy = dragAmount.y / h
+                                    val boxW = (normRight - normLeft).coerceAtLeast(0.05f)
+                                    val boxH = (normBottom - normTop).coerceAtLeast(0.05f)
+                                    val newL = (normLeft + dx).coerceIn(0f, 1f - boxW)
+                                    val newT = (normTop + dy).coerceIn(0f, 1f - boxH)
+                                    normLeft = newL
+                                    normRight = newL + boxW
+                                    normTop = newT
+                                    normBottom = newT + boxH
+                                }
+                            }
+                    ) {
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = "Photo",
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val leftPx = normLeft * size.width
+                            val topPx = normTop * size.height
+                            val rightPx = normRight * size.width
+                            val bottomPx = normBottom * size.height
+                            val rectW = (rightPx - leftPx).coerceAtLeast(4f)
+                            val rectH = (bottomPx - topPx).coerceAtLeast(4f)
+
+                            val scrim = Color.Black.copy(alpha = 0.45f)
+                            drawRect(scrim, topLeft = Offset.Zero, size = Size(size.width, topPx))
+                            drawRect(scrim, topLeft = Offset(0f, bottomPx), size = Size(size.width, size.height - bottomPx))
+                            drawRect(scrim, topLeft = Offset(0f, topPx), size = Size(leftPx, rectH))
+                            drawRect(scrim, topLeft = Offset(rightPx, topPx), size = Size(size.width - rightPx, rectH))
+
+                            drawRect(
+                                color = strokeColor,
+                                topLeft = Offset(leftPx, topPx),
+                                size = Size(rectW, rectH),
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BoundingBoxEdgeSlider(
+                            label = "L",
+                            value = normLeft,
+                            range = 0f..(normRight - 0.05f).coerceAtLeast(0.01f),
+                            onValueChange = { normLeft = it }
+                        )
+                        BoundingBoxEdgeSlider(
+                            label = "R",
+                            value = normRight,
+                            range = (normLeft + 0.05f).coerceAtMost(0.99f)..1f,
+                            onValueChange = { normRight = it }
+                        )
+                        BoundingBoxEdgeSlider(
+                            label = "T",
+                            value = normTop,
+                            range = 0f..(normBottom - 0.05f).coerceAtLeast(0.01f),
+                            onValueChange = { normTop = it }
+                        )
+                        BoundingBoxEdgeSlider(
+                            label = "B",
+                            value = normBottom,
+                            range = (normTop + 0.05f).coerceAtMost(0.99f)..1f,
+                            onValueChange = { normBottom = it }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        enabled = decoded != null,
+                        onClick = {
+                            normLeft = initialNorm.left
+                            normTop = initialNorm.top
+                            normRight = initialNorm.right
+                            normBottom = initialNorm.bottom
+                        }
+                    ) {
+                        Text("Reset")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        enabled = decoded != null,
+                        shape = CircleShape,
+                        onClick = {
+                            val img = decoded ?: return@Button
+                            onSave(
+                                normLeft * img.originalWidth,
+                                normTop * img.originalHeight,
+                                normRight * img.originalWidth,
+                                normBottom * img.originalHeight
+                            )
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoundingBoxEdgeSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(20.dp)
+        )
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "${(value * 100f).roundToInt()}%",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(34.dp),
+            textAlign = TextAlign.End
+        )
+    }
 }

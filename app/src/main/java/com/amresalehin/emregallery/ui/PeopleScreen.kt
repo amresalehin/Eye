@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.face.FaceProcessingCoordinator
 import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.FaceClusterSummary
+import com.amresalehin.emregallery.face.NamedPersonPrototype
 import com.amresalehin.emregallery.face.ReviewSuggestion
 import com.amresalehin.emregallery.face.StoredFace
 
@@ -246,12 +247,15 @@ fun PeopleScreen(
 
     var activeSubView by remember(selectedEngineId) { mutableStateOf(PeopleSubView.GRID) }
     var unknownFaces by remember(selectedEngineId) { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var namedPrototypes by remember(selectedEngineId) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
     var personFaces by remember(selectedPersonId, selectedEngineId) { mutableStateOf<List<StoredFace>>(emptyList()) }
     var personClusters by remember(selectedPersonId, selectedEngineId) { mutableStateOf<List<FaceClusterSummary>>(emptyList()) }
     var isBulkManagingPersonFaces by remember(selectedPersonId) { mutableStateOf(false) }
     var facesToAssign by remember { mutableStateOf<List<FaceKey>?>(null) }
+    var assignTargetFace by remember { mutableStateOf<StoredFace?>(null) }
     var assignExcludePersonId by remember { mutableStateOf<String?>(null) }
     var assignSourceMediaUri by remember { mutableStateOf<String?>(null) }
+    var faceToEditBox by remember { mutableStateOf<StoredFace?>(null) }
     var facesToSplit by remember { mutableStateOf<List<FaceKey>?>(null) }
     var showMergeMultipleSheet by remember { mutableStateOf(false) }
     var mergeInitialIds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -307,14 +311,15 @@ fun PeopleScreen(
         // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
         val availableUris = photoByUri.keys
         val job = reloadScope.launch(start = CoroutineStart.LAZY) {
-            val (snapshot, loadedUnknown) = withContext(Dispatchers.IO) {
+            val (snapshot, loadedUnknown, loadedPrototypes) = withContext(Dispatchers.IO) {
                 val snap = store.loadPeopleScreenSnapshotCached(
                     engineId = engineId,
                     availableUris = availableUris,
                     mediaSignature = sig
                 )
                 val unknown = store.getUnknownFaces(engineId = engineId, availableUris = availableUris)
-                snap to unknown
+                val prototypes = store.getNamedPersonCentroids(engineId = engineId)
+                Triple(snap, unknown, prototypes)
             }
             if (request == reloadGeneration.get() && engineId == selectedEngineId) {
                 allPeople = snapshot.people
@@ -322,6 +327,7 @@ fun PeopleScreen(
                 pendingSuggestions = snapshot.suggestions
                 personMediaIndex = snapshot.mediaIndex
                 unknownFaces = loadedUnknown
+                namedPrototypes = loadedPrototypes
                 dataRefreshTick++
             }
         }
@@ -340,10 +346,13 @@ fun PeopleScreen(
 
     LaunchedEffect(isVisible, selectedEngineId, photoByUri, dataRefreshTick) {
         if (!isVisible) return@LaunchedEffect
-        val loadedUnknown = withContext(Dispatchers.IO) {
-            store.getUnknownFaces(engineId = selectedEngineId, availableUris = photoByUri.keys)
+        val (loadedUnknown, loadedPrototypes) = withContext(Dispatchers.IO) {
+            val unknown = store.getUnknownFaces(engineId = selectedEngineId, availableUris = photoByUri.keys)
+            val prototypes = store.getNamedPersonCentroids(engineId = selectedEngineId)
+            unknown to prototypes
         }
         unknownFaces = loadedUnknown
+        namedPrototypes = loadedPrototypes
     }
 
     LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, dataRefreshTick) {
@@ -835,20 +844,45 @@ fun PeopleScreen(
         if (selectedPersonId == null && activeSubView == PeopleSubView.UNKNOWN_FACES) {
             UnknownFacesCollectionView(
                 unknownFaces = unknownFaces,
+                namedPrototypes = namedPrototypes,
+                peopleById = peopleById,
                 engineId = selectedEngineId,
                 onBack = { activeSubView = PeopleSubView.GRID },
                 onAssignSingleFace = { face ->
                     facesToAssign = listOf(face.toFaceKey())
+                    assignTargetFace = face
                     assignExcludePersonId = null
                     assignSourceMediaUri = face.mediaUri
                 },
+                onQuickAssignFaces = { keys, targetPersonId ->
+                    val engId = selectedEngineId
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.assignFacesToPerson(
+                            faces = keys,
+                            targetPersonId = targetPersonId,
+                            engineId = engId
+                        )
+                        reload()
+                    }
+                },
                 onBulkAssignFaces = { keys ->
                     facesToAssign = keys
+                    assignTargetFace = null
                     assignExcludePersonId = null
                     assignSourceMediaUri = null
                 },
                 onBulkCreatePerson = { keys ->
                     facesToSplit = keys
+                },
+                onDismissFaces = { keys ->
+                    val engId = selectedEngineId
+                    reloadScope.launch(Dispatchers.IO) {
+                        store.dismissFaces(faces = keys, engineId = engId)
+                        reload()
+                    }
+                },
+                onEditFaceBox = { face ->
+                    faceToEditBox = face
                 }
             )
         } else if (selectedPersonId == null && activeSubView == PeopleSubView.REVIEW_QUEUE) {
@@ -897,90 +931,96 @@ fun PeopleScreen(
                 }
             )
         } else if (selectedPersonId == null) {
-            // Top App Bar / Search Bar (Matching Image 3)
+            // Floating capsule search bar matching FavouritesScreen / BinScreen
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        Icons.Default.ArrowBack,
-                        contentDescription = "Back to albums"
-                    )
-                }
-
-                // The search pill now uses the full available width; engine selection lives in View Options.
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    ),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
+                        .fillMaxWidth()
+                        .height(52.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 14.dp, end = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            decorationBox = { innerTextField ->
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        "Search people, places, dates",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                innerTextField()
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    "Search people",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         if (searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { searchQuery = "" },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "Clear",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
 
+                        IconButton(
+                            onClick = { showPeopleViewOptions = true },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "View options",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                }
-
-                IconButton(
-                    onClick = { showPeopleViewOptions = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .then(Modifier)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "People view options",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
                 }
             }
 
@@ -1010,25 +1050,20 @@ fun PeopleScreen(
                     selectedLocationFilter = null
                     selectedDateRangeFilter = null
                 },
-                modifier = Modifier.padding(bottom = 4.dp)
+                showManagementShortcuts = !isMainPhotoSearchActive,
+                unknownFaceCount = unknownFaces.size,
+                reviewCount = pendingSuggestions.size,
+                hiddenCount = hiddenPeople.size,
+                canMerge = visiblePeople.size >= 2,
+                onOpenUnknownFaces = { activeSubView = PeopleSubView.UNKNOWN_FACES },
+                onOpenReviewQueue = { activeSubView = PeopleSubView.REVIEW_QUEUE },
+                onOpenMergePeople = {
+                    mergeInitialIds = emptyList()
+                    showMergeMultipleSheet = true
+                },
+                onOpenHiddenPeople = { activeSubView = PeopleSubView.HIDDEN_PEOPLE },
+                modifier = Modifier.padding(bottom = 6.dp)
             )
-
-            if (!isMainPhotoSearchActive) {
-                PeopleManagementShortcutsRow(
-                    unknownFaceCount = unknownFaces.size,
-                    reviewCount = pendingSuggestions.size,
-                    hiddenCount = hiddenPeople.size,
-                    canMerge = visiblePeople.size >= 2,
-                    onOpenUnknownFaces = { activeSubView = PeopleSubView.UNKNOWN_FACES },
-                    onOpenReviewQueue = { activeSubView = PeopleSubView.REVIEW_QUEUE },
-                    onOpenMergePeople = {
-                        mergeInitialIds = emptyList()
-                        showMergeMultipleSheet = true
-                    },
-                    onOpenHiddenPeople = { activeSubView = PeopleSubView.HIDDEN_PEOPLE },
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
 
             // Photo Search Results when multiple people, location, or date range are active
             if (isMainPhotoSearchActive) {
@@ -1085,13 +1120,7 @@ fun PeopleScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "No matching photos",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Try adjusting the selected people, location, or date range.",
+                                        text = "No photos",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
@@ -1279,108 +1308,118 @@ fun PeopleScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        if (initialPersonId != null && selectedPersonId == initialPersonId) {
-                            onBack()
-                        } else {
-                            selectedPersonId = null
-                        }
-                    }
-                ) {
-                    Icon(
-                        Icons.Default.ArrowBack,
-                        contentDescription = "Back to people"
-                    )
-                }
-
-                // Interactive search in person pill (co-appearing people, location, date range)
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    ),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
+                        .fillMaxWidth()
+                        .height(52.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 14.dp, end = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = detailSearchQuery,
-                            onValueChange = { detailSearchQuery = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            decorationBox = { innerTextField ->
-                                if (detailSearchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Search in ${if (selectedPerson?.isNamed == true) selectedPerson.displayName else "Person"}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                        IconButton(
+                            onClick = {
+                                if (initialPersonId != null && selectedPersonId == initialPersonId) {
+                                    onBack()
+                                } else {
+                                    selectedPersonId = null
                                 }
-                                innerTextField()
                             },
-                            modifier = Modifier.weight(1f)
-                        )
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (detailSearchQuery.isEmpty()) {
+                                Text(
+                                    text = if (selectedPerson?.isNamed == true) "Search ${selectedPerson.displayName}" else "Search",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = detailSearchQuery,
+                                onValueChange = { detailSearchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         if (detailSearchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { detailSearchQuery = "" },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "Clear",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
-                    }
-                }
 
-                // Bulk face management toggle
-                IconButton(
-                    onClick = { isBulkManagingPersonFaces = true }
-                ) {
-                    Icon(Icons.Default.CheckBox, contentDescription = "Bulk manage faces")
-                }
+                        IconButton(
+                            onClick = { showPersonDetailViewOptions = true },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("person_detail_view_options_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = "View options",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
 
-                // View options button (Grid, Masonry, Mosaic, List, Columns, Sort, Group by)
-                IconButton(
-                    onClick = { showPersonDetailViewOptions = true },
-                    modifier = Modifier.testTag("person_detail_view_options_button")
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = "View options")
-                }
-
-                // 3-dots overflow menu (Manage faces, Split, Merge, Hide)
-                Box {
-                    IconButton(onClick = { personMenuExpanded = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Person options")
-                    }
+                        Box {
+                            IconButton(
+                                onClick = { personMenuExpanded = true },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = "Options",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                     DropdownMenu(
                         expanded = personMenuExpanded,
                         onDismissRequest = { personMenuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Manage faces (Bulk)") },
+                            text = { Text("Select faces") },
                             leadingIcon = { Icon(Icons.Default.CheckBox, contentDescription = null) },
                             onClick = {
                                 personMenuExpanded = false
@@ -1425,6 +1464,8 @@ fun PeopleScreen(
                         )
                     }
                 }
+                }
+            }
             }
 
             PeopleSearchFilterRow(
@@ -1818,18 +1859,53 @@ fun PeopleScreen(
             photoByUri[uri]?.let { mediaItem ->
                 {
                     facesToAssign = null
+                    assignTargetFace = null
                     assignSourceMediaUri = null
                     onOpenMedia(mediaItem)
                 }
+            }
+        }
+        val targetFaceForSheet = assignTargetFace
+        val suggestedForSheet = remember(targetFaceForSheet, namedPrototypes, assignExcludePersonId) {
+            if (targetFaceForSheet == null || namedPrototypes.isEmpty()) emptyList()
+            else UnknownFacesEngine.suggestIdentitiesForFace(
+                face = targetFaceForSheet,
+                namedPrototypes = namedPrototypes.filter { it.personId != assignExcludePersonId },
+                maxSuggestions = 3
+            )
+        }
+        val editBoxHandler: (() -> Unit)? = targetFaceForSheet?.let { face ->
+            {
+                facesToAssign = null
+                assignTargetFace = null
+                assignExcludePersonId = null
+                assignSourceMediaUri = null
+                faceToEditBox = face
             }
         }
         AssignFacesSheet(
             faceCount = activeFacesToAssign.size,
             allPeople = visiblePeople,
             excludePersonId = assignExcludePersonId,
+            suggestedIdentities = suggestedForSheet,
             onOpenPhoto = openPhotoHandler,
+            onEditBoundingBox = editBoxHandler,
+            onDismissDetection = {
+                val keys = activeFacesToAssign
+                val engId = selectedEngineId
+                facesToAssign = null
+                assignTargetFace = null
+                assignExcludePersonId = null
+                assignSourceMediaUri = null
+                isBulkManagingPersonFaces = false
+                reloadScope.launch(Dispatchers.IO) {
+                    store.dismissFaces(faces = keys, engineId = engId)
+                    reload()
+                }
+            },
             onDismiss = {
                 facesToAssign = null
+                assignTargetFace = null
                 assignExcludePersonId = null
                 assignSourceMediaUri = null
             },
@@ -1837,6 +1913,7 @@ fun PeopleScreen(
                 val keys = activeFacesToAssign
                 val engId = selectedEngineId
                 facesToAssign = null
+                assignTargetFace = null
                 assignExcludePersonId = null
                 assignSourceMediaUri = null
                 isBulkManagingPersonFaces = false
@@ -1853,6 +1930,7 @@ fun PeopleScreen(
                 val keys = activeFacesToAssign
                 val engId = selectedEngineId
                 facesToAssign = null
+                assignTargetFace = null
                 assignExcludePersonId = null
                 assignSourceMediaUri = null
                 isBulkManagingPersonFaces = false
@@ -1868,11 +1946,36 @@ fun PeopleScreen(
         )
     }
 
+    val activeFaceToEditBox = faceToEditBox
+    if (activeFaceToEditBox != null) {
+        FaceBoundingBoxEditorDialog(
+            face = activeFaceToEditBox,
+            onDismiss = { faceToEditBox = null },
+            onSave = { left, top, right, bottom ->
+                val target = activeFaceToEditBox
+                val engId = selectedEngineId
+                faceToEditBox = null
+                reloadScope.launch(Dispatchers.IO) {
+                    store.updateFaceBoundingBox(
+                        mediaUri = target.mediaUri,
+                        faceIndex = target.faceIndex,
+                        left = left,
+                        top = top,
+                        right = right,
+                        bottom = bottom,
+                        engineId = engId
+                    )
+                    reload()
+                }
+            }
+        )
+    }
+
     val activeFacesToSplit = facesToSplit
     if (activeFacesToSplit != null && activeFacesToSplit.isNotEmpty()) {
         SplitIntoNewPersonDialog(
-            title = if (activeFacesToSplit.size == 1) "Split face into new person" else "Group ${activeFacesToSplit.size} faces into new person",
-            description = "Give this new person a name now, or leave blank to name them later.",
+            title = "New person",
+            description = "",
             onDismiss = { facesToSplit = null },
             onConfirm = { newName ->
                 val keys = activeFacesToSplit
@@ -2188,7 +2291,7 @@ fun PeopleScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

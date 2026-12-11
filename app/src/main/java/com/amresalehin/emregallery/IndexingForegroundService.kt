@@ -1617,7 +1617,7 @@ class IndexingForegroundService : Service() {
             if (next != cur) sp.edit().putStringSet(KEY_AUTO_TASKS, next).apply()
         }
 
-        private fun autoTasksDue(appCtx: Context): List<String> {
+        private suspend fun autoTasksDue(appCtx: Context): List<String> {
             val sp = appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
             val due = sp.getStringSet(KEY_AUTO_TASKS, emptySet()).orEmpty()
@@ -1630,12 +1630,11 @@ class IndexingForegroundService : Service() {
         }
 
         /** Cheap preconditions so auto catch-up never produces avoidable error states. */
-        private fun canAutoRun(appCtx: Context, task: String): Boolean = runCatching {
+        private suspend fun canAutoRun(appCtx: Context, task: String): Boolean = runCatching {
             when (task) {
                 TASK_AI -> AiPreferencesManager(appCtx).currentConfig().isConfigured
                 TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
-                TASK_KNOWLEDGE -> com.amresalehin.emregallery.knowledge.KnowledgeIndexingSettings
-                    .resolveKnowledgeAiConfig(appCtx).let { it.enabled && it.isConfigured }
+                TASK_KNOWLEDGE -> true
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true
                 else -> true

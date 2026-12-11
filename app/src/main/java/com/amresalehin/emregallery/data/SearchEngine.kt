@@ -438,11 +438,12 @@ class SearchEngine(private val context: Context) {
         faceEngineId: String = FaceRecognitionSettings.getActiveEngine(context)
     ): DiscoveryData = withContext(Dispatchers.IO) {
         val nonTrashMedia = media.filterNot { it.isTrashed }
-        val indexableMedia = nonTrashMedia.distinctBy { it.uri }
-        // Photo/video counts are optional display metadata only; they never determine
+        val photoMedia = nonTrashMedia.filterNot { it.isVideo }
+        val visiblePhotoUris = photoMedia.map { it.uri }.distinct()
+        // Photo counts are optional display metadata only; they never determine
         // whether a face-card person is included in Search discovery.
         val personPhotoCounts = runCatching {
-            faceStore.personMediaIndex(faceEngineId, indexableMedia.map { it.uri })
+            faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)
         }.onFailure { error ->
             Log.w(SEARCH_ENGINE_TAG, "Unable to calculate optional People photo counts", error)
         }.getOrDefault(emptyMap())
@@ -481,7 +482,6 @@ class SearchEngine(private val context: Context) {
         }
 
         // Custom people labels follow PeopleScreen's photo-only scope as well.
-        val photoMedia = nonTrashMedia.filterNot { it.isVideo }
         val customPersonNames = customPeopleMap.values.asSequence()
             .flatten()
             .filter { it.isNotBlank() }
@@ -1364,16 +1364,17 @@ class SearchEngine(private val context: Context) {
                 val personName = filter.selectedPersonId.removePrefix("name:")
                 candidateList = candidateList.filter { customPeopleMap[it.uri]?.contains(personName) == true }
             } else {
-                val visibleMediaUris = candidateList.asSequence()
+                val visiblePhotoUris = candidateList.asSequence()
+                    .filterNot { it.isVideo }
                     .map { it.uri }
                     .distinct()
                     .toList()
                 val personUris = runCatching {
-                    faceStore.personMediaIndex(faceEngineId, visibleMediaUris)[filter.selectedPersonId]
+                    faceStore.personMediaIndex(faceEngineId, visiblePhotoUris)[filter.selectedPersonId]
                         ?.mediaUris
                         .orEmpty()
                 }.getOrDefault(emptySet())
-                candidateList = candidateList.filter { it.uri in personUris }
+                candidateList = candidateList.filter { !it.isVideo && it.uri in personUris }
             }
         }
 

@@ -111,7 +111,7 @@ class AppStorageCleanupManagerTest {
     }
 
     @Test
-    fun clearAllSafeCacheAndJunk_clearsCachesWhilePreservingLockedVaultAndModels() = runBlocking {
+    fun clearAllSafeCacheAndJunk_clearsCachesWhilePreservingLockedVaultAndModels(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         // Populate rebuildable caches & temp files
@@ -160,7 +160,7 @@ class AppStorageCleanupManagerTest {
     }
 
     @Test
-    fun clearModelGroup_deletesOnlySelectedModelFamilyAndEmitsSyncEvent() = runBlocking {
+    fun clearModelGroup_deletesOnlySelectedModelFamilyAndEmitsSyncEvent(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val faceModelFile = File(File(context.filesDir, "face-models/buffalo_l").apply { mkdirs() }, "det.onnx")
             .apply { writeBytes(ByteArray(512) { 1 }) }
@@ -179,7 +179,7 @@ class AppStorageCleanupManagerTest {
     }
 
     @Test
-    fun clearBrowserAndSearchHistory_clearsInboxSearchesOkHttpCookiesAndWebViewCache() = runBlocking {
+    fun clearBrowserAndSearchHistory_clearsInboxSearchesOkHttpCookiesAndWebViewCache(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val inboxHistory = MediaInboxSearchHistory(context)
         inboxHistory.recordSearch("https://example.com/gallery")

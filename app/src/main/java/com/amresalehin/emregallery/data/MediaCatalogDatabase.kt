@@ -213,7 +213,7 @@ class MediaCatalogDatabase(context: Context) :
                 INSERT OR REPLACE INTO media_sync_state(volume_name, media_store_version, generation)
                 VALUES (?, ?, ?)
                 """.trimIndent(),
-                arrayOf(volumeName, version, generation)
+                arrayOf<Any?>(volumeName, version, generation)
             )
             db.setTransactionSuccessful()
         } finally {
@@ -275,7 +275,7 @@ class MediaCatalogDatabase(context: Context) :
                 INSERT OR REPLACE INTO media_sync_state(volume_name, media_store_version, generation)
                 VALUES (?, ?, ?)
                 """.trimIndent(),
-                arrayOf(volumeName, version, generation)
+                arrayOf<Any?>(volumeName, version, generation)
             )
             db.setTransactionSuccessful()
         } finally {

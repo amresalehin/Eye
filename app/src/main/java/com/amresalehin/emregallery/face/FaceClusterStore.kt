@@ -2347,22 +2347,30 @@ class FaceClusterStore(context: Context) :
     @Synchronized
     fun pruneStaleFacesForMedia(mediaUri: String, engineId: String, currentFaceCount: Int) {
         val db = writableDatabase
-        db.delete(
+        val deleted = db.delete(
             "faces",
             "media_uri=? AND engine_id=? AND face_index >= ?",
             arrayOf(mediaUri, engineId, currentFaceCount.toString())
         )
+        if (deleted > 0) {
+            clearPeopleMemoryCache()
+            FaceStoreEvents.notifyMediaUpdated(mediaUri)
+        }
     }
 
     @Synchronized
     fun pruneStaleFacesForMedia(mediaUri: String, engineId: String, keptIndices: Collection<Int>) {
         val db = writableDatabase
-        if (keptIndices.isEmpty()) {
+        val deleted = if (keptIndices.isEmpty()) {
             db.delete("faces", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
         } else {
             val placeholders = keptIndices.joinToString(",") { "?" }
             val args = arrayOf(mediaUri, engineId) + keptIndices.map { it.toString() }.toTypedArray()
             db.delete("faces", "media_uri=? AND engine_id=? AND face_index NOT IN ($placeholders)", args)
+        }
+        if (deleted > 0) {
+            clearPeopleMemoryCache()
+            FaceStoreEvents.notifyMediaUpdated(mediaUri)
         }
     }
 

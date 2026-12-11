@@ -243,7 +243,7 @@ fun AlbumsScreen(
             title = { Text("Delete album?") },
             text = {
                 Text(
-                    "Delete "${activeAlbumToDelete.name}"? Photos and videos on your device won't be deleted."
+                    "Delete \"${activeAlbumToDelete.name}\"? Photos and videos on your device won't be deleted."
                 )
             },
             confirmButton = {

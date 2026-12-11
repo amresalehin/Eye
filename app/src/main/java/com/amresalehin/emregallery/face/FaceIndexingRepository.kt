@@ -205,7 +205,7 @@ class FaceIndexingRepository(
                     val mediaContext = if (contextualIntelligenceEnabled) {
                         MediaRecognitionContext(
                             mediaUri = item.uri,
-                            captureTimeMs = captureTimeMs,
+                            captureTimeMillis = captureTimeMs,
                             latitude = cachedPoint?.latitude,
                             longitude = cachedPoint?.longitude,
                             isVideo = item.isVideo
@@ -257,10 +257,10 @@ class FaceIndexingRepository(
                     if (detectedCount == 0) {
                         // 0 faces found - completed for this item
                         store.markMediaIndexed(
-                            mediaUri = item.uri,
-                            faceCount = 0,
+                            uri = item.uri,
+                            detectedFaces = 0,
                             engineId = engineId,
-                            captureTimeMs = captureTimeMs,
+                            captureTimeMillis = captureTimeMs,
                             latitude = cachedPoint?.latitude,
                             longitude = cachedPoint?.longitude,
                             isVideo = false
@@ -350,10 +350,10 @@ class FaceIndexingRepository(
                             }
                         }
                         store.markMediaIndexed(
-                            mediaUri = item.uri,
-                            faceCount = detections.size,
+                            uri = item.uri,
+                            detectedFaces = detections.size,
                             engineId = engineId,
-                            captureTimeMs = captureTimeMs,
+                            captureTimeMillis = captureTimeMs,
                             latitude = cachedPoint?.latitude,
                             longitude = cachedPoint?.longitude,
                             isVideo = false

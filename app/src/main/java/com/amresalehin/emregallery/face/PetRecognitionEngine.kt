@@ -342,7 +342,7 @@ object PetRecognitionEngine {
 
         val selectedProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val semanticVectors = runCatching {
-            SemanticEmbeddingStore.getInstance(context).getAllVectors(selectedProfile.modelId)
+            SemanticEmbeddingStore.getInstance(context).getAllVectors(selectedProfile.visionModelId)
         }.getOrDefault(emptyMap())
 
         val semanticSpeciesPrototypes = LinkedHashMap<PetSpecies, FloatArray>()

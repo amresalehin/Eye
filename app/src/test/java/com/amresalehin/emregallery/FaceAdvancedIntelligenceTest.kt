@@ -145,14 +145,18 @@ class FaceAdvancedIntelligenceTest {
         val frames = listOf(
             VideoSampledFrameDetections(
                 timestampMs = 1_000L,
-                observations = listOf(
+                frameWidth = 1000,
+                frameHeight = 1000,
+                faces = listOf(
                     VideoFrameFaceObservation(1_000L, RectF(10f, 10f, 110f, 110f), embAlice, 0.95f, 0.9f),
                     VideoFrameFaceObservation(1_000L, RectF(300f, 10f, 400f, 110f), embBob, 0.90f, 0.85f)
                 )
             ),
             VideoSampledFrameDetections(
                 timestampMs = 3_000L,
-                observations = listOf(
+                frameWidth = 1000,
+                frameHeight = 1000,
+                faces = listOf(
                     // Slight movement of Alice and Bob
                     VideoFrameFaceObservation(3_000L, RectF(18f, 14f, 118f, 114f), embAlice, 0.96f, 0.92f),
                     VideoFrameFaceObservation(3_000L, RectF(308f, 12f, 408f, 112f), embBob, 0.91f, 0.88f)
@@ -160,7 +164,9 @@ class FaceAdvancedIntelligenceTest {
             ),
             VideoSampledFrameDetections(
                 timestampMs = 6_000L,
-                observations = listOf(
+                frameWidth = 1000,
+                frameHeight = 1000,
+                faces = listOf(
                     // Alice re-appears on the opposite side after cut (re-ID by embedding)
                     VideoFrameFaceObservation(6_000L, RectF(420f, 20f, 520f, 120f), embAlice, 0.94f, 0.89f)
                 )
@@ -190,7 +196,7 @@ class FaceAdvancedIntelligenceTest {
             maxDistance = 0.45f,
             mediaContext = MediaRecognitionContext(
                 mediaUri = "content://media/video_1",
-                captureTimeMs = 1_700_000_000_000L,
+                captureTimeMillis = 1_700_000_000_000L,
                 isVideo = true
             )
         )
@@ -209,55 +215,48 @@ class FaceAdvancedIntelligenceTest {
         val now = 1_700_000_000_000L
         val obsCtx = MediaRecognitionContext(
             mediaUri = "content://media/burst_2",
-            captureTimeMs = now + 15_000L,
+            captureTimeMillis = now + 15_000L,
             latitude = 22.5280,
             longitude = 88.3650
         )
         val clusterCtx = CandidateClusterContext(
-            clusterId = "c1",
             personId = "p1",
-            mediaUris = setOf("content://media/burst_1"),
-            mediaContexts = listOf(
-                MediaRecognitionContext(
-                    mediaUri = "content://media/burst_1",
-                    captureTimeMs = now,
-                    latitude = 22.5281,
-                    longitude = 88.3651
-                )
-            )
+            captureTimesMillis = listOf(now),
+            locations = listOf(22.5281 to 88.3651),
+            mediaUris = setOf("content://media/burst_1")
         )
 
         // Case A: Borderline visual distance (0.48 with threshold 0.45 -> within MAX_VISUAL_SLACK)
         val borderline = RecognitionContextScorer.evaluate(
-            visualDistance = 0.48f,
-            baseThreshold = 0.45f,
+            rawEmbeddingDistance = 0.48f,
+            maxDistance = 0.45f,
             observationContext = obsCtx,
-            candidate = clusterCtx
+            candidateContext = clusterCtx
         )
         assertTrue(borderline.contextBonus > 0f)
-        assertTrue(borderline.effectiveDistance <= 0.45f)
-        assertTrue(borderline.isEligibleMatch)
+        assertTrue(borderline.adjustedDistance <= 0.45f)
+        assertTrue(borderline.visuallyEligibleForContext)
 
         // Case B: Visually dissimilar face (0.72 with threshold 0.45) MUST be rejected despite identical time & GPS
         val dissimilar = RecognitionContextScorer.evaluate(
-            visualDistance = 0.72f,
-            baseThreshold = 0.45f,
+            rawEmbeddingDistance = 0.72f,
+            maxDistance = 0.45f,
             observationContext = obsCtx,
-            candidate = clusterCtx
+            candidateContext = clusterCtx
         )
         assertEquals(0f, dissimilar.contextBonus, 0.0001f)
-        assertFalse(dissimilar.isEligibleMatch)
+        assertFalse(dissimilar.visuallyEligibleForContext)
 
         // Case C: Same-photo mutual exclusion blocks matching two faces in the same photo to the same person
         val samePhotoCluster = clusterCtx.copy(mediaUris = setOf("content://media/burst_2"))
         val conflict = RecognitionContextScorer.evaluate(
-            visualDistance = 0.15f,
-            baseThreshold = 0.45f,
+            rawEmbeddingDistance = 0.15f,
+            maxDistance = 0.45f,
             observationContext = obsCtx,
-            candidate = samePhotoCluster
+            candidateContext = samePhotoCluster
         )
-        assertTrue(conflict.blockedBySamePhotoConflict)
-        assertFalse(conflict.isEligibleMatch)
+        assertTrue(conflict.sameMediaConflict)
+        assertFalse(conflict.visuallyEligibleForContext)
     }
 
     // -------------------------------------------------------------------------
@@ -306,11 +305,15 @@ class FaceAdvancedIntelligenceTest {
                 id = i.toLong(),
                 uri = if (i == 1) "content://media/p_1" else "content://media/other_$i",
                 name = "img_$i.jpg",
+                mimeType = "image/jpeg",
                 dateAddedSeconds = (baseTime + i * 60_000L) / 1000L,
                 dateTakenMillis = baseTime + i * 60_000L,
+                sizeBytes = 1024L,
+                width = 1000,
+                height = 1000,
+                relativePath = "DCIM/Camera",
                 isVideo = false,
-                durationMillis = 0L,
-                relativePath = "DCIM/Camera"
+                durationMillis = 0L
             )
         }
         val locations = items.associate { it.uri to StoryLocation(22.5280, 88.3650) }

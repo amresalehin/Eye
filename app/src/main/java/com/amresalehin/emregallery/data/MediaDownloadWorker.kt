@@ -317,7 +317,7 @@ class MediaDownloadWorker(
                         context = applicationContext,
                         itemId = latest.id,
                         title = latest.title,
-                        sizeBytes = latest.sizeBytes
+                        sizeBytes = latest.totalBytes.takeIf { it > 0L } ?: latest.bytesRead
                     )
                 }
                 latest?.status == DownloadActivityStatus.FAILED &&

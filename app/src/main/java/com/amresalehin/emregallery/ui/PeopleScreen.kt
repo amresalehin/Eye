@@ -1601,12 +1601,12 @@ fun PeopleScreen(
                         )
                         DropdownMenuItem(
                             text = { Text("Correction history") },
-                            leadingIcon = { Icon(Icons.Default.Undo, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
                             onClick = {
                                 personMenuExpanded = false
                                 reloadScope.launch {
                                     val loaded = withContext(Dispatchers.IO) {
-                                        store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                                        store.getCorrectionHistory(engineId = selectedEngineId, includeReverted = true)
                                     }
                                     correctionHistory = loaded
                                 }
@@ -2379,7 +2379,7 @@ fun PeopleScreen(
                 reloadScope.launch {
                     val loaded = withContext(Dispatchers.IO) {
                         store.undoCorrectionById(entry.id)
-                        store.getCorrectionHistory(engineId = selectedEngineId, includeUndone = true)
+                        store.getCorrectionHistory(engineId = selectedEngineId, includeReverted = true)
                     }
                     correctionHistory = loaded
                     reload()

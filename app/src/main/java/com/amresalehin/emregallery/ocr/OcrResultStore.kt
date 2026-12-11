@@ -155,16 +155,16 @@ internal class OcrResultStore(
         modelId: String,
         languageCodes: Collection<String>,
         mediaUris: Collection<String>? = null
-    ): Pair<Int, Set<String>> = synchronized(DATABASE_LOCK) {
+    ): Pair<Int, Set<String>> = synchronized<Pair<Int, Set<String>>>(DATABASE_LOCK) {
         val languages = languageCodes.map(::normalize).filter { it.isNotEmpty() }.distinct()
-        if (languages.isEmpty()) return@synchronized 0 to emptySet()
+        if (languages.isEmpty()) return@synchronized 0 to emptySet<String>()
         val scopedUris = mediaUris
             ?.asSequence()
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
             ?.distinct()
             ?.toList()
-        if (mediaUris != null && scopedUris.isNullOrEmpty()) return@synchronized 0 to emptySet()
+        if (mediaUris != null && scopedUris.isNullOrEmpty()) return@synchronized 0 to emptySet<String>()
 
         val langPlaceholders = languages.joinToString(",") { "?" }
         val normalizedEngine = normalize(engineId)

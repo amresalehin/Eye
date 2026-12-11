@@ -2835,12 +2835,12 @@ internal fun CorrectionHistorySheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (entry.undoneAt != null) "Undone" else entry.actionType.name.lowercase().replace('_', ' '),
+                                        text = if (entry.isReverted || entry.revertedAt != null) "Undone" else entry.actionType.name.lowercase().replace('_', ' '),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (entry.undoneAt == null) {
+                                if (!entry.isReverted && entry.revertedAt == null) {
                                     TextButton(onClick = { onUndoEntry(entry) }) {
                                         Text("Undo")
                                     }

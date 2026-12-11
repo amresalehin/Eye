@@ -1560,8 +1560,7 @@ class CustomAiClient(
                         add(rawTags.optString(index, ""))
                     }
                 }
-                is String -> rawTags.split(',', ';', '
-')
+                is String -> rawTags.split(',', ';', '\n')
                 else -> emptyList()
             }
             return MetadataNameNormalizer.normalizeTags(candidates)

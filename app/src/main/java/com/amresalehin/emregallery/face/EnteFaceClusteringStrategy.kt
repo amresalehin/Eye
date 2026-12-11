@@ -317,31 +317,28 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
 
                     // Contextual intelligence: time & location act ONLY as bounded supporting evidence,
                     // never as proof of identity, and enforce same-photo mutual exclusion.
-                    val candidateCtx = if (faceContext != null) {
+                    val effectiveDist = if (faceContext != null) {
                         val clusterUris = c.faces.mapTo(HashSet(c.faces.size)) { it.mediaUri }
                         val clusterMediaCtxs = clusterUris.mapNotNull { mediaContexts[it] }
-                        CandidateClusterContext(
-                            clusterId = c.clusterId,
+                        val candidateCtx = CandidateClusterContext(
                             personId = c.personId,
-                            mediaUris = clusterUris,
-                            mediaContexts = clusterMediaCtxs
+                            captureTimesMillis = clusterMediaCtxs.mapNotNull { ctx -> ctx.captureTimeMillis.takeIf { it > 0L } },
+                            locations = clusterMediaCtxs.mapNotNull { ctx ->
+                                if (ctx.hasValidLocation) ctx.latitude!! to ctx.longitude!! else null
+                            },
+                            mediaUris = clusterUris
                         )
+                        val eval = RecognitionContextScorer.evaluate(
+                            rawEmbeddingDistance = visualDist,
+                            maxDistance = effectiveThresh,
+                            observationContext = faceContext,
+                            candidateContext = candidateCtx
+                        )
+                        if (eval.sameMediaConflict) continue
+                        eval.adjustedDistance
                     } else {
-                        CandidateClusterContext(
-                            clusterId = c.clusterId,
-                            personId = c.personId,
-                            mediaUris = c.faces.mapTo(HashSet(c.faces.size)) { it.mediaUri },
-                            mediaContexts = emptyList()
-                        )
+                        visualDist
                     }
-                    val eval = RecognitionContextScorer.evaluate(
-                        visualDistance = visualDist,
-                        baseThreshold = effectiveThresh,
-                        observationContext = faceContext,
-                        candidate = candidateCtx
-                    )
-                    if (eval.blockedBySamePhotoConflict) continue
-                    val effectiveDist = eval.effectiveDistance
 
                     if (effectiveDist < bestDistance) {
                         secondBestDistance = bestDistance

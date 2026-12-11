@@ -380,7 +380,7 @@ internal object BackupDatabaseRewriter {
                 "SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json FROM ai_media_analysis WHERE status = 'completed'",
                 null
             ).use { cursor ->
-                val tokenRegex = Regex("[\p{L}\p{N}]+")
+                val tokenRegex = Regex("[\\p{L}\\p{N}]+")
                 while (cursor.moveToNext()) {
                     val title = cursor.getString(2) ?: ""
                     val description = cursor.getString(3) ?: ""

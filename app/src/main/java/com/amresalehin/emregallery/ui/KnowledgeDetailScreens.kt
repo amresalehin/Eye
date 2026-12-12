@@ -640,7 +640,7 @@ internal fun KnowledgeUnifiedInsightsScreen(
     var openedInsightId by remember { mutableStateOf<String?>(null) }
 
     val curatedTopics = remember(concepts) {
-        concepts.sortedByDescending { it.salience * it.evidenceCount }.take(24)
+        concepts.sortedByDescending { KnowledgeMemoryDynamics.normalizedSalience(it.effectiveActivation()) * it.evidenceCount }.take(24)
     }
 
     Box(

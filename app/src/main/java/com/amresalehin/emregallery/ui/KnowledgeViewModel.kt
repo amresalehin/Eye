@@ -21,6 +21,7 @@ import com.amresalehin.emregallery.knowledge.KnowledgeGraphEvents
 import com.amresalehin.emregallery.knowledge.KnowledgeGraphStore
 import com.amresalehin.emregallery.knowledge.KnowledgeGraphSummary
 import com.amresalehin.emregallery.knowledge.KnowledgeInsight
+import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
@@ -469,7 +470,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         val places = store.getNodesByType(KnowledgeNodeType.PLACE, limit = 40)
             .sortedByDescending { it.evidenceCount }
         val concepts = store.getNodesByType(KnowledgeNodeType.CONCEPT, limit = 60)
-            .sortedByDescending { it.salience * it.evidenceCount }
+            .sortedByDescending { KnowledgeMemoryDynamics.normalizedSalience(it.effectiveActivation(now)) * it.evidenceCount }
 
         if (episodes.isEmpty() && people.isEmpty() && places.isEmpty() && concepts.isEmpty()) {
             return emptyList()
@@ -488,7 +489,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             val coPeople = neighbors.filter { it.node.type == KnowledgeNodeType.PERSON }
                 .map { it.node.label }.distinct().take(2)
             val body = buildString {
-                append("Your most recent chapter, "${latest.label}", captures ${latest.evidenceCount} moments")
+                append("Your most recent chapter, \"${latest.label}\", captures ${latest.evidenceCount} moments")
                 if (latest.lastSeenMillis > 0L) append(" around ${monthFmt.format(java.util.Date(latest.lastSeenMillis))}")
                 append(".")
                 if (coPeople.isNotEmpty()) append(" Shared closely with ${coPeople.joinToString(" & ")}.")

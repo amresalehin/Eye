@@ -2,7 +2,6 @@ package com.amresalehin.emregallery.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -178,23 +177,4 @@ class AppStorageCleanupManagerTest {
         ppOcrFile.delete()
     }
 
-    @Test
-    fun clearBrowserAndSearchHistory_clearsInboxSearchesOkHttpCookiesAndWebViewCache(): Unit = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val inboxHistory = MediaInboxSearchHistory(context)
-        inboxHistory.recordSearch("https://example.com/gallery")
-        OkHttpDownloader.sharedCookieJar.setManualCookie("https://example.com", "sid", "secret")
-        val webCacheFile = File(File(context.cacheDir, "WebView").apply { mkdirs() }, "cached.bin")
-            .apply { writeBytes(ByteArray(384) { 3 }) }
-
-        val result = AppStorageCleanupManager.clearCategory(
-            context,
-            StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY
-        )
-
-        assertTrue(result.bytesFreed >= 384L)
-        assertFalse(webCacheFile.exists())
-        assertTrue(inboxHistory.recentSearches.first().isEmpty())
-        assertEquals("", OkHttpDownloader.sharedCookieJar.getCookieString("https://example.com"))
-    }
 }

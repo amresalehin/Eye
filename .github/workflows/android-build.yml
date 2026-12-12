@@ -65,7 +65,9 @@ jobs:
               echo "Android sdkmanager was not found"
               exit 1
             fi
+            set +o pipefail
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
+            set -o pipefail
           fi
 
       # Hosted runners are ephemeral; cache the pinned NDK and CMake so sdkmanager does not

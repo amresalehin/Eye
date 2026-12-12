@@ -16,3 +16,7 @@ app/build/
 .DS_Store
 Thumbs.db
 third_party/
+
+# Python bytecode
+__pycache__/
+*.pyc

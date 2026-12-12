@@ -416,48 +416,60 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         if (_uiState.value.isSynthesizingAi) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSynthesizingAi = true, statusMessage = "Synthesizing insights…") }
-            val freshKgCfg = withContext(Dispatchers.IO) {
-                KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
-            }
-            val remoteCfg = when {
-                freshKgCfg.enabled && freshKgCfg.isConfigured &&
-                    !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(freshKgCfg.baseUrl) -> freshKgCfg
-                latestAiConfig.enabled && latestAiConfig.isConfigured &&
-                    !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(latestAiConfig.baseUrl) -> latestAiConfig
-                else -> null
-            }
+            try {
+                val freshKgCfg = withContext(Dispatchers.IO) {
+                    KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
+                }
+                val remoteCfg = when {
+                    freshKgCfg.enabled && freshKgCfg.isConfigured &&
+                        !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(freshKgCfg.baseUrl) -> freshKgCfg
+                    latestAiConfig.enabled && latestAiConfig.isConfigured &&
+                        !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(latestAiConfig.baseUrl) -> latestAiConfig
+                    else -> null
+                }
 
-            if (remoteCfg != null) {
-                val res = KnowledgeGraphEngine.synthesizeWithAi(appCtx, remoteCfg)
-                res.onSuccess { list ->
-                    if (list.isNotEmpty()) {
-                        _uiState.update {
-                            it.copy(
-                                isSynthesizingAi = false,
-                                statusMessage = "Synthesized ${list.size} new insights"
-                            )
+                if (remoteCfg != null) {
+                    val res = KnowledgeGraphEngine.synthesizeWithAi(appCtx, remoteCfg)
+                    res.onSuccess { list ->
+                        if (list.isNotEmpty()) {
+                            _uiState.update {
+                                it.copy(
+                                    isSynthesizingAi = false,
+                                    statusMessage = "Synthesized ${list.size} new insights"
+                                )
+                            }
+                            refreshGraphSnapshot()
+                            return@launch
                         }
-                        refreshGraphSnapshot()
-                        return@launch
                     }
                 }
-            }
 
-            // On-device narrative synthesis fallback when remote LLM is unavailable or returned empty
-            val localList = withContext(Dispatchers.IO) {
-                synthesizeOnDeviceLifeInsights()
+                // On-device narrative synthesis fallback when remote LLM is unavailable or returned empty
+                val localList = withContext(Dispatchers.IO) {
+                    synthesizeOnDeviceLifeInsights()
+                }
+                _uiState.update {
+                    it.copy(
+                        isSynthesizingAi = false,
+                        statusMessage = if (localList.isNotEmpty()) {
+                            "Synthesized ${localList.size} insights"
+                        } else {
+                            "Index more photos to synthesize insights"
+                        }
+                    )
+                }
+                refreshGraphSnapshot()
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isSynthesizingAi = false) }
+                throw ce
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isSynthesizingAi = false,
+                        statusMessage = t.message?.take(120)?.ifBlank { null } ?: "Could not synthesize insights"
+                    )
+                }
             }
-            _uiState.update {
-                it.copy(
-                    isSynthesizingAi = false,
-                    statusMessage = if (localList.isNotEmpty()) {
-                        "Synthesized ${localList.size} insights"
-                    } else {
-                        "Index more photos to synthesize insights"
-                    }
-                )
-            }
-            refreshGraphSnapshot()
         }
     }
 

@@ -790,7 +790,7 @@ internal fun KnowledgeUnifiedInsightsScreen(
                 } else {
                     itemsIndexed(syntheses, key = { _, ins -> "editorial_${ins.id}" }) { index, insight ->
                         val previewUris = remember(insight.id, insightPreviewUris) {
-                            insightPreviewUris[insight.id].orEmpty().ifEmpty { insight.sourceUris }.take(5)
+                            insightPreviewUris[insight.id].orEmpty().ifEmpty { insight.sourceUris }.distinct().take(5)
                         }
                         EditorialInsightCard(
                             insight = insight,

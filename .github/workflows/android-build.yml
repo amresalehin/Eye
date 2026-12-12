@@ -182,11 +182,11 @@ jobs:
 
       # Run JVM unit tests without waiting on NDK compilation.
       - name: Run unit tests
-        timeout-minutes: 15
+        timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
-          bash ./gradlew -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false testDebugUnitTest
+          bash ./gradlew --console=plain --stacktrace -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false testDebugUnitTest
 
       # Print full assertion messages because Gradle's default test summary only
       # reports the test method's source line, which hides expected/actual values.

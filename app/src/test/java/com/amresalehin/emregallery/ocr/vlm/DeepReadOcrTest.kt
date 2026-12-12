@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.ocr.OcrEngine
 import com.amresalehin.emregallery.ocr.OcrLanguageResult
+import com.amresalehin.emregallery.ocr.OcrResultStore
+import com.amresalehin.emregallery.ocr.OcrSearchIndex
 import com.amresalehin.emregallery.ocr.OcrResultStatus
 import com.amresalehin.emregallery.ocr.TesseractOcr
 import org.junit.Assert.assertEquals
@@ -28,6 +30,12 @@ class DeepReadOcrTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        // Reset the shared OCR stores so this class cannot inherit a stale search DB
+        // connection from another Robolectric test class.
+        OcrResultStore.resetInstanceForRestore()
+        OcrSearchIndex.resetInstanceForRestore()
+        context.deleteDatabase("ocr_results.db")
+        context.deleteDatabase("ocr_search.db")
         TesseractOcr.clearCachedResults(context)
         LlamaCppBridge.customBackend = null
         DeepReadModel.entries.forEach { DeepReadModelManager.deleteModel(context, it) }

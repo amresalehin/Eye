@@ -22,8 +22,13 @@ class OcrLanguageResultCacheTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        TesseractOcr.clearCachedResults(context)
+        // Close process-wide SQLite helpers before deleting their databases. Otherwise
+        // later tests can keep querying an unlinked file through a stale helper instance.
+        OcrResultStore.resetInstanceForRestore()
+        OcrSearchIndex.resetInstanceForRestore()
+        context.deleteDatabase("ocr_results.db")
         context.deleteDatabase("ocr_search.db")
+        TesseractOcr.clearCachedResults(context)
     }
 
     @Test

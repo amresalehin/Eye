@@ -180,31 +180,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Run JVM unit tests without waiting on NDK compilation, then assemble APKs
-      # with libemre_llama_ocr.so bundled for Deep Read VLM OCR.
-      - name: Run unit tests and assemble APKs
+      # Run JVM unit tests without waiting on NDK compilation.
+      - name: Run unit tests
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
           bash ./gradlew -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=false testDebugUnitTest
-
-          APK_TASKS=(assembleDebug assembleOptimized)
-          APP_VERSION_CODE=$(date +%s)
-          echo "Using monotonic versionCode=$APP_VERSION_CODE"
-          bash ./gradlew --no-configuration-cache -PappVersionCode="$APP_VERSION_CODE" -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true "${APK_TASKS[@]}"
-
-          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
-          if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
-            echo "Debug APK was not produced"
-            exit 1
-          fi
-          echo "Gradle produced $DEBUG_APK ($(stat -c '%s' "$DEBUG_APK") bytes)"
-          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
-          if [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; then
-            echo "R8 optimized APK was not produced"
-            exit 1
-          fi
-          echo "Gradle produced $OPTIMIZED_APK ($(stat -c '%s' "$OPTIMIZED_APK") bytes)"
 
       # Print full assertion messages because Gradle's default test summary only
       # reports the test method's source line, which hides expected/actual values.
@@ -229,6 +211,30 @@ jobs:
                       if failure.text:
                           print(failure.text)
           PY
+
+      # Assemble APKs with libemre_llama_ocr.so bundled for Deep Read VLM OCR.
+      - name: Assemble APKs
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_TASKS=(assembleDebug assembleOptimized)
+          APP_VERSION_CODE=$(date +%s)
+          echo "Using monotonic versionCode=$APP_VERSION_CODE"
+          bash ./gradlew --no-configuration-cache -PappVersionCode="$APP_VERSION_CODE" -PabiFilters="$TARGET_ABIS" -PbuildLlamaNative=true "${APK_TASKS[@]}"
+
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
+            echo "Debug APK was not produced"
+            exit 1
+          fi
+          echo "Gradle produced $DEBUG_APK ($(stat -c '%s' "$DEBUG_APK") bytes)"
+          OPTIMIZED_APK=$(find app/build/outputs/apk/optimized -maxdepth 1 -name '*.apk' -print -quit)
+          if [ -z "$OPTIMIZED_APK" ] || [ ! -s "$OPTIMIZED_APK" ]; then
+            echo "R8 optimized APK was not produced"
+            exit 1
+          fi
+          echo "Gradle produced $OPTIMIZED_APK ($(stat -c '%s' "$OPTIMIZED_APK") bytes)"
 
       # Verify both installable APKs, packaged native libraries, signatures, and R8 size reduction.
       - name: Verify debug and optimized APKs

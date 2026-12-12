@@ -106,10 +106,12 @@ object LiveBrowserWebViewRegistry {
     suspend fun clearActiveWebViewData() {
         val webView = synchronized(lock) { activeSession?.webView?.get() } ?: return
         runCatching {
-            withContext(Dispatchers.Main.immediate) {
-                runCatching { webView.clearHistory() }
-                runCatching { webView.clearCache(true) }
-                runCatching { webView.clearFormData() }
+            withTimeoutOrNull(2_000L) {
+                withContext(Dispatchers.Main.immediate) {
+                    runCatching { webView.clearHistory() }
+                    runCatching { webView.clearCache(true) }
+                    runCatching { webView.clearFormData() }
+                }
             }
         }
     }

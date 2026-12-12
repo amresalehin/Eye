@@ -4443,7 +4443,7 @@ class FaceClusterStore(context: Context) :
             """SELECT media_uri, pet_index, species, breed_hint, confidence, detection_source,
                       embedding, box_left, box_top, box_right, box_bottom
                FROM pet_detections WHERE person_id=? AND engine_id=?
-               ORDER BY created_at DESC""".trimIndent(),
+               ORDER BY created_at DESC, rowid DESC""".trimIndent(),
             arrayOf(personId, engineId)
         ).use { c ->
             while (c.moveToNext()) {
@@ -4666,7 +4666,7 @@ class FaceClusterStore(context: Context) :
             """SELECT id, engine_id, action_type, summary, status, created_at, reverted_at
                FROM correction_history
                WHERE engine_id=? $statusClause
-               ORDER BY created_at DESC
+               ORDER BY created_at DESC, rowid DESC
                LIMIT ?""".trimIndent(),
             arrayOf(engineId, limit.coerceIn(1, 200).toString())
         ).use { c ->

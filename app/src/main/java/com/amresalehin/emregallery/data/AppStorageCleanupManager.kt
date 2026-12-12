@@ -395,36 +395,47 @@ object AppStorageCleanupManager {
 
     @OptIn(ExperimentalCoilApi::class)
     private fun clearImageAndThumbnailCaches(context: Context): StorageCleanupResult {
-        val before = measureImageAndThumbnailCaches(context)
+        val coilDir = File(context.cacheDir, COIL_DISK_CACHE_DIR)
+        val coilBefore = measurePath(coilDir)
+        val preparedBefore = measurePath(PreparedThumbnailCache.cacheDirectory(context))
+        val faceBefore = measurePath(File(context.filesDir, FACE_THUMBNAIL_DIR))
 
         val clearedViaCoil = runCatching {
             val loader = Coil.imageLoader(context)
             loader.memoryCache?.clear()
-            val diskCache = loader.diskCache
-            if (diskCache != null) {
-                diskCache.clear()
-                true
+            if (coilDir.exists()) {
+                val diskCache = loader.diskCache
+                if (diskCache != null) {
+                    diskCache.clear()
+                    true
+                } else {
+                    false
+                }
             } else {
-                false
+                true
             }
         }.getOrDefault(false)
 
         // Only remove raw files in Coil's disk cache directory if Coil's DiskCache is unavailable,
         // so we never delete an open DiskLruCache journal file out from under Coil.
-        if (!clearedViaCoil) {
-            val coilDir = File(context.cacheDir, COIL_DISK_CACHE_DIR)
-            if (coilDir.isDirectory) {
-                coilDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
-            }
+        if (!clearedViaCoil && coilDir.isDirectory) {
+            coilDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
         }
 
         runCatching { PreparedThumbnailCache.clearAll(context) }
         runCatching { FaceThumbnailHelper.clearDiskCache(context) }
 
-        val after = measureImageAndThumbnailCaches(context)
+        val coilAfter = measurePath(coilDir)
+        val preparedAfter = measurePath(PreparedThumbnailCache.cacheDirectory(context))
+        val faceAfter = measurePath(File(context.filesDir, FACE_THUMBNAIL_DIR))
+
         return StorageCleanupResult(
-            bytesFreed = (before.first - after.first).coerceAtLeast(0L),
-            filesRemoved = (before.second - after.second).coerceAtLeast(0)
+            bytesFreed = (coilBefore.first - coilAfter.first).coerceAtLeast(0L) +
+                (preparedBefore.first - preparedAfter.first).coerceAtLeast(0L) +
+                (faceBefore.first - faceAfter.first).coerceAtLeast(0L),
+            filesRemoved = (coilBefore.second - coilAfter.second).coerceAtLeast(0) +
+                (preparedBefore.second - preparedAfter.second).coerceAtLeast(0) +
+                (faceBefore.second - faceAfter.second).coerceAtLeast(0)
         )
     }
 
@@ -492,8 +503,10 @@ object AppStorageCleanupManager {
         }
 
         runCatching {
-            withContext(Dispatchers.Main.immediate) {
-                runCatching { WebStorage.getInstance().deleteAllData() }
+            withTimeoutOrNull(COOKIE_CLEAR_TIMEOUT_MS) {
+                withContext(Dispatchers.Main.immediate) {
+                    runCatching { WebStorage.getInstance().deleteAllData() }
+                }
             }
         }
 

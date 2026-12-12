@@ -144,6 +144,17 @@ android {
                 "robolectric.dependency.repo.url",
                 "https://maven-central.storage-download.googleapis.com/maven2"
             )
+            it.maxHeapSize = "2g"
+            it.forkEvery = 50L
+            it.testLogging {
+                events(
+                    org.gradle.api.tasks.testing.logging.TestLogEvent.PASSED,
+                    org.gradle.api.tasks.testing.logging.TestLogEvent.SKIPPED,
+                    org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED
+                )
+                showStandardStreams = false
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
         }
     }
 }

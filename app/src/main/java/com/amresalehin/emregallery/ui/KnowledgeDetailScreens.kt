@@ -490,6 +490,24 @@ internal fun KnowledgeInsightStackDetailScreen(
 
                             Spacer(Modifier.weight(1f))
 
+                            if (onEditInsight != null) {
+                                Surface(
+                                    onClick = { showEditDialog = true },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Correct",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Surface(
                                 onClick = onTogglePin,
                                 shape = CircleShape,
@@ -504,6 +522,24 @@ internal fun KnowledgeInsightStackDetailScreen(
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(17.dp)
                                     )
+                                }
+                            }
+
+                            if (onMuteInsight != null) {
+                                Surface(
+                                    onClick = onMuteInsight,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.VisibilityOff,
+                                            contentDescription = "Mute",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -586,6 +622,8 @@ internal fun KnowledgeUnifiedInsightsScreen(
     cardBorder: BorderStroke,
     showSynthesizeAction: Boolean,
     isSynthesizingAi: Boolean,
+    statusMessage: String? = null,
+    onDismissStatus: () -> Unit = {},
     onSynthesizeAi: () -> Unit,
     onConceptClick: (KnowledgeNode) -> Unit,
     onTogglePin: (String) -> Unit,
@@ -598,110 +636,214 @@ internal fun KnowledgeUnifiedInsightsScreen(
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    var filterMode by remember { mutableIntStateOf(0) } // 0 = All, 1 = Synthesis, 2 = Concepts
+    var filterMode by remember { mutableIntStateOf(0) } // 0 = Insights (curated editorial), 1 = Topics
     var openedInsightId by remember { mutableStateOf<String?>(null) }
 
-    val showSyntheses = (filterMode == 0 || filterMode == 1) && syntheses.isNotEmpty()
-    val showConcepts = (filterMode == 0 || filterMode == 2) && concepts.isNotEmpty()
+    val curatedTopics = remember(concepts) {
+        concepts.sortedByDescending { it.salience * it.evidenceCount }.take(24)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
     ) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 12.dp, end = 20.dp),
-            contentPadding = PaddingValues(
-                top = statusBarTop + 74.dp,
-                bottom = navBarBottom + 28.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (syntheses.isNotEmpty() && concepts.isNotEmpty()) {
-                item(span = { GridItemSpan(2) }, key = "insights_filter_row") {
+        if (filterMode == 0) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(
+                    top = statusBarTop + 74.dp,
+                    bottom = navBarBottom + 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (!statusMessage.isNullOrBlank()) {
+                    item(key = "insights_status_banner") {
+                        Surface(
+                            onClick = onDismissStatus,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = statusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (curatedTopics.isNotEmpty()) {
+                    item(key = "insights_mode_row") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { filterMode = 0 },
+                                label = { Text("Insights (${syntheses.size})", style = MaterialTheme.typography.labelMedium) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { filterMode = 1 },
+                                label = { Text("Topics (${curatedTopics.size})", style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
+                }
+
+                if (syntheses.isEmpty()) {
+                    item(key = "insights_synthesize_prompt") {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = cardBackground,
+                            border = cardBorder,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Distill your memories into insights",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = "Synthesize turns your recurring themes, chapters, people, and places into personal narrative insights instead of raw tags.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 20.sp
+                                )
+                                if (showSynthesizeAction) {
+                                    Surface(
+                                        onClick = { if (!isSynthesizingAi) onSynthesizeAi() },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.inverseSurface,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (isSynthesizingAi) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.inverseOnSurface
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Default.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (isSynthesizingAi) "Synthesizing…" else "Synthesize Insights",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(syntheses, key = { _, ins -> "editorial_${ins.id}" }) { index, insight ->
+                        val previewUris = remember(insight.id, insightPreviewUris) {
+                            insightPreviewUris[insight.id].orEmpty().ifEmpty { insight.sourceUris }.take(5)
+                        }
+                        EditorialInsightCard(
+                            insight = insight,
+                            previewUris = previewUris,
+                            cardBackground = cardBackground,
+                            cardBorder = cardBorder,
+                            onClick = { openedInsightId = insight.id },
+                            onTogglePin = { onTogglePin(insight.id) }
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 20.dp),
+                contentPadding = PaddingValues(
+                    top = statusBarTop + 74.dp,
+                    bottom = navBarBottom + 28.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item(span = { GridItemSpan(2) }, key = "topics_mode_row") {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
                     ) {
-                        listOf(
-                            0 to "All",
-                            1 to "Synthesis (${syntheses.size})",
-                            2 to "Concepts (${concepts.size})"
-                        ).forEach { (idx, label) ->
-                            FilterChip(
-                                selected = filterMode == idx,
-                                onClick = { filterMode = idx },
-                                label = { Text(label, style = MaterialTheme.typography.labelMedium) }
-                            )
-                        }
+                        FilterChip(
+                            selected = false,
+                            onClick = { filterMode = 0 },
+                            label = { Text("Insights (${syntheses.size})", style = MaterialTheme.typography.labelMedium) }
+                        )
+                        FilterChip(
+                            selected = true,
+                            onClick = { filterMode = 1 },
+                            label = { Text("Topics (${curatedTopics.size})", style = MaterialTheme.typography.labelMedium) }
+                        )
                     }
                 }
-            }
-
-            if (!showSyntheses && !showConcepts) {
-                item(span = { GridItemSpan(2) }, key = "insights_empty") {
-                    EmptyKnowledgeCard(
-                        title = if (showSynthesizeAction) "Tap Synthesize or run Knowledge Indexing" else "No insights yet",
-                        cardBackground = cardBackground,
-                        cardBorder = cardBorder
+                itemsIndexed(curatedTopics, key = { _, node -> "con_${node.id}" }) { index, node ->
+                    val previewMedia = remember(node.id, nodePreviewUris, mediaByUri) {
+                        nodePreviewUris[node.id].orEmpty().mapNotNull { mediaByUri[it] }.take(6)
+                    }
+                    KnowledgeNodeDeckCard(
+                        node = node,
+                        previewMedia = previewMedia,
+                        accentIndex = index,
+                        onClick = { onConceptClick(node) },
+                        fallbackCoverUri = nodePreviewUris[node.id]?.firstOrNull()
                     )
-                }
-            } else {
-                if (showSyntheses) {
-                    if (filterMode == 0 && showConcepts) {
-                        item(span = { GridItemSpan(2) }, key = "header_synthesis") {
-                            Text(
-                                text = "AI Synthesis",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
-                            )
-                        }
-                    }
-                    itemsIndexed(syntheses, key = { _, ins -> "syn_${ins.id}" }) { index, insight ->
-                        val previewMedia = remember(insight.id, insightPreviewUris, mediaByUri) {
-                            insightPreviewUris[insight.id].orEmpty().mapNotNull { mediaByUri[it] }.take(6)
-                        }
-                        KnowledgeDeckStackCard(
-                            insight = insight,
-                            category = insight.category,
-                            previewMedia = previewMedia,
-                            accentIndex = index,
-                            onClick = { openedInsightId = insight.id },
-                            fallbackCoverUri = insightPreviewUris[insight.id]?.firstOrNull()
-                        )
-                    }
-                }
-
-                if (showConcepts) {
-                    if (filterMode == 0 && showSyntheses) {
-                        item(span = { GridItemSpan(2) }, key = "header_concepts") {
-                            Text(
-                                text = "Concepts",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-                            )
-                        }
-                    }
-                    itemsIndexed(concepts, key = { _, node -> "con_${node.id}" }) { index, node ->
-                        val previewMedia = remember(node.id, nodePreviewUris, mediaByUri) {
-                            nodePreviewUris[node.id].orEmpty().mapNotNull { mediaByUri[it] }.take(6)
-                        }
-                        KnowledgeNodeDeckCard(
-                            node = node,
-                            previewMedia = previewMedia,
-                            accentIndex = index + syntheses.size,
-                            onClick = { onConceptClick(node) },
-                            fallbackCoverUri = nodePreviewUris[node.id]?.firstOrNull()
-                        )
-                    }
                 }
             }
         }
@@ -755,6 +897,113 @@ internal fun KnowledgeUnifiedInsightsScreen(
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun EditorialInsightCard(
+    insight: KnowledgeInsight,
+    previewUris: List<String>,
+    cardBackground: Color,
+    cardBorder: BorderStroke,
+    onClick: () -> Unit,
+    onTogglePin: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = cardBackground,
+        border = cardBorder,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = when (insight.category) {
+                                KnowledgeInsightCategory.AI_SYNTHESIS -> "Personal Insight"
+                                KnowledgeInsightCategory.CONNECTION -> "Connection"
+                                KnowledgeInsightCategory.TREND -> "Evolution"
+                                KnowledgeInsightCategory.CHAPTER -> "Life Chapter"
+                                KnowledgeInsightCategory.THEME -> "Recurring Pattern"
+                                KnowledgeInsightCategory.NOTE -> "Note"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onTogglePin,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = if (insight.isPinned) "Unpin" else "Pin",
+                        tint = if (insight.isPinned) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = insight.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (insight.body.isNotBlank()) {
+                Text(
+                    text = insight.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 20.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (previewUris.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(previewUris, key = { it }) { uri ->
+                        AsyncImage(
+                            model = uri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -852,6 +1101,9 @@ internal fun KnowledgeTimelineDetailScreen(
     nodePreviewUris: Map<String, List<String>>,
     mediaByUri: Map<String, MediaItem>,
     events: List<KnowledgeEvolutionEvent>,
+    people: List<KnowledgeNode> = emptyList(),
+    places: List<KnowledgeNode> = emptyList(),
+    concepts: List<KnowledgeNode> = emptyList(),
     pageBackground: Color,
     cardBackground: Color,
     cardBorder: BorderStroke,
@@ -864,6 +1116,57 @@ internal fun KnowledgeTimelineDetailScreen(
     val isDark = isSystemInDarkTheme()
     val sortedEpisodes = remember(episodes) {
         episodes.sortedByDescending { it.lastSeenMillis }
+    }
+    val lifeReflections = remember(sortedEpisodes, people, places, concepts) {
+        val monthFmt = SimpleDateFormat("MMM yyyy", Locale.US)
+        buildList<Triple<String, String, KnowledgeNode?>> {
+            val latest = sortedEpisodes.firstOrNull()
+            val peak = sortedEpisodes.maxByOrNull { it.evidenceCount }
+            val earliest = sortedEpisodes.lastOrNull()
+            if (latest != null) {
+                val whenStr = if (latest.lastSeenMillis > 0L) " in ${monthFmt.format(Date(latest.lastSeenMillis))}" else ""
+                add(
+                    Triple(
+                        "Current Chapter",
+                        "Recently your life has revolved around ${latest.label} (${latest.evidenceCount} memories$whenStr).",
+                        latest
+                    )
+                )
+            }
+            if (peak != null && peak.id != latest?.id) {
+                val whenStr = if (peak.lastSeenMillis > 0L) " (${monthFmt.format(Date(peak.lastSeenMillis))})" else ""
+                add(
+                    Triple(
+                        "Most Captured Period",
+                        "${peak.label} stands out as your richest chapter$whenStr with ${peak.evidenceCount} memories.",
+                        peak
+                    )
+                )
+            }
+            if (earliest != null && latest != null && earliest.id != latest.id) {
+                add(
+                    Triple(
+                        "Your Arc Over Time",
+                        "From ${earliest.label} to ${latest.label}, your timeline spans ${sortedEpisodes.size} distinct chapters.",
+                        latest
+                    )
+                )
+            }
+            val topPerson = people.maxByOrNull { it.evidenceCount }
+            val topPlace = places.maxByOrNull { it.evidenceCount }
+            if (topPerson != null || topPlace != null) {
+                val anchor = topPerson ?: topPlace!!
+                val detail = buildString {
+                    append("${anchor.label} appears across ${anchor.evidenceCount} memories")
+                    if (topPerson != null && topPlace != null) {
+                        append(", with ${topPlace.label} as your most frequent backdrop.")
+                    } else {
+                        append(" as a recurring anchor in your life.")
+                    }
+                }
+                add(Triple("Recurring Anchor", detail, anchor))
+            }
+        }
     }
     var timelineTab by remember(sortedEpisodes.isEmpty()) {
         mutableIntStateOf(if (sortedEpisodes.isNotEmpty()) 0 else 1) // 0 = Chapters, 1 = Activity
@@ -903,6 +1206,69 @@ internal fun KnowledgeTimelineDetailScreen(
                                 onClick = { timelineTab = 1 },
                                 label = { Text("Activity (${events.size})", style = MaterialTheme.typography.labelMedium) }
                             )
+                        }
+                    }
+                }
+                if (lifeReflections.isNotEmpty()) {
+                    item(span = { GridItemSpan(2) }, key = "timeline_life_reflections") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Life Reflections",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                itemsIndexed(lifeReflections) { _, (badge, narrative, targetNode) ->
+                                    Surface(
+                                        onClick = { targetNode?.let(onEpisodeClick) },
+                                        enabled = targetNode != null,
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = cardBackground,
+                                        border = cardBorder,
+                                        modifier = Modifier.width(268.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = narrative,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                lineHeight = 18.sp,
+                                                maxLines = 4,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1810,124 +2176,114 @@ internal fun KnowledgeNodeStackDetailScreen(
                     }
 
                     if (isDrawerExpanded) {
-                        if (node.summary.isNotBlank()) {
-                            Text(
-                                text = node.summary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                lineHeight = 20.sp
-                            )
+                        var showEvidenceDetails by remember(node.id) { mutableStateOf(false) }
+                        val narrativeInsight = remember(node, state.neighbors) {
+                            val monthFmt = SimpleDateFormat("MMM yyyy", Locale.US)
+                            val linkedPeople = state.neighbors.filter { it.node.type == KnowledgeNodeType.PERSON }
+                                .map { it.node.label }.distinct().take(3)
+                            val linkedPlaces = state.neighbors.filter { it.node.type == KnowledgeNodeType.PLACE }
+                                .map { it.node.label }.distinct().take(2)
+                            val linkedChapters = state.neighbors.filter { it.node.type == KnowledgeNodeType.EPISODE }
+                                .map { it.node.label }.distinct().take(2)
+                            val linkedThemes = state.neighbors.filter { it.node.type == KnowledgeNodeType.CONCEPT }
+                                .map { it.node.label }.distinct().take(3)
+                            buildString {
+                                if (node.summary.isNotBlank()) {
+                                    append(node.summary.trim())
+                                    if (!node.summary.trim().endsWith(".")) append(".")
+                                    append(" ")
+                                }
+                                val spanText = when {
+                                    node.firstSeenMillis > 0L && node.lastSeenMillis > node.firstSeenMillis + 86_400_000L * 20 ->
+                                        "Spans from ${monthFmt.format(Date(node.firstSeenMillis))} to ${monthFmt.format(Date(node.lastSeenMillis))}"
+                                    node.lastSeenMillis > 0L ->
+                                        "Most active around ${monthFmt.format(Date(node.lastSeenMillis))}"
+                                    else -> null
+                                }
+                                if (spanText != null) {
+                                    append("$spanText across ${node.evidenceCount} ${if (node.evidenceCount == 1) "memory" else "memories"}.")
+                                }
+                                if (linkedPeople.isNotEmpty()) {
+                                    append(" Closely shared with ${linkedPeople.joinToString(", ")}.")
+                                }
+                                if (linkedPlaces.isNotEmpty()) {
+                                    append(" Anchored in ${linkedPlaces.joinToString(" and ")}.")
+                                }
+                                if (linkedChapters.isNotEmpty()) {
+                                    append(" Part of ${linkedChapters.joinToString(" & ")}.")
+                                } else if (linkedThemes.isNotEmpty()) {
+                                    append(" Frequently intertwines with ${linkedThemes.joinToString(", ")}.")
+                                }
+                            }.trim()
                         }
 
-                        if (state.groundedClaims.isNotEmpty()) {
-                            Text(
-                                text = "Grounded facts",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            state.groundedClaims.take(6).forEach { gc ->
-                                val sourceMedia = mediaByUri[gc.claim.mediaUri]
-                                Surface(
-                                    onClick = {
-                                        sourceMedia?.let { media ->
-                                            val bbox = gc.evidence?.bboxJson
-                                            if (!bbox.isNullOrBlank()) {
-                                                KnowledgeEvidenceHighlightBus.requestHighlight(
-                                                    mediaUri = media.uri,
-                                                    bboxJson = bbox,
-                                                    quote = gc.evidence.quote.ifBlank { gc.claim.claimText }
-                                                )
-                                            } else {
-                                                KnowledgeEvidenceHighlightBus.clear()
-                                            }
-                                            onOpenMedia(media)
-                                        }
-                                    },
-                                    enabled = sourceMedia != null,
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.fillMaxWidth()
+                        if (narrativeInsight.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Text(
-                                                text = gc.claim.claimText,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            val quote = gc.evidence?.quote?.takeIf { it.isNotBlank() && it != gc.claim.claimText }
-                                            if (quote != null) {
-                                                Text(
-                                                    text = "“${quote.take(120)}”",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            if (sourceMedia != null) {
-                                                Text(
-                                                    text = "Source: ${sourceMedia.name}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        if (sourceMedia != null) {
-                                            Icon(
-                                                imageVector = Icons.Default.ChevronRight,
-                                                contentDescription = "Open source photo",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Story & Pattern",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
+                                    Text(
+                                        text = narrativeInsight,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        lineHeight = 20.sp
+                                    )
                                 }
                             }
                         }
 
                         if (state.relatedInsights.isNotEmpty()) {
                             Text(
-                                text = "Related insights",
+                                text = "Key takeaways",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             state.relatedInsights.take(3).forEach { ins ->
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
                                             text = ins.title,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         if (ins.body.isNotBlank()) {
                                             Text(
                                                 text = ins.body,
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
+                                                lineHeight = 18.sp
                                             )
                                         }
                                     }
@@ -1937,7 +2293,7 @@ internal fun KnowledgeNodeStackDetailScreen(
 
                         if (state.neighbors.isNotEmpty()) {
                             Text(
-                                text = "Connected",
+                                text = "Connected threads",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1946,7 +2302,7 @@ internal fun KnowledgeNodeStackDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                items(state.neighbors.take(14), key = { it.node.id }) { conn ->
+                                items(state.neighbors.take(12), key = { it.node.id }) { conn ->
                                     Surface(
                                         onClick = { onJumpToNode(conn.node.id) },
                                         shape = CircleShape,
@@ -1971,6 +2327,90 @@ internal fun KnowledgeNodeStackDetailScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.groundedClaims.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showEvidenceDetails = !showEvidenceDetails }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Supporting moments (${state.groundedClaims.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Icon(
+                                    imageVector = if (showEvidenceDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (showEvidenceDetails) {
+                                val momentDateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.US) }
+                                state.groundedClaims.take(5).forEach { gc ->
+                                    val sourceMedia = mediaByUri[gc.claim.mediaUri]
+                                    Surface(
+                                        onClick = {
+                                            sourceMedia?.let { media ->
+                                                val bbox = gc.evidence?.bboxJson
+                                                if (!bbox.isNullOrBlank()) {
+                                                    KnowledgeEvidenceHighlightBus.requestHighlight(
+                                                        mediaUri = media.uri,
+                                                        bboxJson = bbox,
+                                                        quote = gc.evidence.quote.ifBlank { gc.claim.claimText }
+                                                    )
+                                                } else {
+                                                    KnowledgeEvidenceHighlightBus.clear()
+                                                }
+                                                onOpenMedia(media)
+                                            }
+                                        },
+                                        enabled = sourceMedia != null,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = gc.claim.claimText,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (sourceMedia != null && sourceMedia.dateTakenMillis > 0L) {
+                                                    Text(
+                                                        text = momentDateFmt.format(Date(sourceMedia.dateTakenMillis)),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                            if (sourceMedia != null) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ChevronRight,
+                                                    contentDescription = "Open moment",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -986,15 +986,6 @@ fun OverviewTabContent(
             )
         }
 
-        // 2c. Interconnected Evolving Knowledge Card
-        item(key = "overview_connected_knowledge") {
-            ConnectedKnowledgeSection(
-                mediaUri = item.uri,
-                onOpenTag = onOpenTag,
-                onOpenRelatedMedia = onOpenRelatedMedia
-            )
-        }
-
         // Hide the entire People section when indexing completed without detecting faces.
         if (faceUiState.state != ViewerFaceState.COMPLETED_NO_FACES) {
             // 3. People Section: streamlined header controls + consistent DetailCard/pill body
@@ -1238,6 +1229,15 @@ fun OverviewTabContent(
                     )
                 }
             }
+        }
+
+        // 3b. Similar Media Section (directly above Metadata)
+        item(key = "overview_connected_knowledge") {
+            ConnectedKnowledgeSection(
+                mediaUri = item.uri,
+                onOpenTag = onOpenTag,
+                onOpenRelatedMedia = onOpenRelatedMedia
+            )
         }
 
         // 4. Metadata Section
@@ -1585,6 +1585,7 @@ fun ActionsTabContent(
     onAddLocationClick: (() -> Unit)? = null,
     onAddTagClick: (() -> Unit)? = null,
     onRescanPhoto: (() -> Unit)? = null,
+    onTagFace: (() -> Unit)? = null,
     onAddPersonClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -1647,8 +1648,8 @@ fun ActionsTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // 1. People (detected faces, smaller portraits, muted look, pencil directly beneath)
-        if (hasPeople) {
+        // 1. People (detected faces + Tag face action inside Actions tab)
+        if (hasPeople || onTagFace != null) {
             item(key = "actions_people") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1662,31 +1663,45 @@ fun ActionsTabContent(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (onRescanPhoto != null) {
-                            TextButton(
-                                onClick = onRescanPhoto,
-                                enabled = !isBusy,
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Re-scan")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (onTagFace != null) {
+                                PeopleMinimalPill(
+                                    label = "Tag face",
+                                    leadingIcon = Icons.Default.PersonAdd,
+                                    onClick = onTagFace
+                                )
+                            }
+                            if (hasPeople && onRescanPhoto != null) {
+                                TextButton(
+                                    onClick = onRescanPhoto,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Re-scan")
+                                }
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        detectedFaces.forEach { face ->
-                            ActionFacePortrait(
-                                face = face,
-                                enabled = !isBusy,
-                                onRename = { if (!FaceProcessingCoordinator.isBusy(context)) onRenameFaceClick(face) }
-                            )
+                    if (hasPeople) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            detectedFaces.forEach { face ->
+                                ActionFacePortrait(
+                                    face = face,
+                                    enabled = !isBusy,
+                                    onRename = { if (!FaceProcessingCoordinator.isBusy(context)) onRenameFaceClick(face) }
+                                )
+                            }
                         }
                     }
                 }

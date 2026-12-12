@@ -36,6 +36,9 @@ import com.amresalehin.emregallery.face.FaceRecognitionSettings
 import com.amresalehin.emregallery.face.StageState
 import java.text.NumberFormat
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Refresh
 
 @Composable
 fun FaceRecognitionCard(
@@ -186,7 +189,7 @@ fun FaceRecognitionCard(
                 Spacer(Modifier.width(16.dp))
 
                 Text(
-                    text = "Face Recognition",
+                    text = "Face",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -195,8 +198,8 @@ fun FaceRecognitionCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Stop action button when actively scanning
-                if (currentFindingState.isRunning) {
+                // Cancel/Stop action button when scanning or paused
+                if (isScanningRunning || isScanningPaused) {
                     IconButton(
                         onClick = { onStopFaceFinding(selectedEngineId) },
                         modifier = Modifier
@@ -204,13 +207,13 @@ fun FaceRecognitionCard(
                             .testTag("face_stop_button")
                     ) {
                         Icon(
-                            Icons.Default.Stop,
-                            contentDescription = "Stop Face Recognition",
+                            Icons.Default.Close,
+                            contentDescription = "Cancel Face scan",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                 }
 
                 // Dynamic Corner Box
@@ -220,7 +223,7 @@ fun FaceRecognitionCard(
                             when {
                                 isDownloading -> onCancelDownload(selectedEngineId)
                                 !isModelInstalled && selectedOption != "disable" -> onDownloadModel(true, selectedEngineId)
-                                isCompleted -> showActionMenu = true
+                                isCompleted -> onRescanRequested(selectedEngineId)
                                 isClusteringActive -> { /* clustering active */ }
                                 isScanningRunning || isScanningPaused -> onToggleFaceFinding(selectedEngineId)
                                 selectedOption != "disable" -> onToggleFaceFinding(selectedEngineId)
@@ -272,13 +275,20 @@ fun FaceRecognitionCard(
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.secondary
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
                                         text = "$downloadPercent%",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Cancel download",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                                 !isModelInstalled -> {
@@ -318,25 +328,32 @@ fun FaceRecognitionCard(
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "$scanPercent% · Pause",
+                                        text = "$scanPercent%",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.Default.Pause,
+                                        contentDescription = "Pause",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
                                 isScanningPaused -> {
                                     Icon(
                                         Icons.Default.PlayArrow,
-                                        contentDescription = null,
+                                        contentDescription = "Resume",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "$scanPercent% · Resume",
+                                        text = "Resume ($scanPercent%)",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.secondary
@@ -345,14 +362,14 @@ fun FaceRecognitionCard(
                                 }
                                 isCompleted -> {
                                     Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Rerun",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "100% · Done",
+                                        text = "Rerun",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface

@@ -680,22 +680,6 @@ fun ViewerDetailsDrawer(
                 onSelectTab = { selectedTab = it }
             )
 
-            if (!item.isVideo) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PeopleMinimalPill(
-                        label = "Tag face",
-                        leadingIcon = Icons.Default.PersonAdd,
-                        onClick = { showManualFaceBoxDialog = true }
-                    )
-                }
-            }
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -813,6 +797,11 @@ fun ViewerDetailsDrawer(
                             onOcrSettingsChanged = { persistOcrSettings() },
                             onRenameFaceClick = { renamingFace = it },
                             onRescanPhoto = { startScan(false) },
+                            onTagFace = if (!item.isVideo) {
+                                { showManualFaceBoxDialog = true }
+                            } else {
+                                null
+                            },
                             listState = actionsListState
                         )
                     }

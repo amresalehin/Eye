@@ -853,6 +853,71 @@ class KnowledgeGraphSystemTest {
     }
 
     @Test
+    fun constellationViewportFilterTracksPanAndZoom() {
+        val centerNode = KnowledgeNode(
+            id = "concept:center",
+            type = KnowledgeNodeType.CONCEPT,
+            canonicalKey = "center",
+            label = "Center"
+        )
+        val cornerNode = KnowledgeNode(
+            id = "place:corner",
+            type = KnowledgeNodeType.PLACE,
+            canonicalKey = "corner",
+            label = "Corner"
+        )
+        val nodes = listOf(centerNode, cornerNode)
+        val positions = mapOf(
+            centerNode.id to androidx.compose.ui.geometry.Offset(200f, 150f),
+            cornerNode.id to androidx.compose.ui.geometry.Offset(380f, 280f)
+        )
+
+        // Before canvas measurement, all nodes stay visible for the drawer sheet
+        val unmeasured = com.amresalehin.emregallery.ui.filterConstellationViewportNodes(
+            nodes = nodes,
+            positions = positions,
+            canvasWidth = 0f,
+            canvasHeight = 0f,
+            scale = 1f,
+            panOffset = androidx.compose.ui.geometry.Offset.Zero
+        )
+        assertEquals(2, unmeasured.size)
+
+        // At 1x scale, both nodes fit inside 400x300
+        val defaultView = com.amresalehin.emregallery.ui.filterConstellationViewportNodes(
+            nodes = nodes,
+            positions = positions,
+            canvasWidth = 400f,
+            canvasHeight = 300f,
+            scale = 1f,
+            panOffset = androidx.compose.ui.geometry.Offset.Zero
+        )
+        assertEquals(listOf("concept:center", "place:corner"), defaultView.map { it.id })
+
+        // Zooming in 2.5x pushes the corner node outside the viewport while keeping the center node
+        val zoomedIn = com.amresalehin.emregallery.ui.filterConstellationViewportNodes(
+            nodes = nodes,
+            positions = positions,
+            canvasWidth = 400f,
+            canvasHeight = 300f,
+            scale = 2.5f,
+            panOffset = androidx.compose.ui.geometry.Offset.Zero
+        )
+        assertEquals(listOf("concept:center"), zoomedIn.map { it.id })
+
+        // Panning far away leaves no nodes in the visible area
+        val pannedAway = com.amresalehin.emregallery.ui.filterConstellationViewportNodes(
+            nodes = nodes,
+            positions = positions,
+            canvasWidth = 400f,
+            canvasHeight = 300f,
+            scale = 1f,
+            panOffset = androidx.compose.ui.geometry.Offset(900f, 900f)
+        )
+        assertTrue(pannedAway.isEmpty())
+    }
+
+    @Test
     fun parseEvidenceBboxNormalizedHandlesNormalizedAndPixelCoordinates() {
         val norm = com.amresalehin.emregallery.ui.parseEvidenceBboxNormalized(
             """{"x1":0.1,"y1":0.2,"x2":0.6,"y2":0.4}"""

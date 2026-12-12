@@ -280,6 +280,7 @@ fun ViewOptionsScreen(
         onOpenViewOptions = onOpenViewOptions,
         extraFolderPaths = extraFolderPaths,
         visibilityMode = true,
+        hiddenSectionFolderKeys = hiddenOnlyFolderKeys,
         isFolderVisible = { path ->
             val normalized = normalizeDeviceFolderPath(path)
             val key = normalized.lowercase(Locale.ROOT)

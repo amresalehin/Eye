@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.NumberFormat
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Refresh
 
 @Composable
 private fun KnowledgeIcon(
@@ -174,10 +177,10 @@ fun KnowledgeIndexingCard(
                             .testTag("knowledge_stop_button")
                     ) {
                         Icon(
-                            Icons.Default.Stop,
-                            contentDescription = "Stop",
+                            Icons.Default.Close,
+                            contentDescription = "Cancel",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -188,7 +191,8 @@ fun KnowledgeIndexingCard(
                         onClick = {
                             when {
                                 !knowledgeState.hasAiProvider -> onOpenAiSettings?.invoke()
-                                isCompleted -> showActionMenu = true
+                                !isRunning && !isPaused && knowledgeState.failedCount > 0 -> onRetryFailedKnowledge()
+                                isCompleted -> onReindexKnowledge()
                                 scopedTotal > 0 -> onToggleKnowledge()
                             }
                         },
@@ -240,11 +244,9 @@ fun KnowledgeIndexingCard(
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    val stageLabel = knowledgeState.currentStage
-                                        .takeIf { it.isNotBlank() && !it.equals("Extracting", ignoreCase = true) }
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = if (stageLabel != null) "$stageLabel · Pause" else "$percent% · Pause",
+                                        text = "$percent%",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
@@ -252,33 +254,56 @@ fun KnowledgeIndexingCard(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.Default.Pause,
+                                        contentDescription = "Pause",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
                                 isPaused -> {
                                     Icon(
                                         Icons.Default.PlayArrow,
-                                        contentDescription = null,
+                                        contentDescription = "Resume",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "$percent% · Resume",
+                                        text = "Resume ($percent%)",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
                                     )
                                 }
+                                knowledgeState.failedCount > 0 -> {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Retry failed",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Retry (${knowledgeState.failedCount})",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    )
+                                }
                                 isCompleted -> {
                                     Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Rerun",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "100% · Done",
+                                        text = "Rerun",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface

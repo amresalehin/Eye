@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -228,60 +230,40 @@ fun StorageAndDataScreen(
     }
 
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
+    val cardBackground = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    val cardBorder = BorderStroke(
+        1.dp,
+        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    )
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pageBackground)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back to settings")
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Storage & Clear Data",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "Caches, temporary files & downloaded models",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = { refreshBreakdown() },
-                enabled = !isScanning && busyKey == null
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh storage usage")
-            }
-        }
-
-        AnimatedVisibility(visible = isScanning) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-            )
-        }
-
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 6.dp,
+                top = statusBarTop + 68.dp,
                 bottom = 28.dp + navBottomPadding
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (isScanning) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
             // Error banner if scan failed
             if (scanError != null) {
                 item {
@@ -328,7 +310,8 @@ fun StorageAndDataScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer
+                    color = cardBackground,
+                    border = cardBorder
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -453,15 +436,14 @@ fun StorageAndDataScreen(
 
             // Section: Safe Caches & Temp
             item {
-                StorageSectionLabel("Caches & Temporary Files")
+                StorageSectionLabel("Caches")
             }
 
             item {
                 val summary = breakdown?.tempAndJunk
                 StorageCleanupItemCard(
                     icon = Icons.Default.DeleteOutline,
-                    title = "Temporary & Junk Files",
-                    subtitle = "Decrypted vault temp files, backup staging, browser blob captures & orphaned temp media",
+                    title = "Temporary & Junk",
                     sizeText = formatCategorySummary(context, summary?.bytes, summary?.fileCount, isScanning),
                     isBusy = busyKey == StorageCleanupCategory.TEMP_AND_JUNK.name,
                     enabled = busyKey == null && (summary?.bytes ?: 0L) > 0L,
@@ -473,8 +455,7 @@ fun StorageAndDataScreen(
                 val summary = breakdown?.imageAndThumbnailCache
                 StorageCleanupItemCard(
                     icon = Icons.Default.Image,
-                    title = "Image & Thumbnail Caches",
-                    subtitle = "Coil disk/RAM cache, prepared grid thumbnails & face crop thumbnails (rebuilt automatically)",
+                    title = "Image & Thumbnails",
                     sizeText = formatCategorySummary(context, summary?.bytes, summary?.fileCount, isScanning),
                     isBusy = busyKey == StorageCleanupCategory.IMAGE_AND_THUMBNAIL_CACHE.name,
                     enabled = busyKey == null && (summary?.bytes ?: 0L) > 0L,
@@ -486,8 +467,7 @@ fun StorageAndDataScreen(
                 val summary = breakdown?.mapTileCache
                 StorageCleanupItemCard(
                     icon = Icons.Default.Map,
-                    title = "Map Tile Cache",
-                    subtitle = "Cached Photo Map tiles (re-downloaded when browsing the map)",
+                    title = "Map Tiles",
                     sizeText = formatCategorySummary(context, summary?.bytes, summary?.fileCount, isScanning),
                     isBusy = busyKey == StorageCleanupCategory.MAP_TILE_CACHE.name,
                     enabled = busyKey == null && (summary?.bytes ?: 0L) > 0L,
@@ -499,8 +479,7 @@ fun StorageAndDataScreen(
                 val summary = breakdown?.metadataCaches
                 StorageCleanupItemCard(
                     icon = Icons.Default.Storage,
-                    title = "Catalog & Metadata Caches",
-                    subtitle = "SQLite media catalog, startup snapshot, EXIF cache, capture-date cache & map location cache",
+                    title = "Catalog & Metadata",
                     sizeText = formatCategorySummary(context, summary?.bytes, summary?.fileCount, isScanning),
                     isBusy = busyKey == StorageCleanupCategory.METADATA_CACHES.name,
                     enabled = busyKey == null && (summary?.bytes ?: 0L) > 0L,
@@ -510,7 +489,7 @@ fun StorageAndDataScreen(
 
             // Section: History & Website Data
             item {
-                StorageSectionLabel("History & Website Data")
+                StorageSectionLabel("History")
             }
 
             item {
@@ -518,8 +497,7 @@ fun StorageAndDataScreen(
                 val browserSummary = formatBrowserAndSearchSummary(context, current, isScanning)
                 StorageCleanupItemCard(
                     icon = Icons.Default.History,
-                    title = "Browser & Search History",
-                    subtitle = "Clears in-app browser history, WebView cache, cookies, site storage, gallery & inbox searches",
+                    title = "Browser & Search",
                     sizeText = browserSummary,
                     isBusy = busyKey == StorageCleanupCategory.BROWSER_AND_SEARCH_HISTORY.name,
                     enabled = busyKey == null,
@@ -529,7 +507,7 @@ fun StorageAndDataScreen(
 
             // Section: On-Device AI & OCR Models (Granular + Delete All)
             item {
-                StorageSectionLabel("Downloaded On-Device Models")
+                StorageSectionLabel("Models")
             }
 
             item {
@@ -541,8 +519,9 @@ fun StorageAndDataScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer
+                    shape = RoundedCornerShape(24.dp),
+                    color = cardBackground,
+                    border = cardBorder
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -563,21 +542,11 @@ fun StorageAndDataScreen(
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "AI, Face & OCR Models",
+                                    "On-Device Models",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Spacer(Modifier.height(2.dp))
-                                Text(
-                                    if (installedGroups.isEmpty() && !isScanning) {
-                                        "No downloaded on-device models stored"
-                                    } else {
-                                        "Manage individual model weights or remove all"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     formatCategorySummary(context, totalModelBytes, totalModelFiles, isScanning && current == null),
                                     style = MaterialTheme.typography.labelMedium,
@@ -635,30 +604,73 @@ fun StorageAndDataScreen(
                 }
             }
 
-            // Safety note
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "Your photos, videos, Locked Vault files, custom albums, tags, notes, and settings are never deleted from this screen.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+        }
+
+        // Floating Top Bar matching IndexingStatusScreen & BackupRestoreScreen
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = "Storage & Data",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+
+            Surface(
+                onClick = { if (!isScanning && busyKey == null) refreshBreakdown() },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "Refresh",
+                        tint = if (!isScanning && busyKey == null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -905,17 +917,23 @@ private fun StorageSectionLabel(text: String) {
 private fun StorageCleanupItemCard(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     sizeText: String,
     isBusy: Boolean,
     enabled: Boolean,
     isDestructive: Boolean = false,
     onClear: () -> Unit
 ) {
+    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val cardBg = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    val cardBorder = BorderStroke(
+        1.dp,
+        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    )
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer
+        shape = RoundedCornerShape(22.dp),
+        color = cardBg,
+        border = cardBorder
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -951,12 +969,6 @@ private fun StorageCleanupItemCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
                 Text(
                     sizeText,
                     style = MaterialTheme.typography.labelMedium,

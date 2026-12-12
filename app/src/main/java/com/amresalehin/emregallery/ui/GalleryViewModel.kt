@@ -478,6 +478,28 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefs.removeMediaBatchFromCustomAlbum(albumId, uris) }
     }
 
+    fun mergeCustomAlbums(sourceAlbumId: String, targetAlbumId: String) {
+        if (sourceAlbumId == targetAlbumId) return
+        viewModelScope.launch {
+            val source = prefsSlices.collections.value.customAlbums.firstOrNull { it.id == sourceAlbumId }
+            if (source != null && source.mediaUris.isNotEmpty()) {
+                prefs.addMediaBatchToCustomAlbum(targetAlbumId, source.mediaUris)
+            }
+            prefs.deleteCustomAlbum(sourceAlbumId)
+        }
+    }
+
+    fun createCustomAlbumWithMedia(name: String, uris: Collection<String>) {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch {
+            val created = prefs.createCustomAlbum(cleaned)
+            if (uris.isNotEmpty()) {
+                prefs.addMediaBatchToCustomAlbum(created.id, uris)
+            }
+        }
+    }
+
     fun toggleFavourite(uri: String) {
         viewModelScope.launch { prefs.toggleFavourite(uri) }
     }
@@ -604,6 +626,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             Destination.KNOWLEDGE,
             Destination.DEVICE_FOLDERS,
             Destination.ALBUM_CATALOG,
+            Destination.TAG_TREE,
+            Destination.TIDY_UP_ALBUMS,
             Destination.LIBRARY_OVERVIEW,
             Destination.INDEXING_STATUS,
             Destination.SEARCH

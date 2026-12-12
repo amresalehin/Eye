@@ -284,6 +284,8 @@ class GalleryNavigationController {
                 "Map" -> applyNavigation(s, Destination.MAP, rememberPrevious = true, newMapFocusItem = null)
                 "Folders" -> applyNavigation(s, Destination.DEVICE_FOLDERS)
                 "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
+                "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
+                "Tidy up" -> applyNavigation(s, Destination.TIDY_UP_ALBUMS)
                 "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)
                 "Bin" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BIN)
                 "Videos" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.VIDEOS)
@@ -466,6 +468,8 @@ class GalleryNavigationController {
         val ALBUM_SUB_DESTINATIONS = setOf(
             Destination.DEVICE_FOLDERS,
             Destination.ALBUM_CATALOG,
+            Destination.TAG_TREE,
+            Destination.TIDY_UP_ALBUMS,
             Destination.FAVOURITES,
             Destination.BIN,
             Destination.VIDEOS,

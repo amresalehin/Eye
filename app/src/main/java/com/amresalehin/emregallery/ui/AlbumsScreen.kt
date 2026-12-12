@@ -375,6 +375,32 @@ fun AlbumsScreen(
                     modifier = Modifier.weight(1f).testTag("albums_archive_tile")
                 )
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CollectionTile(
+                    title = "Tag Tree",
+                    count = "Browse tags",
+                    icon = Icons.Default.Tag,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { onFilter("Tag Tree") },
+                    modifier = Modifier.weight(1f).testTag("albums_tag_tree_tile")
+                )
+                CollectionTile(
+                    title = "Tidy up",
+                    count = "Clean albums",
+                    icon = Icons.Default.AutoAwesome,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { onFilter("Tidy up") },
+                    modifier = Modifier.weight(1f).testTag("albums_tidy_up_tile")
+                )
+            }
         }
 
         // 1. People card: single row, very large clickable faces, model dropdown pill, and 'See all >'

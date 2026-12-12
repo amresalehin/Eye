@@ -109,6 +109,7 @@ fun DeviceFoldersScreen(
     onOpenViewOptions: () -> Unit,
     extraFolderPaths: List<String> = emptyList(),
     visibilityMode: Boolean = false,
+    hiddenSectionFolderKeys: Set<String> = emptySet(),
     isFolderVisible: (String) -> Boolean = { true },
     onToggleFolderVisibility: (String, Boolean) -> Unit = { _, _ -> }
 ) {
@@ -178,8 +179,33 @@ fun DeviceFoldersScreen(
         }
     }
     val columns = gridColumns.coerceIn(1, 6)
-    val sections = remember(filteredFolders, groupBy) {
-        if (groupBy == "none" || filteredFolders.isEmpty()) {
+    val sections = remember(filteredFolders, groupBy, visibilityMode, hiddenSectionFolderKeys, isFolderVisible) {
+        if (visibilityMode && filteredFolders.isNotEmpty()) {
+            val (hiddenList, visibleList) = filteredFolders.partition { folder ->
+                val key = normalizeDeviceFolderPath(folder.path).lowercase(Locale.ROOT)
+                key in hiddenSectionFolderKeys || !isFolderVisible(folder.path)
+            }
+            buildList {
+                if (visibleList.isNotEmpty()) {
+                    add(
+                        DeviceFolderSection(
+                            key = "visible_folders",
+                            title = "Folders (${visibleList.size})",
+                            folders = visibleList
+                        )
+                    )
+                }
+                if (hiddenList.isNotEmpty()) {
+                    add(
+                        DeviceFolderSection(
+                            key = "hidden_folders",
+                            title = "Hidden folders (${hiddenList.size})",
+                            folders = hiddenList
+                        )
+                    )
+                }
+            }
+        } else if (groupBy == "none" || filteredFolders.isEmpty()) {
             listOf(DeviceFolderSection(key = "all", title = null, folders = filteredFolders))
         } else {
             val grouped = filteredFolders.groupBy { folder ->

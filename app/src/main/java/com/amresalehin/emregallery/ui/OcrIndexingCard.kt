@@ -41,6 +41,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -257,10 +259,10 @@ fun OcrIndexingCard(
                             .testTag("ocr_stop_button")
                     ) {
                         Icon(
-                            Icons.Default.Stop,
-                            contentDescription = "Stop",
+                            Icons.Default.Close,
+                            contentDescription = "Cancel",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -271,7 +273,7 @@ fun OcrIndexingCard(
                     Surface(
                         onClick = {
                             if (isCompleted) {
-                                showActionMenu = true
+                                onReindexOcr()
                             } else if (indexingPhotoCount > 0) {
                                 onToggleOcr()
                             }
@@ -309,25 +311,32 @@ fun OcrIndexingCard(
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "$ocrPercent% · Pause",
+                                        text = "$ocrPercent%",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.Default.Pause,
+                                        contentDescription = "Pause",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
                                 isPaused -> {
                                     Icon(
                                         Icons.Default.PlayArrow,
-                                        contentDescription = null,
+                                        contentDescription = "Resume",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "$ocrPercent% · Resume",
+                                        text = "Resume ($ocrPercent%)",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.secondary
@@ -336,14 +345,14 @@ fun OcrIndexingCard(
                                 }
                                 isCompleted -> {
                                     Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Rerun",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "100% · Done",
+                                        text = "Rerun",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.amresalehin.emregallery.knowledge.KnowledgeInsightCategory
 
 enum class KnowledgeTab(val label: String) {
     OVERVIEW("Overview"),
@@ -325,7 +326,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
             val insights = store.getInsights(limit = 40)
 
             // Single batched SQL lookup for all node & insight preview media URIs (eliminates N+1 queries)
-            val allCollectionNodes = concepts + episodes + people + places + notes
+            val allCollectionNodes = (concepts + episodes + people + places + notes + topNodes).distinctBy { it.id }
             val allPreviewNodeIds = LinkedHashSet<String>(allCollectionNodes.size + insights.size * 2)
             allCollectionNodes.forEach { allPreviewNodeIds.add(it.id) }
             insights.forEach { ins ->
@@ -412,35 +413,158 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun synthesizeWithAi() {
         if (_uiState.value.isSynthesizingAi) return
-        val cfg = latestAiConfig
-        if (!cfg.enabled || !cfg.isConfigured) {
-            _uiState.update { it.copy(statusMessage = "Configure an AI provider in AI & API Key settings first.") }
-            return
-        }
-        if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(cfg.baseUrl)) {
-            _uiState.update { it.copy(statusMessage = "AI Synthesis requires a remote or Ollama text LLM (on-device VLM is vision-only).") }
-            return
-        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSynthesizingAi = true, statusMessage = null) }
-            val res = KnowledgeGraphEngine.synthesizeWithAi(appCtx, cfg)
-            res.onSuccess { list ->
-                _uiState.update {
-                    it.copy(
-                        isSynthesizingAi = false,
-                        statusMessage = if (list.isNotEmpty()) "Synthesized ${list.size} evolving insights" else "No new insights synthesized"
-                    )
-                }
-                refreshGraphSnapshot()
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSynthesizingAi = false,
-                        statusMessage = err.localizedMessage ?: "AI synthesis failed"
-                    )
+            _uiState.update { it.copy(isSynthesizingAi = true, statusMessage = "Synthesizing insights…") }
+            val freshKgCfg = withContext(Dispatchers.IO) {
+                KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
+            }
+            val remoteCfg = when {
+                freshKgCfg.enabled && freshKgCfg.isConfigured &&
+                    !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(freshKgCfg.baseUrl) -> freshKgCfg
+                latestAiConfig.enabled && latestAiConfig.isConfigured &&
+                    !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(latestAiConfig.baseUrl) -> latestAiConfig
+                else -> null
+            }
+
+            if (remoteCfg != null) {
+                val res = KnowledgeGraphEngine.synthesizeWithAi(appCtx, remoteCfg)
+                res.onSuccess { list ->
+                    if (list.isNotEmpty()) {
+                        _uiState.update {
+                            it.copy(
+                                isSynthesizingAi = false,
+                                statusMessage = "Synthesized ${list.size} new insights"
+                            )
+                        }
+                        refreshGraphSnapshot()
+                        return@launch
+                    }
                 }
             }
+
+            // On-device narrative synthesis fallback when remote LLM is unavailable or returned empty
+            val localList = withContext(Dispatchers.IO) {
+                synthesizeOnDeviceLifeInsights()
+            }
+            _uiState.update {
+                it.copy(
+                    isSynthesizingAi = false,
+                    statusMessage = if (localList.isNotEmpty()) {
+                        "Synthesized ${localList.size} insights"
+                    } else {
+                        "Index more photos to synthesize insights"
+                    }
+                )
+            }
+            refreshGraphSnapshot()
         }
+    }
+
+    private fun synthesizeOnDeviceLifeInsights(): List<KnowledgeInsight> {
+        val now = System.currentTimeMillis()
+        val episodes = store.getNodesByType(KnowledgeNodeType.EPISODE, limit = 60)
+            .sortedByDescending { it.lastSeenMillis }
+        val people = store.getNodesByType(KnowledgeNodeType.PERSON, limit = 40)
+            .sortedByDescending { it.evidenceCount }
+        val places = store.getNodesByType(KnowledgeNodeType.PLACE, limit = 40)
+            .sortedByDescending { it.evidenceCount }
+        val concepts = store.getNodesByType(KnowledgeNodeType.CONCEPT, limit = 60)
+            .sortedByDescending { it.salience * it.evidenceCount }
+
+        if (episodes.isEmpty() && people.isEmpty() && places.isEmpty() && concepts.isEmpty()) {
+            return emptyList()
+        }
+
+        val created = mutableListOf<KnowledgeInsight>()
+        val monthFmt = java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.US)
+
+        // 1. Recent life chapter reflection
+        episodes.firstOrNull()?.let { latest ->
+            val neighbors = store.getNeighbors(latest.id, limit = 24)
+            val mediaUris = neighbors.filter { it.node.type == KnowledgeNodeType.MEDIA }
+                .map { it.node.canonicalKey }.distinct().take(8)
+            val coConcepts = neighbors.filter { it.node.type == KnowledgeNodeType.CONCEPT }
+                .map { it.node.label }.distinct().take(3)
+            val coPeople = neighbors.filter { it.node.type == KnowledgeNodeType.PERSON }
+                .map { it.node.label }.distinct().take(2)
+            val body = buildString {
+                append("Your most recent chapter, "${latest.label}", captures ${latest.evidenceCount} moments")
+                if (latest.lastSeenMillis > 0L) append(" around ${monthFmt.format(java.util.Date(latest.lastSeenMillis))}")
+                append(".")
+                if (coPeople.isNotEmpty()) append(" Shared closely with ${coPeople.joinToString(" & ")}.")
+                if (coConcepts.isNotEmpty()) append(" Recurring themes include ${coConcepts.joinToString(", ")}.")
+            }
+            created += KnowledgeInsight(
+                id = "ins_local_recent_chapter",
+                category = KnowledgeInsightCategory.AI_SYNTHESIS,
+                title = "Current Chapter: ${latest.label}",
+                body = body,
+                relatedNodeIds = listOf(latest.id),
+                sourceUris = mediaUris,
+                confidence = 0.86f,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        }
+
+        // 2. Strongest recurring anchor (top person + place or top concept)
+        val topPerson = people.firstOrNull()
+        val topPlace = places.firstOrNull()
+        if (topPerson != null || topPlace != null) {
+            val anchor = topPerson ?: topPlace!!
+            val neighbors = store.getNeighbors(anchor.id, limit = 24)
+            val mediaUris = neighbors.filter { it.node.type == KnowledgeNodeType.MEDIA }
+                .map { it.node.canonicalKey }.distinct().take(8)
+            val linkedPlaces = neighbors.filter { it.node.type == KnowledgeNodeType.PLACE }
+                .map { it.node.label }.distinct().take(2)
+            val linkedThemes = neighbors.filter { it.node.type == KnowledgeNodeType.CONCEPT }
+                .map { it.node.label }.distinct().take(3)
+            val span = if (anchor.firstSeenMillis > 0L && anchor.lastSeenMillis > anchor.firstSeenMillis) {
+                " from ${monthFmt.format(java.util.Date(anchor.firstSeenMillis))} to ${monthFmt.format(java.util.Date(anchor.lastSeenMillis))}"
+            } else ""
+            val body = buildString {
+                append("${anchor.label} is one of the strongest threads in your library with ${anchor.evidenceCount} memories$span.")
+                if (linkedPlaces.isNotEmpty()) append(" Frequently appears around ${linkedPlaces.joinToString(" and ")}.")
+                if (linkedThemes.isNotEmpty()) append(" Often connected with ${linkedThemes.joinToString(", ")}.")
+            }
+            created += KnowledgeInsight(
+                id = "ins_local_anchor_${anchor.id.take(12)}",
+                category = KnowledgeInsightCategory.AI_SYNTHESIS,
+                title = "Enduring Thread: ${anchor.label}",
+                body = body,
+                relatedNodeIds = listOf(anchor.id),
+                sourceUris = mediaUris,
+                confidence = 0.84f,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        }
+
+        // 3. Evolving focus / top cross-cutting theme
+        if (concepts.size >= 2) {
+            val primary = concepts[0]
+            val secondary = concepts[1]
+            val mediaUris = (
+                store.getNeighbors(primary.id, limit = 12) +
+                    store.getNeighbors(secondary.id, limit = 12)
+                ).filter { it.node.type == KnowledgeNodeType.MEDIA }
+                .map { it.node.canonicalKey }.distinct().take(8)
+            val body = "Across your visual history, ${primary.label} (${primary.evidenceCount} memories) and ${secondary.label} (${secondary.evidenceCount} memories) stand out as your most persistent recurring interests."
+            created += KnowledgeInsight(
+                id = "ins_local_focus_themes",
+                category = KnowledgeInsightCategory.AI_SYNTHESIS,
+                title = "What You Capture Most",
+                body = body,
+                relatedNodeIds = listOf(primary.id, secondary.id),
+                sourceUris = mediaUris,
+                confidence = 0.82f,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        }
+
+        created.forEach { store.upsertInsight(it) }
+        return created
     }
 
     fun inspectNode(nodeId: String) {

@@ -193,13 +193,22 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             }
         }
         viewModelScope.launch {
-            aiPrefs.providers.collect { providers ->
-                val installedIds = withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
+            kotlinx.coroutines.flow.combine(
+                aiPrefs.providers,
+                com.amresalehin.emregallery.ocr.OcrSyncEvents.modelInventoryVersion,
+                com.amresalehin.emregallery.data.StorageSyncEvents.modelInventoryVersion
+            ) { providers, _, _ -> providers }.collect { providers ->
+                val (installedIds, localProfiles) = withContext(Dispatchers.IO) {
+                    val ids = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
                         .filter { com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(context, it) }
                         .mapTo(HashSet()) { it.id }
+                    val locals = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+                    ids to locals
                 }
-                val configured = providers.filter { it.isConfigured }
+                val remoteConfigured = providers.filter {
+                    it.isConfigured && !com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+                }
+                val configured = (localProfiles + remoteConfigured).distinctBy { it.id }
                 val kgCfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)
                 _uiState.update { state ->
                     state.copy(
@@ -1635,16 +1644,30 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 val providerId = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
                 aiPrefs.selectProvider(providerId)
             }.onSuccess {
+                val localProfiles = withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+                }
                 _uiState.update { state ->
+                    val mergedProviders = (
+                        localProfiles + state.ai.configuredProviders.filterNot {
+                            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+                        }
+                    ).distinctBy { it.id }
                     state.copy(
                         ai = state.ai.copy(
+                            configuredProviders = mergedProviders,
                             installedLocalVlmIds = state.ai.installedLocalVlmIds + model.id,
                             downloadingLocalVlmId = null,
                             localVlmDownloadProgress = 1f,
                             error = null
+                        ),
+                        knowledge = state.knowledge.copy(
+                            configuredProviders = mergedProviders,
+                            installedLocalVlmIds = state.knowledge.installedLocalVlmIds + model.id
                         )
                     )
                 }
+                com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
                 refreshCounts()
             }.onFailure { err ->
                 _uiState.update { state ->
@@ -1849,17 +1872,34 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 val providerId = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
                 KnowledgeIndexingSettings.setSelectedProviderId(context, providerId)
             }.onSuccess {
+                val localProfiles = withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+                }
+                val kgCfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(context)
                 _uiState.update { state ->
+                    val mergedProviders = (
+                        localProfiles + state.knowledge.configuredProviders.filterNot {
+                            com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+                        }
+                    ).distinctBy { it.id }
                     state.copy(
-                        ai = state.ai.copy(installedLocalVlmIds = state.ai.installedLocalVlmIds + model.id),
+                        ai = state.ai.copy(
+                            configuredProviders = mergedProviders,
+                            installedLocalVlmIds = state.ai.installedLocalVlmIds + model.id
+                        ),
                         knowledge = state.knowledge.copy(
+                            configuredProviders = mergedProviders,
                             installedLocalVlmIds = state.knowledge.installedLocalVlmIds + model.id,
+                            hasAiProvider = kgCfg.enabled && kgCfg.isConfigured,
+                            modelId = kgCfg.modelId,
+                            selectedProviderId = kgCfg.providerId,
                             downloadingLocalVlmId = null,
                             localVlmDownloadProgress = 1f,
                             error = null
                         )
                     )
                 }
+                com.amresalehin.emregallery.ocr.OcrSyncEvents.notifyModelInventoryChanged()
                 refreshCounts()
             }.onFailure { err ->
                 _uiState.update { state ->

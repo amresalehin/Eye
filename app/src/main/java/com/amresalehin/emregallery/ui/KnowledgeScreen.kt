@@ -507,7 +507,9 @@ fun KnowledgeScreen(
             cardBackground = cardBackground,
             cardBorder = cardBorder,
             onNodeTap = { viewModel.inspectNode(it.id) },
-            onBack = { showConstellationScreen = false }
+            onBack = { showConstellationScreen = false },
+            nodePreviewUris = uiState.nodePreviewUris,
+            mediaByUri = mediaByUri
         )
     }
 
@@ -523,8 +525,10 @@ fun KnowledgeScreen(
             pageBackground = pageBackground,
             cardBackground = cardBackground,
             cardBorder = cardBorder,
-            showSynthesizeAction = uiState.aiConfigured,
+            showSynthesizeAction = true,
             isSynthesizingAi = uiState.isSynthesizingAi,
+            statusMessage = uiState.statusMessage,
+            onDismissStatus = { viewModel.clearStatusMessage() },
             onSynthesizeAi = { viewModel.synthesizeWithAi() },
             onConceptClick = { node -> viewModel.inspectNode(node.id) },
             onTogglePin = { viewModel.toggleInsightPin(it) },
@@ -547,6 +551,9 @@ fun KnowledgeScreen(
             nodePreviewUris = uiState.nodePreviewUris,
             mediaByUri = mediaByUri,
             events = uiState.evolutionEvents,
+            people = uiState.people,
+            places = uiState.places,
+            concepts = uiState.concepts,
             pageBackground = pageBackground,
             cardBackground = cardBackground,
             cardBorder = cardBorder,

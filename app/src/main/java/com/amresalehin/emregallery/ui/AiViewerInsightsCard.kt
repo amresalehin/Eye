@@ -203,6 +203,48 @@ fun AiViewerInsightsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                IconButton(
+                    onClick = { showCorrectionDialog = true },
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("viewer_ai_correct_pin_button")
+                ) {
+                    Icon(
+                        imageVector = if (isMediaPinnedInKg) Icons.Default.PushPin else Icons.Default.Edit,
+                        contentDescription = "Correct or Pin",
+                        tint = if (isMediaPinnedInKg) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            if (isMediaMutedInKg) {
+                                kgStore.unmuteMedia(item.uri)
+                            } else {
+                                kgStore.applyFactOverride(
+                                    FactOverride(
+                                        id = "ov_mute_media_${KnowledgeMemoryDynamics.sha256Hex(item.uri).take(12)}",
+                                        targetKind = "media",
+                                        targetId = item.uri,
+                                        action = FactOverrideAction.MUTE,
+                                        reason = "Ignored from knowledge graph"
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("viewer_ai_mute_button")
+                ) {
+                    Icon(
+                        imageVector = if (isMediaMutedInKg) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        contentDescription = if (isMediaMutedInKg) "Unmute" else "Mute",
+                        tint = if (isMediaMutedInKg) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
                 if (aiConfig.hasCredentials && currentAnalysis != null) {
                     IconButton(
                         onClick = ::triggerAnalysis,
@@ -510,50 +552,6 @@ fun AiViewerInsightsCard(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(
-                onClick = { showCorrectionDialog = true },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(30.dp)
-            ) {
-                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Correct / Pin", style = MaterialTheme.typography.labelSmall)
-            }
-            TextButton(
-                onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        if (isMediaMutedInKg) {
-                            kgStore.unmuteMedia(item.uri)
-                        } else {
-                            kgStore.applyFactOverride(
-                                FactOverride(
-                                    id = "ov_mute_media_${KnowledgeMemoryDynamics.sha256Hex(item.uri).take(12)}",
-                                    targetKind = "media",
-                                    targetId = item.uri,
-                                    action = FactOverrideAction.MUTE,
-                                    reason = "Ignored from knowledge graph"
-                                )
-                            )
-                        }
-                    }
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(30.dp)
-            ) {
-                Icon(
-                    imageVector = if (isMediaMutedInKg) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(if (isMediaMutedInKg) "Unmute" else "Mute", style = MaterialTheme.typography.labelSmall)
-            }
-        }
     }
 
     if (showCorrectionDialog) {

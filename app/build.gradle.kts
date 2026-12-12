@@ -145,9 +145,13 @@ android {
                 "https://maven-central.storage-download.googleapis.com/maven2"
             )
             it.maxHeapSize = "2g"
-            it.forkEvery = 50L
+            // Restart test workers regularly so Robolectric/Android static state and
+            // background threads from one batch cannot contaminate later test classes.
+            it.forkEvery = 10L
+            it.maxParallelForks = 1
             it.testLogging {
                 events(
+                    org.gradle.api.tasks.testing.logging.TestLogEvent.STARTED,
                     org.gradle.api.tasks.testing.logging.TestLogEvent.PASSED,
                     org.gradle.api.tasks.testing.logging.TestLogEvent.SKIPPED,
                     org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED

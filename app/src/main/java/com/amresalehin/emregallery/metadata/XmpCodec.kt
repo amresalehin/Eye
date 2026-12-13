@@ -80,7 +80,6 @@ object XmpCodec {
 
             val tagStack = ArrayDeque<String>()
             var currentContainerProp: String? = null
-            var inLi = false
 
             // Temporary state for MWG face region parsing
             var inRegionStruct = false
@@ -149,7 +148,6 @@ object XmpCodec {
                         tagStack.addLast(name)
 
                         if (lowerName == "rdf:li") {
-                            inLi = true
                             // Check if this li is an MWG face region struct
                             if (currentContainerProp?.lowercase(Locale.ROOT) == "mwg-rs:regionlist") {
                                 inRegionStruct = true
@@ -191,11 +189,12 @@ object XmpCodec {
                         if (textVal.isNotEmpty()) {
                             val activeTag = tagStack.lastOrNull().orEmpty()
                             val activeLower = activeTag.lowercase(Locale.ROOT)
-                            if (inLi && currentContainerProp != null) {
+                            if (activeLower == "rdf:li" && currentContainerProp != null) {
                                 recordProperty(currentContainerProp!!, textVal)
                             } else if (activeLower != "rdf:bag" && activeLower != "rdf:seq" &&
                                 activeLower != "rdf:alt" && activeLower != "rdf:description" &&
-                                activeLower != "rdf:rdf" && activeLower != "x:xmpmeta"
+                                activeLower != "rdf:rdf" && activeLower != "x:xmpmeta" &&
+                                activeLower != "rdf:li"
                             ) {
                                 recordProperty(activeTag, textVal)
                                 if (inRegionStruct) {
@@ -231,7 +230,6 @@ object XmpCodec {
                                 }
                                 inRegionStruct = false
                             }
-                            inLi = false
                         } else if (closing == currentContainerProp) {
                             currentContainerProp = tagStack.lastOrNull { t ->
                                 val l = t.lowercase(Locale.ROOT)

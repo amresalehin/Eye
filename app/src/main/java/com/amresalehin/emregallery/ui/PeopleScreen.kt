@@ -1881,6 +1881,83 @@ fun PeopleScreen(
                         }
                     }
 
+                    if (selectedPerson != null) {
+                        val personDuplicateCandidates = duplicateSuggestions.mapNotNull { sug ->
+                            val otherId = when (selectedPerson.id) {
+                                sug.personAId -> sug.personBId
+                                sug.personBId -> sug.personAId
+                                else -> null
+                            } ?: return@mapNotNull null
+                            val otherPerson = peopleById[otherId] ?: return@mapNotNull null
+                            sug to otherPerson
+                        }
+                        val personReviewSuggestions = pendingSuggestions.filter {
+                            it.suggestedPersonId == selectedPerson.id
+                        }
+                        if (personDuplicateCandidates.isNotEmpty() || personReviewSuggestions.isNotEmpty()) {
+                            item(
+                                key = "person_suggestion_prompt_${selectedPerson.id}",
+                                contentType = "person_suggestion_prompt"
+                            ) {
+                                PersonDetailSuggestionPromptCard(
+                                    person = selectedPerson,
+                                    duplicateCandidates = personDuplicateCandidates,
+                                    reviewSuggestions = personReviewSuggestions,
+                                    engineId = selectedEngineId,
+                                    onMergeCandidate = { candidateId ->
+                                        val targetId = selectedPerson.id
+                                        reloadScope.launch {
+                                            val snapshot = withContext(Dispatchers.IO) {
+                                                store.mergePeopleWithUndoSnapshot(
+                                                    listOf(candidateId),
+                                                    targetId,
+                                                    engineId = selectedEngineId
+                                                )
+                                            }
+                                            reload()
+                                            if (snapshot != null) {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                val res = snackbarHostState.showSnackbar(
+                                                    message = "Merged",
+                                                    actionLabel = "Undo",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                                if (res == SnackbarResult.ActionPerformed) {
+                                                    withContext(Dispatchers.IO) {
+                                                        store.undoMerge(snapshot)
+                                                    }
+                                                    reload()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onDismissDuplicate = { personAId, personBId ->
+                                        reloadScope.launch(Dispatchers.IO) {
+                                            store.dismissMergeSuggestion(
+                                                personAId,
+                                                personBId,
+                                                engineId = selectedEngineId
+                                            )
+                                            reload()
+                                        }
+                                    },
+                                    onAcceptReview = { suggestion ->
+                                        reloadScope.launch(Dispatchers.IO) {
+                                            store.acceptSuggestion(suggestion.id)
+                                            reload()
+                                        }
+                                    },
+                                    onRejectReview = { suggestion ->
+                                        reloadScope.launch(Dispatchers.IO) {
+                                            store.rejectSuggestion(suggestion.id)
+                                            reload()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     if (detailMedia.isEmpty()) {
                         item(key = "person_empty_state", contentType = "person_empty_state") {
                             Box(

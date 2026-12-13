@@ -2978,3 +2978,153 @@ internal fun CorrectionHistorySheet(
         }
     }
 }
+
+/**
+ * Minimal per-person confirmation prompt ("Is this <Name>?") shown at the top of a
+ * person's detail screen when duplicate-cluster merge candidates or borderline face
+ * review suggestions exist for that person. Matches the exact card shape, typography,
+ * similarity pill, and circular-pill action buttons of FaceReviewQueueView and
+ * DuplicateMergeSuggestionsSheet.
+ */
+@Composable
+internal fun PersonDetailSuggestionPromptCard(
+    person: PersonSummary,
+    duplicateCandidates: List<Pair<DuplicatePersonSuggestion, PersonSummary>>,
+    reviewSuggestions: List<ReviewSuggestion>,
+    engineId: String,
+    onMergeCandidate: (candidatePersonId: String) -> Unit,
+    onDismissDuplicate: (personAId: String, personBId: String) -> Unit,
+    onAcceptReview: (ReviewSuggestion) -> Unit,
+    onRejectReview: (ReviewSuggestion) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val totalCount = duplicateCandidates.size + reviewSuggestions.size
+    if (totalCount == 0) return
+
+    val promptTitle = if (person.isNamed) {
+        "Is this ${person.displayName}?"
+    } else {
+        "Same person?"
+    }
+
+    val topDuplicate = duplicateCandidates.firstOrNull()
+    val topReview = if (topDuplicate == null) reviewSuggestions.firstOrNull() else null
+
+    val similarityPct = when {
+        topDuplicate != null -> topDuplicate.first.similarityPercent
+        topReview != null -> ((1f - topReview.distance).coerceIn(0f, 1f) * 100f).toInt()
+        else -> return
+    }
+
+    val subtitle = buildList {
+        if (topDuplicate != null) {
+            val count = topDuplicate.second.faceCount
+            add(if (count == 1) "1 photo" else "$count photos")
+        }
+        if (totalCount > 1) add("1 of $totalCount")
+    }.joinToString(" · ")
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (topDuplicate != null) {
+                    PersonAvatar(person = topDuplicate.second, size = 56.dp)
+                } else if (topReview != null) {
+                    FaceCropThumbnail(
+                        mediaUri = topReview.mediaUri,
+                        faceIndex = topReview.faceIndex,
+                        engineId = engineId,
+                        size = 56.dp,
+                        shape = CircleShape
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = promptTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = "$similarityPct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (topDuplicate != null) {
+                            onDismissDuplicate(topDuplicate.first.personAId, topDuplicate.first.personBId)
+                        } else if (topReview != null) {
+                            onRejectReview(topReview)
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                ) {
+                    Text("No", maxLines = 1)
+                }
+                Button(
+                    onClick = {
+                        if (topDuplicate != null) {
+                            onMergeCandidate(topDuplicate.second.id)
+                        } else if (topReview != null) {
+                            onAcceptReview(topReview)
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                ) {
+                    Text(if (topDuplicate != null) "Merge" else "Yes", maxLines = 1)
+                }
+            }
+        }
+    }
+}

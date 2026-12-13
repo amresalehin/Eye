@@ -10,13 +10,15 @@ class PeopleScreenGroupingTest {
         id: String,
         name: String,
         count: Int,
-        named: Boolean = true
+        named: Boolean = true,
+        pinned: Boolean = false
     ) = PersonSummary(
         id = id,
         displayName = name,
         faceCount = count,
         sampleUri = null,
-        isNamed = named
+        isNamed = named,
+        isPinned = pinned
     )
 
     @Test
@@ -156,5 +158,22 @@ class PeopleScreenGroupingTest {
         assertEquals(listOf("A", "B", "Z", "#"), groups.map { it.first })
         assertEquals(listOf("a1", "a2"), groups.first().second.map { it.id })
         assertEquals(listOf("unknown"), groups.last().second.map { it.id })
+    }
+
+    @Test
+    fun sortByCountPrioritizesNamedPeopleAheadOfUnnamed() {
+        val people = listOf(
+            person("u1", "", 50, named = false),
+            person("n1", "Bob", 5, named = true),
+            person("p1", "", 2, named = false, pinned = true),
+            person("n2", "Alice", 20, named = true),
+            person("u2", "", 10, named = false)
+        )
+
+        val desc = sortPeopleSummaries(people, sortBy = "count", sortDirection = "desc")
+        assertEquals(listOf("p1", "n2", "n1", "u1", "u2"), desc.map { it.id })
+
+        val asc = sortPeopleSummaries(people, sortBy = "count", sortDirection = "asc")
+        assertEquals(listOf("p1", "n1", "n2", "u2", "u1"), asc.map { it.id })
     }
 }

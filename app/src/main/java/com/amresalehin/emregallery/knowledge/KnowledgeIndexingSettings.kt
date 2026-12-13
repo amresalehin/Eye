@@ -4,6 +4,9 @@ import android.content.Context
 import com.amresalehin.emregallery.data.preferences.AiConfig
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Persists folder scope and AI engine/provider selection for Knowledge Extraction
@@ -15,6 +18,9 @@ object KnowledgeIndexingSettings {
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
     private const val KEY_SELECTED_PROVIDER_ID = "selected_provider_id"
 
+    private val _settingsVersion = MutableStateFlow(0L)
+    val settingsVersion: StateFlow<Long> = _settingsVersion.asStateFlow()
+
     private fun preferences(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -23,6 +29,7 @@ object KnowledgeIndexingSettings {
 
     fun setIndexAllFolders(context: Context, all: Boolean) {
         preferences(context).edit().putBoolean(KEY_INDEX_ALL_FOLDERS, all).apply()
+        _settingsVersion.value = _settingsVersion.value + 1L
     }
 
     fun getSelectedFolders(context: Context): Set<String> {
@@ -32,6 +39,7 @@ object KnowledgeIndexingSettings {
 
     fun setSelectedFolders(context: Context, folders: Set<String>) {
         preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, HashSet(folders)).apply()
+        _settingsVersion.value = _settingsVersion.value + 1L
     }
 
     fun getSelectedProviderId(context: Context): String? =
@@ -39,26 +47,34 @@ object KnowledgeIndexingSettings {
 
     fun setSelectedProviderId(context: Context, providerId: String) {
         preferences(context).edit().putString(KEY_SELECTED_PROVIDER_ID, providerId.trim()).apply()
+        _settingsVersion.value = _settingsVersion.value + 1L
     }
 
     /**
      * Resolves the active [AiConfig] for Knowledge Extraction.
      * Uses the user's dedicated Knowledge provider selection if it is still configured,
-     * falling back to the globally active AI provider.
+     * falling back to the globally active AI provider or the first configured provider.
      */
     suspend fun resolveKnowledgeAiConfig(context: Context): AiConfig {
         val aiPrefs = AiPreferencesManager(context.applicationContext)
         val baseConfig = runCatching { aiPrefs.currentConfig() }.getOrDefault(AiConfig())
-        val selectedId = getSelectedProviderId(context) ?: return baseConfig
+        val selectedId = getSelectedProviderId(context)
         val profiles = runCatching { aiPrefs.providers.first() }.getOrDefault(emptyList())
-        val chosen = profiles.firstOrNull { it.id == selectedId && it.isConfigured } ?: return baseConfig
-        return baseConfig.copy(
-            baseUrl = chosen.baseUrl.trim().trimEnd('/'),
-            apiKey = chosen.apiKey.trim(),
-            modelId = chosen.modelId.trim(),
-            providerId = chosen.id,
-            providerName = chosen.name
-        )
+        val chosen = selectedId?.let { id ->
+            profiles.firstOrNull { it.id == id && it.isConfigured }
+        } ?: profiles.firstOrNull { it.id == baseConfig.providerId && it.isConfigured }
+            ?: if (baseConfig.isConfigured) null else profiles.firstOrNull { it.isConfigured }
+        if (chosen != null) {
+            return baseConfig.copy(
+                enabled = true,
+                baseUrl = chosen.baseUrl.trim().trimEnd('/'),
+                apiKey = chosen.apiKey.trim(),
+                modelId = chosen.modelId.trim(),
+                providerId = chosen.id,
+                providerName = chosen.name
+            )
+        }
+        return if (baseConfig.isConfigured) baseConfig.copy(enabled = true) else baseConfig
     }
 
     fun normalizeFolderPath(relativePath: String): String =

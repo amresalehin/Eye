@@ -71,7 +71,7 @@ data class IndexingTaskSnapshot(
     val failed: Int = -1,
     val photosWithFaces: Int = -1,
     val located: Int = -1,
-    val stage: String = "downloading",
+    val stage: String = "",
     val bytes: Long = 0L,
     val bytesTotal: Long = 0L,
     val speed: Long = 0L,
@@ -1136,7 +1136,7 @@ class IndexingForegroundService : Service() {
         retryFailedOnly: Boolean
     ): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        updateState(task = TASK_KNOWLEDGE, running = true, paused = pauseSignalFor(TASK_KNOWLEDGE).value, error = null)
+        updateState(task = TASK_KNOWLEDGE, running = true, paused = pauseSignalFor(TASK_KNOWLEDGE).value, stage = "Preparing", error = null)
         val visibleMedia = loadAllVisibleMedia()
         if (visibleMedia.isEmpty()) {
             updateState(task = TASK_KNOWLEDGE, running = false, processed = 0, total = 0, error = null)
@@ -1248,7 +1248,12 @@ class IndexingForegroundService : Service() {
                 currentItemName = ""
             )
             if (report.failedMediaCount > 0) {
-                "${report.failedMediaCount} items failed extraction"
+                val detail = report.lastError?.takeIf { it.isNotBlank() }
+                if (detail != null) {
+                    "${report.failedMediaCount} failed: $detail"
+                } else {
+                    "${report.failedMediaCount} items failed extraction"
+                }
             } else {
                 null
             }

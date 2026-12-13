@@ -40,6 +40,10 @@ import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 private fun VisionIcon(
@@ -114,6 +118,7 @@ fun AiIndexingCard(
             label = "ai_model_skeleton_alpha"
         )
 
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val isRunning = aiState.isRunning && !aiState.isPaused
     val isPaused = aiState.isRunning && aiState.isPaused
     val isCompleted = aiState.hasApiKey && aiTotalPhotos > 0 && aiState.processed >= aiTotalPhotos
@@ -133,6 +138,7 @@ fun AiIndexingCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { expanded = !expanded }
                     .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -387,32 +393,49 @@ fun AiIndexingCard(
                         }
                     }
                 }
-            }
 
-            // Minimalist Divider with integrated Progress Indicator
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-            ) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    thickness = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (progress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
+            // Minimalist Divider with integrated Progress Indicator
+            if (expanded || progress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                ) {
+                    if (expanded) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (progress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+                }
+            }
+
             // Unified Minimal Body: Active Endpoint & Model + Action Pills
+            AnimatedVisibility(visible = expanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -437,7 +460,7 @@ fun AiIndexingCard(
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
                                 if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -499,7 +522,7 @@ fun AiIndexingCard(
                         )
                         Surface(
                             shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -619,7 +642,7 @@ fun AiIndexingCard(
                                                         Spacer(Modifier.width(6.dp))
                                                         val dlPct = (aiState.localVlmDownloadProgress * 100f).roundToInt()
                                                         Text(
-                                                            text = "${localModel.shortName} · $dlPct%",
+                                                            text = "${localModel.compactName} · $dlPct%",
                                                             style = MaterialTheme.typography.bodySmall.copy(
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.Medium,
@@ -637,7 +660,7 @@ fun AiIndexingCard(
                                                         )
                                                         Spacer(Modifier.width(5.dp))
                                                         Text(
-                                                            text = "${localModel.shortName} (${localModel.approxSizeLabel})",
+                                                            text = localModel.compactName,
                                                             style = MaterialTheme.typography.bodySmall.copy(
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.Normal,
@@ -698,6 +721,7 @@ fun AiIndexingCard(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -712,7 +736,7 @@ private fun AiFolderChip(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
             if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -753,7 +777,7 @@ private fun AiHeaderPill(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isActive) activeBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isActive) activeBg else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
             if (isActive) activeBg else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)

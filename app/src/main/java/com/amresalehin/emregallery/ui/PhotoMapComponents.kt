@@ -63,6 +63,11 @@ import org.osmdroid.views.overlay.Marker
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 
 @Composable
 fun PhotoMapTopBar(
@@ -347,14 +352,22 @@ fun calculateMapBounds(map: MapView, context: Context): BoundingBox? {
 fun PhotoMapDetailsCard(
     viewportCount: Int,
     locatedTotal: Int,
+    totalLocatedBeforeFilter: Int = locatedTotal,
     loading: Boolean,
     scanProgress: Int = 0,
     scanTotal: Int = 0,
     dayGroups: List<Pair<String, List<Pair<MediaItem, GeoPoint>>>>,
+    mediaTypeFilter: String = "all",
+    selectedYear: Int? = null,
+    availableYears: List<Int> = emptyList(),
+    onSelectMediaType: (String) -> Unit = {},
+    onSelectYear: (Int?) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onPhotoClick: (MediaItem, GeoPoint) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val hasActiveFilters = mediaTypeFilter != "all" || selectedYear != null
 
     Card(
         modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp).testTag("photo_map_details_card"),
@@ -382,9 +395,45 @@ fun PhotoMapDetailsCard(
                     Text("of $locatedTotal located", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (totalLocatedBeforeFilter > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("all" to "All", "photos" to "Photos", "videos" to "Videos").forEach { (key, label) ->
+                        val selected = mediaTypeFilter == key
+                        PhotoMapFilterChip(
+                            label = label,
+                            selected = selected,
+                            onClick = { onSelectMediaType(key) }
+                        )
+                    }
+                    if (availableYears.size > 1) {
+                        availableYears.forEach { year ->
+                            PhotoMapFilterChip(
+                                label = year.toString(),
+                                selected = selectedYear == year,
+                                onClick = { onSelectYear(year) }
+                            )
+                        }
+                    }
+                    if (hasActiveFilters) {
+                        PhotoMapFilterChip(
+                            label = "Reset",
+                            selected = false,
+                            onClick = onClearFilters
+                        )
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            if (loading && locatedTotal == 0) {
+            if (loading && totalLocatedBeforeFilter == 0) {
                 Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(36.dp), strokeWidth = 3.dp, color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(16.dp))
@@ -397,7 +446,7 @@ fun PhotoMapDetailsCard(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-            } else if (!loading && locatedTotal == 0) {
+            } else if (!loading && totalLocatedBeforeFilter == 0) {
                 Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(Icons.Default.LocationOff, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
@@ -409,63 +458,135 @@ fun PhotoMapDetailsCard(
                 Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
-                    Text("No media in this area", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (hasActiveFilters) "No matching media in this area" else "No media in this area",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Spacer(Modifier.height(4.dp))
-                    Text("Pan or zoom out to see media.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (hasActiveFilters) "Try clearing filters or panning the map." else "Pan or zoom out to see media.",
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 104.dp),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    dayGroups.forEach { (day, entries) ->
-                        item(key = "heading_$day", span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(day, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                                Text("${entries.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                val mapGridState = rememberLazyGridState()
+                val mapScope = rememberCoroutineScope()
+                val showMapBackToTop by remember(mapGridState) {
+                    derivedStateOf {
+                        mapGridState.firstVisibleItemIndex > 0 ||
+                            mapGridState.firstVisibleItemScrollOffset > 0
+                    }
+                }
+                val mapSections = remember(dayGroups) {
+                    var cursor = 0
+                    buildList {
+                        dayGroups.forEach { (day, entries) ->
+                            add(ScrollbarSectionAnchor(itemIndex = cursor, label = day))
+                            cursor += 1 + entries.size
                         }
-                        items(entries, key = { it.first.uri }) { (photo, point) ->
-                            Box(
-                                modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onPhotoClick(photo, point) }
-                            ) {
-                                AsyncImage(
-                                    model = remember(photo.uri, context) {
-                                        ThumbnailUtils.buildThumbnailRequest(context, photo.uri)
-                                    },
-                                    contentDescription = photo.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (photo.isVideo) {
-                                    Surface(
-                                        modifier = Modifier.align(Alignment.Center).size(32.dp),
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.58f)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                Icons.Default.PlayArrow,
-                                                contentDescription = "Video",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(22.dp)
-                                            )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyVerticalGrid(
+                        state = mapGridState,
+                        columns = GridCells.Adaptive(minSize = 104.dp),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        dayGroups.forEach { (day, entries) ->
+                            item(key = "heading_$day", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(day, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                                    Text("${entries.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            items(entries, key = { it.first.uri }) { (photo, point) ->
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onPhotoClick(photo, point) }
+                                ) {
+                                    AsyncImage(
+                                        model = remember(photo.uri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, photo.uri)
+                                        },
+                                        contentDescription = photo.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (photo.isVideo) {
+                                        Surface(
+                                            modifier = Modifier.align(Alignment.Center).size(32.dp),
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.58f)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Default.PlayArrow,
+                                                    contentDescription = "Video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    HomeFastGridScrollbar(
+                        gridState = mapGridState,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = mapSections,
+                        previewSections = mapSections
+                    )
+                    CollectionBackToTopButton(
+                        visible = showMapBackToTop,
+                        onClick = { mapScope.launch { mapGridState.animateScrollToItem(0) } },
+                        bottomPadding = 12.dp
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PhotoMapFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        ),
+        modifier = Modifier
+            .height(32.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

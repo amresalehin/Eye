@@ -133,6 +133,7 @@ internal fun sortPeopleSummaries(
         if (sortDirection == "asc") {
             people.sortedWith(
                 compareByDescending<PersonSummary> { it.isPinned }
+                    .thenByDescending { it.isNamed }
                     .thenBy { it.faceCount }
                     .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
                     .thenBy { it.id }
@@ -140,6 +141,7 @@ internal fun sortPeopleSummaries(
         } else {
             people.sortedWith(
                 compareByDescending<PersonSummary> { it.isPinned }
+                    .thenByDescending { it.isNamed }
                     .thenByDescending { it.faceCount }
                     .thenBy { it.displayName.trim().lowercase(Locale.getDefault()) }
                     .thenBy { it.id }
@@ -1312,6 +1314,23 @@ fun PeopleScreen(
                             }
                         }
                     }
+                    val showMainSearchBackToTop by remember(mainSearchListState) {
+                        derivedStateOf {
+                            mainSearchListState.firstVisibleItemIndex > 0 ||
+                                mainSearchListState.firstVisibleItemScrollOffset > 0
+                        }
+                    }
+                    HomeFastScrollbar(
+                        listState = mainSearchListState,
+                        topContentPadding = 8.dp,
+                        bottomContentPadding = 28.dp,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
+                    CollectionBackToTopButton(
+                        visible = showMainSearchBackToTop,
+                        onClick = { scope.launch { mainSearchListState.animateScrollToItem(0) } },
+                        bottomPadding = 20.dp
+                    )
                 }
             } else if (sortedMatchingPeople.isEmpty()) {
                 Box(
@@ -1400,11 +1419,22 @@ fun PeopleScreen(
                             }
                         }
                     }
+                    val showPeopleBackToTop by remember(peopleGridState) {
+                        derivedStateOf {
+                            peopleGridState.firstVisibleItemIndex > 0 ||
+                                peopleGridState.firstVisibleItemScrollOffset > 0
+                        }
+                    }
                     HomeFastGridScrollbar(
                         gridState = peopleGridState,
                         thumbColor = MaterialTheme.colorScheme.primary,
                         sections = peopleScrollbarSections,
                         previewSections = peopleScrollbarPreviewSections
+                    )
+                    CollectionBackToTopButton(
+                        visible = showPeopleBackToTop,
+                        onClick = { scope.launch { peopleGridState.animateScrollToItem(0) } },
+                        bottomPadding = 20.dp
                     )
                 }
             }

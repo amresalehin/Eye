@@ -91,6 +91,7 @@ fun GalleryUtilityDestinationHost(
                 gridStyle = viewOptionsPresentation.gridStyle,
                 listViewSelected = viewOptionsPresentation.listView,
                 onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) },
+                onOpenFolder = { folderPath -> viewModel.openDeviceFolder(folderPath, Destination.VIEW_OPTIONS) },
                 scanHiddenFoldersNonce = modalState.hiddenFolderScanNonce
             )
         }

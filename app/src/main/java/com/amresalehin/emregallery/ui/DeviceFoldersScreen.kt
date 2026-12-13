@@ -415,6 +415,7 @@ fun DeviceFoldersScreen(
                                     DeviceFolderVisibilityListRow(
                                         folder = folder,
                                         isVisible = visible,
+                                        onOpen = { onOpenFolder(folder.path) },
                                         onToggle = { next -> onToggleFolderVisibility(folder.path, next) }
                                     )
                                     if (index < section.folders.lastIndex) {
@@ -448,6 +449,7 @@ fun DeviceFoldersScreen(
                                                     isVisible = visible,
                                                     masonry = gridStyle == "masonry",
                                                     showPathSubtitle = columns <= 2,
+                                                    onOpen = { onOpenFolder(folder.path) },
                                                     onToggle = { onToggleFolderVisibility(folder.path, !visible) }
                                                 )
                                             } else {
@@ -685,12 +687,13 @@ fun DeviceFoldersScreen(
 private fun DeviceFolderVisibilityListRow(
     folder: DeviceFolderEntry,
     isVisible: Boolean,
+    onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onToggle(!isVisible) }
+            .clickable(onClick = onOpen)
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag("settings_folder_visibility_row"),
         verticalAlignment = Alignment.CenterVertically
@@ -738,13 +741,14 @@ private fun DeviceFolderVisibilityGridTile(
     isVisible: Boolean,
     masonry: Boolean,
     showPathSubtitle: Boolean,
+    onOpen: () -> Unit,
     onToggle: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onToggle)
+            .clickable(onClick = onOpen)
             .testTag("settings_folder_visibility_row"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -770,7 +774,9 @@ private fun DeviceFolderVisibilityGridTile(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .size(26.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggle)
                     .testTag("settings_switch_folder_${folder.path.hashCode()}")
             ) {
                 Box(contentAlignment = Alignment.Center) {

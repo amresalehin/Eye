@@ -34,11 +34,15 @@ import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 private fun SemanticSearchIcon(
     modifier: Modifier = Modifier,
-    tint: Color = Color(0xFF181C22)
+    tint: Color = Color.Unspecified
 ) {
     Box(
         modifier = modifier.size(24.dp),
@@ -119,6 +123,7 @@ fun SemanticIndexingCard(
     val percent = (effectiveProgress * 100f).roundToInt()
 
     val isDownloading = semanticState.isDownloadingModel
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val isRunning = semanticState.isRunning && !semanticState.isPaused
     val isPaused = semanticState.isRunning && semanticState.isPaused
     val isCompleted = semanticState.isModelInstalled && scopedTotal > 0 && semanticState.processed >= scopedTotal
@@ -139,6 +144,7 @@ fun SemanticIndexingCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { expanded = !expanded }
                     .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -387,32 +393,49 @@ fun SemanticIndexingCard(
                         }
                     }
                 }
-            }
 
-            // Minimalist Divider with integrated 2dp Progress Indicator
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-            ) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    thickness = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (effectiveProgress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
+            // Minimalist Divider with integrated 2dp Progress Indicator
+            if (expanded || effectiveProgress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                ) {
+                    if (expanded) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (effectiveProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+                }
+            }
+
             // Unified Minimal Body: Folders + Model Status Pill (matching AiIndexingCard & OcrIndexingCard)
+            AnimatedVisibility(visible = expanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -436,7 +459,7 @@ fun SemanticIndexingCard(
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
                                 if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -497,7 +520,7 @@ fun SemanticIndexingCard(
 
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -556,6 +579,7 @@ fun SemanticIndexingCard(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -570,7 +594,7 @@ private fun SemanticFolderChip(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
             if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -612,7 +636,7 @@ private fun SemanticModelPill(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isActive) activeBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isActive) activeBg else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
             if (isActive) activeBg else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)

@@ -60,6 +60,11 @@ import com.amresalehin.emregallery.face.StoredFace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 internal typealias FaceKey = Pair<String, Int>
 
@@ -415,10 +420,22 @@ internal fun UnknownFacesCollectionView(
                 }
             }
         } else if (groupDuplicates) {
-            LazyColumn(
+            val unknownGroupListState = rememberLazyListState()
+            val unknownGroupScope = rememberCoroutineScope()
+            val showUnknownGroupBackToTop by remember(unknownGroupListState) {
+                derivedStateOf {
+                    unknownGroupListState.firstVisibleItemIndex > 0 ||
+                        unknownGroupListState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+            ) {
+            LazyColumn(
+                state = unknownGroupListState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -553,12 +570,36 @@ internal fun UnknownFacesCollectionView(
                     }
                 }
             }
+            HomeFastScrollbar(
+                listState = unknownGroupListState,
+                topContentPadding = 8.dp,
+                bottomContentPadding = 8.dp,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+            CollectionBackToTopButton(
+                visible = showUnknownGroupBackToTop,
+                onClick = { unknownGroupScope.launch { unknownGroupListState.animateScrollToItem(0) } },
+                bottomPadding = 16.dp
+            )
+            }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+            val unknownGridState = rememberLazyGridState()
+            val unknownGridScope = rememberCoroutineScope()
+            val showUnknownGridBackToTop by remember(unknownGridState) {
+                derivedStateOf {
+                    unknownGridState.firstVisibleItemIndex > 0 ||
+                        unknownGridState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+            ) {
+            LazyVerticalGrid(
+                state = unknownGridState,
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -670,6 +711,16 @@ internal fun UnknownFacesCollectionView(
                         }
                     }
                 }
+            }
+            HomeFastGridScrollbar(
+                gridState = unknownGridState,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+            CollectionBackToTopButton(
+                visible = showUnknownGridBackToTop,
+                onClick = { unknownGridScope.launch { unknownGridState.animateScrollToItem(0) } },
+                bottomPadding = 16.dp
+            )
             }
         }
 
@@ -783,7 +834,21 @@ internal fun FaceReviewQueueView(
                 }
             }
         } else {
+            val reviewListState = rememberLazyListState()
+            val reviewScope = rememberCoroutineScope()
+            val showReviewBackToTop by remember(reviewListState) {
+                derivedStateOf {
+                    reviewListState.firstVisibleItemIndex > 0 ||
+                        reviewListState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             LazyColumn(
+                state = reviewListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -901,6 +966,18 @@ internal fun FaceReviewQueueView(
                     }
                 }
             }
+            HomeFastScrollbar(
+                listState = reviewListState,
+                topContentPadding = 8.dp,
+                bottomContentPadding = 8.dp,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+            CollectionBackToTopButton(
+                visible = showReviewBackToTop,
+                onClick = { reviewScope.launch { reviewListState.animateScrollToItem(0) } },
+                bottomPadding = 16.dp
+            )
+            }
         }
     }
 }
@@ -960,7 +1037,21 @@ internal fun HiddenPeopleManagementView(
                 }
             }
         } else {
+            val hiddenListState = rememberLazyListState()
+            val hiddenScope = rememberCoroutineScope()
+            val showHiddenBackToTop by remember(hiddenListState) {
+                derivedStateOf {
+                    hiddenListState.firstVisibleItemIndex > 0 ||
+                        hiddenListState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             LazyColumn(
+                state = hiddenListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1008,6 +1099,18 @@ internal fun HiddenPeopleManagementView(
                         }
                     }
                 }
+            }
+            HomeFastScrollbar(
+                listState = hiddenListState,
+                topContentPadding = 8.dp,
+                bottomContentPadding = 8.dp,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+            CollectionBackToTopButton(
+                visible = showHiddenBackToTop,
+                onClick = { hiddenScope.launch { hiddenListState.animateScrollToItem(0) } },
+                bottomPadding = 16.dp
+            )
             }
         }
     }
@@ -1074,11 +1177,23 @@ internal fun PersonBulkFaceManagerView(
                 )
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+            val bulkGridState = rememberLazyGridState()
+            val bulkScope = rememberCoroutineScope()
+            val showBulkBackToTop by remember(bulkGridState) {
+                derivedStateOf {
+                    bulkGridState.firstVisibleItemIndex > 0 ||
+                        bulkGridState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+            ) {
+            LazyVerticalGrid(
+                state = bulkGridState,
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1137,6 +1252,16 @@ internal fun PersonBulkFaceManagerView(
                         }
                     }
                 }
+            }
+            HomeFastGridScrollbar(
+                gridState = bulkGridState,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+            CollectionBackToTopButton(
+                visible = showBulkBackToTop,
+                onClick = { bulkScope.launch { bulkGridState.animateScrollToItem(0) } },
+                bottomPadding = 16.dp
+            )
             }
         }
 

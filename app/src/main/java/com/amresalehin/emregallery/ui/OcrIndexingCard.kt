@@ -43,6 +43,10 @@ import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -207,6 +211,7 @@ fun OcrIndexingCard(
         }
     }
 
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val isRunning = ocrState.isRunning && !ocrState.isPaused
     val isPaused = ocrState.isRunning && ocrState.isPaused
     val isCompleted = !ocrState.isRunning && indexingPhotoCount > 0 && ocrState.processed >= indexingPhotoCount
@@ -224,6 +229,7 @@ fun OcrIndexingCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { expanded = !expanded }
                     .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -429,31 +435,48 @@ fun OcrIndexingCard(
                         )
                     }
                 }
-            }
 
-            // Minimalist Divider with integrated Progress Indicator
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-            ) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    thickness = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (ocrProgress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
+            // Minimalist Divider with integrated Progress Indicator
+            if (expanded || ocrProgress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                ) {
+                    if (expanded) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (ocrProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -806,6 +829,7 @@ fun OcrIndexingCard(
                 }
 
                 Spacer(Modifier.height(6.dp))
+            }
             }
         }
     }

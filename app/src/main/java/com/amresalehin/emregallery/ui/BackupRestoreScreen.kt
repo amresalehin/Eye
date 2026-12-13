@@ -135,13 +135,12 @@ fun BackupRestoreScreen(
         BackupRestoreUiController.onImportPickerResult(context = context, uri = uri)
     }
 
-    // Match IndexingStatusScreen & AiSettingsScreen surface tokens
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
-    val cardBackground = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    // Match Material 3 dynamic surface tokens across Settings & Indexing Status
+    val pageBackground = MaterialTheme.colorScheme.background
+    val cardBackground = MaterialTheme.colorScheme.surfaceContainer
     val cardBorder = BorderStroke(
         1.dp,
-        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
 
     val exportProgress = if (isExporting) (progress?.fraction ?: 0f).coerceIn(0f, 1f) else 0f

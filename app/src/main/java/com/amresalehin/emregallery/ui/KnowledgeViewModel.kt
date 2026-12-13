@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.knowledge.KnowledgeInsightCategory
+import kotlinx.coroutines.flow.combine
 
 enum class KnowledgeTab(val label: String) {
     OVERVIEW("Overview"),
@@ -206,7 +207,10 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         viewModelScope.launch {
-            aiPrefs.aiConfig.collect { _ ->
+            combine(
+                aiPrefs.aiConfig,
+                KnowledgeIndexingSettings.settingsVersion
+            ) { _, _ -> Unit }.collect {
                 val cfg = KnowledgeIndexingSettings.resolveKnowledgeAiConfig(appCtx)
                 latestAiConfig = cfg
                 val canSynthesizeText = cfg.enabled &&
@@ -229,7 +233,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                         isExtracting = running,
                         extractionPercent = pct,
                         extractionPaused = paused,
-                        extractionStage = if (running) snap?.stage.orEmpty() else ""
+                        extractionStage = if (running) snap?.stage.orEmpty().takeUnless { it.equals("downloading", ignoreCase = true) }.orEmpty() else ""
                     )
                 }
                 if (wasRunning && !running) {

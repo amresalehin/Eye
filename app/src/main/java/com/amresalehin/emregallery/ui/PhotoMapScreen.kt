@@ -289,7 +289,7 @@ fun PhotoMapScreen(
 
     val onFitAllPhotos: () -> Unit = {
         mapRef?.let { map ->
-            fitPointsToMap(map, uiState.locatedMedia.map { it.second }, animated = true)
+            fitPointsToMap(map, uiState.filteredLocatedMedia.map { it.second }, animated = true)
         }
     }
 
@@ -320,7 +320,7 @@ fun PhotoMapScreen(
             )
 
             PhotoMapViewContainer(
-                locatedMedia = uiState.locatedMedia,
+                locatedMedia = uiState.filteredLocatedMedia,
                 mapLayer = uiState.mapLayer,
                 loading = uiState.loading,
                 scanProgress = uiState.scanProgress,
@@ -332,11 +332,18 @@ fun PhotoMapScreen(
 
             PhotoMapDetailsCard(
                 viewportCount = uiState.viewportMedia.size,
-                locatedTotal = uiState.locatedMedia.size,
+                locatedTotal = uiState.filteredLocatedMedia.size,
+                totalLocatedBeforeFilter = uiState.locatedMedia.size,
                 loading = uiState.loading,
                 scanProgress = uiState.scanProgress,
                 scanTotal = uiState.scanTotal,
                 dayGroups = uiState.dayGroups,
+                mediaTypeFilter = uiState.mediaTypeFilter,
+                selectedYear = uiState.selectedYear,
+                availableYears = uiState.availableYears,
+                onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
+                onSelectYear = { viewModel.setYearFilter(it) },
+                onClearFilters = { viewModel.clearFilters() },
                 onPhotoClick = { photo, _ -> onOpen(photo) },
                 modifier = Modifier.weight(1f)
             )

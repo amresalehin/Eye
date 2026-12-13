@@ -50,7 +50,7 @@ object LocalVlmVisionAnalyzer {
             .map { model ->
                 AiProviderProfile(
                     id = providerIdForModel(model),
-                    name = "${model.shortName} (On-Device)",
+                    name = model.compactName,
                     baseUrl = endpointForModel(model),
                     apiKey = "",
                     modelId = model.id

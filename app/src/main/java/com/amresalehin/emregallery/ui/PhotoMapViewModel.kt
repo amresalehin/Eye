@@ -241,4 +241,16 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     fun setLayerMenuExpanded(expanded: Boolean) {
         _uiState.update { it.copy(showMapLayerMenu = expanded) }
     }
+
+    fun setMediaTypeFilter(filter: String) {
+        _uiState.update { it.copy(mediaTypeFilter = filter) }
+    }
+
+    fun setYearFilter(year: Int?) {
+        _uiState.update { it.copy(selectedYear = if (it.selectedYear == year) null else year) }
+    }
+
+    fun clearFilters() {
+        _uiState.update { it.copy(mediaTypeFilter = "all", selectedYear = null) }
+    }
 }

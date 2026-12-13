@@ -179,33 +179,61 @@ fun AiSettingsScreen(
         editingProviderId = editingProviderId
     )
 
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
-    val cardBackground = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    val pageBackground = MaterialTheme.colorScheme.background
+    val cardBackground = MaterialTheme.colorScheme.surfaceContainer
     val cardBorder = BorderStroke(
         1.dp,
-        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
-    val endpointSignature = "${if (isCreatingProvider) "__new_provider__" else (editingProviderId ?: config.providerId)}|${baseUrlInput.trim().trimEnd('/')}| ${apiKeyInput.trim()} | ${modelInput.trim()}"
+    val editingProvider = remember(providers, editingProviderId, config.providerId, isCreatingProvider) {
+        if (isCreatingProvider) {
+            null
+        } else {
+            providers.firstOrNull { it.id == (editingProviderId ?: config.providerId) }
+        }
+    }
+    val normalizedBaseUrlInput = baseUrlInput.trim().trimEnd('/')
+    val normalizedApiKeyInput = apiKeyInput.trim()
+    val normalizedModelInput = modelInput.trim()
+    val normalizedProviderNameInput = providerNameInput.trim()
+    val endpointConnectionChanged = if (editingProvider == null) {
+        true
+    } else {
+        normalizedBaseUrlInput != editingProvider.baseUrl.trim().trimEnd('/') ||
+            normalizedApiKeyInput != editingProvider.apiKey.trim() ||
+            normalizedModelInput != editingProvider.modelId.trim()
+    }
+    val hasProviderChanges = if (editingProvider == null) {
+        normalizedProviderNameInput.isNotBlank() &&
+            normalizedBaseUrlInput.isNotBlank() &&
+            (normalizedApiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) &&
+            normalizedModelInput.isNotBlank()
+    } else {
+        normalizedProviderNameInput != editingProvider.name.trim() || endpointConnectionChanged
+    }
+    val endpointSignature = "${if (isCreatingProvider) "__new_provider__" else (editingProviderId ?: config.providerId)}|$normalizedBaseUrlInput| $normalizedApiKeyInput | $normalizedModelInput"
     val endpointTestPassed = testedEndpointSignature == endpointSignature
     val canTest = !isTestingCapabilities && !isSavingConfig &&
-        providerNameInput.isNotBlank() && baseUrlInput.isNotBlank() &&
-        (apiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) && modelInput.isNotBlank()
+        normalizedProviderNameInput.isNotBlank() && normalizedBaseUrlInput.isNotBlank() &&
+        (normalizedApiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) && normalizedModelInput.isNotBlank()
     val testActionLabel = when {
         isTestingCapabilities -> "Testing…"
         testError != null || capabilityReport?.fullyReady == false -> "Retry test"
         endpointTestPassed -> "Tested"
         else -> "Test"
     }
+    val isProviderSavedState = (!isCreatingProvider && editingProvider != null && !hasProviderChanges) ||
+        (actionFeedback == "Saved" && !hasProviderChanges)
     val saveActionLabel = when {
         isSavingConfig -> "Saving…"
-        actionFeedback == "Saved" -> "Saved"
         saveError != null -> "Retry save"
+        isProviderSavedState -> "Saved"
         else -> "Save"
     }
-    val testButtonEnabled = canTest && actionFeedback != "Saved"
-    val saveButtonEnabled = endpointTestPassed && !isTestingCapabilities &&
-        !isSavingConfig && actionFeedback != "Saved"
+    val testButtonEnabled = canTest && (!isProviderSavedState || endpointConnectionChanged)
+    val saveButtonEnabled = hasProviderChanges &&
+        (!endpointConnectionChanged || endpointTestPassed) &&
+        !isTestingCapabilities && !isSavingConfig
 
     Box(
         modifier = Modifier
@@ -1317,7 +1345,7 @@ fun AiSettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
-                                        if (actionFeedback == "Saved") {
+                                        if (isProviderSavedState) {
                                             Icon(
                                                 imageVector = Icons.Default.CheckCircle,
                                                 contentDescription = null,
@@ -1561,6 +1589,10 @@ fun AiSettingsScreen(
                                 .testTag("ai_prompt_mandatory_output_requirements_input")
                         )
                     }
+                    val hasPromptChanges = promptInput != config.analysisPromptTemplate ||
+                        outputRequirementsInput != config.analysisOutputRequirements
+                    val isDefaultPrompt = promptInput == AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE &&
+                        outputRequirementsInput == AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1575,7 +1607,7 @@ fun AiSettingsScreen(
                                     successMessage = "Default prompt restored"
                                 )
                             },
-                            enabled = !isSavingPrompt,
+                            enabled = !isSavingPrompt && !isDefaultPrompt,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("ai_custom_prompt_reset_button")
@@ -1590,7 +1622,7 @@ fun AiSettingsScreen(
                                     successMessage = "Custom prompt saved"
                                 )
                             },
-                            enabled = !isSavingPrompt,
+                            enabled = !isSavingPrompt && hasPromptChanges,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("ai_custom_prompt_save_button")
@@ -1601,8 +1633,21 @@ fun AiSettingsScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(8.dp))
+                            } else if (!hasPromptChanges) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
                             }
-                            Text(if (isSavingPrompt) "Saving…" else "Save")
+                            Text(
+                                when {
+                                    isSavingPrompt -> "Saving…"
+                                    hasPromptChanges -> "Save"
+                                    else -> "Saved"
+                                }
+                            )
                         }
                     }
                     (promptSaveError ?: promptSaveMessage)?.let { message ->

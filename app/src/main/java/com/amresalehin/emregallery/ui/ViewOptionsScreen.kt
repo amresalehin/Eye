@@ -146,6 +146,7 @@ fun ViewOptionsScreen(
     gridStyle: String = "square",
     listViewSelected: Boolean = true,
     onOpenViewOptions: () -> Unit = {},
+    onOpenFolder: (String) -> Unit = {},
     scanHiddenFoldersNonce: Int = 0
 ) {
     val context = LocalContext.current
@@ -271,7 +272,7 @@ fun ViewOptionsScreen(
         isRefreshing = isUserRefreshing,
         onRefresh = { triggerHiddenFolderScan(userInitiated = true) },
         onBack = onBack,
-        onOpenFolder = {},
+        onOpenFolder = onOpenFolder,
         folderSortOrder = folderSortOrder,
         groupBy = groupBy,
         gridColumns = gridColumns,

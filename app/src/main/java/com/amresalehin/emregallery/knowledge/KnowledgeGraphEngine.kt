@@ -37,6 +37,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 data class KnowledgeConsolidationReport(
     val newlyIngestedMedia: Int,
@@ -45,7 +46,8 @@ data class KnowledgeConsolidationReport(
     val consolidatedEpisodes: Int,
     val semanticLinksCreated: Int,
     val insightsUpdated: Int,
-    val summary: KnowledgeGraphSummary
+    val summary: KnowledgeGraphSummary,
+    val lastError: String? = null
 )
 
 /**
@@ -765,6 +767,7 @@ object KnowledgeGraphEngine {
         var newlyIngested = 0
         var multimodalExtracted = 0
         var failedCount = 0
+        var lastErrorMessage: String? = null
         val scopedTotalCount = eligibleMedia.size
         var completedCount = if (rescanAll) {
             0
@@ -871,7 +874,8 @@ object KnowledgeGraphEngine {
             extractionResult.onSuccess { extracted ->
                 if (extracted.isEmpty) {
                     failedCount++
-                    store.recordExtractionFailure(item.uri, "Empty or unparseable model response")
+                    lastErrorMessage = "Empty or unparseable model response"
+                    store.recordExtractionFailure(item.uri, lastErrorMessage!!)
                 } else {
                     bundle = extracted
                     extractedOk = true
@@ -884,7 +888,8 @@ object KnowledgeGraphEngine {
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 failedCount++
-                store.recordExtractionFailure(item.uri, err.localizedMessage ?: err.javaClass.simpleName)
+                lastErrorMessage = err.localizedMessage ?: err.javaClass.simpleName
+                store.recordExtractionFailure(item.uri, lastErrorMessage!!)
             }
 
             if (extractedOk) {
@@ -908,6 +913,9 @@ object KnowledgeGraphEngine {
 
             onItemProgress?.invoke(completedCount, scopedTotalCount, failedCount, item.name)
             onProgress?.invoke("Extracting knowledge…", completedCount, scopedTotalCount)
+            if (!isOnDeviceVlm && aiConfig.batchDelayMs > 0L) {
+                delay(aiConfig.batchDelayMs)
+            }
         }
 
         val activeProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
@@ -950,7 +958,8 @@ object KnowledgeGraphEngine {
             consolidatedEpisodes = episodes,
             semanticLinksCreated = semanticLinks,
             insightsUpdated = insightsCount,
-            summary = store.getSummary()
+            summary = store.getSummary(),
+            lastError = lastErrorMessage
         )
     }
 

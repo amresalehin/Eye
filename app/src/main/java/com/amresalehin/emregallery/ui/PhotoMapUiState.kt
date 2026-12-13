@@ -18,14 +18,52 @@ data class PhotoMapUiState(
     val scanTotal: Int = 0,
     val mapLayer: String = "Standard",
     val showMapLayerMenu: Boolean = false,
-    val visibleBounds: BoundingBox? = null
+    val visibleBounds: BoundingBox? = null,
+    val mediaTypeFilter: String = "all",
+    val selectedYear: Int? = null
 ) {
+    val hasActiveFilters: Boolean
+        get() = mediaTypeFilter != "all" || selectedYear != null
+
+    val availableYears: List<Int> by lazy {
+        if (locatedMedia.isEmpty()) return@lazy emptyList()
+        val cal = Calendar.getInstance()
+        val years = LinkedHashSet<Int>()
+        for ((item, _) in locatedMedia) {
+            val ts = if (item.dateTakenMillis > 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+            if (ts > 0L) {
+                cal.timeInMillis = ts
+                years.add(cal.get(Calendar.YEAR))
+            }
+        }
+        years.sortedDescending()
+    }
+
+    val filteredLocatedMedia: List<Pair<MediaItem, GeoPoint>> by lazy {
+        if (!hasActiveFilters) return@lazy locatedMedia
+        val cal = Calendar.getInstance()
+        locatedMedia.filter { (item, _) ->
+            val typeOk = when (mediaTypeFilter) {
+                "photos" -> !item.isVideo
+                "videos" -> item.isVideo
+                else -> true
+            }
+            if (!typeOk) return@filter false
+            val targetYear = selectedYear ?: return@filter true
+            val ts = if (item.dateTakenMillis > 0L) item.dateTakenMillis else (item.dateAddedSeconds * 1000L)
+            if (ts <= 0L) return@filter false
+            cal.timeInMillis = ts
+            cal.get(Calendar.YEAR) == targetYear
+        }
+    }
+
     /**
      * Photos currently within the active visible map viewport bounds.
      */
     val viewportMedia: List<Pair<MediaItem, GeoPoint>> by lazy {
-        val bounds = visibleBounds ?: return@lazy locatedMedia
-        locatedMedia.filter { (_, point) ->
+        val source = filteredLocatedMedia
+        val bounds = visibleBounds ?: return@lazy source
+        source.filter { (_, point) ->
             point.latitude <= bounds.latNorth && point.latitude >= bounds.latSouth &&
                 if (bounds.lonWest <= bounds.lonEast) {
                     point.longitude >= bounds.lonWest && point.longitude <= bounds.lonEast

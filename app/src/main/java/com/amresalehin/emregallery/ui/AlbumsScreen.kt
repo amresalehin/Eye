@@ -437,7 +437,6 @@ fun AlbumsScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .clickable(enabled = !isBusy) { engineMenuExpanded = true }
-                                    .alpha(if (!isBusy) 1.0f else 0.5f)
                                     .testTag("album_face_model_chip")
                             ) {
                                 Row(
@@ -570,16 +569,13 @@ fun AlbumsScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .width(96.dp)
-                                        .clickable(enabled = !isBusy) {
-                                            if (!FaceProcessingCoordinator.isBusy(context)) {
-                                                if (onOpenPerson != null) {
-                                                    onOpenPerson(person.id)
-                                                } else {
-                                                    onFilter("People")
-                                                }
+                                        .clickable {
+                                            if (onOpenPerson != null) {
+                                                onOpenPerson(person.id)
+                                            } else {
+                                                onFilter("People")
                                             }
                                         }
-                                        .alpha(if (!isBusy) 1.0f else 0.5f)
                                 ) {
                                     Surface(
                                         shape = CircleShape,

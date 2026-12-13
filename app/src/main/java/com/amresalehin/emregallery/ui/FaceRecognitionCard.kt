@@ -39,6 +39,10 @@ import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 fun FaceRecognitionCard(
@@ -106,6 +110,7 @@ fun FaceRecognitionCard(
 
     val isDownloading = currentDownloadState.isDownloading
     val isClusteringActive = currentClusteringState.isClusteringRunning || currentFindingState.clusteringStage.state == StageState.RUNNING
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val isScanningRunning = currentFindingState.isRunning && !currentFindingState.isPaused && !isClusteringActive
     val isScanningPaused = currentFindingState.isRunning && currentFindingState.isPaused
 
@@ -172,6 +177,7 @@ fun FaceRecognitionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { expanded = !expanded }
                     .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -489,40 +495,57 @@ fun FaceRecognitionCard(
                         )
                     }
                 }
-            }
 
-            // Minimalist Divider with integrated Progress Indicator
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-            ) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    thickness = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (isDownloading) {
-                    LinearProgressIndicator(
-                        progress = { (downloadPercent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.secondary,
-                        trackColor = Color.Transparent
-                    )
-                } else if (scanProgress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { animatedScanProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
+            // Minimalist Divider with integrated Progress Indicator
+            if (expanded || isDownloading || scanProgress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                ) {
+                    if (expanded) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { (downloadPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.secondary,
+                            trackColor = Color.Transparent
+                        )
+                    } else if (scanProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { animatedScanProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -543,7 +566,7 @@ fun FaceRecognitionCard(
                 // Engine Segmented Buttons: Yolo V5 | Buffalo L
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -601,10 +624,10 @@ fun FaceRecognitionCard(
                         // "All folders" toggle pill
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (currentFindingState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(
                                 1.dp,
-                                if (currentFindingState.isAllFolders) Color(0xFF161A20) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier
                                 .height(36.dp)
@@ -620,7 +643,7 @@ fun FaceRecognitionCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (currentFindingState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (currentFindingState.isAllFolders) Color.White else MaterialTheme.colorScheme.onSurface
+                                        color = if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                                     )
                                 )
                             }
@@ -652,6 +675,7 @@ fun FaceRecognitionCard(
                 }
 
                 Spacer(Modifier.height(6.dp))
+            }
             }
         }
     }
@@ -739,7 +763,7 @@ private fun FolderChip(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
             if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -778,7 +802,7 @@ private fun FaceSegmentOption(
     if (isSelected) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color(0xFF161A20),
+            color = MaterialTheme.colorScheme.inverseSurface,
             modifier = modifier.fillMaxHeight()
         ) {
             Box(
@@ -816,7 +840,7 @@ private fun FaceSegmentOption(
 }
 
 @Composable
-private fun FaceRecognitionIcon(modifier: Modifier = Modifier, tint: Color = Color(0xFF181C22)) {
+private fun FaceRecognitionIcon(modifier: Modifier = Modifier, tint: Color = Color.Unspecified) {
     Box(
         modifier = modifier.size(24.dp),
         contentAlignment = Alignment.Center

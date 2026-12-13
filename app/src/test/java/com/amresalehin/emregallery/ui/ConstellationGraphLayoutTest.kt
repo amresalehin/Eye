@@ -82,6 +82,56 @@ class ConstellationGraphLayoutTest {
     }
 
     @Test
+    fun heatmapKernelTightensAndSwitchesToFineGridAsZoomIncreases() {
+        val overview = ConstellationHeatmapRenderer.kernelForScale(scale = 0.50f, densityPxPerDp = 2f)
+        val mid = ConstellationHeatmapRenderer.kernelForScale(scale = 1.40f, densityPxPerDp = 2f)
+        val detail = ConstellationHeatmapRenderer.kernelForScale(scale = 3.50f, densityPxPerDp = 2f)
+
+        assertTrue(overview.radiusPx > mid.radiusPx)
+        assertTrue(mid.radiusPx > detail.radiusPx)
+        assertTrue(overview.sigmaPx > detail.sigmaPx)
+        assertEquals(8, overview.gridCell)
+        assertEquals(4, detail.gridCell)
+    }
+
+    @Test
+    fun thumbnailRevealFadesInSmoothlyFromOverviewHeatmapToDetailZoom() {
+        val overviewAlpha = ConstellationHeatmapRenderer.thumbnailRevealAlpha(
+            scale = 0.65f,
+            hasFocus = false,
+            isInSubBranch = false,
+            searchQueryActive = false,
+            isSearchMatch = false
+        )
+        val midAlpha = ConstellationHeatmapRenderer.thumbnailRevealAlpha(
+            scale = 1.10f,
+            hasFocus = false,
+            isInSubBranch = false,
+            searchQueryActive = false,
+            isSearchMatch = false
+        )
+        val detailAlpha = ConstellationHeatmapRenderer.thumbnailRevealAlpha(
+            scale = 1.60f,
+            hasFocus = false,
+            isInSubBranch = false,
+            searchQueryActive = false,
+            isSearchMatch = false
+        )
+        val focusedOverviewAlpha = ConstellationHeatmapRenderer.thumbnailRevealAlpha(
+            scale = 0.65f,
+            hasFocus = true,
+            isInSubBranch = true,
+            searchQueryActive = false,
+            isSearchMatch = false
+        )
+
+        assertEquals(0f, overviewAlpha, 0.001f)
+        assertTrue(midAlpha in 0.1f..0.9f)
+        assertEquals(1f, detailAlpha, 0.001f)
+        assertEquals(1f, focusedOverviewAlpha, 0.001f)
+    }
+
+    @Test
     fun clusterThumbnailPicksHighestSalienceMemberWithLiveMedia() {
         val a = node("a")
         val b = node("b")

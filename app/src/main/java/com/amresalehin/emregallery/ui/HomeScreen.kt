@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,7 +33,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,7 +113,7 @@ internal class HomeGridBuildInputs(
     private val sortOrder: String,
     private val groupBy: String,
     private val folderSortOrder: String,
-    private val gridColumns: Int,
+    internal val gridColumns: Int,
     private val isTrueMosaic: Boolean,
     private val isCollectionMediaView: Boolean,
     private val collectionListView: Boolean
@@ -151,11 +149,82 @@ internal data class HomeGridData(
     val predictivePrefetchIndex: Map<String, Int> = emptyMap()
 )
 
+internal const val HOME_PINCH_STEP_OUT_THRESHOLD = 0.84f
+internal const val HOME_PINCH_STEP_IN_THRESHOLD = 1.19f
+
+internal data class PinchGridStepResult(
+    val columns: Int,
+    val remainingZoom: Float,
+    val stepped: Boolean
+)
+
+internal fun computePinchGridStep(
+    currentColumns: Int,
+    accumulatedZoom: Float,
+    zoomChange: Float,
+    minColumns: Int = 1,
+    maxColumns: Int = 6
+): PinchGridStepResult {
+    val clampedCols = currentColumns.coerceIn(minColumns, maxColumns)
+    if (!zoomChange.isFinite() || zoomChange <= 0f || zoomChange == 1f) {
+        return PinchGridStepResult(clampedCols, accumulatedZoom, stepped = false)
+    }
+    val nextZoom = (accumulatedZoom * zoomChange).coerceIn(0.5f, 2.0f)
+    return when {
+        nextZoom <= HOME_PINCH_STEP_OUT_THRESHOLD && clampedCols < maxColumns -> {
+            PinchGridStepResult(
+                columns = (clampedCols + 1).coerceAtMost(maxColumns),
+                remainingZoom = 1f,
+                stepped = true
+            )
+        }
+        nextZoom >= HOME_PINCH_STEP_IN_THRESHOLD && clampedCols > minColumns -> {
+            PinchGridStepResult(
+                columns = (clampedCols - 1).coerceAtLeast(minColumns),
+                remainingZoom = 1f,
+                stepped = true
+            )
+        }
+        (nextZoom < 1f && clampedCols >= maxColumns) || (nextZoom > 1f && clampedCols <= minColumns) -> {
+            PinchGridStepResult(clampedCols, 1f, stepped = false)
+        }
+        else -> {
+            PinchGridStepResult(clampedCols, nextZoom, stepped = false)
+        }
+    }
+}
+
+internal data class PendingGridAnchor(
+    val uri: String,
+    val targetColumns: Int,
+    val scrollOffsetPx: Int = 0
+)
+
+internal fun resolveAnchoredLazyListIndex(
+    groupedRows: List<Pair<DayGroup, List<List<MediaItem>>>>,
+    collapsedGroupLabels: Set<String>,
+    hasTopAlbumBanner: Boolean,
+    anchorUri: String
+): Int {
+    var itemIndex = if (hasTopAlbumBanner) 1 else 0
+    for ((group, rows) in groupedRows) {
+        if (group.dayLabel.isNotBlank()) itemIndex++
+        if (group.dayLabel !in collapsedGroupLabels) {
+            for (row in rows) {
+                if (row.any { it.uri == anchorUri }) {
+                    return itemIndex
+                }
+                itemIndex++
+            }
+        }
+    }
+    return -1
+}
+
 class HomeScreenGridState internal constructor() {
     internal val gridData = mutableStateOf(HomeGridData())
     internal val completedGridInputs = mutableStateOf<HomeGridBuildInputs?>(null)
     internal val hasPreviouslyPublishedMedia = mutableStateOf(false)
-
 }
 
 private fun buildHomeGroupedData(
@@ -261,20 +330,18 @@ fun HomeScreen(
     val stackTopPicks by homePrefsRepo.stackTopPicks.collectAsStateWithLifecycle(initialValue = emptyMap())
     val favouritesSet by homePrefsRepo.favourites.collectAsStateWithLifecycle(initialValue = emptySet())
 
-    var pinchGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
-    var pinchLiveScale by remember { mutableFloatStateOf(1f) }
-    var pinchPivotY by remember { mutableFloatStateOf(0.5f) }
+    var pinchGridColumns by remember { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
     var isPinching by remember { mutableStateOf(false) }
     var showPinchColumnBadge by remember { mutableStateOf(false) }
-    var pendingAnchorUri by remember { mutableStateOf<String?>(null) }
-    val animatedPinchScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isPinching) pinchLiveScale else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-        ),
-        label = "home_pinch_scale"
-    )
+    var pendingAnchor by remember { mutableStateOf<PendingGridAnchor?>(null) }
+    LaunchedEffect(gridColumns) {
+        if (!isPinching) {
+            val coerced = gridColumns.coerceIn(1, 6)
+            if (pinchGridColumns != coerced) {
+                pinchGridColumns = coerced
+            }
+        }
+    }
     LaunchedEffect(pinchGridColumns, isPinching) {
         if (isPinching) {
             showPinchColumnBadge = true
@@ -446,8 +513,12 @@ fun HomeScreen(
     // reconstruction. A hidden Home screen can resume at any previously published
     // row, not just a row from a fully completed preparation pass.
     var hasPreviouslyPublishedMedia by persistentGridState.hasPreviouslyPublishedMedia
-
-
+    var cachedGroupedMedia by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var cachedGroupedSortOrder by remember { mutableStateOf<String?>(null) }
+    var cachedGroupedGroupBy by remember { mutableStateOf<String?>(null) }
+    var cachedGroupedFolderSortOrder by remember { mutableStateOf<String?>(null) }
+    var cachedGroupedRandomSeed by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var cachedGroupedData by remember { mutableStateOf<HomeGroupedData?>(null) }
 
     // Home remains composed while other destinations are shown. Visibility changes
     // restart this effect, but an unchanged completed input set must reuse the current
@@ -489,8 +560,21 @@ fun HomeScreen(
         // For subsequent data/configuration changes, keep the old rows mounted until the
         // complete replacement is ready so LazyListState cannot clamp its saved index.
         val preservePublishedGrid = hasPreviouslyPublishedMedia
-        val grouped = withContext(Dispatchers.Default) {
+        val grouped = cachedGroupedData?.takeIf {
+            cachedGroupedMedia === effectiveDisplayMedia &&
+                cachedGroupedSortOrder == sortOrder &&
+                cachedGroupedGroupBy == groupBy &&
+                cachedGroupedFolderSortOrder == folderSortOrder &&
+                cachedGroupedRandomSeed == randomSeed
+        } ?: withContext(Dispatchers.Default) {
             buildHomeGroupedData(effectiveDisplayMedia, sortOrder, groupBy, folderSortOrder, randomSeed)
+        }.also { built ->
+            cachedGroupedMedia = effectiveDisplayMedia
+            cachedGroupedSortOrder = sortOrder
+            cachedGroupedGroupBy = groupBy
+            cachedGroupedFolderSortOrder = folderSortOrder
+            cachedGroupedRandomSeed = randomSeed
+            cachedGroupedData = built
         }
         val useListView = isCollectionMediaView && collectionListView
         // Viewer navigation already needs this exact grouped order. Compute it once and reuse
@@ -629,9 +713,12 @@ fun HomeScreen(
         )
     }
 
-    LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
+    LaunchedEffect(isCollectionMediaView, pinchGridColumns, isPinching) {
+        if (isPinching) return@LaunchedEffect
         if (isCollectionMediaView) {
-            onCollectionGridColumnsChange(pinchGridColumns)
+            if (pinchGridColumns != gridColumns) {
+                onCollectionGridColumnsChange(pinchGridColumns)
+            }
         } else if (pinchGridColumns != gridColumns) {
             homePrefsRepo.setGridColumns(pinchGridColumns)
         }
@@ -757,25 +844,19 @@ fun HomeScreen(
     LaunchedEffect(isVisible, context) {
         ThumbnailPrewarmManager.setActive(context.applicationContext, isVisible)
     }
-    LaunchedEffect(gridData, pendingAnchorUri) {
-        val anchor = pendingAnchorUri ?: return@LaunchedEffect
-        var itemIndex = 0
-        var targetIndex = -1
-        for ((group, rows) in gridData.groupedRows) {
-            if (group.dayLabel.isNotBlank()) itemIndex++
-            for (row in rows) {
-                if (row.any { it.uri == anchor }) {
-                    targetIndex = itemIndex
-                    break
-                }
-                itemIndex++
-            }
-            if (targetIndex >= 0) break
-        }
+    LaunchedEffect(gridData, completedGridInputs, pendingAnchor) {
+        val anchor = pendingAnchor ?: return@LaunchedEffect
+        if (completedGridInputs?.gridColumns != anchor.targetColumns) return@LaunchedEffect
+        val targetIndex = resolveAnchoredLazyListIndex(
+            groupedRows = gridData.groupedRows,
+            collapsedGroupLabels = collapsedGroupLabels,
+            hasTopAlbumBanner = !isCollectionMediaView && albumTitle != null,
+            anchorUri = anchor.uri
+        )
         if (targetIndex >= 0) {
-            runCatching { listState.scrollToItem(targetIndex) }
+            runCatching { listState.scrollToItem(targetIndex, anchor.scrollOffsetPx) }
         }
-        pendingAnchorUri = null
+        pendingAnchor = null
     }
 
     LaunchedEffect(isVisible, listState) {
@@ -978,6 +1059,7 @@ fun HomeScreen(
         }
     ) {
         val density = LocalDensity.current
+        val pinchEnabled by rememberUpdatedState(!(isCollectionMediaView && collectionListView))
         val initialScreenWidth = LocalConfiguration.current.screenWidthDp.dp
         var measuredWidthDp by remember(initialScreenWidth) { mutableStateOf(initialScreenWidth) }
         val containerWidth = (measuredWidthDp - 24.dp).coerceAtLeast(120.dp)
@@ -1098,60 +1180,46 @@ fun HomeScreen(
                         }
                     }
                 }
-                .graphicsLayer {
-                    scaleX = animatedPinchScale
-                    scaleY = animatedPinchScale
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pinchPivotY)
-                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         var accumulatedZoom = 1f
                         var pinchEngaged = false
                         try {
                             do {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (!pinchEnabled) continue
                                 val pressedCount = event.changes.count { it.pressed }
                                 if (pressedCount >= 2) {
-                                    val zoomChange = event.calculateZoom()
                                     if (!pinchEngaged) {
-                                        val centroid = event.calculateCentroid(useCurrent = true)
-                                        if (centroid != androidx.compose.ui.geometry.Offset.Unspecified && size.height > 0) {
-                                            pinchPivotY = (centroid.y / size.height.toFloat()).coerceIn(0.15f, 0.85f)
-                                        }
                                         pinchEngaged = true
                                         isPinching = true
                                     }
+                                    val zoomChange = event.calculateZoom()
                                     event.changes.forEach { it.consume() }
-                                    if (zoomChange.isFinite() && zoomChange > 0f && zoomChange != 1f) {
-                                        accumulatedZoom = (accumulatedZoom * zoomChange).coerceIn(0.55f, 1.80f)
-                                        pinchLiveScale = (1f + (accumulatedZoom - 1f) * 0.45f).coerceIn(0.86f, 1.16f)
-
-                                        val stepOutThreshold = 0.78f
-                                        val stepInThreshold = 1.28f
-                                        if (accumulatedZoom < stepOutThreshold && pinchGridColumns < 6) {
-                                            val firstIdx = listState.firstVisibleItemIndex
-                                            pendingAnchorUri = gridData.groupedRows
-                                                .asSequence()
-                                                .flatMap { it.second.asSequence() }
-                                                .elementAtOrNull((firstIdx - 1).coerceAtLeast(0))
-                                                ?.firstOrNull()?.uri
-                                            pinchGridColumns = (pinchGridColumns + 1).coerceAtMost(6)
-                                            hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                            accumulatedZoom = 1f
-                                            pinchLiveScale = 1.04f
-                                        } else if (accumulatedZoom > stepInThreshold && pinchGridColumns > 1) {
-                                            val firstIdx = listState.firstVisibleItemIndex
-                                            pendingAnchorUri = gridData.groupedRows
-                                                .asSequence()
-                                                .flatMap { it.second.asSequence() }
-                                                .elementAtOrNull((firstIdx - 1).coerceAtLeast(0))
-                                                ?.firstOrNull()?.uri
-                                            pinchGridColumns = (pinchGridColumns - 1).coerceAtLeast(1)
-                                            hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                            accumulatedZoom = 1f
-                                            pinchLiveScale = 0.96f
+                                    val step = computePinchGridStep(
+                                        currentColumns = pinchGridColumns,
+                                        accumulatedZoom = accumulatedZoom,
+                                        zoomChange = zoomChange
+                                    )
+                                    accumulatedZoom = step.remainingZoom
+                                    if (step.stepped) {
+                                        val anchorItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                            val keyStr = info.key as? String
+                                            keyStr != null && keyStr.contains("_row_")
                                         }
+                                        val anchorUri = (anchorItem?.key as? String)
+                                            ?.substringAfter("_row_", "")
+                                            ?.takeIf { it.isNotEmpty() }
+                                        if (anchorUri != null) {
+                                            pendingAnchor = PendingGridAnchor(
+                                                uri = anchorUri,
+                                                targetColumns = step.columns,
+                                                scrollOffsetPx = (-anchorItem.offset).coerceAtLeast(0)
+                                            )
+                                        }
+                                        pinchGridColumns = step.columns
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 } else if (pinchEngaged) {
                                     event.changes.forEach { it.consume() }
@@ -1159,7 +1227,6 @@ fun HomeScreen(
                             } while (event.changes.any { it.pressed })
                         } finally {
                             isPinching = false
-                            pinchLiveScale = 1f
                         }
                     }
                 },
@@ -1344,6 +1411,7 @@ fun HomeScreen(
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
                             contentType = { if (isTrueMosaic) "mosaic_quilt" else "photo_row" }
                         ) { rowIndex ->
+                            Box(modifier = Modifier.animateItem()) {
                             androidx.compose.runtime.CompositionLocalProvider(LocalPhotoStackCounts provides stackCountsByUri) {
                             if (isTrueMosaic) {
                                 TrueMosaicRow(
@@ -1382,6 +1450,7 @@ fun HomeScreen(
                                         }
                                     }
                                 )
+                            }
                             }
                             }
                         }

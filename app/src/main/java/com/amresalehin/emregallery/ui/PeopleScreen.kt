@@ -31,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -837,10 +838,12 @@ fun PeopleScreen(
         }
     }
 
-    var detailPinchGridColumns by remember(gridColumns) {
+    var detailPinchGridColumns by remember {
         mutableIntStateOf(gridColumns.coerceIn(1, 6))
     }
-    var detailPinchZoomRemainder by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(gridColumns) {
+        detailPinchGridColumns = gridColumns.coerceIn(1, 6)
+    }
     var detailGridStyle by remember(gridStyle) {
         mutableStateOf(normalizeHomeGridStyle(gridStyle))
     }
@@ -1760,22 +1763,27 @@ fun PeopleScreen(
                         .fillMaxSize()
                         .pointerInput(Unit) {
                             awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                var accumulatedZoom = 1f
+                                var pinchEngaged = false
                                 do {
-                                    val event = awaitPointerEvent()
-                                    if (event.changes.size >= 2) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
+                                        pinchEngaged = true
                                         val zoomChange = event.calculateZoom()
-                                        if (zoomChange != 1f) {
-                                            detailPinchZoomRemainder *= zoomChange
-                                            if (detailPinchZoomRemainder < 0.82f) {
-                                                detailPinchGridColumns = (detailPinchGridColumns + 1).coerceAtMost(6)
-                                                detailPinchZoomRemainder = 1f
-                                            } else if (detailPinchZoomRemainder > 1.22f) {
-                                                detailPinchGridColumns = (detailPinchGridColumns - 1).coerceAtLeast(1)
-                                                detailPinchZoomRemainder = 1f
-                                            }
-                                            event.changes.forEach { it.consume() }
+                                        event.changes.forEach { it.consume() }
+                                        val step = computePinchGridStep(
+                                            currentColumns = detailPinchGridColumns,
+                                            accumulatedZoom = accumulatedZoom,
+                                            zoomChange = zoomChange
+                                        )
+                                        accumulatedZoom = step.remainingZoom
+                                        if (step.stepped) {
+                                            detailPinchGridColumns = step.columns
                                         }
+                                    } else if (pinchEngaged) {
+                                        event.changes.forEach { it.consume() }
                                     }
                                 } while (event.changes.any { it.pressed })
                             }

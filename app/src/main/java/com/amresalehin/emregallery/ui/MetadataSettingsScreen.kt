@@ -107,24 +107,12 @@ fun MetadataSettingsScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Default Write Strategy",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = when (writeMode) {
-                                    MetadataWriteMode.AUTO -> "Automatically chooses embedded EXIF/XMP or a sidecar file depending on media format."
-                                    MetadataWriteMode.EMBEDDED_ONLY -> "Writes metadata directly inside supported image and video files."
-                                    MetadataWriteMode.SIDECAR_ONLY -> "Saves edits non-destructively in portable .xmp sidecar files."
-                                    MetadataWriteMode.BOTH -> "Updates both embedded metadata and a companion .xmp sidecar."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Default Write Strategy",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
 
                         Row(
                             modifier = Modifier
@@ -158,24 +146,15 @@ fun MetadataSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(
+                            Text(
+                                text = "Auto-write .xmp sidecars",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Auto-write .xmp sidecars",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Keep portable XMP sidecars synced on every edit",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                                    .padding(end = 12.dp)
+                            )
                             Switch(
                                 checked = autoSidecar,
                                 onCheckedChange = {
@@ -237,24 +216,15 @@ fun MetadataSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(
+                        Text(
+                            text = "Privacy-scrub on Share",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "Privacy-scrub on Share",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Strip GPS, camera serial & software by default when sharing",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                                .padding(end = 12.dp)
+                        )
                         Switch(
                             checked = scrubOnShare,
                             onCheckedChange = {

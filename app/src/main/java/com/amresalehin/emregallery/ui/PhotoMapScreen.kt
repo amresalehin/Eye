@@ -363,7 +363,7 @@ fun PhotoMapScreen(
     var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
     val expansionFraction by animateFloatAsState(
         targetValue = if (isDrawerExpanded && selectedTab == PhotoMapTab.EXPLORE) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
         label = "photo_map_drawer_expansion"
     )
 
@@ -378,11 +378,12 @@ fun PhotoMapScreen(
                 if (collapsedDrawerHeightPx > 0) collapsedDrawerHeightPx.toDp()
                 else (maxHeight * 0.46f).coerceAtLeast(220.dp)
             }
-            val drawerHeight = lerp(collapsedDrawerHeight, maxHeight, expansionFraction)
-            val horizontalPadding = lerp(16.dp, 0.dp, expansionFraction)
-            val topPadding = lerp(6.dp, 0.dp, expansionFraction)
-            val bottomPadding = lerp(12.dp, 0.dp, expansionFraction)
-            val cornerRadius = lerp(20.dp, 0.dp, expansionFraction)
+            val clampedExpansion = expansionFraction.coerceIn(0f, 1f)
+            val drawerHeight = lerp(collapsedDrawerHeight, maxHeight, clampedExpansion).coerceAtLeast(0.dp)
+            val horizontalPadding = lerp(16.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
+            val topPadding = lerp(6.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
+            val bottomPadding = lerp(12.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
+            val cornerRadius = lerp(20.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
 
             Column(Modifier.fillMaxSize()) {
                 PhotoMapTopBar(

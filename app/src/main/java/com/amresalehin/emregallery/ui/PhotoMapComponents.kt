@@ -250,7 +250,7 @@ fun PhotoMapViewContainer(
     Card(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("photo_map_card"),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -463,14 +463,16 @@ fun PhotoMapDetailsCard(
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val hasActiveFilters = mediaTypeFilter != "all" || selectedYear != null
 
+    val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(outerPadding)
             .testTag("photo_map_details_card"),
-        shape = RoundedCornerShape(cornerRadius),
+        shape = RoundedCornerShape(safeCornerRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (cornerRadius > 0.5.dp) {
+        border = if (safeCornerRadius > 0.5.dp) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         } else {
             null

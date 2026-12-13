@@ -1779,7 +1779,7 @@ fun ActionsTabContent(
                 val isPreparingLanguage = preparingViewerTesseractLanguage != null ||
                     preparingPpOcrPack != null ||
                     preparingDeepReadModel != null
-                val canRunOcr = !item.isVideo && !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
+                val canRunOcr = !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
                     if (canRunOcr) {
                         coroutineScope.launch {

@@ -324,9 +324,14 @@ class IndexingForegroundService : Service() {
                 return "On-device llama.cpp runtime is not bundled in this APK."
             }
         }
+        val allOcrMedia = if (OcrIndexingSettings.isVideoOcrEnabled(applicationContext)) {
+            loadAllVisibleMedia()
+        } else {
+            loadPhotos()
+        }
         val photos = OcrIndexingSettings.filterMediaForOcrIndexing(
             context = applicationContext,
-            media = loadPhotos()
+            media = allOcrMedia
         ) { it.relativePath }
         val selectedCodes = when {
             isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
@@ -385,11 +390,23 @@ class IndexingForegroundService : Service() {
                 var itemSucceeded = false
                 try {
                     val mediaUri = Uri.parse(item.uri)
-                    val results = when {
-                        isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
-                        isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
-                        isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
-                        else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
+                    val results = if (item.isVideo) {
+                        com.amresalehin.emregallery.ocr.VideoOcrRecognizer.recognizeVideo(
+                            context = this,
+                            uri = mediaUri,
+                            durationMillis = item.durationMillis,
+                            engineId = selectedEngineId,
+                            languageCodes = selectedCodes,
+                            tesseractModel = model,
+                            deepReadModel = deepReadModel
+                        )
+                    } else {
+                        when {
+                            isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
+                            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
+                            isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
+                            else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
+                        }
                     }
                     TesseractOcr.saveCachedResults(this, mediaUri, results)
                     itemSucceeded = results.isNotEmpty() && results.all {
@@ -1493,7 +1510,7 @@ class IndexingForegroundService : Service() {
                 // 1. Build & embed unified MediaKnowledgeDocument if new or metadata changed.
                 var knowledgeOk = !hasKnowledge
                 if (hasKnowledge) {
-                    val ocrText = if (item.isVideo) null else runCatching {
+                    val ocrText = runCatching {
                         TesseractOcr.readCachedResult(applicationContext, Uri.parse(item.uri))
                     }.getOrNull()
                     val people = buildList {

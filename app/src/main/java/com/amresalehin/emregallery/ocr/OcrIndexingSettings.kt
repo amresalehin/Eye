@@ -3,15 +3,25 @@ package com.amresalehin.emregallery.ocr
 import android.content.Context
 
 /**
- * Persists a folder scope for OCR indexing independently from AI Vision and Face Recognition.
+ * Persists a folder scope and video-inclusion toggle for OCR indexing
+ * independently from AI Vision and Face Recognition.
  */
 object OcrIndexingSettings {
     private const val PREFS_NAME = "ocr_indexing_settings"
     private const val KEY_INDEX_ALL_FOLDERS = "index_all_folders"
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
+    private const val KEY_VIDEO_OCR_ENABLED = "video_ocr_enabled"
 
     private fun preferences(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isVideoOcrEnabled(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_VIDEO_OCR_ENABLED, true)
+
+    fun setVideoOcrEnabled(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(KEY_VIDEO_OCR_ENABLED, enabled).apply()
+        OcrSyncEvents.notifyFolderScopeChanged()
+    }
 
     fun isIndexAllFolders(context: Context): Boolean =
         preferences(context).getBoolean(KEY_INDEX_ALL_FOLDERS, true)

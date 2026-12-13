@@ -455,11 +455,6 @@ object TesseractOcr {
     ): List<OcrLanguageResult> {
         val validCodes = languageCodes.distinct().filter { it in supportedLanguages.values }
         require(validCodes.isNotEmpty()) { "Choose at least one supported OCR language." }
-        val baseDir = getBaseDir(context, model)
-        val tessdataDir = getTessdataDir(context, model)
-        if (!tessdataDir.exists() && !tessdataDir.mkdirs()) {
-            error("Could not create OCR language-data directory for ${model.title}.")
-        }
         val bitmap = try {
             decodeBitmap(context, uri)
         } catch (error: Exception) {
@@ -474,8 +469,48 @@ object TesseractOcr {
                 modelId = model.id
             ) }
         }
-        try {
-            return validCodes.map { code ->
+        return try {
+            recognizeResults(context, bitmap, validCodes, model)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /**
+     * Recognizes text directly from a caller-owned [bitmap] (used by video OCR and tests).
+     * Never recycles [bitmap].
+     */
+    fun recognizeResults(
+        context: Context,
+        bitmap: Bitmap,
+        languageCodes: List<String>,
+        model: TesseractModel = TesseractModel.FAST
+    ): List<OcrLanguageResult> {
+        val validCodes = languageCodes.distinct().filter { it in supportedLanguages.values }
+        require(validCodes.isNotEmpty()) { "Choose at least one supported OCR language." }
+        val baseDir = getBaseDir(context, model)
+        val tessdataDir = getTessdataDir(context, model)
+        if (!tessdataDir.exists() && !tessdataDir.mkdirs()) {
+            error("Could not create OCR language-data directory for ${model.title}.")
+        }
+        val ownedCopy = if (bitmap.config != Bitmap.Config.ARGB_8888) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                ?: return validCodes.map { code ->
+                    OcrLanguageResult(
+                        languageCode = code,
+                        languageName = supportedLanguages.entries.firstOrNull { it.value == code }?.key ?: code,
+                        engine = "tesseract",
+                        status = OcrResultStatus.FAILED,
+                        errorMessage = "Could not prepare frame for Tesseract OCR.",
+                        modelId = model.id
+                    )
+                }
+        } else {
+            null
+        }
+        val workingBitmap = ownedCopy ?: bitmap
+        return try {
+            validCodes.map { code ->
                 var engine: TessBaseAPI? = null
                 try {
                     val dataFile = File(tessdataDir, "$code.traineddata")
@@ -487,7 +522,7 @@ object TesseractOcr {
                     val initialized = candidate.init(baseDir.absolutePath, code, TessBaseAPI.OEM_LSTM_ONLY)
                     if (!initialized) error("Tesseract could not initialize the $code model.")
                     candidate.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-                    candidate.setImage(bitmap)
+                    candidate.setImage(workingBitmap)
                     val text = candidate.getUTF8Text().orEmpty().trim()
                     OcrLanguageResult(
                         languageCode = code,
@@ -512,7 +547,7 @@ object TesseractOcr {
                 }
             }
         } finally {
-            bitmap.recycle()
+            ownedCopy?.recycle()
         }
     }
 

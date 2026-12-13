@@ -646,7 +646,7 @@ class SearchEngine(private val context: Context) {
         val documentItems = if (ocrUrisWithText.isEmpty()) {
             emptyList()
         } else {
-            nonTrashMedia.filter { !it.isVideo && it.uri in ocrUrisWithText }
+            nonTrashMedia.filter { it.uri in ocrUrisWithText }
         }
         if (documentItems.isNotEmpty()) {
             categories.add(
@@ -1420,13 +1420,13 @@ class SearchEngine(private val context: Context) {
                 val urisWithText = runCatching {
                     com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
                 }.getOrDefault(emptySet())
-                candidateList.filter { item -> !item.isVideo && item.uri in urisWithText }
+                candidateList.filter { item -> item.uri in urisWithText }
             }
             OcrTextFilter.NO_TEXT -> {
                 val urisWithText = runCatching {
                     com.amresalehin.emregallery.ocr.OcrResultStore.get(context).mediaUrisWithText()
                 }.getOrDefault(emptySet())
-                candidateList.filter { item -> !item.isVideo && item.uri !in urisWithText }
+                candidateList.filter { item -> item.uri !in urisWithText }
             }
         }
 
@@ -2467,7 +2467,7 @@ class SearchEngine(private val context: Context) {
                     if (!hasLocationPermission) true else cachedLocations[item.uri]?.point != null
                 }
                 "place" -> !PlaceLocationResolver.getCachedPlace(item.uri).isNullOrBlank()
-                "text", "ocr" -> !item.isVideo && item.uri in ocrCachedUris
+                "text", "ocr" -> item.uri in ocrCachedUris
                 "face", "faces", "person", "people" -> {
                     item.uri in mediaUrisWithFaces || customPeopleMap[item.uri]?.isNotEmpty() == true
                 }

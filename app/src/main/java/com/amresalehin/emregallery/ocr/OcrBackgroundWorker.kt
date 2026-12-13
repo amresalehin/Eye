@@ -63,9 +63,10 @@ class OcrBackgroundWorker(
 
         val hiddenUris = runCatching { prefs.hidden.first() }.getOrDefault(emptySet())
         val binUris = runCatching { prefs.bin.first() }.getOrDefault(emptySet())
+        val includeVideos = OcrIndexingSettings.isVideoOcrEnabled(applicationContext)
         val allPhotos = runCatching {
             MediaRepository(applicationContext.contentResolver).loadMedia().filterNot {
-                it.isVideo || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
+                (!includeVideos && it.isVideo) || it.isTrashed || it.uri in hiddenUris || it.uri in binUris
             }
         }.getOrElse {
             return@withContext Result.retry()
@@ -131,21 +132,33 @@ class OcrBackgroundWorker(
                 currentCoroutineContext().ensureActive()
                 try {
                     val mediaUri = Uri.parse(item.uri)
-                    val results = when (partition.engineId) {
-                        com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
-                            listOf(
-                                com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
-                                    applicationContext,
-                                    mediaUri,
-                                    selectedDeepReadModel
+                    val results = if (item.isVideo) {
+                        VideoOcrRecognizer.recognizeVideo(
+                            context = applicationContext,
+                            uri = mediaUri,
+                            durationMillis = item.durationMillis,
+                            engineId = partition.engineId,
+                            languageCodes = partition.codes,
+                            tesseractModel = tesseractModel,
+                            deepReadModel = selectedDeepReadModel
+                        )
+                    } else {
+                        when (partition.engineId) {
+                            com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
+                                listOf(
+                                    com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                                        applicationContext,
+                                        mediaUri,
+                                        selectedDeepReadModel
+                                    )
                                 )
-                            )
-                        PpOcrV5Engine.ENGINE_ID ->
-                            PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
-                        "google_mlkit" ->
-                            MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
-                        else ->
-                            TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
+                            PpOcrV5Engine.ENGINE_ID ->
+                                PpOcrV5Engine.recognizeResults(applicationContext, mediaUri, partition.codes)
+                            "google_mlkit" ->
+                                MlKitOcr.recognizeResults(applicationContext, mediaUri, partition.codes)
+                            else ->
+                                TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
+                        }
                     }
                     TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
                 } catch (cancelled: CancellationException) {

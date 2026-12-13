@@ -1,6 +1,9 @@
 package com.amresalehin.emregallery.ui
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -8,10 +11,14 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.data.MediaItem
@@ -293,42 +300,78 @@ fun PhotoMapScreen(
         }
     }
 
+    var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = isDrawerExpanded) {
+        isDrawerExpanded = false
+    }
+
+    val density = LocalDensity.current
+    var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
+    val expansionFraction by animateFloatAsState(
+        targetValue = if (isDrawerExpanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+        label = "photo_map_drawer_expansion"
+    )
+
     Box(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        Column(Modifier.fillMaxSize()) {
-            PhotoMapTopBar(
-                mapLayer = uiState.mapLayer,
-                showMapLayerMenu = uiState.showMapLayerMenu,
-                onBack = onBack,
-                onOpenLayerMenu = { viewModel.setLayerMenuExpanded(true) },
-                onDismissLayerMenu = { viewModel.setLayerMenuExpanded(false) },
-                onSelectLayer = { layer ->
-                    viewModel.setMapLayer(layer)
-                    mapRef?.let { map ->
-                        map.setTileSource(
-                            if (layer == "Satellite") PhotoMapTiles.satelliteTileSource()
-                            else TileSourceFactory.MAPNIK
-                        )
-                        map.invalidate()
-                    }
-                },
-                onFitAllPhotos = onFitAllPhotos
-            )
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val collapsedDrawerHeight = with(density) {
+                if (collapsedDrawerHeightPx > 0) collapsedDrawerHeightPx.toDp()
+                else (maxHeight * 0.46f).coerceAtLeast(220.dp)
+            }
+            val drawerHeight = lerp(collapsedDrawerHeight, maxHeight, expansionFraction)
+            val horizontalPadding = lerp(16.dp, 0.dp, expansionFraction)
+            val topPadding = lerp(6.dp, 0.dp, expansionFraction)
+            val bottomPadding = lerp(12.dp, 0.dp, expansionFraction)
+            val cornerRadius = lerp(20.dp, 0.dp, expansionFraction)
 
-            PhotoMapViewContainer(
-                locatedMedia = uiState.filteredLocatedMedia,
-                mapLayer = uiState.mapLayer,
-                loading = uiState.loading,
-                scanProgress = uiState.scanProgress,
-                scanTotal = uiState.scanTotal,
-                onMapReady = { map -> mapRef = map },
-                onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
-                modifier = Modifier.weight(1f)
-            )
+            // Keep PhotoMapViewContainer mounted at its split-view size so the MapView
+            // never detaches, reloads tiles, or alters viewportMedia while expanded.
+            Column(Modifier.fillMaxSize()) {
+                PhotoMapTopBar(
+                    mapLayer = uiState.mapLayer,
+                    showMapLayerMenu = uiState.showMapLayerMenu,
+                    onBack = onBack,
+                    onOpenLayerMenu = { viewModel.setLayerMenuExpanded(true) },
+                    onDismissLayerMenu = { viewModel.setLayerMenuExpanded(false) },
+                    onSelectLayer = { layer ->
+                        viewModel.setMapLayer(layer)
+                        mapRef?.let { map ->
+                            map.setTileSource(
+                                if (layer == "Satellite") PhotoMapTiles.satelliteTileSource()
+                                else TileSourceFactory.MAPNIK
+                            )
+                            map.invalidate()
+                        }
+                    },
+                    onFitAllPhotos = onFitAllPhotos
+                )
+
+                PhotoMapViewContainer(
+                    locatedMedia = uiState.filteredLocatedMedia,
+                    mapLayer = uiState.mapLayer,
+                    loading = uiState.loading,
+                    scanProgress = uiState.scanProgress,
+                    scanTotal = uiState.scanTotal,
+                    onMapReady = { map -> mapRef = map },
+                    onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .onSizeChanged { size ->
+                            if (size.height > 0) collapsedDrawerHeightPx = size.height
+                        }
+                )
+            }
 
             PhotoMapDetailsCard(
                 viewportCount = uiState.viewportMedia.size,
@@ -345,7 +388,20 @@ fun PhotoMapScreen(
                 onSelectYear = { viewModel.setYearFilter(it) },
                 onClearFilters = { viewModel.clearFilters() },
                 onPhotoClick = { photo, _ -> onOpen(photo) },
-                modifier = Modifier.weight(1f)
+                isExpanded = isDrawerExpanded,
+                onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                onSetExpanded = { isDrawerExpanded = it },
+                cornerRadius = cornerRadius,
+                outerPadding = PaddingValues(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = topPadding,
+                    bottom = bottomPadding
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(drawerHeight)
             )
         }
 

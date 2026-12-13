@@ -160,18 +160,35 @@ class ViewerDetailsState(
             isMlKit -> mlKitLanguages.isEmpty()
             else -> ocrLanguages.isEmpty()
         }
-        if (item.isVideo || ocrBusy || deepReadBusy || noSelection) return
+        if (ocrBusy || deepReadBusy || noSelection) return
         ocrBusy = true
         ocrError = null
         try {
             val (recognized, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
-                val recognized = when {
-                    isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, mediaUri, ppOcrScriptPacks)
-                    isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
-                    else -> {
-                        val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(ocrModel)
-                        TesseractOcr.recognizeResults(context, mediaUri, ocrLanguages.toList(), model)
+                val recognized = if (item.isVideo) {
+                    val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(ocrModel)
+                    val selectedCodes = when {
+                        isPpOcr -> ppOcrScriptPacks.toList()
+                        isMlKit -> mlKitLanguages.toList()
+                        else -> ocrLanguages.toList()
+                    }
+                    com.amresalehin.emregallery.ocr.VideoOcrRecognizer.recognizeVideo(
+                        context = context,
+                        uri = mediaUri,
+                        durationMillis = item.durationMillis,
+                        engineId = ocrEngine,
+                        languageCodes = selectedCodes,
+                        tesseractModel = model
+                    )
+                } else {
+                    when {
+                        isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(context, mediaUri, ppOcrScriptPacks)
+                        isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
+                        else -> {
+                            val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(ocrModel)
+                            TesseractOcr.recognizeResults(context, mediaUri, ocrLanguages.toList(), model)
+                        }
                     }
                 }
                 TesseractOcr.saveCachedResults(context, mediaUri, recognized)
@@ -190,18 +207,29 @@ class ViewerDetailsState(
     }
 
     suspend fun runDeepRead() {
-        if (item.isVideo || deepReadBusy || ocrBusy) return
+        if (deepReadBusy || ocrBusy) return
         deepReadBusy = true
         deepReadError = null
         try {
             val selectedModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModel.fromId(deepReadModelId)
             val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
-                val result = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
-                    context = context,
-                    uri = mediaUri,
-                    model = selectedModel
-                )
+                val result = if (item.isVideo) {
+                    com.amresalehin.emregallery.ocr.VideoOcrRecognizer.recognizeVideo(
+                        context = context,
+                        uri = mediaUri,
+                        durationMillis = item.durationMillis,
+                        engineId = com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
+                        languageCodes = listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE),
+                        deepReadModel = selectedModel
+                    ).first()
+                } else {
+                    com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                        context = context,
+                        uri = mediaUri,
+                        model = selectedModel
+                    )
+                }
                 if (result.status != OcrResultStatus.FAILED) {
                     TesseractOcr.saveCachedResults(context, mediaUri, listOf(result))
                 }
@@ -220,7 +248,7 @@ class ViewerDetailsState(
     }
 
     suspend fun runAiOcrEnrichment(sourceText: String = ocrText) {
-        if (item.isVideo || aiOcrBusy || ocrBusy || deepReadBusy || sourceText.isBlank()) return
+        if (aiOcrBusy || ocrBusy || deepReadBusy || sourceText.isBlank()) return
         aiOcrBusy = true
         aiOcrError = null
         try {

@@ -407,7 +407,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
         val ocrAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
         val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
-        val scopedOcrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+        val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+            visibleMedia.ifEmpty { photos }
+        } else {
+            photos
+        }
+        val scopedOcrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, ocrCandidateMedia) { it.relativePath }
         val semanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val semanticAllFolders = SemanticIndexingSettings.isIndexAllFolders(context)
         val semanticSelectedFolders = SemanticIndexingSettings.getSelectedFolders(context)
@@ -449,7 +454,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val photos = currentPhotos
             val ocrAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
             val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
-            val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+            val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+                currentAllMedia.ifEmpty { photos }
+            } else {
+                photos
+            }
+            val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, ocrCandidateMedia) { it.relativePath }
             val (processedForSelection, cachedTotal) = withContext(Dispatchers.IO) {
                 val partition = com.amresalehin.emregallery.ocr.OcrBackgroundWorker.resolvePartition(
                     engineId = currentOcrEngine,
@@ -544,7 +554,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val photos = currentPhotos
             val ocrIsAllFolders = OcrIndexingSettings.isIndexAllFolders(context)
             val ocrSelectedFolders = OcrIndexingSettings.getSelectedFolders(context)
-            val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
+            val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+                currentAllMedia.ifEmpty { photos }
+            } else {
+                photos
+            }
+            val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, ocrCandidateMedia) { it.relativePath }
             val isAll = FaceRecognitionSettings.isIndexAllFolders(context)
             val selectedFolders = FaceRecognitionSettings.getSelectedFolders(context)
             val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
@@ -1568,7 +1583,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleOcr() {
         val state = _uiState.value
-        if (currentPhotos.isEmpty()) return
+        val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        if (ocrCandidateMedia.isEmpty()) return
         if (state.ocr.isRunning) {
             val paused = !state.ocr.isPaused
             _uiState.update { it.copy(ocr = it.ocr.copy(isPaused = paused)) }
@@ -1578,7 +1598,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         // OCR can run concurrently with AI Vision, Face Scan, and Location.
         val scopedOcrTotal = OcrIndexingSettings.filterMediaForOcrIndexing(
             context,
-            currentPhotos
+            ocrCandidateMedia
         ) { it.relativePath }.size
         if (state.ocr.processed >= scopedOcrTotal) return
 
@@ -1603,7 +1623,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearAndReindexOcr() {
-        if (currentPhotos.isEmpty()) return
+        val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        if (ocrCandidateMedia.isEmpty()) return
         ocrStartTimeMillis = System.currentTimeMillis()
         ocrStartProcessed = 0
         _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = true, isPaused = false, processed = 0, error = null)) }

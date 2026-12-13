@@ -6,8 +6,10 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -37,7 +39,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -364,35 +368,113 @@ fun PhotoMapDetailsCard(
     onSelectYear: (Int?) -> Unit = {},
     onClearFilters: () -> Unit = {},
     onPhotoClick: (MediaItem, GeoPoint) -> Unit,
+    isExpanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
+    onSetExpanded: (Boolean) -> Unit = {},
+    cornerRadius: Dp = 20.dp,
+    outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
+    val dragThresholdPx = with(density) { 40.dp.toPx() }
     val hasActiveFilters = mediaTypeFilter != "all" || selectedYear != null
 
     Card(
-        modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp).testTag("photo_map_details_card"),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(outerPadding)
+            .testTag("photo_map_details_card"),
+        shape = RoundedCornerShape(cornerRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = if (cornerRadius > 0.5.dp) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 0.dp else 2.dp)
     ) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(dragThresholdPx) {
+                        var cumulativeDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { cumulativeDrag = 0f },
+                            onDragEnd = {
+                                if (cumulativeDrag < -dragThresholdPx) {
+                                    latestOnSetExpanded.value(true)
+                                } else if (cumulativeDrag > dragThresholdPx) {
+                                    latestOnSetExpanded.value(false)
+                                }
+                                cumulativeDrag = 0f
+                            },
+                            onDragCancel = { cumulativeDrag = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeDrag += dragAmount
+                            }
+                        )
+                    }
             ) {
-                Text(
-                    when {
-                        loading && locatedTotal == 0 -> "Scanning media for locations…"
-                        !loading && locatedTotal == 0 -> "No geotagged media"
-                        else -> "%,d items in this area".format(Locale.getDefault(), viewportCount)
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (locatedTotal > 0 && viewportCount != locatedTotal) {
-                    Text("of $locatedTotal located", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onToggleExpand)
+                        .padding(top = 8.dp, bottom = 2.dp)
+                        .testTag("photo_map_drawer_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        when {
+                            loading && locatedTotal == 0 -> "Scanning media for locations…"
+                            !loading && locatedTotal == 0 -> "No geotagged media"
+                            else -> "%,d items in this area".format(Locale.getDefault(), viewportCount)
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (locatedTotal > 0 && viewportCount != locatedTotal) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "of $locatedTotal located",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onToggleExpand,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("photo_map_drawer_expand_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isExpanded) "Exit full screen" else "Expand to full screen",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
             if (totalLocatedBeforeFilter > 0) {

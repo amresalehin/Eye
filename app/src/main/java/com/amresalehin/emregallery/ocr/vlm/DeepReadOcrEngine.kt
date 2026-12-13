@@ -68,23 +68,91 @@ object DeepReadOcrEngine {
             )
         }
 
+        val bitmap = try {
+            decodeSharpDocumentBitmap(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
+                ?: error("Could not decode image for Deep Read.")
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            return OcrLanguageResult(
+                languageCode = LANGUAGE_CODE,
+                languageName = "Deep Read (${model.shortName})",
+                engine = ENGINE_ID,
+                status = OcrResultStatus.FAILED,
+                errorMessage = error.localizedMessage ?: error.message ?: "Could not decode image for Deep Read.",
+                modelId = model.id
+            )
+        }
+        return try {
+            recognizeDocument(context, bitmap, model, backend)
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    /**
+     * Runs Deep Read VLM OCR directly on a caller-owned [bitmap] (used by video OCR).
+     * Never recycles [bitmap].
+     */
+    fun recognizeDocument(
+        context: Context,
+        bitmap: Bitmap,
+        model: DeepReadModel = DeepReadModelManager.getSelectedModel(context),
+        backend: DeepReadBackend = LlamaCppBridge
+    ): OcrLanguageResult {
+        if (model.supportsGeneralVision) {
+            return OcrLanguageResult(
+                languageCode = LANGUAGE_CODE,
+                languageName = "Deep Read (${model.shortName})",
+                engine = ENGINE_ID,
+                status = OcrResultStatus.FAILED,
+                errorMessage = "${model.shortName} is a general LLM. Use GLM-OCR or PaddleOCR-VL for Deep Read, or AI OCR to enrich existing text.",
+                modelId = model.id
+            )
+        }
+        if (!DeepReadModelManager.isModelInstalled(context, model)) {
+            return OcrLanguageResult(
+                languageCode = LANGUAGE_CODE,
+                languageName = "Deep Read (${model.shortName})",
+                engine = ENGINE_ID,
+                status = OcrResultStatus.FAILED,
+                errorMessage = "${model.title} is not downloaded. Install it in OCR Settings → Tier 2 Deep Read.",
+                modelId = model.id
+            )
+        }
+        if (!backend.isAvailable()) {
+            return OcrLanguageResult(
+                languageCode = LANGUAGE_CODE,
+                languageName = "Deep Read (${model.shortName})",
+                engine = ENGINE_ID,
+                status = OcrResultStatus.FAILED,
+                errorMessage = "On-device llama.cpp runtime is not bundled in this APK yet.",
+                modelId = model.id
+            )
+        }
+
         val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
         val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
         val prompt = DeepReadModelManager.resolveOcrPrompt(context, model)
         var tempImage: File? = null
+        var ownedScaled: Bitmap? = null
 
         try {
-            val bitmap = decodeSharpDocumentBitmap(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
-                ?: error("Could not decode image for Deep Read.")
+            val longest = maxOf(bitmap.width, bitmap.height)
+            val workingBitmap = if (longest > MAX_VLM_IMAGE_DIMENSION && longest > 0) {
+                val scale = MAX_VLM_IMAGE_DIMENSION.toFloat() / longest.toFloat()
+                val targetW = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also {
+                    if (it !== bitmap) ownedScaled = it
+                }
+            } else {
+                bitmap
+            }
 
             val markdown = if (backend === LlamaCppBridge && LlamaCppBridge.customBackend == null) {
-                val width = bitmap.width
-                val height = bitmap.height
-                val rgbBytes = try {
-                    LlamaCppBridge.bitmapToRgbBytes(bitmap)
-                } finally {
-                    bitmap.recycle()
-                }
+                val width = workingBitmap.width
+                val height = workingBitmap.height
+                val rgbBytes = LlamaCppBridge.bitmapToRgbBytes(workingBitmap)
                 backend.extractDocumentRgb(
                     modelPath = modelPath,
                     mmprojPath = mmprojPath,
@@ -98,12 +166,8 @@ object DeepReadOcrEngine {
             } else {
                 val jpegFile = File(context.cacheDir, "deep_read_${System.currentTimeMillis()}.jpg")
                 tempImage = jpegFile
-                try {
-                    jpegFile.outputStream().use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                    }
-                } finally {
-                    bitmap.recycle()
+                jpegFile.outputStream().use { out ->
+                    workingBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 }
                 backend.extractDocument(
                     modelPath = modelPath,
@@ -134,6 +198,7 @@ object DeepReadOcrEngine {
                 modelId = model.id
             )
         } finally {
+            ownedScaled?.let { scaled -> if (!scaled.isRecycled) scaled.recycle() }
             tempImage?.let { file -> runCatching { file.delete() } }
         }
     }

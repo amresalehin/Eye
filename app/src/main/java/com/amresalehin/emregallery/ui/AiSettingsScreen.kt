@@ -139,12 +139,8 @@ fun AiSettingsScreen(
         }
     }
 
-    var isTestingCapabilities by remember { mutableStateOf(false) }
-    var capabilityReport by remember { mutableStateOf<EndpointCapabilityReport?>(null) }
-    var testError by remember { mutableStateOf<String?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
-    var testedEndpointSignature by remember { mutableStateOf<String?>(null) }
     var isSavingConfig by remember { mutableStateOf(false) }
     var providerToDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isAddingProvider by remember { mutableStateOf(false) }
@@ -160,11 +156,8 @@ fun AiSettingsScreen(
         availableModels = emptyList()
         isModelMenuExpanded = false
         modelFetchError = null
-        capabilityReport = null
-        testError = null
         actionFeedback = null
         saveError = null
-        testedEndpointSignature = null
     }
 
     DisposableEffect(Unit) {
@@ -196,31 +189,17 @@ fun AiSettingsScreen(
     val normalizedApiKeyInput = apiKeyInput.trim()
     val normalizedModelInput = modelInput.trim()
     val normalizedProviderNameInput = providerNameInput.trim()
-    val endpointConnectionChanged = if (editingProvider == null) {
-        true
+    val isProviderFormValid = normalizedProviderNameInput.isNotBlank() &&
+        normalizedBaseUrlInput.isNotBlank() &&
+        (normalizedApiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) &&
+        normalizedModelInput.isNotBlank()
+    val hasProviderChanges = if (editingProvider == null) {
+        isProviderFormValid
     } else {
-        normalizedBaseUrlInput != editingProvider.baseUrl.trim().trimEnd('/') ||
+        normalizedProviderNameInput != editingProvider.name.trim() ||
+            normalizedBaseUrlInput != editingProvider.baseUrl.trim().trimEnd('/') ||
             normalizedApiKeyInput != editingProvider.apiKey.trim() ||
             normalizedModelInput != editingProvider.modelId.trim()
-    }
-    val hasProviderChanges = if (editingProvider == null) {
-        normalizedProviderNameInput.isNotBlank() &&
-            normalizedBaseUrlInput.isNotBlank() &&
-            (normalizedApiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) &&
-            normalizedModelInput.isNotBlank()
-    } else {
-        normalizedProviderNameInput != editingProvider.name.trim() || endpointConnectionChanged
-    }
-    val endpointSignature = "${if (isCreatingProvider) "__new_provider__" else (editingProviderId ?: config.providerId)}|$normalizedBaseUrlInput| $normalizedApiKeyInput | $normalizedModelInput"
-    val endpointTestPassed = testedEndpointSignature == endpointSignature
-    val canTest = !isTestingCapabilities && !isSavingConfig &&
-        normalizedProviderNameInput.isNotBlank() && normalizedBaseUrlInput.isNotBlank() &&
-        (normalizedApiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)) && normalizedModelInput.isNotBlank()
-    val testActionLabel = when {
-        isTestingCapabilities -> "Testing…"
-        testError != null || capabilityReport?.fullyReady == false -> "Retry test"
-        endpointTestPassed -> "Tested"
-        else -> "Test"
     }
     val isProviderSavedState = (!isCreatingProvider && editingProvider != null && !hasProviderChanges) ||
         (actionFeedback == "Saved" && !hasProviderChanges)
@@ -230,10 +209,7 @@ fun AiSettingsScreen(
         isProviderSavedState -> "Saved"
         else -> "Save"
     }
-    val testButtonEnabled = canTest && (!isProviderSavedState || endpointConnectionChanged)
-    val saveButtonEnabled = hasProviderChanges &&
-        (!endpointConnectionChanged || endpointTestPassed) &&
-        !isTestingCapabilities && !isSavingConfig
+    val saveButtonEnabled = isProviderFormValid && hasProviderChanges && !isSavingConfig
 
     Box(
         modifier = Modifier
@@ -345,11 +321,8 @@ fun AiSettingsScreen(
                                         isDefaultModelMenuExpanded = false
                                         if (provider.id != config.providerId) {
                                             scope.launch { prefs.selectAiProvider(provider.id) }
-                                            capabilityReport = null
-                                            testError = null
                                             actionFeedback = null
                                             saveError = null
-                                            testedEndpointSignature = null
                                         }
                                     }
                                 )
@@ -393,11 +366,8 @@ fun AiSettingsScreen(
                                     modelInput = ""
                                     availableModels = emptyList()
                                     modelFetchError = null
-                                    capabilityReport = null
-                                    testError = null
                                     actionFeedback = null
                                     saveError = null
-                                    testedEndpointSignature = null
                                 },
                                 modifier = Modifier.testTag("ai_add_provider_button")
                             ) {
@@ -746,11 +716,8 @@ fun AiSettingsScreen(
                                                 modelInput = provider.modelId
                                                 availableModels = emptyList()
                                                 modelFetchError = null
-                                                capabilityReport = null
-                                                testError = null
                                                 actionFeedback = null
                                                 saveError = null
-                                                testedEndpointSignature = null
                                             },
                                             modifier = Modifier.testTag("ai_edit_provider_${provider.id}")
                                         ) {
@@ -758,7 +725,6 @@ fun AiSettingsScreen(
                                         }
                                         IconButton(
                                             onClick = { providerToDelete = provider.id to provider.name },
-                                            enabled = providers.size > 1,
                                             modifier = Modifier.testTag("ai_delete_provider_${provider.id}")
                                         ) {
                                             Icon(Icons.Default.DeleteOutline, contentDescription = "Delete ${provider.name}")
@@ -808,18 +774,15 @@ fun AiSettingsScreen(
                                                 value = baseUrlInput,
                                                 onValueChange = {
                                                     baseUrlInput = it
-                                                    capabilityReport = null
-                                                    testError = null
                                                     actionFeedback = null
                                                     saveError = null
-                                                    testedEndpointSignature = null
                                                 },
                                                 label = { Text("Base URL") },
                                                 singleLine = true,
                                                 trailingIcon = {
                                                     if (baseUrlInput.isNotEmpty() && isBaseUrlFocused) IconButton(onClick = {
-                                                        baseUrlInput = ""; capabilityReport = null; testError = null
-                                                        actionFeedback = null; saveError = null; testedEndpointSignature = null
+                                                        baseUrlInput = ""
+                                                        actionFeedback = null; saveError = null
                                                         baseUrlFocusRequester.requestFocus(); keyboardController?.show()
                                                     }) { Icon(Icons.Default.Close, contentDescription = "Clear base URL") }
                                                 },
@@ -832,18 +795,15 @@ fun AiSettingsScreen(
                                                 value = apiKeyInput,
                                                 onValueChange = {
                                                     apiKeyInput = it
-                                                    capabilityReport = null
-                                                    testError = null
                                                     actionFeedback = null
                                                     saveError = null
-                                                    testedEndpointSignature = null
                                                 },
                                                 label = { Text("API Key") },
                                                 singleLine = true,
                                                 trailingIcon = {
                                                     if (apiKeyInput.isNotEmpty() && isApiKeyFocused) IconButton(onClick = {
-                                                        apiKeyInput = ""; capabilityReport = null; testError = null
-                                                        actionFeedback = null; saveError = null; testedEndpointSignature = null
+                                                        apiKeyInput = ""
+                                                        actionFeedback = null; saveError = null
                                                         apiKeyFocusRequester.requestFocus(); keyboardController?.show()
                                                     }) { Icon(Icons.Default.Close, contentDescription = "Clear API key") }
                                                 },
@@ -856,18 +816,15 @@ fun AiSettingsScreen(
                                                 value = modelInput,
                                                 onValueChange = {
                                                     modelInput = it
-                                                    capabilityReport = null
-                                                    testError = null
                                                     actionFeedback = null
                                                     saveError = null
-                                                    testedEndpointSignature = null
                                                 },
                                                 label = { Text("Model") },
                                                 singleLine = true,
                                                 trailingIcon = {
                                                     if (modelInput.isNotEmpty() && isModelFocused) IconButton(onClick = {
-                                                        modelInput = ""; capabilityReport = null; testError = null
-                                                        actionFeedback = null; saveError = null; testedEndpointSignature = null
+                                                        modelInput = ""
+                                                        actionFeedback = null; saveError = null
                                                         modelFocusRequester.requestFocus(); keyboardController?.show()
                                                     }) { Icon(Icons.Default.Close, contentDescription = "Clear model") }
                                                 },
@@ -876,7 +833,7 @@ fun AiSettingsScreen(
                                                 .onFocusChanged { isModelFocused = it.isFocused }
                                                 .testTag("ai_inline_model_id_input")
                                             )
-                                            (testError ?: saveError)?.let { message ->
+                                            saveError?.let { message ->
                                                 Text(
                                                     text = message,
                                                     style = MaterialTheme.typography.bodySmall,
@@ -888,47 +845,9 @@ fun AiSettingsScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 OutlinedButton(
-                                                    onClick = {
-                                                        editingProviderId = null
-                                                        capabilityReport = null
-                                                        testError = null
-                                                        saveError = null
-                                                        actionFeedback = null
-                                                        testedEndpointSignature = null
-                                                    },
+                                                    onClick = { resetProviderForm() },
                                                     modifier = Modifier.weight(1f).height(48.dp)
                                                 ) { Text("Cancel") }
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        isTestingCapabilities = true
-                                                        testError = null
-                                                        scope.launch {
-                                                            try {
-                                                                val testConfig = config.copy(
-                                                                    baseUrl = baseUrlInput.trim().trimEnd('/'),
-                                                                    apiKey = apiKeyInput.trim(),
-                                                                    modelId = modelInput.trim()
-                                                                )
-                                                                aiClient.testEndpointCapabilities(testConfig)
-                                                                    .onSuccess { report ->
-                                                                        capabilityReport = report
-                                                                        testedEndpointSignature = if (report.fullyReady) endpointSignature else null
-                                                                    }
-                                                                    .onFailure { error ->
-                                                                        testError = error.message ?: "Endpoint test failed"
-                                                                    }
-                                                            } finally {
-                                                                isTestingCapabilities = false
-                                                            }
-                                                        }
-                                                    },
-                                                    enabled = !isTestingCapabilities && providerNameInput.isNotBlank() &&
-                                                        baseUrlInput.isNotBlank() && modelInput.isNotBlank() &&
-                                                        (apiKeyInput.isNotBlank() || isOllamaEndpoint(baseUrlInput)),
-                                                    modifier = Modifier.weight(1f).height(48.dp)
-                                                ) {
-                                                    Text(if (isTestingCapabilities) "Testing…" else "Test")
-                                                }
                                                 Button(
                                                     onClick = {
                                                         isSavingConfig = true
@@ -942,11 +861,8 @@ fun AiSettingsScreen(
                                                                     apiKey = apiKeyInput.trim(),
                                                                     modelId = modelInput.trim()
                                                                 )
-                                                                editingProviderId = null
-                                                                capabilityReport = null
-                                                                testError = null
+                                                                resetProviderForm()
                                                                 actionFeedback = "Saved"
-                                                                testedEndpointSignature = null
                                                             } catch (error: Exception) {
                                                                 saveError = error.message ?: "Could not save model"
                                                             } finally {
@@ -954,10 +870,10 @@ fun AiSettingsScreen(
                                                             }
                                                         }
                                                     },
-                                                    enabled = endpointTestPassed && !isSavingConfig && providerNameInput.isNotBlank(),
+                                                    enabled = saveButtonEnabled,
                                                     modifier = Modifier.weight(1f).height(48.dp)
                                                 ) {
-                                                    Text(if (isSavingConfig) "Saving…" else "Save")
+                                                    Text(saveActionLabel)
                                                 }
                                             }
                                         }
@@ -1033,8 +949,6 @@ fun AiSettingsScreen(
                                     availableModels = emptyList()
                                     isModelMenuExpanded = false
                                     modelFetchError = null
-                                    capabilityReport = null
-                                    testError = null
                                     actionFeedback = null
                                     saveError = null
                                 },
@@ -1049,11 +963,8 @@ fun AiSettingsScreen(
                                             availableModels = emptyList()
                                             isModelMenuExpanded = false
                                             modelFetchError = null
-                                            capabilityReport = null
-                                            testError = null
                                             actionFeedback = null
                                             saveError = null
-                                            testedEndpointSignature = null
                                         }) { Icon(Icons.Default.Close, contentDescription = "Clear base URL") }
                                     }
                                 },
@@ -1072,8 +983,6 @@ fun AiSettingsScreen(
                                     availableModels = emptyList()
                                     isModelMenuExpanded = false
                                     modelFetchError = null
-                                    capabilityReport = null
-                                    testError = null
                                     actionFeedback = null
                                     saveError = null
                                 },
@@ -1088,11 +997,8 @@ fun AiSettingsScreen(
                                             availableModels = emptyList()
                                             isModelMenuExpanded = false
                                             modelFetchError = null
-                                            capabilityReport = null
-                                            testError = null
                                             actionFeedback = null
                                             saveError = null
-                                            testedEndpointSignature = null
                                         }) { Icon(Icons.Default.Close, contentDescription = "Clear API key") }
                                     }
                                 },
@@ -1109,11 +1015,8 @@ fun AiSettingsScreen(
                                     value = modelInput,
                                     onValueChange = { value ->
                                         modelInput = value
-                                        capabilityReport = null
-                                        testError = null
                                         actionFeedback = null
                                         saveError = null
-                                        testedEndpointSignature = null
                                     },
                                     singleLine = true,
                                     label = { Text("Model") },
@@ -1125,11 +1028,8 @@ fun AiSettingsScreen(
                                                     modelInput = ""
                                                     modelFocusRequester.requestFocus()
                                                     keyboardController?.show()
-                                                    capabilityReport = null
-                                                    testError = null
                                                     actionFeedback = null
                                                     saveError = null
-                                                    testedEndpointSignature = null
                                                 }) {
                                                     Icon(Icons.Default.Close, contentDescription = "Clear model")
                                                 }
@@ -1212,11 +1112,8 @@ fun AiSettingsScreen(
                                             onClick = {
                                                 modelInput = model
                                                 isModelMenuExpanded = false
-                                                capabilityReport = null
-                                                testError = null
                                                 actionFeedback = null
                                                 saveError = null
-                                                testedEndpointSignature = null
                                             }
                                         )
                                     }
@@ -1240,65 +1137,17 @@ fun AiSettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        isTestingCapabilities = true
-                                        capabilityReport = null
-                                        testError = null
-                                        saveError = null
-                                        actionFeedback = null
-                                        val testConfig = config.copy(
-                                            baseUrl = baseUrlInput.trim().trimEnd('/'),
-                                            apiKey = apiKeyInput.trim(),
-                                            modelId = modelInput.trim()
-                                        )
-                                        scope.launch {
-                                            try {
-                                                aiClient.testEndpointCapabilities(testConfig)
-                                                    .onSuccess { report ->
-                                                        capabilityReport = report
-                                                        testedEndpointSignature = if (report.fullyReady) {
-                                                            endpointSignature
-                                                        } else {
-                                                            null
-                                                        }
-                                                    }
-                                                    .onFailure { err ->
-                                                        testError = err.message ?: "Endpoint test failed"
-                                                    }
-                                            } finally {
-                                                isTestingCapabilities = false
-                                            }
-                                        }
-                                    },
-                                    enabled = testButtonEnabled,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(56.dp)
-                                        .testTag("ai_primary_config_action_button")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
+                                if (configuredProviders.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { resetProviderForm() },
+                                        enabled = !isSavingConfig,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(56.dp)
                                     ) {
-                                        val testStatusIcon = when {
-                                            endpointTestPassed && capabilityReport?.fullyReady == true ->
-                                                Icons.Default.CheckCircle
-                                            testError != null || capabilityReport?.fullyReady == false ->
-                                                Icons.Default.ErrorOutline
-                                            else -> null
-                                        }
-                                        testStatusIcon?.let { icon ->
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                        }
                                         Text(
-                                            text = testActionLabel,
+                                            text = "Cancel",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1
@@ -1321,10 +1170,8 @@ fun AiSettingsScreen(
                                                         modelId = modelInput.trim()
                                                     )
                                                 }.onSuccess {
-                                                    isAddingProvider = false
-                                                    editingProviderId = null
+                                                    resetProviderForm()
                                                     actionFeedback = "Saved"
-                                                    testError = null
                                                 }.onFailure { error ->
                                                     actionFeedback = null
                                                     saveError = error.message ?: "Could not save AI provider"
@@ -1370,54 +1217,14 @@ fun AiSettingsScreen(
                                 }
                             }
 
-                            // Capability details remain visible only when a capability check fails.
-                            capabilityReport?.takeUnless { it.fullyReady }?.let { report ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (report.fullyReady) {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                        } else {
-                                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("ai_connection_status_banner")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = report.protocolLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        CapabilityResultRow(
-                                            label = "Text",
-                                            result = report.text,
-                                            testTag = "ai_test_text_status"
-                                        )
-                                        CapabilityResultRow(
-                                            label = "Vision",
-                                            result = report.vision,
-                                            testTag = "ai_test_vision_status"
-                                        )
-                                    }
-                                }
-                            }
-    
-                            (testError ?: saveError)?.let { errMsg ->
+                            saveError?.let { errMsg ->
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 10.dp)
                                         .testTag("ai_connection_status_banner")
                                 ) {
                                     Row(
@@ -1801,11 +1608,8 @@ fun AiSettingsScreen(
                         }
                         scope.launch {
                             prefs.deleteAiProvider(providerId)
-                            capabilityReport = null
-                            testError = null
                             actionFeedback = null
                             saveError = null
-                            testedEndpointSignature = null
                         }
                     }
                 ) { Text("Delete") }

@@ -24,6 +24,7 @@ enum class Destination {
     AI_SETTINGS,
     BACKUP_RESTORE,
     STORAGE_DATA,
+    METADATA_SETTINGS,
     ABOUT,
     SEARCH,
     VIEWER,

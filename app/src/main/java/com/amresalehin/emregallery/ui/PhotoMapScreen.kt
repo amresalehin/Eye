@@ -5,17 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddLocationAlt
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontWeight
@@ -340,15 +334,35 @@ fun PhotoMapScreen(
         }
     }
 
+    var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = isDrawerExpanded) {
-        isDrawerExpanded = false
+    BackHandler(enabled = selectedTab == PhotoMapTab.PLACES || isDrawerExpanded) {
+        if (isDrawerExpanded) {
+            isDrawerExpanded = false
+        } else {
+            selectedTab = PhotoMapTab.EXPLORE
+        }
+    }
+
+    val openAddPlaceDialog: () -> Unit = {
+        val center = mapRef?.mapCenter
+        pendingPlaceCenter = if (center != null) {
+            GeoPoint(center.latitude, center.longitude)
+        } else {
+            uiState.locatedMedia.firstOrNull()?.second ?: GeoPoint(22.5726, 88.3639)
+        }
+        editingPlace = null
+        showCreatePlaceDialog = true
+    }
+
+    val selectedPlaceName = remember(uiState.customPlaces, uiState.selectedCustomPlaceId) {
+        uiState.customPlaces.firstOrNull { it.id == uiState.selectedCustomPlaceId }?.name
     }
 
     val density = LocalDensity.current
     var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
     val expansionFraction by animateFloatAsState(
-        targetValue = if (isDrawerExpanded) 1f else 0f,
+        targetValue = if (isDrawerExpanded && selectedTab == PhotoMapTab.EXPLORE) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
         label = "photo_map_drawer_expansion"
     )
@@ -370,8 +384,6 @@ fun PhotoMapScreen(
             val bottomPadding = lerp(12.dp, 0.dp, expansionFraction)
             val cornerRadius = lerp(20.dp, 0.dp, expansionFraction)
 
-            // Keep PhotoMapViewContainer mounted at its split-view size so the MapView
-            // never detaches, reloads tiles, or alters viewportMedia while expanded.
             Column(Modifier.fillMaxSize()) {
                 PhotoMapTopBar(
                     mapLayer = uiState.mapLayer,
@@ -389,152 +401,112 @@ fun PhotoMapScreen(
                             map.invalidate()
                         }
                     },
-                    onFitAllPhotos = onFitAllPhotos
+                    onFitAllPhotos = onFitAllPhotos,
+                    selectedTab = selectedTab,
+                    onSelectTab = { tab ->
+                        selectedTab = tab
+                        if (tab == PhotoMapTab.PLACES) {
+                            isDrawerExpanded = false
+                        }
+                    },
+                    onAddPlace = openAddPlaceDialog
                 )
 
+                // Keep PhotoMapViewContainer mounted at its split-view size so the MapView
+                // never detaches, reloads tiles, or alters viewportMedia while expanded or on Places.
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    PhotoMapViewContainer(
-                        locatedMedia = uiState.filteredLocatedMedia,
-                        mapLayer = uiState.mapLayer,
-                        loading = uiState.loading,
-                        scanProgress = uiState.scanProgress,
-                        scanTotal = uiState.scanTotal,
-                        onMapReady = { map -> mapRef = map },
-                        onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    Column(Modifier.fillMaxSize()) {
+                        PhotoMapViewContainer(
+                            locatedMedia = uiState.filteredLocatedMedia,
+                            mapLayer = uiState.mapLayer,
+                            loading = uiState.loading,
+                            scanProgress = uiState.scanProgress,
+                            scanTotal = uiState.scanTotal,
+                            onMapReady = { map -> mapRef = map },
+                            onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
 
-                    // Ente-style Custom Places pills & Add Place button
-                    androidx.compose.foundation.lazy.LazyRow(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "add_custom_place_pill") {
-                            Surface(
-                                onClick = {
-                                    val center = mapRef?.mapCenter
-                                    pendingPlaceCenter = if (center != null) {
-                                        GeoPoint(center.latitude, center.longitude)
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .onSizeChanged { size ->
+                                    if (size.height > 0) collapsedDrawerHeightPx = size.height
+                                }
+                        )
+                    }
+
+                    if (selectedTab == PhotoMapTab.PLACES) {
+                        PhotoMapPlacesTabContent(
+                            customPlaces = uiState.customPlaces,
+                            selectedCustomPlaceId = uiState.selectedCustomPlaceId,
+                            locatedMedia = uiState.locatedMedia,
+                            onAddPlace = openAddPlaceDialog,
+                            onSelectPlace = { place ->
+                                if (uiState.selectedCustomPlaceId != place.id) {
+                                    viewModel.selectCustomPlace(place.id)
+                                }
+                                selectedTab = PhotoMapTab.EXPLORE
+                                mapRef?.let { map ->
+                                    val matchingPoints = uiState.locatedMedia
+                                        .filter { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
+                                        .map { it.second }
+                                    if (matchingPoints.isNotEmpty()) {
+                                        fitPointsToMap(map, matchingPoints, animated = true)
                                     } else {
-                                        uiState.locatedMedia.firstOrNull()?.second ?: GeoPoint(22.5726, 88.3639)
+                                        focusSinglePhoto(map, GeoPoint(place.latitude, place.longitude), animated = true)
                                     }
-                                    editingPlace = null
-                                    showCreatePlaceDialog = true
-                                },
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
-                                tonalElevation = 3.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AddLocationAlt,
-                                        contentDescription = "Add custom place",
-                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Add place",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.inverseOnSurface
-                                    )
                                 }
-                            }
-                        }
-
-                        items(uiState.customPlaces.size, key = { idx -> uiState.customPlaces[idx].id }) { idx ->
-                            val place = uiState.customPlaces[idx]
-                            val selected = uiState.selectedCustomPlaceId == place.id
-                            val countInPlace = remember(uiState.locatedMedia, place) {
-                                uiState.locatedMedia.count { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
-                            }
-                            Surface(
-                                onClick = { viewModel.selectCustomPlace(place.id) },
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                tonalElevation = 3.dp,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "${place.name} ($countInPlace)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Edit place",
-                                        tint = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .size(15.dp)
-                                            .clickable {
-                                                editingPlace = place
-                                                pendingPlaceCenter = GeoPoint(place.latitude, place.longitude)
-                                                showCreatePlaceDialog = true
-                                            }
-                                    )
-                                }
-                            }
-                        }
+                            },
+                            onEditPlace = { place ->
+                                editingPlace = place
+                                pendingPlaceCenter = GeoPoint(place.latitude, place.longitude)
+                                showCreatePlaceDialog = true
+                            },
+                            onDeletePlace = { place ->
+                                viewModel.deleteCustomPlace(place.id)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
-
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .onSizeChanged { size ->
-                            if (size.height > 0) collapsedDrawerHeightPx = size.height
-                        }
-                )
             }
 
-            PhotoMapDetailsCard(
-                viewportCount = uiState.viewportMedia.size,
-                locatedTotal = uiState.filteredLocatedMedia.size,
-                totalLocatedBeforeFilter = uiState.locatedMedia.size,
-                loading = uiState.loading,
-                scanProgress = uiState.scanProgress,
-                scanTotal = uiState.scanTotal,
-                dayGroups = uiState.dayGroups,
-                mediaTypeFilter = uiState.mediaTypeFilter,
-                selectedYear = uiState.selectedYear,
-                availableYears = uiState.availableYears,
-                onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
-                onSelectYear = { viewModel.setYearFilter(it) },
-                onClearFilters = { viewModel.clearFilters() },
-                onPhotoClick = { photo, _ -> onOpen(photo) },
-                isExpanded = isDrawerExpanded,
-                onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                onSetExpanded = { isDrawerExpanded = it },
-                cornerRadius = cornerRadius,
-                outerPadding = PaddingValues(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = topPadding,
-                    bottom = bottomPadding
-                ),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(drawerHeight)
-            )
+            if (selectedTab == PhotoMapTab.EXPLORE) {
+                PhotoMapDetailsCard(
+                    viewportCount = uiState.viewportMedia.size,
+                    locatedTotal = uiState.filteredLocatedMedia.size,
+                    totalLocatedBeforeFilter = uiState.locatedMedia.size,
+                    loading = uiState.loading,
+                    scanProgress = uiState.scanProgress,
+                    scanTotal = uiState.scanTotal,
+                    dayGroups = uiState.dayGroups,
+                    mediaTypeFilter = uiState.mediaTypeFilter,
+                    selectedYear = uiState.selectedYear,
+                    availableYears = uiState.availableYears,
+                    onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
+                    onSelectYear = { viewModel.setYearFilter(it) },
+                    onClearFilters = { viewModel.clearFilters() },
+                    selectedPlaceName = selectedPlaceName,
+                    onClearSelectedPlace = { viewModel.selectCustomPlace(null) },
+                    onPhotoClick = { photo, _ -> onOpen(photo) },
+                    isExpanded = isDrawerExpanded,
+                    onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                    onSetExpanded = { isDrawerExpanded = it },
+                    cornerRadius = cornerRadius,
+                    outerPadding = PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = topPadding,
+                        bottom = bottomPadding
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(drawerHeight)
+                )
+            }
         }
 
         if (showCreatePlaceDialog) {

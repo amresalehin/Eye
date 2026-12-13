@@ -73,6 +73,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 
+enum class PhotoMapTab {
+    EXPLORE,
+    PLACES
+}
+
 @Composable
 fun PhotoMapTopBar(
     mapLayer: String,
@@ -82,65 +87,140 @@ fun PhotoMapTopBar(
     onDismissLayerMenu: () -> Unit,
     onSelectLayer: (String) -> Unit,
     onFitAllPhotos: () -> Unit,
+    selectedTab: PhotoMapTab = PhotoMapTab.EXPLORE,
+    onSelectTab: (PhotoMapTab) -> Unit = {},
+    onAddPlace: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Surface(
             onClick = onBack,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(42.dp)
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .size(42.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
 
-        Spacer(Modifier.weight(1f))
-        Box {
-            Surface(
-                onClick = onOpenLayerMenu,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(38.dp)
+        // Centered Tab Switcher Pill (Explore / Places)
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .height(40.dp)
+                .testTag("photo_map_tab_switcher")
+        ) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        if (mapLayer == "Satellite") Icons.Default.SatelliteAlt else Icons.Default.Layers,
-                        contentDescription = "Map layer: $mapLayer",
-                        modifier = Modifier.size(19.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                listOf(
+                    PhotoMapTab.EXPLORE to "Explore",
+                    PhotoMapTab.PLACES to "Places"
+                ).forEach { (tab, label) ->
+                    val isSelected = selectedTab == tab
+                    Surface(
+                        onClick = { onSelectTab(tab) },
+                        shape = CircleShape,
+                        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .testTag("photo_map_tab_${label.lowercase(Locale.ROOT)}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
-            }
-            DropdownMenu(expanded = showMapLayerMenu, onDismissRequest = onDismissLayerMenu) {
-                DropdownMenuItem(
-                    text = { Text("Standard map") },
-                    leadingIcon = { Icon(Icons.Default.Map, contentDescription = null) },
-                    trailingIcon = { if (mapLayer == "Standard") Icon(Icons.Default.Check, contentDescription = "Selected") },
-                    onClick = { onSelectLayer("Standard") }
-                )
-                DropdownMenuItem(
-                    text = { Text("Satellite") },
-                    leadingIcon = { Icon(Icons.Default.SatelliteAlt, contentDescription = null) },
-                    trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Default.Check, contentDescription = "Selected") },
-                    onClick = { onSelectLayer("Satellite") }
-                )
             }
         }
 
-        Spacer(Modifier.width(8.dp))
-        Surface(
-            onClick = onFitAllPhotos,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(38.dp)
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit all media", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+            if (selectedTab == PhotoMapTab.EXPLORE) {
+                Box {
+                    Surface(
+                        onClick = onOpenLayerMenu,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (mapLayer == "Satellite") Icons.Default.SatelliteAlt else Icons.Default.Layers,
+                                contentDescription = "Map layer: $mapLayer",
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    DropdownMenu(expanded = showMapLayerMenu, onDismissRequest = onDismissLayerMenu) {
+                        DropdownMenuItem(
+                            text = { Text("Standard map") },
+                            leadingIcon = { Icon(Icons.Default.Map, contentDescription = null) },
+                            trailingIcon = { if (mapLayer == "Standard") Icon(Icons.Default.Check, contentDescription = "Selected") },
+                            onClick = { onSelectLayer("Standard") }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Satellite") },
+                            leadingIcon = { Icon(Icons.Default.SatelliteAlt, contentDescription = null) },
+                            trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Default.Check, contentDescription = "Selected") },
+                            onClick = { onSelectLayer("Satellite") }
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onFitAllPhotos,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.FilterCenterFocus, contentDescription = "Fit all media", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = onAddPlace,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("photo_map_top_add_place_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.AddLocationAlt,
+                            contentDescription = "Add place",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                    }
+                }
             }
         }
     }
@@ -367,6 +447,8 @@ fun PhotoMapDetailsCard(
     onSelectMediaType: (String) -> Unit = {},
     onSelectYear: (Int?) -> Unit = {},
     onClearFilters: () -> Unit = {},
+    selectedPlaceName: String? = null,
+    onClearSelectedPlace: () -> Unit = {},
     onPhotoClick: (MediaItem, GeoPoint) -> Unit,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -477,7 +559,51 @@ fun PhotoMapDetailsCard(
                     }
                 }
             }
-            if (totalLocatedBeforeFilter > 0) {
+            if (!selectedPlaceName.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = selectedPlaceName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear place filter",
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onClearSelectedPlace)
+                            )
+                        }
+                    }
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(visible = isExpanded && totalLocatedBeforeFilter > 0) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -669,6 +795,265 @@ private fun PhotoMapFilterChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
             )
+        }
+    }
+}
+
+
+@Composable
+fun PhotoMapPlacesTabContent(
+    customPlaces: List<com.amresalehin.emregallery.data.CustomMapPlace>,
+    selectedCustomPlaceId: String?,
+    locatedMedia: List<Pair<MediaItem, GeoPoint>>,
+    onAddPlace: () -> Unit,
+    onSelectPlace: (com.amresalehin.emregallery.data.CustomMapPlace) -> Unit,
+    onEditPlace: (com.amresalehin.emregallery.data.CustomMapPlace) -> Unit,
+    onDeletePlace: (com.amresalehin.emregallery.data.CustomMapPlace) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = modifier.fillMaxSize()
+    ) {
+        if (customPlaces.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "No saved places yet",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Create named places like Home or Office to quickly filter and revisit locations on the map.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(20.dp))
+                Surface(
+                    onClick = onAddPlace,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    modifier = Modifier.testTag("photo_map_empty_add_place_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddLocationAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Add Place",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                    }
+                }
+            }
+        } else {
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(key = "places_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${customPlaces.size} ${if (customPlaces.size == 1) "Saved Place" else "Saved Places"}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            onClick = onAddPlace,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.inverseSurface
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddLocationAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Add Place",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                items(customPlaces.size, key = { idx -> customPlaces[idx].id }) { idx ->
+                    val place = customPlaces[idx]
+                    val isSelected = selectedCustomPlaceId == place.id
+                    val matchingItems = remember(locatedMedia, place) {
+                        locatedMedia.filter { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
+                    }
+                    val previewMedia = matchingItems.firstOrNull()?.first
+                    val radiusLabel = if (place.radiusMeters >= 1000.0) {
+                        String.format(Locale.US, "%.1f km", place.radiusMeters / 1000.0)
+                    } else {
+                        "${place.radiusMeters.toInt()} m"
+                    }
+
+                    Surface(
+                        onClick = { onSelectPlace(place) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (previewMedia != null) {
+                                AsyncImage(
+                                    model = remember(previewMedia.uri, context) {
+                                        ThumbnailUtils.buildThumbnailRequest(context, previewMedia.uri, 160, 160)
+                                    },
+                                    contentDescription = place.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(50.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = place.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isSelected) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.inverseSurface
+                                        ) {
+                                            Text(
+                                                text = "Active",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "${matchingItems.size} ${if (matchingItems.size == 1) "item" else "items"} · $radiusLabel radius",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.4f°, %.4f°", place.latitude, place.longitude),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                    maxLines = 1
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onEditPlace(place) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit ${place.name}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeletePlace(place) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete ${place.name}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

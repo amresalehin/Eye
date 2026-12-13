@@ -167,10 +167,43 @@ fun ViewerScreen(
     onOpenAiSettings: (() -> Unit)? = null,
     onOpenTag: (String) -> Unit = {},
     onOpenAlbum: (String) -> Unit = {},
+    onKeepOnlyStackPhoto: ((List<MediaItem>) -> Unit)? = null,
     transitionProgress: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val viewerPrefsRepo = remember(context) {
+        com.amresalehin.emregallery.data.PreferencesRepository.getInstance(context.applicationContext)
+    }
+    val viewerPhotoStacksEnabled by viewerPrefsRepo.photoStacksEnabled.collectAsState(initial = false)
+    val viewerUnstackedStackIds by viewerPrefsRepo.unstackedStackIds.collectAsState(initial = emptySet())
+    val viewerStackTopPicks by viewerPrefsRepo.stackTopPicks.collectAsState(initial = emptyMap())
+    val viewerFavourites by viewerPrefsRepo.favourites.collectAsState(initial = emptySet())
+    var localBinnedStackUris by remember(items) { mutableStateOf<Set<String>>(emptySet()) }
+    val viewerStackProjection = remember(
+        items,
+        localBinnedStackUris,
+        viewerPhotoStacksEnabled,
+        viewerUnstackedStackIds,
+        viewerStackTopPicks,
+        viewerFavourites,
+        storyGroups
+    ) {
+        val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
+        if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
+            com.amresalehin.emregallery.data.StackedMediaProjection(eligibleItems, emptyMap(), emptyMap())
+        } else {
+            com.amresalehin.emregallery.data.PhotoStackEngine.project(
+                sortedMedia = eligibleItems,
+                unstackedIds = viewerUnstackedStackIds,
+                customTopPicks = viewerStackTopPicks,
+                favourites = viewerFavourites
+            )
+        }
+    }
+    val activeViewerStack = remember(viewerStackProjection, item.uri) {
+        viewerStackProjection.stackByMemberUri[item.uri]?.takeIf { it.count > 1 }
+    }
     val density = LocalDensity.current
     val viewConfig = remember(context) { ViewConfiguration.get(context) }
     val minFlingVelocity = remember(viewConfig) { viewConfig.scaledMinimumFlingVelocity.toFloat() }
@@ -1198,6 +1231,36 @@ fun ViewerScreen(
                                 )
                             }
                         }
+                    }
+
+                    if (activeViewerStack != null && !videoState.isFullscreen && !isStoryMode) {
+                        ViewerPhotoStackStrip(
+                            stack = activeViewerStack,
+                            currentItem = item,
+                            onSelectItem = { target ->
+                                val targetIndex = items.indexOfFirst { it.uri == target.uri }
+                                if (targetIndex >= 0 && targetIndex != pagerState.currentPage) {
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(targetIndex)
+                                    }
+                                }
+                            },
+                            onSetTopPick = { stackId, mediaUri ->
+                                coroutineScope.launch {
+                                    viewerPrefsRepo.setPhotoStackTopPick(stackId, mediaUri)
+                                }
+                            },
+                            onKeepOnlyCurrent = { others ->
+                                localBinnedStackUris = localBinnedStackUris + others.map { it.uri }
+                                onKeepOnlyStackPhoto?.invoke(others)
+                            },
+                            onUnstack = { stackId ->
+                                coroutineScope.launch {
+                                    viewerPrefsRepo.unstackPhotoStack(stackId)
+                                }
+                            },
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
                     }
 
                     if (!videoState.isFullscreen && !isStoryMode) {

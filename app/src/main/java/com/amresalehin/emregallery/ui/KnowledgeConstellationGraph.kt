@@ -1,12 +1,10 @@
 package com.amresalehin.emregallery.ui
 
-import android.graphics.Bitmap
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -61,18 +60,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
-import coil.size.Precision
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.KnowledgeEdge
 import com.amresalehin.emregallery.knowledge.KnowledgeMemoryDynamics
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import com.amresalehin.emregallery.knowledge.KnowledgeNodeType
 import com.amresalehin.emregallery.knowledge.KnowledgeRelationType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -100,8 +93,9 @@ internal fun ConstellationScreen(
     nodePreviewUris: Map<String, List<String>> = emptyMap(),
     mediaByUri: Map<String, MediaItem> = emptyMap()
 ) {
-    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    val clusterCellSizePx = with(density) { 72.dp.toPx() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     var selectedTypeFilter by remember { mutableStateOf<KnowledgeNodeType?>(null) }
@@ -110,6 +104,28 @@ internal fun ConstellationScreen(
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var graphExpanded by remember { mutableStateOf(false) }
+    var drawerExpanded by remember { mutableStateOf(false) }
+    var hasInitialGraphFit by remember { mutableStateOf(false) }
+
+    val graphPanelWeight by animateFloatAsState(
+        targetValue = when {
+            graphExpanded -> 4.2f
+            drawerExpanded -> 0.8f
+            else -> 1.25f
+        },
+        animationSpec = tween(durationMillis = 320),
+        label = "constellationGraphPanelWeight"
+    )
+    val drawerPanelWeight by animateFloatAsState(
+        targetValue = when {
+            drawerExpanded -> 4.2f
+            graphExpanded -> 0.8f
+            else -> 1.0f
+        },
+        animationSpec = tween(durationMillis = 320),
+        label = "constellationDrawerPanelWeight"
+    )
 
     val visibleNodes = remember(nodes, selectedTypeFilter) {
         val filter = selectedTypeFilter
@@ -183,38 +199,34 @@ internal fun ConstellationScreen(
         visibleNodes.associate { it.id to KnowledgeMemoryDynamics.normalizedSalience(it.effectiveActivation(now)) }
     }
     val positions = remember(visibleNodes, visibleEdges, canvasSize) {
-        computeConstellationPositions(
+        val raw = computeConstellationPositions(
             visibleNodes,
             visibleEdges,
             canvasSize.width.toFloat(),
             canvasSize.height.toFloat()
         )
+        resolveConstellationNodeCollisions(
+            nodes = visibleNodes,
+            positions = raw,
+            canvasWidth = canvasSize.width.toFloat(),
+            canvasHeight = canvasSize.height.toFloat()
+        )
     }
 
-    // Load circular thumbnail bitmaps for nodes that have preview media
-    val nodeBitmaps by produceState<Map<String, Bitmap>>(
-        initialValue = emptyMap(),
-        visibleNodes,
-        nodePreviewUris
+    // Presentation-only semantic zoom. These aggregates never enter the persisted graph.
+    val renderItems = remember(
+        visibleNodes, positions, scale, panOffset, canvasSize, clusterCellSizePx, nodeSalience
     ) {
-        value = withContext(Dispatchers.IO) {
-            val loader = context.imageLoader
-            val loaded = HashMap<String, Bitmap>()
-            for (node in visibleNodes) {
-                val uri = nodePreviewUris[node.id]?.firstOrNull { it.isNotBlank() } ?: continue
-                val req = ImageRequest.Builder(context)
-                    .data(android.net.Uri.parse(uri))
-                    .size(112, 112)
-                    .precision(Precision.INEXACT)
-                    .allowHardware(false)
-                    .build()
-                val res = runCatching { loader.execute(req) }.getOrNull()
-                val bmp = ((res as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
-                if (bmp != null && !bmp.isRecycled) {
-                    loaded[node.id] = bmp
-                }
-            }
-            loaded
+        buildConstellationRenderItems(
+            nodes = visibleNodes,
+            positions = positions,
+            canvasWidth = canvasSize.width.toFloat(),
+            canvasHeight = canvasSize.height.toFloat(),
+            scale = scale,
+            panOffset = panOffset,
+            cellSizePx = clusterCellSizePx
+        ).sortedByDescending { item ->
+            item.members.maxOfOrNull { nodeSalience[it.id] ?: 0f } ?: 0f
         }
     }
 
@@ -233,9 +245,20 @@ internal fun ConstellationScreen(
         panOffset = fit.panOffset
     }
 
-    // Auto-fit when container size or filter changes
+    // Fit once on first measurement. Panel expansion changes canvas dimensions, but
+    // must not reset the user's current zoom or pan transform.
     LaunchedEffect(positions, canvasSize) {
-        if (positions.isNotEmpty() && canvasSize.width > 0 && canvasSize.height > 0) {
+        if (!hasInitialGraphFit && positions.isNotEmpty() &&
+            canvasSize.width > 0 && canvasSize.height > 0
+        ) {
+            fitToContainer()
+            hasInitialGraphFit = true
+        }
+    }
+    LaunchedEffect(visibleNodeIds, visibleEdges) {
+        if (hasInitialGraphFit && positions.isNotEmpty() &&
+            canvasSize.width > 0 && canvasSize.height > 0
+        ) {
             fitToContainer()
         }
     }
@@ -338,8 +361,17 @@ internal fun ConstellationScreen(
                 visibleEdges = visibleEdges,
                 positions = positions,
                 nodeSalience = nodeSalience,
-                nodeBitmaps = nodeBitmaps,
+                renderItems = renderItems,
                 focusedNodeId = focusedNodeId,
+                isExpanded = graphExpanded,
+                isCompact = drawerExpanded,
+                onToggleExpanded = {
+                    if (graphExpanded) graphExpanded = false
+                    else {
+                        graphExpanded = true
+                        drawerExpanded = false
+                    }
+                },
                 subBranchNodeIds = subBranchNodeIds,
                 searchQueryActive = trimmedQuery.isNotEmpty(),
                 searchMatchIds = searchMatchIds,
@@ -378,10 +410,8 @@ internal fun ConstellationScreen(
                 },
                 onTapNode = { tapped ->
                     if (focusedNodeId == tapped.id) {
-                        // Second tap on focused node opens full details
                         onNodeTap(tapped)
                     } else {
-                        // First tap opens sub-branch and smoothly frames its neighborhood (Obsidian UX)
                         focusedNodeId = tapped.id
                         val branchIds = LinkedHashSet<String>().apply {
                             add(tapped.id)
@@ -390,15 +420,19 @@ internal fun ConstellationScreen(
                         fitToContainer(branchIds)
                     }
                 },
+                onTapCluster = { members ->
+                    focusedNodeId = null
+                    fitToContainer(members.mapTo(LinkedHashSet()) { it.id })
+                },
                 onTapEmpty = {
                     if (focusedNodeId != null) {
                         focusedNodeId = null
                     }
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(graphPanelWeight)
             )
 
-            // Bottom Drawer Sheet Card matching PhotoMapDetailsCard
+            // Bottom drawer remains visible and independently expandable.
             ConstellationDetailsCard(
                 totalNodes = nodes.size,
                 filteredTotal = visibleNodes.size,
@@ -424,7 +458,15 @@ internal fun ConstellationScreen(
                     fitToContainer()
                 },
                 onNodeTap = onNodeTap,
-                modifier = Modifier.weight(1f)
+                isExpanded = drawerExpanded,
+                onToggleExpanded = {
+                    if (drawerExpanded) drawerExpanded = false
+                    else {
+                        drawerExpanded = true
+                        graphExpanded = false
+                    }
+                },
+                modifier = Modifier.weight(drawerPanelWeight)
             )
         }
     }
@@ -545,8 +587,11 @@ private fun ConstellationGraphContainer(
     visibleEdges: List<KnowledgeEdge>,
     positions: Map<String, Offset>,
     nodeSalience: Map<String, Float>,
-    nodeBitmaps: Map<String, Bitmap>,
+    renderItems: List<ConstellationRenderItem>,
     focusedNodeId: String?,
+    isExpanded: Boolean,
+    isCompact: Boolean,
+    onToggleExpanded: () -> Unit,
     subBranchNodeIds: Set<String>,
     searchQueryActive: Boolean,
     searchMatchIds: Set<String>,
@@ -558,6 +603,7 @@ private fun ConstellationGraphContainer(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onTapNode: (KnowledgeNode) -> Unit,
+    onTapCluster: (List<KnowledgeNode>) -> Unit,
     onTapEmpty: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -596,10 +642,6 @@ private fun ConstellationGraphContainer(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
-    val bitmapPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    }
-
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -638,21 +680,21 @@ private fun ConstellationGraphContainer(
                                 onTransform(centroid, pan, zoom)
                             }
                         }
-                        .pointerInput(visibleNodes, positions, scale, panOffset, canvasSize, focusedNodeId) {
+                        .pointerInput(visibleNodes, positions, renderItems, scale, panOffset, canvasSize, focusedNodeId) {
                             detectTapGestures { tap ->
                                 val cx = canvasSize.width / 2f
                                 val cy = canvasSize.height / 2f
                                 val graphX = (tap.x - cx - panOffset.x) / scale + cx
                                 val graphY = (tap.y - cy - panOffset.y) / scale + cy
-                                val hit = visibleNodes.minByOrNull { n ->
-                                    val p = positions[n.id] ?: Offset(-10_000f, -10_000f)
-                                    hypot(p.x - graphX, p.y - graphY)
+                                val hit = renderItems.minByOrNull { item ->
+                                    hypot(item.center.x - graphX, item.center.y - graphY)
                                 }
                                 if (hit != null) {
-                                    val p = positions[hit.id]
-                                    val threshold = tapRadiusPx / scale.coerceAtLeast(0.75f)
-                                    if (p != null && hypot(p.x - graphX, p.y - graphY) <= threshold) {
-                                        onTapNode(hit)
+                                    val threshold = (tapRadiusPx + if (hit.isCluster) 8f else 0f) /
+                                        scale.coerceAtLeast(0.75f)
+                                    if (hypot(hit.center.x - graphX, hit.center.y - graphY) <= threshold) {
+                                        if (hit.isCluster) onTapCluster(hit.members)
+                                        else onTapNode(hit.representative)
                                         return@detectTapGestures
                                     }
                                 }
@@ -664,10 +706,6 @@ private fun ConstellationGraphContainer(
                         val cx = size.width / 2f
                         val cy = size.height / 2f
                         val hasFocus = focusedNodeId != null
-                        val clipPath = Path()
-                        val srcRect = Rect()
-                        val dstRect = RectF()
-
                         fun toScreen(pt: Offset): Offset = Offset(
                             x = (pt.x - cx) * scale + cx + panOffset.x,
                             y = (pt.y - cy) * scale + cy + panOffset.y
@@ -679,56 +717,51 @@ private fun ConstellationGraphContainer(
                             else -> 1f
                         }
 
-                        // 1. Draw associative edges
-                        for (edge in visibleEdges) {
-                            val p1 = positions[edge.sourceId] ?: continue
-                            val p2 = positions[edge.targetId] ?: continue
-                            val isProjected = edge.contextNote == PROJECTED_TWO_HOP_MARKER
-                            val isSubBranchEdge = hasFocus &&
-                                (edge.sourceId == focusedNodeId || edge.targetId == focusedNodeId)
-                            val isSearchEdge = searchQueryActive &&
-                                (edge.sourceId in searchMatchIds && edge.targetId in searchMatchIds)
+                        // Edges are rendered only when the current semantic zoom level can display them.
 
-                            val baseAlpha = (0.24f + (edge.weight / 8f).coerceAtMost(0.50f))
-                            val alpha = when {
-                                isSubBranchEdge -> 0.85f
-                                hasFocus -> 0.06f
-                                isSearchEdge -> 0.72f
-                                searchQueryActive -> 0.07f
-                                isProjected -> (baseAlpha * 0.65f).coerceIn(0.14f, 0.42f)
-                                else -> baseAlpha
+                        // Render semantic nodes or temporary clusters at the current zoom level.
+                        val occupiedLabelRects = ArrayList<RectF>()
+                        val screenCenters = renderItems.associate { item -> item to toScreen(item.center) }
+                        val showEdges = scale >= 0.82f && renderItems.none { it.isCluster }
+
+                        if (showEdges) {
+                            for (edge in visibleEdges) {
+                                val p1 = positions[edge.sourceId] ?: continue
+                                val p2 = positions[edge.targetId] ?: continue
+                                val start = toScreen(p1)
+                                val end = toScreen(p2)
+                                val projected = edge.contextNote == PROJECTED_TWO_HOP_MARKER
+                                val focusedEdge = focusedNodeId != null &&
+                                    (edge.sourceId == focusedNodeId || edge.targetId == focusedNodeId)
+                                val edgeAlpha = when {
+                                    focusedEdge -> 0.78f
+                                    focusedNodeId != null -> 0.06f
+                                    searchQueryActive &&
+                                        edge.sourceId in searchMatchIds && edge.targetId in searchMatchIds -> 0.68f
+                                    searchQueryActive -> 0.07f
+                                    projected -> 0.16f
+                                    else -> 0.27f
+                                }
+                                drawLine(
+                                    color = (if (focusedEdge || projected) primaryColor else outlineColor)
+                                        .copy(alpha = edgeAlpha),
+                                    start = start,
+                                    end = end,
+                                    strokeWidth = if (focusedEdge) 2.6f else 1.25f
+                                )
                             }
-                            val stroke = when {
-                                isSubBranchEdge -> (2.0f + edge.evidenceCount * 0.25f).coerceAtMost(3.6f)
-                                isProjected -> (1.0f + edge.evidenceCount * 0.20f).coerceAtMost(2.2f)
-                                else -> (1.2f + edge.evidenceCount * 0.25f).coerceAtMost(3.0f)
-                            }
-                            val edgeColor = when {
-                                isSubBranchEdge -> primaryColor
-                                isProjected -> primaryColor
-                                else -> outlineColor
-                            }
-                            drawLine(
-                                color = edgeColor.copy(alpha = alpha),
-                                start = toScreen(p1),
-                                end = toScreen(p2),
-                                strokeWidth = stroke
-                            )
                         }
 
-                        // 2. Draw nodes (circular images when available, colored badges otherwise)
-                        for (node in visibleNodes) {
-                            val base = positions[node.id] ?: continue
-                            val center = toScreen(base)
-                            if (center.x < -64f || center.x > size.width + 64f ||
-                                center.y < -64f || center.y > size.height + 64f
+                        for (item in renderItems) {
+                            val node = item.representative
+                            val center = screenCenters[item] ?: continue
+                            if (center.x < -80f || center.x > size.width + 80f ||
+                                center.y < -80f || center.y > size.height + 80f
                             ) continue
-
-                            val alpha = nodeAlpha(node.id)
-                            val isFocused = node.id == focusedNodeId
-                            val salience = nodeSalience[node.id] ?: 0.5f
-                            val radius = (14f + salience * 12f) * scale.coerceIn(0.70f, 1.75f) *
-                                (if (isFocused) 1.18f else 1f)
+                            val alpha = if (item.isCluster && searchQueryActive &&
+                                item.members.any { it.id in searchMatchIds }) 1f else nodeAlpha(node.id)
+                            val isFocused = !item.isCluster && node.id == focusedNodeId
+                            val salience = item.members.maxOfOrNull { nodeSalience[it.id] ?: 0.5f } ?: 0.5f
                             val nodeColor = constellationNodeColor(
                                 type = node.type,
                                 primaryColor = primaryColor,
@@ -736,132 +769,126 @@ private fun ConstellationGraphContainer(
                                 tertiaryColor = tertiaryColor
                             )
 
-                            // Soft halo for focused or salient nodes
+                            if (item.isCluster) {
+                                val radius = (17f + kotlin.math.min(item.members.size, 16) * 1.05f)
+                                    .coerceIn(20f, 31f)
+                                drawCircle(nodeColor.copy(alpha = 0.16f * alpha), radius + 5f, center)
+                                drawCircle(nodeColor.copy(alpha = alpha), radius, center)
+                                drawCircle(
+                                    surfaceColor.copy(alpha = 0.92f),
+                                    radius,
+                                    center,
+                                    style = Stroke(width = 1.5f)
+                                )
+                                initialPaint.textSize = initialTextSizePx * 0.95f
+                                initialPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+                                val yOffset = (initialPaint.descent() + initialPaint.ascent()) / 2f
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    item.members.size.toString(),
+                                    center.x,
+                                    center.y - yOffset,
+                                    initialPaint
+                                )
+                                continue
+                            }
+
+                            val radius = (14f + salience * 12f) * scale.coerceIn(0.70f, 1.75f) *
+                                (if (isFocused) 1.18f else 1f)
                             if (isFocused || alpha > 0.5f) {
                                 drawCircle(
-                                    color = nodeColor.copy(alpha = if (isFocused) 0.30f else 0.14f * alpha),
-                                    radius = radius + (if (isFocused) 8f else 4f),
-                                    center = center
+                                    nodeColor.copy(alpha = if (isFocused) 0.30f else 0.12f * alpha),
+                                    radius + (if (isFocused) 8f else 4f),
+                                    center
+                                )
+                            }
+                            drawCircle(nodeColor.copy(alpha = alpha), radius, center)
+                            drawCircle(
+                                surfaceColor.copy(alpha = alpha),
+                                radius,
+                                center,
+                                style = Stroke(width = if (isFocused) 3f else 1.5f)
+                            )
+
+                            val initial = node.label.firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+                            if (initial.isNotEmpty() && radius >= 12f) {
+                                initialPaint.textSize = initialTextSizePx
+                                initialPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+                                val yOffset = (initialPaint.descent() + initialPaint.ascent()) / 2f
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    initial,
+                                    center.x,
+                                    center.y - yOffset,
+                                    initialPaint
                                 )
                             }
 
-                            val bmp = nodeBitmaps[node.id]
-                            if (bmp != null && !bmp.isRecycled) {
-                                // Solid surface backing behind circular image
-                                drawCircle(
-                                    color = surfaceColor.copy(alpha = alpha),
-                                    radius = radius,
-                                    center = center
-                                )
-                                val native = drawContext.canvas.nativeCanvas
-                                native.save()
-                                clipPath.reset()
-                                clipPath.addCircle(center.x, center.y, radius, Path.Direction.CW)
-                                native.clipPath(clipPath)
-                                val bw = bmp.width
-                                val bh = bmp.height
-                                val side = minOf(bw, bh)
-                                val sx = (bw - side) / 2
-                                val sy = (bh - side) / 2
-                                srcRect.set(sx, sy, sx + side, sy + side)
-                                dstRect.set(center.x - radius, center.y - radius, center.x + radius, center.y + radius)
-                                bitmapPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-                                native.drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
-                                native.restore()
-
-                                // Colored ring border around circular photo
-                                drawCircle(
-                                    color = nodeColor.copy(alpha = alpha),
-                                    radius = radius,
-                                    center = center,
-                                    style = Stroke(width = if (isFocused) 3.4f else 2.0f)
-                                )
-                            } else {
-                                drawCircle(
-                                    color = nodeColor.copy(alpha = alpha),
-                                    radius = radius,
-                                    center = center
-                                )
-                                val initial = node.label.firstOrNull()?.uppercaseChar()?.toString().orEmpty()
-                                if (initial.isNotEmpty() && radius >= 12f) {
-                                    initialPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-                                    val yOffset = (initialPaint.descent() + initialPaint.ascent()) / 2f
-                                    drawContext.canvas.nativeCanvas.drawText(
-                                        initial,
-                                        center.x,
-                                        center.y - yOffset,
-                                        initialPaint
-                                    )
-                                }
-                            }
-
-                            // Obsidian-style label visibility: always show focused/matched/sub-branch labels,
-                            // fade secondary labels cleanly when zoomed out
                             val labelAlpha = when {
-                                isFocused || (hasFocus && node.id in subBranchNodeIds) -> 1f
+                                isFocused || (focusedNodeId != null && node.id in subBranchNodeIds) -> 1f
                                 searchQueryActive && node.id in searchMatchIds -> 1f
-                                hasFocus || searchQueryActive -> 0.14f
-                                scale < 0.78f && salience < 0.55f -> 0f
-                                else -> ((scale - 0.55f) / 0.45f).coerceIn(0.45f, 1f)
+                                focusedNodeId != null || searchQueryActive -> 0.14f
+                                scale < 0.88f && salience < 0.72f -> 0f
+                                scale < 0.88f -> 0.55f
+                                else -> ((scale - 0.72f) / 0.48f).coerceIn(0.30f, 1f)
                             }
                             if (labelAlpha > 0.05f) {
                                 val paint = if (isFocused) focusedLabelPaint else labelPaint
-                                paint.alpha = (labelAlpha * 255f).toInt().coerceIn(0, 255)
-                                val label = if (node.label.length > 16) node.label.take(15) + "…" else node.label
-                                drawContext.canvas.nativeCanvas.drawText(
-                                    label,
-                                    center.x,
-                                    center.y + radius + labelTextSizePx + 5f,
-                                    paint
+                                val label = if (node.label.length > 18) node.label.take(17) + "…" else node.label
+                                val textWidth = paint.measureText(label)
+                                val baseline = center.y + radius + labelTextSizePx + 5f
+                                val labelRect = RectF(
+                                    center.x - textWidth / 2f - 4f,
+                                    baseline - paint.textSize - 2f,
+                                    center.x + textWidth / 2f + 4f,
+                                    baseline + 4f
                                 )
+                                val overlapsLabel = occupiedLabelRects.any { RectF.intersects(it, labelRect) }
+                                val overlapsAnotherNode = renderItems.any { other ->
+                                    if (other === item || other.isCluster) return@any false
+                                    val otherCenter = screenCenters[other] ?: return@any false
+                                    val closestX = labelRect.left.coerceIn(otherCenter.x - 25f, otherCenter.x + 25f)
+                                    val closestY = labelRect.top.coerceIn(otherCenter.y - 25f, otherCenter.y + 25f)
+                                    hypot(closestX - otherCenter.x, closestY - otherCenter.y) < 25f
+                                }
+                                if (!overlapsLabel && !overlapsAnotherNode &&
+                                    labelRect.left >= 2f && labelRect.right <= size.width - 2f
+                                ) {
+                                    paint.alpha = (labelAlpha * 255f).toInt().coerceIn(0, 255)
+                                    drawContext.canvas.nativeCanvas.drawText(label, center.x, baseline, paint)
+                                    occupiedLabelRects.add(labelRect)
+                                }
                             }
                         }
                     }
                 }
 
-                // Floating Zoom In (+) / Zoom Out (−) controls matching PhotoMapViewContainer
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = 12.dp)
+                // Icon-only overlay: the graph container is the sole rounded surface.
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(2.dp)
+                    IconButton(
+                        onClick = onToggleExpanded,
+                        modifier = Modifier.size(36.dp).testTag("constellation_graph_expand_button")
                     ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Default.ChevronRight else Icons.Default.ChevronRight,
+                            contentDescription = if (isExpanded) "Restore graph panel" else "Expand graph panel",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(21.dp).rotate(if (isExpanded) -90f else 90f)
+                        )
+                    }
+                    if (!isCompact) {
                         IconButton(
                             onClick = onZoomIn,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("constellation_zoom_in_button")
+                            modifier = Modifier.size(36.dp).testTag("constellation_zoom_in_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Zoom in",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.Add, contentDescription = "Zoom in", tint = MaterialTheme.colorScheme.onSurface)
                         }
-                        HorizontalDivider(
-                            modifier = Modifier.width(22.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        )
                         IconButton(
                             onClick = onZoomOut,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("constellation_zoom_out_button")
+                            modifier = Modifier.size(36.dp).testTag("constellation_zoom_out_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Remove,
-                                contentDescription = "Zoom out",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.Remove, contentDescription = "Zoom out", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -887,6 +914,8 @@ private fun ConstellationDetailsCard(
     nodeDegrees: Map<String, Int>,
     nodePreviewUris: Map<String, List<String>>,
     mediaByUri: Map<String, MediaItem>,
+    isExpanded: Boolean,
+    onToggleExpanded: () -> Unit,
     onSelectSubBranchNode: (KnowledgeNode) -> Unit,
     onClearFocus: () -> Unit,
     onNodeTap: (KnowledgeNode) -> Unit,
@@ -1014,6 +1043,17 @@ private fun ConstellationDetailsCard(
                             )
                         }
                     }
+                }
+                IconButton(
+                    onClick = onToggleExpanded,
+                    modifier = Modifier.size(34.dp).testTag("constellation_drawer_expand_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = if (isExpanded) "Restore details drawer" else "Expand details drawer",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.rotate(if (isExpanded) -90f else 90f)
+                    )
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1353,13 +1393,13 @@ private fun computeConstellationPositions(
     val cy = height / 2f
     if (nodes.size == 1) return mapOf(nodes.first().id to Offset(cx, cy))
 
-    val padX = (width * 0.12f).coerceAtLeast(36f)
-    val padY = (height * 0.14f).coerceAtLeast(36f)
-    val usableW = (width - padX * 2f).coerceAtLeast(100f)
-    val usableH = (height - padY * 2f).coerceAtLeast(100f)
+    val usableW = (width * 0.76f).coerceAtLeast(120f)
+    val usableH = (height * 0.76f).coerceAtLeast(120f)
+    val initialRadius = minOf(usableW, usableH) * 0.46f
     val n = nodes.size
 
-    // Deterministic golden-angle initial placement so layout is stable across recompositions
+    // Deterministic radial golden-angle initial placement so the constellation forms an
+    // organic cloud rather than snapping to a hard rectangular boundary.
     val xs = FloatArray(n)
     val ys = FloatArray(n)
     val idToIdx = HashMap<String, Int>(n)
@@ -1372,8 +1412,8 @@ private fun computeConstellationPositions(
         } else {
             val frac = sqrt(i.toFloat() / n.toFloat())
             val angle = i * goldenAngle
-            xs[i] = cx + (cos(angle) * usableW * 0.42f * frac).toFloat()
-            ys[i] = cy + (sin(angle) * usableH * 0.42f * frac).toFloat()
+            xs[i] = cx + (cos(angle) * initialRadius * frac).toFloat()
+            ys[i] = cy + (sin(angle) * initialRadius * frac).toFloat()
         }
     }
 
@@ -1426,14 +1466,15 @@ private fun computeConstellationPositions(
             dyArr[v] += fy
         }
 
-        // Gentle gravity toward center so disconnected components stay framed
+        // Gentle central gravity keeps disconnected components cohesive without
+        // clamping outer nodes into a hard rectangular box.
         for (i in 0 until n) {
-            dxArr[i] += (cx - xs[i]) * 0.08f
-            dyArr[i] += (cy - ys[i]) * 0.08f
+            dxArr[i] += (cx - xs[i]) * 0.12f
+            dyArr[i] += (cy - ys[i]) * 0.12f
             val disp = hypot(dxArr[i], dyArr[i]).coerceAtLeast(0.001f)
             val step = minOf(disp, temp)
-            xs[i] = (xs[i] + (dxArr[i] / disp) * step).coerceIn(padX, width - padX)
-            ys[i] = (ys[i] + (dyArr[i] / disp) * step).coerceIn(padY, height - padY)
+            xs[i] += (dxArr[i] / disp) * step
+            ys[i] += (dyArr[i] / disp) * step
         }
         temp *= 0.94f
     }

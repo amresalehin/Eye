@@ -118,6 +118,11 @@ fun GalleryViewerHost(
                 }
                 viewModel.navigation.openPerson(personId)
             },
+            onKeepOnlyStackPhoto = { others ->
+                if (others.isNotEmpty()) {
+                    actions.moveToDeviceTrash(others)
+                }
+            },
             transitionProgress = viewerTransitionProgress
     )
 }

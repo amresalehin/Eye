@@ -260,7 +260,6 @@ fun HomeScreen(
     val unstackedStackIds by homePrefsRepo.unstackedStackIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val stackTopPicks by homePrefsRepo.stackTopPicks.collectAsStateWithLifecycle(initialValue = emptyMap())
     val favouritesSet by homePrefsRepo.favourites.collectAsStateWithLifecycle(initialValue = emptySet())
-    var activePhotoStack by remember { mutableStateOf<com.amresalehin.emregallery.data.PhotoStack?>(null) }
 
     var pinchGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
     var pinchLiveScale by remember { mutableFloatStateOf(1f) }
@@ -396,7 +395,7 @@ fun HomeScreen(
     remember(
         persistentGridState,
         isCollectionMediaView,
-        collectionDisplayMedia,
+        effectiveDisplayMedia,
         sortOrder,
         groupBy,
         folderSortOrder,
@@ -406,8 +405,8 @@ fun HomeScreen(
     ) {
         if (isCollectionMediaView &&
             !persistentGridState.hasPreviouslyPublishedMedia.value &&
-            collectionDisplayMedia.isNotEmpty() &&
-            collectionDisplayMedia.size <= 300
+            effectiveDisplayMedia.isNotEmpty() &&
+            effectiveDisplayMedia.size <= 300
         ) {
             val grouped = buildHomeGroupedData(effectiveDisplayMedia, sortOrder, groupBy, folderSortOrder, randomSeed)
             val useListView = collectionListView
@@ -619,7 +618,7 @@ fun HomeScreen(
         gridData = completedGrid
         if (grouped.sortedMedia.isNotEmpty()) hasPreviouslyPublishedMedia = true
         completedGridInputs = HomeGridBuildInputs(
-            mediaItems = collectionDisplayMedia,
+            mediaItems = effectiveDisplayMedia,
             sortOrder = sortOrder,
             groupBy = groupBy,
             folderSortOrder = folderSortOrder,
@@ -639,6 +638,15 @@ fun HomeScreen(
     }
     val sortedMedia = gridData.sortedMedia
     val viewerOrderedMedia = gridData.viewerOrderedMedia
+    val expandedViewerMedia = remember(viewerOrderedMedia, stackProjection) {
+        if (stackProjection.stackByTopUri.isEmpty()) {
+            viewerOrderedMedia
+        } else {
+            viewerOrderedMedia.flatMap { mediaItem ->
+                stackProjection.stackByTopUri[mediaItem.uri]?.items ?: listOf(mediaItem)
+            }
+        }
+    }
     val groupedRows = gridData.groupedRows
 
     SideEffect {
@@ -649,7 +657,7 @@ fun HomeScreen(
                 when {
                     item.uri in selectedUris -> onSelectionChange(selectedUris - item.uri)
                     selectionMode -> onSelectionChange(selectedUris + item.uri)
-                    else -> onOpen(item, viewerOrderedMedia)
+                    else -> onOpen(item, expandedViewerMedia)
                 }
             },
             orderedMedia = viewerOrderedMedia
@@ -1323,7 +1331,7 @@ fun HomeScreen(
                                     if (selectionMode) {
                                         onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
                                     } else {
-                                        onOpen(item, viewerOrderedMedia)
+                                        onOpen(item, expandedViewerMedia)
                                     }
                                 },
                                 onLongClick = { onSelectionChange(selectedUris + item.uri) }
@@ -1352,12 +1360,7 @@ fun HomeScreen(
                                         if (selectionMode) {
                                             onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
                                         } else {
-                                            val stack = stackProjection.stackByTopUri[item.uri]
-                                            if (stack != null && stack.count > 1) {
-                                                activePhotoStack = stack
-                                            } else {
-                                                onOpen(item, viewerOrderedMedia)
-                                            }
+                                            onOpen(item, expandedViewerMedia)
                                         }
                                     }
                                 )
@@ -1375,12 +1378,7 @@ fun HomeScreen(
                                         if (selectionMode) {
                                             onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
                                         } else {
-                                            val stack = stackProjection.stackByTopUri[item.uri]
-                                            if (stack != null && stack.count > 1) {
-                                                activePhotoStack = stack
-                                            } else {
-                                                onOpen(item, viewerOrderedMedia)
-                                            }
+                                            onOpen(item, expandedViewerMedia)
                                         }
                                     }
                                 )
@@ -1502,22 +1500,6 @@ fun HomeScreen(
                 )
             }
         }
-    }
-
-    activePhotoStack?.let { currentStack ->
-        val liveStack = stackProjection.stackByTopUri.values.firstOrNull { it.id == currentStack.id } ?: currentStack
-        PhotoStackSheet(
-            stack = liveStack,
-            onDismiss = { activePhotoStack = null },
-            onOpenInViewer = { item, stackItems -> onOpen(item, stackItems) },
-            onSetTopPick = { stackId, mediaUri ->
-                homeScope.launch { homePrefsRepo.setPhotoStackTopPick(stackId, mediaUri) }
-            },
-            onKeepOnlyTopPick = { urisToBin -> onMoveToBin(urisToBin) },
-            onUnstack = { stackId ->
-                homeScope.launch { homePrefsRepo.unstackPhotoStack(stackId) }
-            }
-        )
     }
 
     if (isCollectionMediaView && showCollectionViewOptions) {

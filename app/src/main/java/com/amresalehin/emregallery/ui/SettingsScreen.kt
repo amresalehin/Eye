@@ -62,7 +62,6 @@ fun SettingsScreen(
         FuzzySearchMatcher.matches("Sidecar", query) ||
         FuzzySearchMatcher.matches("GPS", query)
 
-    var showMetadataSettingsDialog by remember { mutableStateOf(false) }
 
     val entries = listOf(
         "Theme" to Icons.Default.Palette,
@@ -259,13 +258,7 @@ fun SettingsScreen(
                     }
                 } else {
                     ElevatedCard(
-                        onClick = {
-                            if (label == "Metadata & Sidecars") {
-                                showMetadataSettingsDialog = true
-                            } else {
-                                onSettings(label)
-                            }
-                        },
+                        onClick = { onSettings(label) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_tile_${label.lowercase().replace(" ", "_")}"),
@@ -378,7 +371,4 @@ fun SettingsScreen(
         }
     }
 
-    if (showMetadataSettingsDialog) {
-        MetadataSettingsDialog(onDismiss = { showMetadataSettingsDialog = false })
-    }
 }

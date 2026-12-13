@@ -51,135 +51,140 @@ fun ViewerNoteCard(
         draftNote = loaded
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Text(
+                text = "Note",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (!isEditing && savedNote.isNotBlank()) {
+                IconButton(
+                    onClick = {
+                        draftNote = savedNote
+                        isEditing = true
+                    },
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Notes,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit note",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = "Note",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (!isEditing) {
-                    TextButton(
-                        onClick = {
-                            draftNote = savedNote
-                            isEditing = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (savedNote.isBlank()) Icons.Default.Add else Icons.Default.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (savedNote.isBlank()) "Add note" else "Edit")
-                    }
                 }
             }
+        }
 
-            if (isEditing) {
-                OutlinedTextField(
-                    value = draftNote,
-                    onValueChange = { draftNote = it },
-                    placeholder = { Text("Write a note about this media…") },
-                    minLines = 2,
-                    maxLines = 6,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
+        if (isEditing) {
+            DetailCard {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (savedNote.isNotBlank()) {
-                        TextButton(
-                            onClick = {
-                                scope.launch(Dispatchers.IO) {
-                                    noteStore.saveNote(item.uri, "")
+                    OutlinedTextField(
+                        value = draftNote,
+                        onValueChange = { draftNote = it },
+                        placeholder = { Text("Write a note about this media…") },
+                        minLines = 2,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (savedNote.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        noteStore.saveNote(item.uri, "")
+                                    }
+                                    savedNote = ""
+                                    draftNote = ""
+                                    isEditing = false
                                 }
-                                savedNote = ""
-                                draftNote = ""
+                            ) {
+                                Text("Clear", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        TextButton(onClick = {
+                            draftNote = savedNote
+                            isEditing = false
+                        }) {
+                            Text("Cancel")
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                val trimmed = draftNote.trim()
+                                scope.launch(Dispatchers.IO) {
+                                    noteStore.saveNote(item.uri, trimmed)
+                                }
+                                savedNote = trimmed
+                                draftNote = trimmed
                                 isEditing = false
                             }
                         ) {
-                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save")
                         }
-                    }
-                    TextButton(onClick = {
-                        draftNote = savedNote
-                        isEditing = false
-                    }) {
-                        Text("Cancel")
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            val trimmed = draftNote.trim()
-                            scope.launch(Dispatchers.IO) {
-                                noteStore.saveNote(item.uri, trimmed)
-                            }
-                            savedNote = trimmed
-                            draftNote = trimmed
-                            isEditing = false
-                        }
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Save")
                     }
                 }
-            } else if (savedNote.isNotBlank()) {
+            }
+        } else if (savedNote.isNotBlank()) {
+            DetailCard(
+                onClick = {
+                    draftNote = savedNote
+                    isEditing = true
+                }
+            ) {
                 Text(
                     text = savedNote,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            draftNote = savedNote
-                            isEditing = true
-                        }
+                    modifier = Modifier.fillMaxWidth()
                 )
-            } else {
-                Text(
-                    text = "Tap to add a searchable note to this ${if (item.isVideo) "video" else "photo"}.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            draftNote = ""
-                            isEditing = true
-                        }
-                )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                modifier = Modifier.clickable {
+                    draftNote = ""
+                    isEditing = true
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Add note",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
@@ -204,50 +209,32 @@ fun ViewerMajorColorsCard(
     val swatches = palette?.swatches.orEmpty()
     if (swatches.isEmpty()) return
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Palette,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Major colours",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (copiedHex != null) {
-                    Text(
-                        text = "Copied $copiedHex",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+            Text(
+                text = "Major Colours",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (copiedHex != null) {
+                Text(
+                    text = "Copied $copiedHex",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
             }
+        }
 
+        DetailCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -311,114 +298,160 @@ fun ViewerSimilarImagesCard(
     var hasSearched by remember(item.uri) { mutableStateOf(false) }
     var matches by remember(item.uri) { mutableStateOf<List<SimilarMediaMatch>>(emptyList()) }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = modifier.fillMaxWidth()
+    val runSearch: () -> Unit = {
+        if (!isSearching) {
+            isSearching = true
+            scope.launch {
+                val allMedia = withContext(Dispatchers.IO) {
+                    runCatching { MediaRepository(context.contentResolver).loadMedia() }
+                        .getOrDefault(emptyList())
+                }
+                matches = SimilarMediaFinder.findSimilar(
+                    context = context.applicationContext,
+                    target = item,
+                    candidates = allMedia
+                )
+                hasSearched = true
+                isSearching = false
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Text(
+                text = "Similar Images",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (hasSearched && !isSearching) {
+                IconButton(
+                    onClick = runSearch,
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.TravelExplore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh similar images",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = "Similar images",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
-                FilledTonalButton(
-                    enabled = !isSearching,
-                    onClick = {
-                        isSearching = true
-                        scope.launch {
-                            val allMedia = withContext(Dispatchers.IO) {
-                                runCatching { MediaRepository(context.contentResolver).loadMedia() }
-                                    .getOrDefault(emptyList())
-                            }
-                            matches = SimilarMediaFinder.findSimilar(
-                                context = context.applicationContext,
-                                target = item,
-                                candidates = allMedia
-                            )
-                            hasSearched = true
-                            isSearching = false
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    if (isSearching) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Searching…")
-                    } else {
-                        Text(if (hasSearched) "Refresh" else "Find similar")
+            }
+        }
+
+        when {
+            isSearching -> {
+                DetailCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Searching similar images…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            if (hasSearched && matches.isEmpty()) {
-                Text(
-                    text = "No visually similar photos found in your library.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (matches.isNotEmpty()) {
-                val methodLabel = matches.firstOrNull()?.method ?: "Visual"
-                Text(
-                    text = "${matches.size} matches · $methodLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+            !hasSearched -> {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                    modifier = Modifier.clickable(onClick = runSearch)
                 ) {
-                    items(matches, key = { it.item.uri }) { match ->
-                        Box(
-                            modifier = Modifier
-                                .size(82.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenRelatedMedia?.invoke(match.item.uri) }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Find similar",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            matches.isEmpty() -> {
+                DetailCard {
+                    Text(
+                        text = "No visually similar photos found in your library.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            else -> {
+                DetailCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val methodLabel = matches.firstOrNull()?.method ?: "Visual"
+                        Text(
+                            text = "${matches.size} matches · $methodLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            AsyncImage(
-                                model = ThumbnailUtils.buildThumbnailRequest(context, match.item.uri, 180, 180),
-                                contentDescription = match.item.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.Black.copy(alpha = 0.62f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(4.dp)
-                            ) {
-                                Text(
-                                    text = "${(match.similarity * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
+                            items(matches, key = { it.item.uri }) { match ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(82.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onOpenRelatedMedia?.invoke(match.item.uri) }
+                                ) {
+                                    AsyncImage(
+                                        model = ThumbnailUtils.buildThumbnailRequest(context, match.item.uri, 180, 180),
+                                        contentDescription = match.item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.Black.copy(alpha = 0.62f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${(match.similarity * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

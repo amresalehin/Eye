@@ -489,6 +489,7 @@ class GalleryNavigationController {
             Destination.AI_SETTINGS,
             Destination.BACKUP_RESTORE,
             Destination.STORAGE_DATA,
+            Destination.METADATA_SETTINGS,
             Destination.ABOUT
         )
     }

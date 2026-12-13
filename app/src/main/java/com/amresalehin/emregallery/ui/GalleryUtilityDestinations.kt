@@ -49,6 +49,7 @@ fun GalleryUtilityDestinationHost(
                         "AI & API Key" -> viewModel.navigation.navigateTo(Destination.AI_SETTINGS)
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
+                        "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
                         "Storage & Clear Data" -> viewModel.navigation.navigateTo(Destination.STORAGE_DATA)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)
                         "View Options" -> viewModel.navigation.navigateTo(Destination.VIEW_OPTIONS)
@@ -161,6 +162,7 @@ fun GalleryUtilityDestinationHost(
             onBack = onBack,
             onMetadataCachesCleared = { viewModel.refreshMedia(userInitiated = false) }
         )
+        Destination.METADATA_SETTINGS -> MetadataSettingsScreen(onBack = onBack)
         Destination.ABOUT -> AboutScreen(onBack = onBack)
 
         Destination.MEDIA_INBOX -> MediaInboxScreen(

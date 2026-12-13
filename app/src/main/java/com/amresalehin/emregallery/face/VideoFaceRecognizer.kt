@@ -365,7 +365,8 @@ object VideoFaceRecognizer {
         provenance: EmbeddingProvenance,
         maxDistance: Float,
         mediaContext: MediaRecognitionContext? = null,
-        useRawObservations: Boolean = false
+        useRawObservations: Boolean = false,
+        replaceExisting: Boolean = false
     ): List<VideoFaceTrack> {
         val parsedUri = Uri.parse(videoUri)
         val sampledFrames = sampleFramesWithDetections(
@@ -381,7 +382,8 @@ object VideoFaceRecognizer {
             provenance = provenance,
             maxDistance = maxDistance,
             mediaContext = mediaContext,
-            useRawObservations = useRawObservations
+            useRawObservations = useRawObservations,
+            replaceExisting = replaceExisting
         )
     }
 
@@ -395,7 +397,8 @@ object VideoFaceRecognizer {
         provenance: EmbeddingProvenance,
         maxDistance: Float,
         mediaContext: MediaRecognitionContext? = null,
-        useRawObservations: Boolean = false
+        useRawObservations: Boolean = false,
+        replaceExisting: Boolean = false
     ): List<VideoFaceTrack> {
         val tracks = VideoFaceTracker.buildTracks(
             mediaUri = mediaUri,
@@ -437,7 +440,8 @@ object VideoFaceRecognizer {
                     quality = track.bestQuality,
                     provenance = provenance,
                     qualityMetrics = track.bestQualityMetrics,
-                    mediaContext = mediaContext?.copy(isVideo = true)
+                    mediaContext = mediaContext?.copy(isVideo = true),
+                    replaceExisting = replaceExisting
                 )
                 personId = store.facesForMedia(mediaUri, provenance.engineId)
                     .firstOrNull { it.faceIndex == track.trackIndex }

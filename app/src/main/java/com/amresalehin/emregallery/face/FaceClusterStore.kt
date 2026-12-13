@@ -9,6 +9,7 @@ import android.net.Uri
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -147,7 +148,8 @@ data class RestorablePersonRecord(
     val aliases: String,
     val birthday: String,
     val engineId: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val coverFaceIndex: Int? = null
 )
 
 data class MergeUndoSnapshot(
@@ -302,10 +304,28 @@ class FaceClusterStore(context: Context) :
         val version: Long
     )
 
+    private data class CachedNamedPrototypesEntry(
+        val prototypes: List<NamedPersonPrototype>,
+        val version: Long
+    )
+
+    private data class CachedDuplicateSuggestionsEntry(
+        val suggestions: List<DuplicatePersonSuggestion>,
+        val version: Long
+    )
+
+    private data class AffectedClusterKey(
+        val clusterId: String,
+        val engineId: String,
+        val modelVersion: String
+    )
+
     private val summaryCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedSummariesEntry>()
     private val peopleScreenCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedPeopleScreenSnapshot>()
     private val rawMediaIndexCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedRawMediaIndexEntry>()
     private val mediaFacesCache = java.util.concurrent.ConcurrentHashMap<String, CachedMediaFacesEntry>()
+    private val namedPrototypesCacheByEngine = java.util.concurrent.ConcurrentHashMap<String, CachedNamedPrototypesEntry>()
+    private val duplicateSuggestionsCache = java.util.concurrent.ConcurrentHashMap<String, CachedDuplicateSuggestionsEntry>()
     private val coversEnsuredVersionByEngine = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun clearPeopleMemoryCache() {
@@ -313,6 +333,8 @@ class FaceClusterStore(context: Context) :
         peopleScreenCacheByEngine.clear()
         rawMediaIndexCacheByEngine.clear()
         mediaFacesCache.clear()
+        namedPrototypesCacheByEngine.clear()
+        duplicateSuggestionsCache.clear()
         coversEnsuredVersionByEngine.clear()
     }
 
@@ -548,12 +570,25 @@ class FaceClusterStore(context: Context) :
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val affectedClusters = collectAffectedClustersForQuery(
+                db = db,
+                whereClause = "media_uri=? AND engine_id=? AND cluster_id IS NOT NULL",
+                whereArgs = arrayOf(mediaUri, engineId)
+            )
             db.delete("faces", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
             db.delete("indexed_media", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
             db.delete("review_suggestions", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
             db.delete("face_metrics_v2", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
             db.delete("pet_detections", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
             db.delete("video_face_tracks", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
+            val clearCover = ContentValues().apply {
+                putNull("cover_media_uri")
+                putNull("cover_face_id")
+                putNull("cover_face_index")
+                put("updated_at", System.currentTimeMillis())
+            }
+            db.update("people", clearCover, "cover_media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
+            reconcileAfterFaceDeletion(db, affectedClusters, setOf(engineId))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -789,7 +824,8 @@ class FaceClusterStore(context: Context) :
         quality: Float = 1.0f,
         provenance: EmbeddingProvenance = EmbeddingProvenance.BUFFALO_L,
         qualityMetrics: FaceQualityMetrics? = null,
-        mediaContext: MediaRecognitionContext? = null
+        mediaContext: MediaRecognitionContext? = null,
+        replaceExisting: Boolean = false
     ): String {
         require(rawEmbedding.isNotEmpty()) { "Face embedding cannot be empty." }
         require(rawEmbedding.size == provenance.dimension) {
@@ -799,25 +835,40 @@ class FaceClusterStore(context: Context) :
         val faceId = "${provenance.engineId}#${mediaUri}#${faceIndex}"
         val db = writableDatabase
 
-        // 1. Check if observation already processed for this engine with current model version
+        // 1. Check if observation already processed for this engine with current model version.
+        // On forced same-model rescans (replaceExisting = true), overwrite the stored face with
+        // fresh detection/embedding data and recompute its cluster centroid cleanly.
         var priorClusterId: String? = null
         var priorPersonId: String? = null
+        var priorModelVersion: String? = null
         val existingRow = db.rawQuery(
             "SELECT cluster_id, person_id, model_version FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
             arrayOf(mediaUri, faceIndex.toString(), provenance.engineId)
         ).use { cursor ->
             if (cursor.moveToFirst()) {
-                val cId = cursor.getString(0)
+                val cId = if (cursor.isNull(0)) null else cursor.getString(0)
                 val pId = if (cursor.isNull(1)) null else cursor.getString(1)
-                val mVer = cursor.getString(2)
+                val mVer = if (cursor.isNull(2)) null else cursor.getString(2)
                 Triple(cId, pId, mVer)
             } else null
         }
+        val isReplacingExisting = existingRow != null
         if (existingRow != null) {
-            priorClusterId = existingRow.first
+            val existingClusterId = existingRow.first
+            priorClusterId = existingClusterId
             priorPersonId = existingRow.second
-            if (existingRow.third == provenance.modelVersion) {
-                return existingRow.first
+            priorModelVersion = existingRow.third
+            if (!replaceExisting && priorModelVersion == provenance.modelVersion && !existingClusterId.isNullOrBlank()) {
+                return existingClusterId
+            }
+            if (!existingClusterId.isNullOrBlank()) {
+                val clusterStillExists = db.rawQuery(
+                    "SELECT 1 FROM clusters WHERE id=? LIMIT 1",
+                    arrayOf(existingClusterId)
+                ).use { it.moveToFirst() }
+                if (!clusterStillExists) {
+                    priorClusterId = null
+                }
             }
         }
 
@@ -992,7 +1043,22 @@ class FaceClusterStore(context: Context) :
             )
             saveFaceMetrics(db, mediaUri, faceIndex, provenance.engineId, metrics)
 
-            updateCentroidIncremental(db, assignedClusterId, embedding, provenance.engineId, provenance.modelVersion)
+            if (isReplacingExisting) {
+                // Replacement overwrites an existing face row; recompute the exact mean centroid
+                // and face_count rather than double-counting with updateCentroidIncremental.
+                recomputeCentroid(db, assignedClusterId, provenance.engineId, provenance.modelVersion)
+                val prevClusterId = priorClusterId
+                if (!prevClusterId.isNullOrBlank() && prevClusterId != assignedClusterId) {
+                    recomputeCentroid(
+                        db,
+                        prevClusterId,
+                        provenance.engineId,
+                        priorModelVersion?.takeIf { it.isNotBlank() } ?: provenance.modelVersion
+                    )
+                }
+            } else {
+                updateCentroidIncremental(db, assignedClusterId, embedding, provenance.engineId, provenance.modelVersion)
+            }
             db.setTransactionSuccessful()
             return assignedClusterId
         } finally {
@@ -1406,6 +1472,21 @@ class FaceClusterStore(context: Context) :
             if (oldClusterId != null) {
                 recomputeCentroid(db, oldClusterId, engineId, modelVersion)
             }
+            if (!oldPersonId.isNullOrBlank()) {
+                val clearCover = ContentValues().apply {
+                    putNull("cover_face_id")
+                    putNull("cover_media_uri")
+                    putNull("cover_face_index")
+                    put("updated_at", now)
+                }
+                db.update(
+                    "people",
+                    clearCover,
+                    "id=? AND (cover_face_id=? OR cover_media_uri=?)",
+                    arrayOf(oldPersonId, faceId, mediaUri)
+                )
+            }
+            pruneEmptyAutoPeople(db, engineId)
 
             db.setTransactionSuccessful()
             return true
@@ -1832,16 +1913,66 @@ class FaceClusterStore(context: Context) :
     }
 
     /**
+     * Lightweight count of unidentified faces (unassigned or belonging to unnamed, non-hidden groups).
+     * Never reads or deserializes embedding BLOBs.
+     */
+    fun countUnknownFaces(
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        availableUris: Set<String>? = null
+    ): Int {
+        if (availableUris == null) {
+            return readableDatabase.rawQuery(
+                """SELECT COUNT(*)
+                   FROM faces f
+                   LEFT JOIN people p ON f.person_id = p.id
+                   WHERE f.engine_id = ?
+                     AND (
+                         f.person_id IS NULL
+                         OR (
+                             COALESCE(p.is_hidden, 0) = 0
+                             AND (COALESCE(TRIM(p.name), '') = '' OR LOWER(TRIM(p.name)) = 'unknown')
+                         )
+                     )""".trimIndent(),
+                arrayOf(engineId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+        }
+        if (availableUris.isEmpty()) return 0
+        var count = 0
+        readableDatabase.rawQuery(
+            """SELECT f.media_uri
+               FROM faces f
+               LEFT JOIN people p ON f.person_id = p.id
+               WHERE f.engine_id = ?
+                 AND (
+                     f.person_id IS NULL
+                     OR (
+                         COALESCE(p.is_hidden, 0) = 0
+                         AND (COALESCE(TRIM(p.name), '') = '' OR LOWER(TRIM(p.name)) = 'unknown')
+                     )
+                 )""".trimIndent(),
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0) ?: continue
+                if (uri in availableUris) count++
+            }
+        }
+        return count
+    }
+
+    /**
      * Returns all unidentified faces (unassigned or belonging to unnamed, non-hidden groups)
      * for the dedicated Unknown Faces collection.
      */
     fun getUnknownFaces(
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
-        availableUris: Set<String>? = null
+        availableUris: Set<String>? = null,
+        includeEmbeddings: Boolean = true
     ): List<StoredFace> {
         val result = mutableListOf<StoredFace>()
+        val embeddingColumn = if (includeEmbeddings) "f.embedding" else "NULL"
         readableDatabase.rawQuery(
-            """SELECT f.media_uri, f.face_index, f.cluster_id, f.embedding, f.person_id,
+            """SELECT f.media_uri, f.face_index, f.cluster_id, $embeddingColumn, f.person_id,
                       f.box_left, f.box_top, f.box_right, f.box_bottom, f.detection_confidence,
                       f.quality_score, f.engine_id, f.model_version
                FROM faces f
@@ -1860,11 +1991,12 @@ class FaceClusterStore(context: Context) :
             while (cursor.moveToNext()) {
                 val uri = cursor.getString(0)
                 if (availableUris != null && uri !in availableUris) continue
+                val emb = if (includeEmbeddings && !cursor.isNull(3)) bytesToFloats(cursor.getBlob(3)) else FloatArray(0)
                 result += StoredFace(
                     mediaUri = uri,
                     faceIndex = cursor.getInt(1),
                     clusterId = cursor.getString(2).orEmpty(),
-                    embedding = bytesToFloats(cursor.getBlob(3)),
+                    embedding = emb,
                     personId = if (cursor.isNull(4)) null else cursor.getString(4),
                     boxLeft = cursor.getFloat(5),
                     boxTop = cursor.getFloat(6),
@@ -1987,6 +2119,7 @@ class FaceClusterStore(context: Context) :
             """engine_id=? AND COALESCE(TRIM(name), '')='' AND is_hidden=0
                AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.engine_id=people.engine_id AND f.person_id=people.id)
                AND NOT EXISTS (SELECT 1 FROM clusters c WHERE c.engine_id=people.engine_id AND c.person_id=people.id)
+               AND NOT EXISTS (SELECT 1 FROM pet_detections pd WHERE pd.engine_id=people.engine_id AND pd.person_id=people.id)
                AND NOT EXISTS (SELECT 1 FROM face_feedback fb WHERE fb.engine_id=people.engine_id
                    AND (fb.source_id=people.id OR fb.target_id=people.id))""".trimIndent(),
             arrayOf(engineId))
@@ -2252,14 +2385,19 @@ class FaceClusterStore(context: Context) :
         return out
     }
 
-    fun facesForCluster(clusterOrPersonId: String, engineId: String? = null): List<StoredFace> {
+    fun facesForCluster(
+        clusterOrPersonId: String,
+        engineId: String? = null,
+        includeEmbeddings: Boolean = true
+    ): List<StoredFace> {
         val result = mutableListOf<StoredFace>()
         val engineClause = if (engineId != null) "AND engine_id=?" else ""
         val args = if (engineId != null) arrayOf(clusterOrPersonId, clusterOrPersonId, engineId)
             else arrayOf(clusterOrPersonId, clusterOrPersonId)
+        val embeddingColumn = if (includeEmbeddings) "embedding" else "NULL"
 
         readableDatabase.rawQuery(
-            """SELECT media_uri, face_index, cluster_id, embedding, person_id,
+            """SELECT media_uri, face_index, cluster_id, $embeddingColumn, person_id,
                       box_left, box_top, box_right, box_bottom, detection_confidence,
                       quality_score, engine_id, model_version
                FROM faces
@@ -2267,11 +2405,12 @@ class FaceClusterStore(context: Context) :
             args
         ).use { cursor ->
             while (cursor.moveToNext()) {
+                val emb = if (includeEmbeddings && !cursor.isNull(3)) bytesToFloats(cursor.getBlob(3)) else FloatArray(0)
                 result += StoredFace(
                     mediaUri = cursor.getString(0),
                     faceIndex = cursor.getInt(1),
                     clusterId = cursor.getString(2).orEmpty(),
-                    embedding = bytesToFloats(cursor.getBlob(3)),
+                    embedding = emb,
                     personId = if (cursor.isNull(4)) null else cursor.getString(4),
                     boxLeft = cursor.getFloat(5),
                     boxTop = cursor.getFloat(6),
@@ -2388,14 +2527,82 @@ class FaceClusterStore(context: Context) :
         }
     }
 
+    private fun collectAffectedClustersForQuery(
+        db: SQLiteDatabase,
+        whereClause: String,
+        whereArgs: Array<String>
+    ): MutableSet<AffectedClusterKey> {
+        val affected = LinkedHashSet<AffectedClusterKey>()
+        db.rawQuery(
+            "SELECT DISTINCT cluster_id, engine_id, model_version FROM faces WHERE $whereClause",
+            whereArgs
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val cId = if (cursor.isNull(0)) null else cursor.getString(0)
+                val engId = if (cursor.isNull(1)) null else cursor.getString(1)
+                val mv = if (cursor.isNull(2)) null else cursor.getString(2)
+                if (!cId.isNullOrBlank() && !engId.isNullOrBlank() && !mv.isNullOrBlank()) {
+                    affected += AffectedClusterKey(cId, engId, mv)
+                }
+            }
+        }
+        return affected
+    }
+
+    private fun reconcileAfterFaceDeletion(
+        db: SQLiteDatabase,
+        affectedClusters: Collection<AffectedClusterKey>,
+        affectedEngines: Collection<String>,
+        removedFaceIds: Collection<String> = emptyList()
+    ) {
+        for (key in affectedClusters) {
+            recomputeCentroid(db, key.clusterId, key.engineId, key.modelVersion)
+        }
+        if (removedFaceIds.isNotEmpty()) {
+            val clearCover = ContentValues().apply {
+                putNull("cover_media_uri")
+                putNull("cover_face_id")
+                putNull("cover_face_index")
+                put("updated_at", System.currentTimeMillis())
+            }
+            for (batch in removedFaceIds.distinct().chunked(500)) {
+                val placeholders = batch.joinToString(",") { "?" }
+                db.update("people", clearCover, "cover_face_id IN ($placeholders)", batch.toTypedArray())
+            }
+        }
+        for (engineId in affectedEngines) {
+            pruneEmptyAutoPeople(db, engineId)
+            db.delete(
+                "review_suggestions",
+                "engine_id=? AND status='pending' AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id=review_suggestions.suggested_person_id AND p.engine_id=review_suggestions.engine_id)",
+                arrayOf(engineId)
+            )
+        }
+    }
+
     @Synchronized
     fun pruneStaleFacesForMedia(mediaUri: String, engineId: String, currentFaceCount: Int) {
         val db = writableDatabase
-        val deleted = db.delete(
-            "faces",
-            "media_uri=? AND engine_id=? AND face_index >= ?",
-            arrayOf(mediaUri, engineId, currentFaceCount.toString())
-        )
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            val whereClause = "media_uri=? AND engine_id=? AND face_index >= ?"
+            val args = arrayOf(mediaUri, engineId, currentFaceCount.toString())
+            val affectedClusters = collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args)
+            val removedFaceIds = mutableListOf<String>()
+            db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
+                while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
+            }
+            deleted = db.delete("faces", whereClause, args)
+            if (deleted > 0) {
+                db.delete("face_metrics_v2", whereClause, args)
+                db.delete("review_suggestions", whereClause, args)
+                reconcileAfterFaceDeletion(db, affectedClusters, setOf(engineId), removedFaceIds)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         if (deleted > 0) {
             clearPeopleMemoryCache()
             FaceStoreEvents.notifyMediaUpdated(mediaUri)
@@ -2405,12 +2612,30 @@ class FaceClusterStore(context: Context) :
     @Synchronized
     fun pruneStaleFacesForMedia(mediaUri: String, engineId: String, keptIndices: Collection<Int>) {
         val db = writableDatabase
-        val deleted = if (keptIndices.isEmpty()) {
-            db.delete("faces", "media_uri=? AND engine_id=?", arrayOf(mediaUri, engineId))
-        } else {
-            val placeholders = keptIndices.joinToString(",") { "?" }
-            val args = arrayOf(mediaUri, engineId) + keptIndices.map { it.toString() }.toTypedArray()
-            db.delete("faces", "media_uri=? AND engine_id=? AND face_index NOT IN ($placeholders)", args)
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            val (whereClause, args) = if (keptIndices.isEmpty()) {
+                "media_uri=? AND engine_id=?" to arrayOf(mediaUri, engineId)
+            } else {
+                val placeholders = keptIndices.joinToString(",") { "?" }
+                val a = arrayOf(mediaUri, engineId) + keptIndices.map { it.toString() }.toTypedArray()
+                "media_uri=? AND engine_id=? AND face_index NOT IN ($placeholders)" to a
+            }
+            val affectedClusters = collectAffectedClustersForQuery(db, "$whereClause AND cluster_id IS NOT NULL", args)
+            val removedFaceIds = mutableListOf<String>()
+            db.rawQuery("SELECT face_id FROM faces WHERE $whereClause AND face_id IS NOT NULL", args).use { c ->
+                while (c.moveToNext()) c.getString(0)?.let { removedFaceIds += it }
+            }
+            deleted = db.delete("faces", whereClause, args)
+            if (deleted > 0) {
+                db.delete("face_metrics_v2", whereClause, args)
+                db.delete("review_suggestions", whereClause, args)
+                reconcileAfterFaceDeletion(db, affectedClusters, setOf(engineId), removedFaceIds)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
         if (deleted > 0) {
             clearPeopleMemoryCache()
@@ -2420,7 +2645,8 @@ class FaceClusterStore(context: Context) :
 
     @Synchronized
     fun deleteMediaCompletely(mediaUris: Collection<String>) {
-        if (mediaUris.isEmpty()) return
+        val uniqueUris = mediaUris.distinct()
+        if (uniqueUris.isEmpty()) return
         val db = writableDatabase
         val clearCover = ContentValues().apply {
             putNull("cover_media_uri")
@@ -2430,21 +2656,40 @@ class FaceClusterStore(context: Context) :
         }
         db.beginTransaction()
         try {
-            for (uri in mediaUris) {
-                db.delete("faces", "media_uri=?", arrayOf(uri))
-                db.delete("indexed_media", "media_uri=?", arrayOf(uri))
-                db.delete("review_suggestions", "media_uri=?", arrayOf(uri))
-                db.delete("face_metrics_v2", "media_uri=?", arrayOf(uri))
-                db.delete("pet_detections", "media_uri=?", arrayOf(uri))
-                db.delete("video_face_tracks", "media_uri=?", arrayOf(uri))
-                db.delete("dismissed_face_boxes", "media_uri=?", arrayOf(uri))
-                db.update("people", clearCover, "cover_media_uri=?", arrayOf(uri))
+            val affectedClusters = LinkedHashSet<AffectedClusterKey>()
+            val affectedEngines = LinkedHashSet<String>()
+            for (batch in uniqueUris.chunked(500)) {
+                val placeholders = batch.joinToString(",") { "?" }
+                val batchArgs = batch.toTypedArray()
+                db.rawQuery(
+                    "SELECT DISTINCT cluster_id, engine_id, model_version FROM faces WHERE media_uri IN ($placeholders)",
+                    batchArgs
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val cId = if (cursor.isNull(0)) null else cursor.getString(0)
+                        val engId = if (cursor.isNull(1)) null else cursor.getString(1)
+                        val mv = if (cursor.isNull(2)) null else cursor.getString(2)
+                        if (!engId.isNullOrBlank()) affectedEngines += engId
+                        if (!cId.isNullOrBlank() && !engId.isNullOrBlank() && !mv.isNullOrBlank()) {
+                            affectedClusters += AffectedClusterKey(cId, engId, mv)
+                        }
+                    }
+                }
+                db.delete("faces", "media_uri IN ($placeholders)", batchArgs)
+                db.delete("indexed_media", "media_uri IN ($placeholders)", batchArgs)
+                db.delete("review_suggestions", "media_uri IN ($placeholders)", batchArgs)
+                db.delete("face_metrics_v2", "media_uri IN ($placeholders)", batchArgs)
+                db.delete("pet_detections", "media_uri IN ($placeholders)", batchArgs)
+                db.delete("video_face_tracks", "media_uri IN ($placeholders)", batchArgs)
+                db.delete("dismissed_face_boxes", "media_uri IN ($placeholders)", batchArgs)
+                db.update("people", clearCover, "cover_media_uri IN ($placeholders)", batchArgs)
             }
+            reconcileAfterFaceDeletion(db, affectedClusters, affectedEngines)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        for (uri in mediaUris) {
+        for (uri in uniqueUris) {
             runCatching { FaceThumbnailHelper.invalidate(uri, appContext) }
         }
         clearPeopleMemoryCache()
@@ -2552,8 +2797,13 @@ class FaceClusterStore(context: Context) :
             """SELECT s.id, s.face_id, s.media_uri, s.face_index, s.suggested_person_id,
                       COALESCE(p.name, 'Person'), s.distance, s.engine_id
                FROM review_suggestions s
-               JOIN people p ON s.suggested_person_id = p.id
-               WHERE s.status = 'pending' AND s.engine_id = ?
+               JOIN people p ON s.suggested_person_id = p.id AND p.engine_id = s.engine_id
+               JOIN faces f ON f.media_uri = s.media_uri AND f.face_index = s.face_index AND f.engine_id = s.engine_id
+               WHERE s.status = 'pending'
+                 AND s.engine_id = ?
+                 AND COALESCE(p.is_hidden, 0) = 0
+                 AND COALESCE(p.allow_recognition, 1) = 1
+                 AND COALESCE(f.person_id, '') != s.suggested_person_id
                ORDER BY s.distance ASC LIMIT 50""".trimIndent(),
             arrayOf(engineId)
         ).use { cursor ->
@@ -2579,17 +2829,21 @@ class FaceClusterStore(context: Context) :
         db.beginTransaction()
         try {
             var faceId: String? = null
+            var mediaUri: String? = null
+            var faceIndex = 0
             var suggestedPersonId: String? = null
             var engineId = BuffaloLFaceEngine.ENGINE_ID
 
             db.rawQuery(
-                "SELECT face_id, suggested_person_id, engine_id FROM review_suggestions WHERE id=?",
+                "SELECT face_id, media_uri, face_index, suggested_person_id, engine_id FROM review_suggestions WHERE id=?",
                 arrayOf(suggestionId)
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
                     faceId = cursor.getString(0)
-                    suggestedPersonId = cursor.getString(1)
-                    engineId = cursor.getString(2)
+                    mediaUri = if (cursor.isNull(1)) null else cursor.getString(1)
+                    faceIndex = cursor.getInt(2)
+                    suggestedPersonId = cursor.getString(3)
+                    engineId = cursor.getString(4)
                 }
             }
 
@@ -2597,17 +2851,84 @@ class FaceClusterStore(context: Context) :
             val pId = suggestedPersonId
             if (fId == null || pId == null) return false
 
-            val parts = fId.split("#")
-            // parts: engineId#mediaUri#faceIndex or mediaUri#faceIndex
-            val uri = if (parts.size >= 3) parts[1] else parts[0]
-            val index = if (parts.size >= 3) parts[2].toIntOrNull() ?: 0 else parts.getOrNull(1)?.toIntOrNull() ?: 0
+            val uri = mediaUri?.takeIf { it.isNotBlank() } ?: run {
+                val parts = fId.split("#")
+                if (parts.size >= 3) parts[1] else parts[0]
+            }
+            val index = if (!mediaUri.isNullOrBlank()) faceIndex else run {
+                val parts = fId.split("#")
+                if (parts.size >= 3) parts[2].toIntOrNull() ?: 0 else parts.getOrNull(1)?.toIntOrNull() ?: 0
+            }
 
-            val vals = ContentValues().apply { put("person_id", pId) }
+            var oldClusterId: String? = null
+            var embBlob: ByteArray? = null
+            var modelVersion = BuffaloLFaceEngine.MODEL_VERSION
+            var dim = BuffaloLFaceEngine.EMBEDDING_DIMENSION
+            db.rawQuery(
+                "SELECT cluster_id, embedding, model_version, embedding_dim FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
+                arrayOf(uri, index.toString(), engineId)
+            ).use { c ->
+                if (!c.moveToFirst()) return false
+                oldClusterId = if (c.isNull(0)) null else c.getString(0)
+                embBlob = c.getBlob(1)
+                modelVersion = c.getString(2).orEmpty().ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+                dim = c.getInt(3).takeIf { it > 0 } ?: BuffaloLFaceEngine.EMBEDDING_DIMENSION
+            }
+
+            val now = System.currentTimeMillis()
+            var targetClusterId: String? = null
+            var targetModelVersion = modelVersion
+            db.rawQuery(
+                "SELECT id, model_version FROM clusters WHERE person_id=? AND engine_id=? ORDER BY face_count DESC LIMIT 1",
+                arrayOf(pId, engineId)
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    targetClusterId = c.getString(0)
+                    targetModelVersion = c.getString(1).orEmpty().ifBlank { modelVersion }
+                }
+            }
+            if (targetClusterId == null) {
+                val createdId = UUID.randomUUID().toString()
+                val clusterVals = ContentValues().apply {
+                    put("id", createdId)
+                    put("person_id", pId)
+                    put("display_name", getPersonName(db, pId))
+                    put("centroid", embBlob ?: ByteArray(0))
+                    put("embedding_dim", dim)
+                    put("engine_id", engineId)
+                    put("model_version", modelVersion)
+                    put("face_count", 0)
+                    put("created_at", now)
+                    put("updated_at", now)
+                }
+                db.insertOrThrow("clusters", null, clusterVals)
+                targetClusterId = createdId
+                targetModelVersion = modelVersion
+            }
+
+            val vals = ContentValues().apply {
+                put("person_id", pId)
+                put("cluster_id", targetClusterId)
+            }
             db.update("faces", vals, "media_uri=? AND face_index=? AND engine_id=?", arrayOf(uri, index.toString(), engineId))
             recordFeedback(db, "ASSIGN_FACE_TO_PERSON", fId, pId, engineId = engineId)
 
-            val statusVal = ContentValues().apply { put("status", "accepted") }
-            db.update("review_suggestions", statusVal, "id=?", arrayOf(suggestionId))
+            val acceptedVal = ContentValues().apply { put("status", "accepted") }
+            db.update("review_suggestions", acceptedVal, "id=?", arrayOf(suggestionId))
+            val rejectedVal = ContentValues().apply { put("status", "rejected") }
+            db.update(
+                "review_suggestions",
+                rejectedVal,
+                "media_uri=? AND face_index=? AND engine_id=? AND id!=? AND status='pending'",
+                arrayOf(uri, index.toString(), engineId, suggestionId)
+            )
+
+            targetClusterId?.let { recomputeCentroid(db, it, engineId, targetModelVersion) }
+            val prevCluster = oldClusterId
+            if (!prevCluster.isNullOrBlank() && prevCluster != targetClusterId) {
+                recomputeCentroid(db, prevCluster, engineId, modelVersion)
+            }
+            pruneEmptyAutoPeople(db, engineId)
 
             db.setTransactionSuccessful()
             return true
@@ -2658,7 +2979,6 @@ class FaceClusterStore(context: Context) :
 
     // --- Safe, Non-Destructive Reclustering (Engine-Isolated) ---
 
-    @Synchronized
     fun reclusterAllSafely(
         maxDistance: Float = 0.60f,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
@@ -2669,300 +2989,446 @@ class FaceClusterStore(context: Context) :
         engineId = engineId,
         description = "Reclustering all faces"
     ) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            data class FaceEntry(
-                val mediaUri: String,
-                val faceIndex: Int,
-                val faceId: String,
-                val personId: String?,
-                val clusterId: String?,
-                val embedding: FloatArray,
-                val bounds: RectF,
-                val confidence: Float,
-                val quality: Float
-            )
+        data class FaceEntry(
+            val mediaUri: String,
+            val faceIndex: Int,
+            val faceId: String,
+            val personId: String?,
+            val clusterId: String?,
+            val embedding: FloatArray,
+            val bounds: RectF,
+            val confidence: Float,
+            val quality: Float
+        )
 
-            val engineFaces = mutableListOf<FaceEntry>()
-            db.rawQuery(
-                """SELECT media_uri, face_index, face_id, person_id, cluster_id, embedding,
-                          box_left, box_top, box_right, box_bottom, detection_confidence, quality_score
-                   FROM faces
-                   WHERE engine_id=? AND model_version=?""",
-                arrayOf(engineId, modelVersion)
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val mediaUri = cursor.getString(0)
-                    val faceIndex = cursor.getInt(1)
-                    val faceId = cursor.getString(2) ?: "${engineId}#${mediaUri}#${faceIndex}"
-                    val personId = if (cursor.isNull(3)) null else cursor.getString(3)
-                    val clusterId = if (cursor.isNull(4)) null else cursor.getString(4)
-                    val emb = bytesToFloats(cursor.getBlob(5))
-                    val bounds = RectF(cursor.getFloat(6), cursor.getFloat(7), cursor.getFloat(8), cursor.getFloat(9))
-                    val conf = cursor.getFloat(10)
-                    val qual = cursor.getFloat(11)
-                    engineFaces += FaceEntry(mediaUri, faceIndex, faceId, personId, clusterId, emb, bounds, conf, qual)
+        class TempCluster(
+            var id: String,
+            var personId: String,
+            val centroidSum: FloatArray,
+            var centroid: FloatArray,
+            val faces: MutableList<FaceEntry>,
+            val mediaUris: HashSet<String> = HashSet(),
+            val captureTimesMillis: MutableList<Long> = mutableListOf(),
+            val locations: MutableList<Pair<Double, Double>> = mutableListOf()
+        )
+
+        data class PendingReviewCandidate(
+            val face: FaceEntry,
+            val targetCluster: TempCluster,
+            val distance: Float
+        )
+
+        // Phase 1: Read snapshot outside any write transaction so WAL readers and UI stay responsive.
+        val readDb = readableDatabase
+        val engineFaces = mutableListOf<FaceEntry>()
+        readDb.rawQuery(
+            """SELECT media_uri, face_index, face_id, person_id, cluster_id, embedding,
+                      box_left, box_top, box_right, box_bottom, detection_confidence, quality_score
+               FROM faces
+               WHERE engine_id=? AND model_version=?""",
+            arrayOf(engineId, modelVersion)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val mediaUri = cursor.getString(0)
+                val faceIndex = cursor.getInt(1)
+                val faceId = cursor.getString(2) ?: "${engineId}#${mediaUri}#${faceIndex}"
+                val personId = if (cursor.isNull(3)) null else cursor.getString(3)
+                val clusterId = if (cursor.isNull(4)) null else cursor.getString(4)
+                val emb = bytesToFloats(cursor.getBlob(5))
+                val bounds = RectF(cursor.getFloat(6), cursor.getFloat(7), cursor.getFloat(8), cursor.getFloat(9))
+                val conf = cursor.getFloat(10)
+                val qual = cursor.getFloat(11)
+                engineFaces += FaceEntry(mediaUri, faceIndex, faceId, personId, clusterId, emb, bounds, conf, qual)
+            }
+        }
+
+        if (engineFaces.isEmpty()) {
+            synchronized(this) {
+                val db = writableDatabase
+                db.beginTransactionNonExclusive()
+                try {
+                    db.delete("review_suggestions", "engine_id=? AND status='pending'", arrayOf(engineId))
+                    pruneEmptyAutoPeople(db, engineId)
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
                 }
+                clearPeopleMemoryCache()
+                FaceStoreEvents.notifyAllUpdated()
             }
+            return@withProcessing 0
+        }
 
-            if (engineFaces.isEmpty()) {
-                pruneEmptyAutoPeople(db, engineId)
-                db.setTransactionSuccessful()
-                return 0
-            }
+        val lockedFaceIds = mutableSetOf<String>()
+        val lockedPersonIds = mutableSetOf<String>()
+        val exclusions = mutableMapOf<String, MutableSet<String>>()
 
-            // Identify faces and people locked by manual feedback or manual identity corrections
-            val lockedFaceIds = mutableSetOf<String>()
-            val lockedPersonIds = mutableSetOf<String>()
-
-            db.rawQuery(
-                "SELECT source_id, target_id, feedback_type FROM face_feedback WHERE engine_id=?",
-                arrayOf(engineId)
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val src = cursor.getString(0)
-                    val tgt = cursor.getString(1)
-                    val type = cursor.getString(2)
-                    when (type) {
-                        "ASSIGN_FACE_TO_PERSON", "REMOVE_FACE_FROM_PERSON" -> {
-                            lockedFaceIds.add(src)
-                            if (tgt.isNotBlank()) lockedPersonIds.add(tgt)
+        readDb.rawQuery(
+            "SELECT source_id, target_id, feedback_type FROM face_feedback WHERE engine_id=?",
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val src = cursor.getString(0)
+                val tgt = cursor.getString(1)
+                val type = cursor.getString(2)
+                when (type) {
+                    "ASSIGN_FACE_TO_PERSON" -> {
+                        lockedFaceIds.add(src)
+                        if (tgt.isNotBlank()) lockedPersonIds.add(tgt)
+                    }
+                    "REMOVE_FACE_FROM_PERSON" -> {
+                        lockedFaceIds.add(src)
+                        if (tgt.isNotBlank()) {
+                            lockedPersonIds.add(tgt)
+                            exclusions.getOrPut(src) { mutableSetOf() }.add(tgt)
                         }
-                        "MERGE_PEOPLE" -> {
-                            if (src.isNotBlank()) lockedPersonIds.add(src)
-                            if (tgt.isNotBlank()) lockedPersonIds.add(tgt)
+                    }
+                    "REJECTED_MATCH" -> {
+                        if (tgt.isNotBlank()) {
+                            exclusions.getOrPut(src) { mutableSetOf() }.add(tgt)
                         }
-                        "SPLIT_CLUSTER" -> {
-                            if (tgt.isNotBlank()) lockedPersonIds.add(tgt)
-                        }
+                    }
+                    "MERGE_PEOPLE" -> {
+                        if (src.isNotBlank()) lockedPersonIds.add(src)
+                        if (tgt.isNotBlank()) lockedPersonIds.add(tgt)
+                    }
+                    "SPLIT_CLUSTER" -> {
+                        if (tgt.isNotBlank()) lockedPersonIds.add(tgt)
                     }
                 }
             }
+        }
 
-            val preservedPeopleRecords = mutableMapOf<String, RestorablePersonRecord>()
-            val recognitionDisabledPeople = mutableSetOf<String>()
-            val petPeopleIds = mutableSetOf<String>()
-            db.rawQuery(
-                """SELECT id, name, cover_face_id, cover_media_uri, is_hidden,
-                          COALESCE(is_pinned, 0), COALESCE(is_me, 0), COALESCE(is_pet, 0),
-                          COALESCE(entity_type, 'human'), COALESCE(pet_species, ''),
-                          COALESCE(auto_detected_pet, 0), COALESCE(pet_confidence, 0.0),
-                          COALESCE(show_less, 0), COALESCE(allow_recognition, 1),
-                          COALESCE(allow_memories, 1), COALESCE(allow_search, 1),
-                          COALESCE(relationship, ''), COALESCE(aliases, ''), COALESCE(birthday, ''),
-                          engine_id, created_at
-                   FROM people WHERE engine_id=?""".trimIndent(),
-                arrayOf(engineId)
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0)
-                    val name = cursor.getString(1).orEmpty()
-                    val rec = RestorablePersonRecord(
-                        id = id,
-                        name = name,
-                        coverFaceId = if (cursor.isNull(2)) null else cursor.getString(2),
-                        coverMediaUri = if (cursor.isNull(3)) null else cursor.getString(3),
-                        isHidden = cursor.getInt(4) == 1,
-                        isPinned = cursor.getInt(5) == 1,
-                        isMe = cursor.getInt(6) == 1,
-                        isPet = cursor.getInt(7) == 1,
-                        entityType = cursor.getString(8).orEmpty().ifBlank { "human" },
-                        petSpecies = cursor.getString(9).orEmpty(),
-                        isAutoDetectedPet = cursor.getInt(10) == 1,
-                        petConfidence = cursor.getFloat(11),
-                        showLess = cursor.getInt(12) == 1,
-                        allowRecognition = cursor.getInt(13) == 1,
-                        allowMemories = cursor.getInt(14) == 1,
-                        allowSearch = cursor.getInt(15) == 1,
-                        relationship = cursor.getString(16).orEmpty(),
-                        aliases = cursor.getString(17).orEmpty(),
-                        birthday = cursor.getString(18).orEmpty(),
-                        engineId = cursor.getString(19).orEmpty(),
-                        createdAt = cursor.getLong(20)
+        val preservedPeopleRecords = mutableMapOf<String, RestorablePersonRecord>()
+        val recognitionDisabledPeople = mutableSetOf<String>()
+        val petPeopleIds = mutableSetOf<String>()
+        readDb.rawQuery(
+            """SELECT id, name, cover_face_id, cover_media_uri, cover_face_index, is_hidden,
+                      COALESCE(is_pinned, 0), COALESCE(is_me, 0), COALESCE(is_pet, 0),
+                      COALESCE(entity_type, 'human'), COALESCE(pet_species, ''),
+                      COALESCE(auto_detected_pet, 0), COALESCE(pet_confidence, 0.0),
+                      COALESCE(show_less, 0), COALESCE(allow_recognition, 1),
+                      COALESCE(allow_memories, 1), COALESCE(allow_search, 1),
+                      COALESCE(relationship, ''), COALESCE(aliases, ''), COALESCE(birthday, ''),
+                      engine_id, created_at
+               FROM people WHERE engine_id=?""".trimIndent(),
+            arrayOf(engineId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                val name = cursor.getString(1).orEmpty()
+                val rec = RestorablePersonRecord(
+                    id = id,
+                    name = name,
+                    coverFaceId = if (cursor.isNull(2)) null else cursor.getString(2),
+                    coverMediaUri = if (cursor.isNull(3)) null else cursor.getString(3),
+                    coverFaceIndex = if (cursor.isNull(4)) null else cursor.getInt(4),
+                    isHidden = cursor.getInt(5) == 1,
+                    isPinned = cursor.getInt(6) == 1,
+                    isMe = cursor.getInt(7) == 1,
+                    isPet = cursor.getInt(8) == 1,
+                    entityType = cursor.getString(9).orEmpty().ifBlank { "human" },
+                    petSpecies = cursor.getString(10).orEmpty(),
+                    isAutoDetectedPet = cursor.getInt(11) == 1,
+                    petConfidence = cursor.getFloat(12),
+                    showLess = cursor.getInt(13) == 1,
+                    allowRecognition = cursor.getInt(14) == 1,
+                    allowMemories = cursor.getInt(15) == 1,
+                    allowSearch = cursor.getInt(16) == 1,
+                    relationship = cursor.getString(17).orEmpty(),
+                    aliases = cursor.getString(18).orEmpty(),
+                    birthday = cursor.getString(19).orEmpty(),
+                    engineId = cursor.getString(20).orEmpty(),
+                    createdAt = cursor.getLong(21)
+                )
+                preservedPeopleRecords[id] = rec
+                if (name.isNotBlank() && !name.equals("Unknown", ignoreCase = true)) {
+                    lockedPersonIds.add(id)
+                }
+                if (rec.isHidden || !rec.allowRecognition || rec.entityType == "pet") {
+                    lockedPersonIds.add(id)
+                }
+                if (!rec.allowRecognition) recognitionDisabledPeople.add(id)
+                if (rec.entityType == "pet") petPeopleIds.add(id)
+            }
+        }
+        val mediaContextsByUri = loadMediaRecognitionContexts(readDb, engineId)
+
+        // Phase 2: Pure in-memory clustering with O(D) incremental centroids and zero DB locks.
+        fun addContextToCluster(cluster: TempCluster, mediaUri: String) {
+            if (cluster.mediaUris.add(mediaUri)) {
+                val ctx = mediaContextsByUri[mediaUri] ?: return
+                if (ctx.captureTimeMillis > 0L) cluster.captureTimesMillis.add(ctx.captureTimeMillis)
+                if (ctx.hasValidLocation) cluster.locations.add(ctx.latitude!! to ctx.longitude!!)
+            }
+        }
+
+        val tempClusters = mutableListOf<TempCluster>()
+        val pendingReviewCandidates = mutableListOf<PendingReviewCandidate>()
+
+        val (lockedOrNamedFaces, fluidFaces) = engineFaces.partition {
+            it.faceId in lockedFaceIds || (it.personId != null && it.personId in lockedPersonIds)
+        }
+
+        val groupedByPerson = lockedOrNamedFaces.groupBy { it.personId ?: UUID.randomUUID().toString() }
+        for ((personId, faces) in groupedByPerson) {
+            val clusterId = UUID.randomUUID().toString()
+            val dim = faces.first().embedding.size
+            val centroidSum = FloatArray(dim)
+            faces.forEach { f ->
+                val norm = normalize(f.embedding)
+                for (i in 0 until dim) centroidSum[i] += norm[i]
+            }
+            val centroid = normalize(centroidSum)
+            val cluster = TempCluster(clusterId, personId, centroidSum, centroid, faces.toMutableList())
+            for (f in faces) addContextToCluster(cluster, f.mediaUri)
+            tempClusters.add(cluster)
+        }
+
+        val visualCeiling = maxDistance + RecognitionContextScorer.MAX_VISUAL_SLACK
+        for (face in fluidFaces) {
+            val normVec = normalize(face.embedding)
+            val excludedForFace = exclusions[face.faceId] ?: emptySet()
+            val obsCtx = mediaContextsByUri[face.mediaUri]
+
+            var best: TempCluster? = null
+            var bestDist = Float.POSITIVE_INFINITY
+            var secondBestDist = Float.POSITIVE_INFINITY
+
+            for (c in tempClusters) {
+                if (c.personId in recognitionDisabledPeople || c.personId in petPeopleIds) continue
+                if (c.personId in excludedForFace) continue
+                if (obsCtx != null && !obsCtx.isVideo && obsCtx.mediaUri in c.mediaUris) continue
+
+                val rawDist = cosineDistance(normVec, c.centroid)
+                val dist = if (obsCtx != null && rawDist <= visualCeiling) {
+                    val candCtx = CandidateClusterContext(
+                        personId = c.personId,
+                        captureTimesMillis = c.captureTimesMillis,
+                        locations = c.locations,
+                        mediaUris = c.mediaUris
                     )
-                    preservedPeopleRecords[id] = rec
-                    if (name.isNotBlank() && !name.equals("Unknown", ignoreCase = true)) {
-                        lockedPersonIds.add(id)
-                    }
-                    if (rec.isHidden || !rec.allowRecognition || rec.entityType == "pet") {
-                        lockedPersonIds.add(id)
-                    }
-                    if (!rec.allowRecognition) recognitionDisabledPeople.add(id)
-                    if (rec.entityType == "pet") petPeopleIds.add(id)
-                }
-            }
-            val mediaContextsByUri = loadMediaRecognitionContexts(db, engineId)
-
-            class TempCluster(
-                var id: String,
-                var personId: String,
-                var centroid: FloatArray,
-                val faces: MutableList<FaceEntry>
-            )
-
-            val tempClusters = mutableListOf<TempCluster>()
-
-            val (lockedOrNamedFaces, fluidFaces) = engineFaces.partition {
-                it.faceId in lockedFaceIds || (it.personId != null && it.personId in lockedPersonIds)
-            }
-
-            val groupedByPerson = lockedOrNamedFaces.groupBy { it.personId ?: UUID.randomUUID().toString() }
-            for ((personId, faces) in groupedByPerson) {
-                val clusterId = UUID.randomUUID().toString()
-                val dim = faces.first().embedding.size
-                val mean = FloatArray(dim)
-                faces.forEach { f ->
-                    val norm = normalize(f.embedding)
-                    for (i in 0 until dim) mean[i] += norm[i]
-                }
-                val centroid = normalize(mean)
-                tempClusters.add(TempCluster(clusterId, personId, centroid, faces.toMutableList()))
-            }
-
-            for (face in fluidFaces) {
-                val normVec = normalize(face.embedding)
-                var best: TempCluster? = null
-                var bestDist = Float.POSITIVE_INFINITY
-                for (c in tempClusters) {
-                    if (c.personId in recognitionDisabledPeople || c.personId in petPeopleIds) continue
-                    val rawDist = cosineDistance(normVec, c.centroid)
-                    val obsCtx = mediaContextsByUri[face.mediaUri]
-                    val dist = if (obsCtx != null) {
-                        val candCtx = CandidateClusterContext(
-                            personId = c.personId,
-                            captureTimesMillis = c.faces.mapNotNull { mediaContextsByUri[it.mediaUri]?.captureTimeMillis?.takeIf { t -> t > 0L } },
-                            locations = c.faces.mapNotNull { f ->
-                                mediaContextsByUri[f.mediaUri]?.takeIf { it.hasValidLocation }?.let { it.latitude!! to it.longitude!! }
-                            },
-                            mediaUris = c.faces.mapTo(HashSet()) { it.mediaUri }
-                        )
-                        val eval = RecognitionContextScorer.evaluate(rawDist, maxDistance, obsCtx, candCtx)
-                        if (eval.sameMediaConflict) continue
-                        eval.adjustedDistance
-                    } else {
-                        rawDist
-                    }
-                    if (dist < bestDist) {
-                        bestDist = dist
-                        best = c
-                    }
-                }
-
-                val effThresh = if (face.quality < 0.40f) maxDistance * 0.85f else maxDistance
-                if (best != null && bestDist <= effThresh) {
-                    best.faces.add(face)
-                    val dim = normVec.size
-                    val mean = FloatArray(dim)
-                    for (f in best.faces) {
-                        val v = normalize(f.embedding)
-                        for (i in 0 until dim) mean[i] += v[i]
-                    }
-                    best.centroid = normalize(mean)
+                    val eval = RecognitionContextScorer.evaluate(rawDist, maxDistance, obsCtx, candCtx)
+                    if (eval.sameMediaConflict) continue
+                    eval.adjustedDistance
                 } else {
-                    val newClusterId = UUID.randomUUID().toString()
-                    val newPersonId = UUID.randomUUID().toString()
-                    tempClusters.add(TempCluster(newClusterId, newPersonId, normVec.copyOf(), mutableListOf(face)))
+                    rawDist
+                }
+                if (dist < bestDist) {
+                    secondBestDist = bestDist
+                    bestDist = dist
+                    best = c
+                } else if (dist < secondBestDist) {
+                    secondBestDist = dist
                 }
             }
 
-            // Keep prior IDs for unchanged unnamed groups, but don't recycle a locked identity.
-            val usedPersonIds = mutableSetOf<String>()
-            val usedClusterIds = mutableSetOf<String>()
-            for (cluster in tempClusters) {
-                if (cluster.personId !in lockedPersonIds) {
-                    val priorId = cluster.faces.mapNotNull { it.personId }.groupingBy { it }.eachCount().entries
-                        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-                        .firstOrNull { it.key !in lockedPersonIds && it.key !in usedPersonIds }?.key
-                    if (priorId != null) cluster.personId = priorId
+            val effThresh = if (face.quality < 0.40f) maxDistance * 0.85f else maxDistance
+            val isMatch = best != null && bestDist <= effThresh
+            val isAmbiguous = isMatch && (secondBestDist - bestDist < 0.05f) && bestDist > (effThresh * 0.8f)
+
+            if (best != null && isMatch && !isAmbiguous) {
+                best.faces.add(face)
+                addContextToCluster(best, face.mediaUri)
+                if (best.centroidSum.size == normVec.size) {
+                    for (i in normVec.indices) best.centroidSum[i] += normVec[i]
+                    best.centroid = normalize(best.centroidSum)
                 }
-                if (!usedPersonIds.add(cluster.personId)) {
-                    cluster.personId = UUID.randomUUID().toString()
-                    usedPersonIds.add(cluster.personId)
+            } else {
+                val newClusterId = UUID.randomUUID().toString()
+                val newPersonId = UUID.randomUUID().toString()
+                val created = TempCluster(
+                    id = newClusterId,
+                    personId = newPersonId,
+                    centroidSum = normVec.copyOf(),
+                    centroid = normVec.copyOf(),
+                    faces = mutableListOf(face)
+                )
+                addContextToCluster(created, face.mediaUri)
+                tempClusters.add(created)
+
+                if (best != null && bestDist <= maxDistance * 1.15f) {
+                    pendingReviewCandidates += PendingReviewCandidate(face, best, bestDist)
                 }
-                val priorCluster = cluster.faces.mapNotNull { it.clusterId }.groupingBy { it }.eachCount().entries
+            }
+        }
+
+        // Keep prior IDs for unchanged unnamed groups, but don't recycle a locked identity.
+        val usedPersonIds = mutableSetOf<String>()
+        val usedClusterIds = mutableSetOf<String>()
+        for (cluster in tempClusters) {
+            if (cluster.personId !in lockedPersonIds) {
+                val priorId = cluster.faces.mapNotNull { it.personId }.groupingBy { it }.eachCount().entries
                     .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-                    .firstOrNull { it.key !in usedClusterIds }?.key
-                if (priorCluster != null) cluster.id = priorCluster
-                if (!usedClusterIds.add(cluster.id)) {
-                    cluster.id = UUID.randomUUID().toString()
-                    usedClusterIds.add(cluster.id)
-                }
+                    .firstOrNull { it.key !in lockedPersonIds && it.key !in usedPersonIds }?.key
+                if (priorId != null) cluster.personId = priorId
             }
+            if (!usedPersonIds.add(cluster.personId)) {
+                cluster.personId = UUID.randomUUID().toString()
+                usedPersonIds.add(cluster.personId)
+            }
+            val priorCluster = cluster.faces.mapNotNull { it.clusterId }.groupingBy { it }.eachCount().entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .firstOrNull { it.key !in usedClusterIds }?.key
+            if (priorCluster != null) cluster.id = priorCluster
+            if (!usedClusterIds.add(cluster.id)) {
+                cluster.id = UUID.randomUUID().toString()
+                usedClusterIds.add(cluster.id)
+            }
+        }
 
-            // Only delete clusters belonging to this specific engine
-            db.delete("clusters", "engine_id=? AND model_version=?", arrayOf(engineId, modelVersion))
+        // Resolve review suggestions AFTER ID-preservation so suggested_person_id always points
+        // to a valid persisted person row, deduplicating by (faceId, personId).
+        val assignedPersonByFaceId = HashMap<String, String>(engineFaces.size)
+        for (c in tempClusters) {
+            for (f in c.faces) assignedPersonByFaceId[f.faceId] = c.personId
+        }
+        val resolvedSuggestions = LinkedHashMap<String, Triple<FaceEntry, String, Float>>()
+        for (cand in pendingReviewCandidates) {
+            val targetPersonId = cand.targetCluster.personId
+            if (targetPersonId in recognitionDisabledPeople || targetPersonId in petPeopleIds) continue
+            if (targetPersonId in (exclusions[cand.face.faceId] ?: emptySet())) continue
+            if (assignedPersonByFaceId[cand.face.faceId] == targetPersonId) continue
+            val dedupKey = "${cand.face.faceId}|$targetPersonId"
+            val existing = resolvedSuggestions[dedupKey]
+            if (existing == null || cand.distance < existing.third) {
+                resolvedSuggestions[dedupKey] = Triple(cand.face, targetPersonId, cand.distance)
+            }
+        }
 
+        // Phase 3: Short, non-exclusive atomic write commit using compiled SQLiteStatements.
+        synchronized(this) {
+            val db = writableDatabase
             val now = System.currentTimeMillis()
             val dim = engineFaces.first().embedding.size
-            for (c in tempClusters) {
-                val rec = preservedPeopleRecords[c.personId]
-                val existingName = rec?.name.orEmpty()
-                val existingHidden = if (rec?.isHidden == true) 1 else 0
-                val existingCover = rec?.coverMediaUri ?: c.faces.firstOrNull()?.mediaUri
-                val personVals = ContentValues().apply {
-                    put("id", c.personId)
-                    put("name", existingName)
-                    if (rec?.coverFaceId != null) put("cover_face_id", rec.coverFaceId)
-                    put("cover_media_uri", existingCover)
-                    put("is_hidden", existingHidden)
-                    put("is_pinned", if (rec?.isPinned == true) 1 else 0)
-                    put("is_me", if (rec?.isMe == true) 1 else 0)
-                    put("is_pet", if (rec?.isPet == true) 1 else 0)
-                    put("entity_type", rec?.entityType ?: "human")
-                    put("pet_species", rec?.petSpecies.orEmpty())
-                    put("auto_detected_pet", if (rec?.isAutoDetectedPet == true) 1 else 0)
-                    put("pet_confidence", rec?.petConfidence ?: 0f)
-                    put("show_less", if (rec?.showLess == true) 1 else 0)
-                    put("allow_recognition", if (rec?.allowRecognition != false) 1 else 0)
-                    put("allow_memories", if (rec?.allowMemories != false) 1 else 0)
-                    put("allow_search", if (rec?.allowSearch != false) 1 else 0)
-                    put("relationship", rec?.relationship.orEmpty())
-                    put("aliases", rec?.aliases.orEmpty())
-                    put("birthday", rec?.birthday.orEmpty())
-                    put("engine_id", engineId)
-                    put("created_at", rec?.createdAt ?: now)
-                    put("updated_at", now)
-                }
-                db.insertWithOnConflict("people", null, personVals, SQLiteDatabase.CONFLICT_REPLACE)
+            db.beginTransactionNonExclusive()
+            try {
+                db.delete("clusters", "engine_id=? AND model_version=?", arrayOf(engineId, modelVersion))
 
-                val clusterVals = ContentValues().apply {
-                    put("id", c.id)
-                    put("person_id", c.personId)
-                    put("display_name", existingName)
-                    put("centroid", floatsToBytes(c.centroid))
-                    put("face_count", c.faces.size)
-                    put("embedding_dim", dim)
-                    put("engine_id", engineId)
-                    put("model_version", modelVersion)
-                    put("representative_face_id", c.faces.firstOrNull()?.faceId)
-                    put("created_at", now)
-                    put("updated_at", now)
-                }
-                db.insertOrThrow("clusters", null, clusterVals)
+                val insertPersonStmt = db.compileStatement(
+                    """INSERT OR REPLACE INTO people (
+                           id, name, cover_face_id, cover_media_uri, cover_face_index, is_hidden,
+                           is_pinned, is_me, is_pet, entity_type, pet_species, auto_detected_pet,
+                           pet_confidence, show_less, allow_recognition, allow_memories, allow_search,
+                           relationship, aliases, birthday, engine_id, created_at, updated_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""".trimIndent()
+                )
+                val insertClusterStmt = db.compileStatement(
+                    """INSERT INTO clusters (
+                           id, person_id, display_name, centroid, face_count, embedding_dim,
+                           engine_id, model_version, representative_face_id, created_at, updated_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""".trimIndent()
+                )
+                val updateFaceStmt = db.compileStatement(
+                    "UPDATE faces SET cluster_id=?, person_id=? WHERE media_uri=? AND face_index=? AND engine_id=?"
+                )
+                val insertSuggestionStmt = db.compileStatement(
+                    """INSERT OR REPLACE INTO review_suggestions (
+                           id, face_id, media_uri, face_index, engine_id, suggested_person_id,
+                           distance, status, created_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)""".trimIndent()
+                )
 
-                for (f in c.faces) {
-                    val faceVals = ContentValues().apply {
-                        put("cluster_id", c.id)
-                        put("person_id", c.personId)
+                try {
+                    for (c in tempClusters) {
+                        val rec = preservedPeopleRecords[c.personId]
+                        val existingName = rec?.name.orEmpty()
+                        val existingCover = rec?.coverMediaUri ?: c.faces.firstOrNull()?.mediaUri
+
+                        insertPersonStmt.clearBindings()
+                        insertPersonStmt.bindString(1, c.personId)
+                        insertPersonStmt.bindString(2, existingName)
+                        if (rec?.coverFaceId != null) insertPersonStmt.bindString(3, rec.coverFaceId) else insertPersonStmt.bindNull(3)
+                        if (existingCover != null) insertPersonStmt.bindString(4, existingCover) else insertPersonStmt.bindNull(4)
+                        if (rec?.coverFaceIndex != null) insertPersonStmt.bindLong(5, rec.coverFaceIndex.toLong()) else insertPersonStmt.bindNull(5)
+                        insertPersonStmt.bindLong(6, if (rec?.isHidden == true) 1L else 0L)
+                        insertPersonStmt.bindLong(7, if (rec?.isPinned == true) 1L else 0L)
+                        insertPersonStmt.bindLong(8, if (rec?.isMe == true) 1L else 0L)
+                        insertPersonStmt.bindLong(9, if (rec?.isPet == true) 1L else 0L)
+                        insertPersonStmt.bindString(10, rec?.entityType ?: "human")
+                        insertPersonStmt.bindString(11, rec?.petSpecies.orEmpty())
+                        insertPersonStmt.bindLong(12, if (rec?.isAutoDetectedPet == true) 1L else 0L)
+                        insertPersonStmt.bindDouble(13, (rec?.petConfidence ?: 0f).toDouble())
+                        insertPersonStmt.bindLong(14, if (rec?.showLess == true) 1L else 0L)
+                        insertPersonStmt.bindLong(15, if (rec?.allowRecognition != false) 1L else 0L)
+                        insertPersonStmt.bindLong(16, if (rec?.allowMemories != false) 1L else 0L)
+                        insertPersonStmt.bindLong(17, if (rec?.allowSearch != false) 1L else 0L)
+                        insertPersonStmt.bindString(18, rec?.relationship.orEmpty())
+                        insertPersonStmt.bindString(19, rec?.aliases.orEmpty())
+                        insertPersonStmt.bindString(20, rec?.birthday.orEmpty())
+                        insertPersonStmt.bindString(21, engineId)
+                        insertPersonStmt.bindLong(22, rec?.createdAt ?: now)
+                        insertPersonStmt.bindLong(23, now)
+                        insertPersonStmt.executeInsert()
+
+                        insertClusterStmt.clearBindings()
+                        insertClusterStmt.bindString(1, c.id)
+                        insertClusterStmt.bindString(2, c.personId)
+                        insertClusterStmt.bindString(3, existingName)
+                        insertClusterStmt.bindBlob(4, floatsToBytes(c.centroid))
+                        insertClusterStmt.bindLong(5, c.faces.size.toLong())
+                        insertClusterStmt.bindLong(6, dim.toLong())
+                        insertClusterStmt.bindString(7, engineId)
+                        insertClusterStmt.bindString(8, modelVersion)
+                        val repFaceId = c.faces.firstOrNull()?.faceId
+                        if (repFaceId != null) insertClusterStmt.bindString(9, repFaceId) else insertClusterStmt.bindNull(9)
+                        insertClusterStmt.bindLong(10, now)
+                        insertClusterStmt.bindLong(11, now)
+                        insertClusterStmt.executeInsert()
+
+                        for (f in c.faces) {
+                            updateFaceStmt.clearBindings()
+                            updateFaceStmt.bindString(1, c.id)
+                            updateFaceStmt.bindString(2, c.personId)
+                            updateFaceStmt.bindString(3, f.mediaUri)
+                            updateFaceStmt.bindLong(4, f.faceIndex.toLong())
+                            updateFaceStmt.bindString(5, engineId)
+                            updateFaceStmt.executeUpdateDelete()
+                        }
                     }
-                    db.update(
-                        "faces",
-                        faceVals,
-                        "media_uri=? AND face_index=? AND engine_id=?",
-                        arrayOf(f.mediaUri, f.faceIndex.toString(), engineId)
-                    )
-                }
-            }
-            pruneEmptyAutoPeople(db, engineId)
 
-            db.setTransactionSuccessful()
-            return tempClusters.size
-        } finally {
-            db.endTransaction()
-            clearPeopleMemoryCache()
-            FaceStoreEvents.notifyAllUpdated()
+                    db.execSQL(
+                        """UPDATE video_face_tracks
+                           SET person_id = (SELECT f.person_id FROM faces f
+                                            WHERE f.media_uri = video_face_tracks.media_uri
+                                              AND f.face_index = video_face_tracks.track_index
+                                              AND f.engine_id = video_face_tracks.engine_id),
+                               cluster_id = (SELECT f.cluster_id FROM faces f
+                                             WHERE f.media_uri = video_face_tracks.media_uri
+                                               AND f.face_index = video_face_tracks.track_index
+                                               AND f.engine_id = video_face_tracks.engine_id)
+                           WHERE engine_id = ?""".trimIndent(),
+                        arrayOf(engineId)
+                    )
+
+                    db.delete("review_suggestions", "engine_id=? AND status='pending'", arrayOf(engineId))
+                    for ((face, targetPersonId, dist) in resolvedSuggestions.values) {
+                        insertSuggestionStmt.clearBindings()
+                        insertSuggestionStmt.bindString(1, UUID.randomUUID().toString())
+                        insertSuggestionStmt.bindString(2, face.faceId)
+                        insertSuggestionStmt.bindString(3, face.mediaUri)
+                        insertSuggestionStmt.bindLong(4, face.faceIndex.toLong())
+                        insertSuggestionStmt.bindString(5, engineId)
+                        insertSuggestionStmt.bindString(6, targetPersonId)
+                        insertSuggestionStmt.bindDouble(7, dist.toDouble())
+                        insertSuggestionStmt.bindLong(8, now)
+                        insertSuggestionStmt.executeInsert()
+                    }
+                    pruneEmptyAutoPeople(db, engineId)
+                    db.setTransactionSuccessful()
+                } finally {
+                    insertPersonStmt.close()
+                    insertClusterStmt.close()
+                    updateFaceStmt.close()
+                    insertSuggestionStmt.close()
+                }
+            } finally {
+                db.endTransaction()
+                clearPeopleMemoryCache()
+                FaceStoreEvents.notifyAllUpdated()
+            }
         }
+        tempClusters.size
     }
 
     @Synchronized
@@ -4027,8 +4493,16 @@ class FaceClusterStore(context: Context) :
         maxCosineDistance: Float = 0.36f,
         limit: Int = 10
     ): List<DuplicatePersonSuggestion> {
+        if (limit <= 0) return emptyList()
+        val cacheKey = "$engineId|$maxCosineDistance|$limit"
+        val currentVersion = FaceStoreEvents.currentVersion()
+        duplicateSuggestionsCache[cacheKey]?.takeIf { it.version == currentVersion }?.let {
+            return it.suggestions
+        }
+        val versionBefore = FaceStoreEvents.currentVersion()
+
         val db = readableDatabase
-        val rejectedPairs = mutableSetOf<String>()
+        val rejectedPairs = HashSet<String>()
         db.rawQuery(
             "SELECT source_id, target_id FROM face_feedback WHERE engine_id=? AND feedback_type='REJECT_MERGE_SUGGESTION'",
             arrayOf(engineId)
@@ -4040,7 +4514,15 @@ class FaceClusterStore(context: Context) :
             }
         }
 
-        val centroidsByPerson = LinkedHashMap<String, MutableList<FloatArray>>()
+        data class CentroidItem(
+            val personIdx: Int,
+            val vector: FloatArray
+        )
+
+        val personIds = ArrayList<String>()
+        val personIndexById = HashMap<String, Int>()
+        val itemsByDim = HashMap<Int, ArrayList<CentroidItem>>()
+
         db.rawQuery(
             """SELECT p.id, c.centroid
                FROM people p
@@ -4057,44 +4539,145 @@ class FaceClusterStore(context: Context) :
                 val pId = cursor.getString(0) ?: continue
                 val blob = cursor.getBlob(1) ?: continue
                 val vec = normalize(bytesToFloats(blob))
-                if (vec.isNotEmpty()) {
-                    centroidsByPerson.getOrPut(pId) { mutableListOf() }.add(vec)
+                if (vec.isEmpty()) continue
+                val pIdx = personIndexById.getOrPut(pId) {
+                    val idx = personIds.size
+                    personIds.add(pId)
+                    idx
                 }
+                itemsByDim.getOrPut(vec.size) { ArrayList() }.add(CentroidItem(pIdx, vec))
             }
         }
 
-        val personIds = centroidsByPerson.keys.toList()
-        if (personIds.size < 2) return emptyList()
+        if (personIds.size < 2) {
+            if (FaceStoreEvents.currentVersion() == versionBefore) {
+                duplicateSuggestionsCache[cacheKey] = CachedDuplicateSuggestionsEntry(emptyList(), versionBefore)
+            }
+            return emptyList()
+        }
 
-        val suggestions = mutableListOf<DuplicatePersonSuggestion>()
-        for (i in personIds.indices) {
-            for (j in i + 1 until personIds.size) {
-                val idA = personIds[i]
-                val idB = personIds[j]
-                if (canonicalPairKey(idA, idB) in rejectedPairs) continue
-                val vecsA = centroidsByPerson[idA].orEmpty()
-                val vecsB = centroidsByPerson[idB].orEmpty()
-                var bestDist = Float.MAX_VALUE
-                for (va in vecsA) {
-                    for (vb in vecsB) {
-                        if (va.size == vb.size) {
-                            val d = cosineDistance(va, vb)
-                            if (d < bestDist) bestDist = d
+        // Pre-map rejected string pair keys to packed Long person-index pairs for O(1) allocation-free checks.
+        val rejectedIndexPairs = HashSet<Long>(rejectedPairs.size)
+        for (pair in rejectedPairs) {
+            val sep = pair.indexOf('|')
+            if (sep <= 0) continue
+            val idxA = personIndexById[pair.substring(0, sep)] ?: continue
+            val idxB = personIndexById[pair.substring(sep + 1)] ?: continue
+            val lo = minOf(idxA, idxB).toLong()
+            val hi = maxOf(idxA, idxB).toLong()
+            rejectedIndexPairs.add((lo shl 32) or (hi and 0xffffffffL))
+        }
+
+        // Exact metric-space pivot pruning: for unit vectors u, v, ||u - v||_2 = sqrt(2 * cosineDistance(u, v)).
+        // By the triangle inequality, |d(u, q) - d(v, q)| <= ||u - v||_2 <= r must hold for every pivot q,
+        // guaranteeing zero false negatives while pruning the vast majority of distant pairs in O(M log M).
+        val chordThreshold = sqrt((2f * maxCosineDistance.coerceIn(0f, 2f)).toDouble()).toFloat() + 1e-4f
+        val bestDistByPair = HashMap<Long, Float>()
+
+        for ((_, items) in itemsByDim) {
+            val m = items.size
+            if (m < 2) continue
+
+            if (m <= 32) {
+                for (i in 0 until m) {
+                    val a = items[i]
+                    for (j in i + 1 until m) {
+                        val b = items[j]
+                        if (a.personIdx == b.personIdx) continue
+                        val lo = minOf(a.personIdx, b.personIdx).toLong()
+                        val hi = maxOf(a.personIdx, b.personIdx).toLong()
+                        val pairKey = (lo shl 32) or (hi and 0xffffffffL)
+                        if (pairKey in rejectedIndexPairs) continue
+                        val d = cosineDistance(a.vector, b.vector)
+                        if (d <= maxCosineDistance) {
+                            val prev = bestDistByPair[pairKey]
+                            if (prev == null || d < prev) bestDistByPair[pairKey] = d
                         }
                     }
                 }
-                if (bestDist <= maxCosineDistance) {
-                    val simPct = ((1f - bestDist).coerceIn(0f, 1f) * 100f).toInt()
-                    suggestions += DuplicatePersonSuggestion(
-                        personAId = idA,
-                        personBId = idB,
-                        distance = bestDist,
-                        similarityPercent = simPct
-                    )
+                continue
+            }
+
+            // Select up to 8 well-spread pivots via deterministic farthest-first traversal in O(M * K * D).
+            val kPivots = minOf(8, m)
+            val pivotDists = Array(kPivots) { FloatArray(m) }
+            val minDistToChosen = FloatArray(m) { Float.POSITIVE_INFINITY }
+            var nextPivotIdx = 0
+            for (k in 0 until kPivots) {
+                val pivotVec = items[nextPivotIdx].vector
+                var farthestIdx = 0
+                var farthestDist = -1f
+                val distRow = pivotDists[k]
+                for (i in 0 until m) {
+                    val cd = cosineDistance(items[i].vector, pivotVec)
+                    val ed = sqrt((2f * cd).toDouble()).toFloat()
+                    distRow[i] = ed
+                    if (ed < minDistToChosen[i]) minDistToChosen[i] = ed
+                    if (minDistToChosen[i] > farthestDist) {
+                        farthestDist = minDistToChosen[i]
+                        farthestIdx = i
+                    }
+                }
+                nextPivotIdx = farthestIdx
+            }
+
+            // Sort indices by distance to primary pivot 0 so the inner loop terminates early as soon as
+            // p0[j] - p0[i] > chordThreshold.
+            val order = Array(m) { it }
+            order.sortWith(compareBy { pivotDists[0][it] })
+            val p0 = pivotDists[0]
+
+            for (posI in 0 until m) {
+                val idxI = order[posI]
+                val itemI = items[idxI]
+                val d0I = p0[idxI]
+                for (posJ in posI + 1 until m) {
+                    val idxJ = order[posJ]
+                    if (p0[idxJ] - d0I > chordThreshold) break
+                    val itemJ = items[idxJ]
+                    if (itemI.personIdx == itemJ.personIdx) continue
+
+                    var pruned = false
+                    for (k in 1 until kPivots) {
+                        if (abs(pivotDists[k][idxJ] - pivotDists[k][idxI]) > chordThreshold) {
+                            pruned = true
+                            break
+                        }
+                    }
+                    if (pruned) continue
+
+                    val lo = minOf(itemI.personIdx, itemJ.personIdx).toLong()
+                    val hi = maxOf(itemI.personIdx, itemJ.personIdx).toLong()
+                    val pairKey = (lo shl 32) or (hi and 0xffffffffL)
+                    if (pairKey in rejectedIndexPairs) continue
+
+                    val d = cosineDistance(itemI.vector, itemJ.vector)
+                    if (d <= maxCosineDistance) {
+                        val prev = bestDistByPair[pairKey]
+                        if (prev == null || d < prev) bestDistByPair[pairKey] = d
+                    }
                 }
             }
         }
-        return suggestions.sortedBy { it.distance }.take(limit)
+
+        val result = bestDistByPair.entries
+            .sortedBy { it.value }
+            .take(limit)
+            .map { (pairKey, bestDist) ->
+                val idxA = (pairKey ushr 32).toInt()
+                val idxB = (pairKey and 0xffffffffL).toInt()
+                val simPct = ((1f - bestDist).coerceIn(0f, 1f) * 100f).toInt()
+                DuplicatePersonSuggestion(
+                    personAId = personIds[idxA],
+                    personBId = personIds[idxB],
+                    distance = bestDist,
+                    similarityPercent = simPct
+                )
+            }
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            duplicateSuggestionsCache[cacheKey] = CachedDuplicateSuggestionsEntry(result, versionBefore)
+        }
+        return result
     }
 
     @Synchronized
@@ -4124,6 +4707,12 @@ class FaceClusterStore(context: Context) :
     fun getNamedPersonCentroids(
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ): List<NamedPersonPrototype> {
+        val currentVersion = FaceStoreEvents.currentVersion()
+        namedPrototypesCacheByEngine[engineId]?.takeIf { it.version == currentVersion }?.let {
+            return it.prototypes
+        }
+        val versionBefore = FaceStoreEvents.currentVersion()
+
         val db = readableDatabase
         val namesByPersonId = LinkedHashMap<String, String>()
         val centroidsByPersonId = LinkedHashMap<String, MutableList<FloatArray>>()
@@ -4154,6 +4743,7 @@ class FaceClusterStore(context: Context) :
             }
         }
 
+        // Only read face embedding BLOBs for named people who have no cluster centroid row.
         db.rawQuery(
             """
             SELECT p.id, p.name, f.embedding
@@ -4165,6 +4755,10 @@ class FaceClusterStore(context: Context) :
               AND TRIM(COALESCE(p.name, '')) != ''
               AND LOWER(TRIM(p.name)) != 'unknown'
               AND f.embedding IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM clusters c
+                  WHERE c.person_id = p.id AND c.engine_id = p.engine_id AND c.centroid IS NOT NULL
+              )
             """.trimIndent(),
             arrayOf(engineId, engineId)
         ).use { cursor ->
@@ -4192,7 +4786,7 @@ class FaceClusterStore(context: Context) :
             }
         }
 
-        return namesByPersonId.mapNotNull { (personId, displayName) ->
+        val prototypes = namesByPersonId.mapNotNull { (personId, displayName) ->
             val centroids = centroidsByPersonId[personId].orEmpty()
             if (centroids.isEmpty()) null
             else NamedPersonPrototype(
@@ -4201,6 +4795,10 @@ class FaceClusterStore(context: Context) :
                 centroids = centroids
             )
         }
+        if (FaceStoreEvents.currentVersion() == versionBefore) {
+            namedPrototypesCacheByEngine[engineId] = CachedNamedPrototypesEntry(prototypes, versionBefore)
+        }
+        return prototypes
     }
 
     private fun getPersonName(db: SQLiteDatabase, personId: String): String {

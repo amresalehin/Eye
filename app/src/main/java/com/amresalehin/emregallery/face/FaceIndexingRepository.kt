@@ -199,6 +199,7 @@ class FaceIndexingRepository(
 
                 try {
                     val activeEngine = engine ?: error("Face recognition engine is not ready.")
+                    val isForcedRescan = item.uri in forceRescanUris
                     val uri = Uri.parse(item.uri)
                     val captureTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
                     val cachedPoint = cachedLocations[item.uri]?.point
@@ -224,7 +225,8 @@ class FaceIndexingRepository(
                             provenance = provenance,
                             maxDistance = recognitionDistance,
                             mediaContext = mediaContext,
-                            useRawObservations = (engineFactory.clusteringStrategy != null)
+                            useRawObservations = (engineFactory.clusteringStrategy != null),
+                            replaceExisting = isForcedRescan
                         )
                         currentItemFacesCount = videoTracks.size
                         detectionStage = StageProgress(
@@ -355,7 +357,8 @@ class FaceIndexingRepository(
                                     quality = face.quality,
                                     provenance = provenance,
                                     qualityMetrics = face.qualityMetrics,
-                                    mediaContext = mediaContext
+                                    mediaContext = mediaContext,
+                                    replaceExisting = isForcedRescan
                                 )
                             }
                         }

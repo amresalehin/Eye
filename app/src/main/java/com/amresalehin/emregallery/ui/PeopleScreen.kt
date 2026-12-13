@@ -277,6 +277,7 @@ fun PeopleScreen(
     var showDateRangePickerSheet by remember { mutableStateOf(false) }
 
     var activeSubView by remember(selectedEngineId) { mutableStateOf(PeopleSubView.GRID) }
+    var unknownFaceCount by remember(selectedEngineId, restoreVersion) { mutableIntStateOf(0) }
     var unknownFaces by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
     var namedPrototypes by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<NamedPersonPrototype>>(emptyList()) }
     var personFaces by remember(selectedPersonId, selectedEngineId, restoreVersion) { mutableStateOf<List<StoredFace>>(emptyList()) }
@@ -354,26 +355,17 @@ fun PeopleScreen(
                     availableUris = availableUris,
                     mediaSignature = sig
                 )
-                val unknown = store.getUnknownFaces(engineId = engineId, availableUris = availableUris)
-                val prototypes = store.getNamedPersonCentroids(engineId = engineId)
+                val unknownCount = store.countUnknownFaces(engineId = engineId, availableUris = availableUris)
                 val duplicates = store.findDuplicatePersonSuggestions(engineId = engineId)
-                listOf(snap, unknown, prototypes, duplicates)
+                Triple(snap, unknownCount, duplicates)
             }
             if (request == reloadGeneration.get() && engineId == selectedEngineId) {
-                @Suppress("UNCHECKED_CAST")
-                val snapshot = loaded[0] as com.amresalehin.emregallery.face.CachedPeopleScreenSnapshot
-                @Suppress("UNCHECKED_CAST")
-                val loadedUnknown = loaded[1] as List<StoredFace>
-                @Suppress("UNCHECKED_CAST")
-                val loadedPrototypes = loaded[2] as List<NamedPersonPrototype>
-                @Suppress("UNCHECKED_CAST")
-                val loadedDuplicates = loaded[3] as List<DuplicatePersonSuggestion>
+                val (snapshot, loadedUnknownCount, loadedDuplicates) = loaded
                 allPeople = snapshot.people
                 hiddenPeople = snapshot.hiddenPeople
                 pendingSuggestions = snapshot.suggestions
                 personMediaIndex = snapshot.mediaIndex
-                unknownFaces = loadedUnknown
-                namedPrototypes = loadedPrototypes
+                unknownFaceCount = loadedUnknownCount
                 duplicateSuggestions = loadedDuplicates
                 hasLoadedSecondaryData = true
                 dataRefreshTick++
@@ -398,6 +390,29 @@ fun PeopleScreen(
         activeSubView = PeopleSubView.GRID
     }
 
+    LaunchedEffect(activeSubView, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
+        if (activeSubView != PeopleSubView.UNKNOWN_FACES) {
+            if (unknownFaces.isNotEmpty()) unknownFaces = emptyList()
+            return@LaunchedEffect
+        }
+        val engineId = selectedEngineId
+        val availableUris = photoByUri.keys
+        val loadedUnknown = withContext(Dispatchers.IO) {
+            store.getUnknownFaces(engineId = engineId, availableUris = availableUris)
+        }
+        unknownFaces = loadedUnknown
+        unknownFaceCount = loadedUnknown.size
+    }
+
+    val needsNamedPrototypes = activeSubView == PeopleSubView.UNKNOWN_FACES || assignTargetFace != null
+    LaunchedEffect(needsNamedPrototypes, selectedEngineId, dataRefreshTick, restoreVersion) {
+        if (!needsNamedPrototypes) return@LaunchedEffect
+        val engineId = selectedEngineId
+        namedPrototypes = withContext(Dispatchers.IO) {
+            store.getNamedPersonCentroids(engineId = engineId)
+        }
+    }
+
     LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
         val id = selectedPersonId
         if (id == null) {
@@ -406,7 +421,7 @@ fun PeopleScreen(
             return@LaunchedEffect
         }
         val (faces, clusters) = withContext(Dispatchers.IO) {
-            val loadedFaces = store.facesForCluster(id, selectedEngineId)
+            val loadedFaces = store.facesForCluster(id, selectedEngineId, includeEmbeddings = false)
                 .filter { it.mediaUri in photoByUri }
             val loadedClusters = store.clustersForPerson(id, selectedEngineId)
             loadedFaces to loadedClusters
@@ -1176,7 +1191,7 @@ fun PeopleScreen(
                     selectedDateRangeFilter = null
                 },
                 showManagementShortcuts = !isMainPhotoSearchActive,
-                unknownFaceCount = unknownFaces.size,
+                unknownFaceCount = unknownFaceCount,
                 reviewCount = pendingSuggestions.size,
                 duplicateSuggestionCount = duplicateSuggestions.size,
                 hiddenCount = hiddenPeople.size,

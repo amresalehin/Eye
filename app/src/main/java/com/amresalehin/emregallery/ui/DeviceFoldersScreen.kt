@@ -168,6 +168,7 @@ fun DeviceFoldersScreen(
             "oldest" -> folders.sortedBy { it.latestTimestampMillis }
             "most_items" -> folders.sortedByDescending { it.items.size }
             "fewest_items" -> folders.sortedBy { it.items.size }
+            "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortByKey(folders) { it.path }
             else -> folders.sortedBy { it.name.lowercase(Locale.getDefault()) }
         }
     }

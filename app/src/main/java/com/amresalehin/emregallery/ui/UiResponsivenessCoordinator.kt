@@ -6,15 +6,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Process-wide UI-first scheduler.
+ * Process-wide UI-first scheduler and multi-indexer concurrency coordinator.
  *
  * Guarantees that user scrolling, flinging, and viewer swipes never compete with
  * heavy background indexing (OCR, AI Vision, Face Scan, Map GPS, or speculative
- * thumbnail prewarming). Background tasks yield immediately while the UI is active
- * and resume the moment the gesture settles.
+ * thumbnail prewarming), while preventing native VLM/ONNX contention or starvation
+ * when multiple indexing pipelines run concurrently.
  */
 object UiResponsivenessCoordinator {
     private val activeUiSources = ConcurrentHashMap.newKeySet<String>()
@@ -22,12 +25,25 @@ object UiResponsivenessCoordinator {
     val isUiBusy: StateFlow<Boolean> = _isUiBusy.asStateFlow()
 
     /**
-     * Bounded low-priority dispatcher for all background indexers so concurrent
-     * OCR, AI Vision, Face Scan, and Map GPS jobs can never saturate all CPU cores
-     * or starve the Main thread, RenderThread, or visible Coil thumbnail decoders.
+     * Bounded low-priority dispatcher for background indexers. Parallelism of 4
+     * ensures concurrent pipelines (OCR, Face, Semantic, Location, AI, Knowledge)
+     * make steady interleaved progress without starving or saturating all CPU cores.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(2)
+    val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+    /**
+     * Serializes access to the native llama.cpp VLM bridge across Deep Read OCR,
+     * Local VLM AI Vision, and Knowledge Graph extraction so concurrent pipelines
+     * never corrupt or prematurely release shared native state.
+     */
+    val nativeVlmMutex = Mutex()
+
+    /**
+     * Caps simultaneous heavy native ML inferences (ONNX/CLIP/Face) to 2 at a time
+     * to prevent memory spikes / LMK kills when multiple indexers run together.
+     */
+    val heavyMlSemaphore = Semaphore(permits = 2)
 
     fun setUiBusy(sourceKey: String, busy: Boolean) {
         if (busy) {
@@ -43,7 +59,10 @@ object UiResponsivenessCoordinator {
 
     suspend fun awaitUiIdle() {
         if (_isUiBusy.value) {
-            _isUiBusy.first { !it }
+            // Bounded wait prevents permanent indexing stalls if a UI source leaks a busy flag.
+            withTimeoutOrNull(1_500L) {
+                _isUiBusy.first { !it }
+            }
         }
     }
 }

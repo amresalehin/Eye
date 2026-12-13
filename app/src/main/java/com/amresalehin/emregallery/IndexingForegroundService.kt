@@ -10,7 +10,11 @@ import android.net.Uri
 import com.amresalehin.emregallery.ocr.OcrIndexingSettings
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.amresalehin.emregallery.data.MediaRepository
@@ -102,6 +106,46 @@ class IndexingForegroundService : Service() {
     @Volatile
     private var isServiceDestroyed = false
     private var lastProgressNotificationMs = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val activeNativeVlmUsers = AtomicInteger(0)
+
+    private fun updateWakeLockState() {
+        synchronized(notificationLock) {
+            val anyActiveUnpaused = taskJobs.entries.any { (task, job) ->
+                job.isActive && !pauseSignalFor(task).value
+            }
+            if (anyActiveUnpaused && !isServiceDestroyed) {
+                runCatching {
+                    val wl = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "emregallery:indexing_wakelock")
+                        ?.apply { setReferenceCounted(false) }
+                        ?.also { wakeLock = it }
+                    if (wl != null && !wl.isHeld) {
+                        wl.acquire(30L * 60L * 1000L)
+                    }
+                }
+            } else {
+                releaseWakeLockLocked()
+            }
+        }
+    }
+
+    private fun refreshWakeLockLease() {
+        synchronized(notificationLock) {
+            runCatching {
+                val wl = wakeLock
+                if (wl != null && !isServiceDestroyed && taskJobs.values.any { it.isActive }) {
+                    wl.acquire(30L * 60L * 1000L)
+                }
+            }
+        }
+    }
+
+    private fun releaseWakeLockLocked() {
+        runCatching {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        }
+    }
 
     private fun pauseSignalFor(task: String): MutableStateFlow<Boolean> =
         pauseSignals.getOrPut(task) { MutableStateFlow(false) }
@@ -119,24 +163,42 @@ class IndexingForegroundService : Service() {
             taskJobs.values.none { it.isActive }
         }
         if (shouldStop) {
+            synchronized(notificationLock) { releaseWakeLockLocked() }
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             AppNotifications.safeCancel(this, NOTIFICATION_ID)
             stopSelf()
         } else {
+            updateWakeLockState()
             refreshAggregateNotification(force = true)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_STATUS
+        if (intent == null) {
+            val pending = getUnfinishedAndPendingTasks(applicationContext)
+            if (pending.isNotEmpty()) {
+                val initialNotification = buildAggregateNotificationOrNull()
+                    ?: buildNotification("Indexing", "Resuming…", 0, 0, paused = false)
+                startForegroundCompat(initialNotification)
+                serviceScope.launch {
+                    resumePendingTimeoutTasksIfAny(applicationContext)
+                }
+                return START_STICKY
+            }
+            stopServiceIfIdle()
+            return START_NOT_STICKY
+        }
+        val action = intent.action ?: ACTION_STATUS
         val requestedTask = intent?.getStringExtra(EXTRA_TASK)
 
         if (action == ACTION_CANCEL) {
             val targets = if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList()
             if (requestedTask == null) RESUMABLE_TASKS.forEach { markAutoTask(applicationContext, it, false) }
             for (t in targets) {
-                taskJobs.remove(t)?.cancel()
+                synchronized(notificationLock) { taskJobs.remove(t) }?.cancel()
                 markAutoTask(applicationContext, t, false)
+                markTaskUnfinished(applicationContext, t, false)
+                removePendingResumeTask(applicationContext, t)
                 pauseSignalFor(t).value = false
                 updateState(task = t, running = false, paused = false, error = "Cancelled")
             }
@@ -154,8 +216,9 @@ class IndexingForegroundService : Service() {
                 pauseSignalFor(t).value = true
                 updateState(task = t, paused = true)
             }
+            updateWakeLockState()
             refreshAggregateNotification(force = true)
-            return START_NOT_STICKY
+            return START_STICKY
         }
         if (action == ACTION_RESUME) {
             val activeTargets = (if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList())
@@ -168,8 +231,9 @@ class IndexingForegroundService : Service() {
                 pauseSignalFor(t).value = false
                 updateState(task = t, paused = false)
             }
+            updateWakeLockState()
             refreshAggregateNotification(force = true)
-            return START_NOT_STICKY
+            return START_STICKY
         }
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
@@ -202,14 +266,20 @@ class IndexingForegroundService : Service() {
         startForegroundCompat(initialNotification)
         // Allow OCR, AI Vision, Face Scan, and Location to run concurrently;
         // only guard against duplicate launches of the exact same task slot.
-        if (taskJobs[taskKey]?.isActive == true) {
-            refreshAggregateNotification(force = true)
-            return START_NOT_STICKY
+        synchronized(notificationLock) {
+            if (taskJobs[taskKey]?.isActive == true) {
+                refreshAggregateNotification(force = true)
+                return START_STICKY
+            }
         }
 
         pauseSignalFor(taskKey).value = false
         updateState(task = taskKey, running = true, paused = false, error = null)
-        if (taskKey in RESUMABLE_TASKS) markAutoTask(applicationContext, taskKey, true)
+        if (taskKey in RESUMABLE_TASKS) {
+            markAutoTask(applicationContext, taskKey, true)
+            markTaskUnfinished(applicationContext, taskKey, true)
+            removePendingResumeTask(applicationContext, taskKey)
+        }
         val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             try {
                 var finalError: String? = null
@@ -258,6 +328,9 @@ class IndexingForegroundService : Service() {
                         )
                     }
                 }
+                if (taskKey in RESUMABLE_TASKS) {
+                    markTaskUnfinished(applicationContext, taskKey, false)
+                }
                 updateState(task = taskKey, running = false, paused = false, error = finalError)
             } catch (cancelled: CancellationException) {
                 if (!timedOutTasks.remove(taskKey) && cancelled.message != TIMEOUT_CANCEL_REASON) {
@@ -270,19 +343,28 @@ class IndexingForegroundService : Service() {
                 updateState(task = taskKey, running = false, paused = false, error = e.localizedMessage ?: e.javaClass.simpleName)
             } finally {
                 val selfJob = coroutineContext[Job]
-                if (selfJob != null) {
-                    taskJobs.remove(taskKey, selfJob)
-                } else {
-                    taskJobs.remove(taskKey)
+                synchronized(notificationLock) {
+                    if (selfJob != null) {
+                        taskJobs.remove(taskKey, selfJob)
+                    } else {
+                        taskJobs.remove(taskKey)
+                    }
                 }
                 pauseSignalFor(taskKey).value = false
                 stopServiceIfIdle()
             }
         }
-        taskJobs[taskKey] = job
+        synchronized(notificationLock) {
+            if (taskJobs[taskKey]?.isActive == true) {
+                job.cancel()
+                return START_STICKY
+            }
+            taskJobs[taskKey] = job
+        }
+        updateWakeLockState()
         refreshAggregateNotification(force = true)
         job.start()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun taskDisplayName(task: String): String = when (task) {
@@ -382,6 +464,7 @@ class IndexingForegroundService : Service() {
         // Unconstrained operation: do not artificially clamp cooldown to at least 30ms.
         // Uses the configured throttle cooldown (0ms for unconstrained/turbo).
         val cooldown = FaceRecognitionSettings.cpuThrottleCooldownMillis(this)
+        if (isDeepRead) activeNativeVlmUsers.incrementAndGet()
         try {
             for (item in pending) {
                 awaitResume(TASK_OCR)
@@ -402,7 +485,9 @@ class IndexingForegroundService : Service() {
                         )
                     } else {
                         when {
-                            isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
+                            isDeepRead -> com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
+                            }
                             isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
                             isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
                             else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
@@ -453,8 +538,11 @@ class IndexingForegroundService : Service() {
                 kotlinx.coroutines.yield()
             }
         } finally {
-            if (isDeepRead && taskJobs[TASK_AI]?.isActive != true && taskJobs[TASK_KNOWLEDGE]?.isActive != true) {
-                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+            if (isDeepRead && activeNativeVlmUsers.decrementAndGet() <= 0) {
+                activeNativeVlmUsers.set(0)
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                    runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                }
             }
         }
         return if (failedCount > 0 && failedCount == pending.size && pending.isNotEmpty()) {
@@ -759,10 +847,18 @@ class IndexingForegroundService : Service() {
         val activeSnapshots = _taskStates.value.values.filter { it.running }
         val aggregateRunning = activeSnapshots.isNotEmpty()
         val aggregatePaused = aggregateRunning && activeSnapshots.all { it.paused }
+        if (aggregateRunning && !aggregatePaused) refreshWakeLockLease()
         prefs.edit().apply {
             if (task != null) putString(KEY_TASK, task)
             putBoolean(KEY_RUNNING, aggregateRunning)
             putBoolean(KEY_PAUSED, aggregatePaused)
+            if (effectiveTask.isNotBlank()) {
+                if (running != null) putBoolean("running_$effectiveTask", running)
+                if (paused != null) putBoolean("paused_$effectiveTask", paused)
+                if (processed != null) putInt("processed_$effectiveTask", processed)
+                if (total != null) putInt("total_$effectiveTask", total)
+                if (!keepError) putString("error_$effectiveTask", error)
+            }
             if (processed != null) putInt(KEY_PROCESSED, processed)
             if (total != null) putInt(KEY_TOTAL, total)
             if (faces != null) putInt(KEY_FACES, faces)
@@ -947,6 +1043,8 @@ class IndexingForegroundService : Service() {
         val photos = AiIndexingSettings.filterMediaForAiIndexing(applicationContext, loadPhotos()) { it.relativePath }
         var failedCount = 0
         var lastError: String? = null
+        val isOnDeviceAiVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+        if (isOnDeviceAiVlm) activeNativeVlmUsers.incrementAndGet()
         try {
             if (rescanAll) {
                 withContext(Dispatchers.IO) { aiStore.clearForUris(photos.map { it.uri }) }
@@ -1001,11 +1099,21 @@ class IndexingForegroundService : Service() {
                     photos.size
                 )
                 try {
-                    val result = aiClient.analyzeImage(
-                        context = applicationContext,
-                        mediaUri = item.uri,
-                        config = config
-                    )
+                    val result = if (isOnDeviceAiVlm) {
+                        com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                            aiClient.analyzeImage(
+                                context = applicationContext,
+                                mediaUri = item.uri,
+                                config = config
+                            )
+                        }
+                    } else {
+                        aiClient.analyzeImage(
+                            context = applicationContext,
+                            mediaUri = item.uri,
+                            config = config
+                        )
+                    }
                     result.onSuccess { parsed ->
                         withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
                         if (config.autoApplyTags && parsed.tags.isNotEmpty()) {
@@ -1062,10 +1170,11 @@ class IndexingForegroundService : Service() {
                 kotlinx.coroutines.yield()
             }
         } finally {
-            if (com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl) &&
-                taskJobs[TASK_OCR]?.isActive != true
-            ) {
-                com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release()
+            if (isOnDeviceAiVlm && activeNativeVlmUsers.decrementAndGet() <= 0) {
+                activeNativeVlmUsers.set(0)
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                    runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                }
             }
             // Shared process-wide AiMetadataStore stays open
         }
@@ -1186,6 +1295,7 @@ class IndexingForegroundService : Service() {
             return null
         }
 
+        if (isOnDeviceVlm) activeNativeVlmUsers.incrementAndGet()
         return try {
             val report = KnowledgeGraphEngine.syncAndConsolidate(
                 context = applicationContext,
@@ -1281,8 +1391,11 @@ class IndexingForegroundService : Service() {
                 null
             }
         } finally {
-            if (isOnDeviceVlm && taskJobs[TASK_AI]?.isActive != true && taskJobs[TASK_OCR]?.isActive != true) {
-                com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release()
+            if (isOnDeviceVlm && activeNativeVlmUsers.decrementAndGet() <= 0) {
+                activeNativeVlmUsers.set(0)
+                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                    runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                }
             }
         }
     }
@@ -1604,8 +1717,10 @@ class IndexingForegroundService : Service() {
                 // 2. Encode raw photo pixels with active visual encoder (CLIP / SigLIP 2).
                 var clipOk = item.isVideo || (!rescanAll && (item.uri in alreadyClip || item.uri in alreadyFailedClip))
                 if (!item.isVideo && (rescanAll || (item.uri !in alreadyClip && item.uri !in alreadyFailedClip))) {
-                    val result = runCatching {
-                        ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri), profile)
+                    val result = com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                        runCatching {
+                            ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri), profile)
+                        }
                     }
                     val err = result.exceptionOrNull()
                     if (err != null) {
@@ -1690,11 +1805,31 @@ class IndexingForegroundService : Service() {
         stopSelf(startId)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val activeResumable = synchronized(notificationLock) {
+            taskJobs.entries.filter { it.value.isActive && it.key in RESUMABLE_TASKS }.map { it.key }
+        }
+        if (activeResumable.isNotEmpty()) {
+            savePendingResumeTasks(applicationContext, activeResumable)
+            IndexingResumeWorker.enqueue(applicationContext, activeResumable)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         isServiceDestroyed = true
-        synchronized(notificationLock) {
+        val activeResumable = synchronized(notificationLock) {
+            val resumable = taskJobs.entries
+                .filter { it.value.isActive && it.key in RESUMABLE_TASKS }
+                .map { it.key }
             taskJobs.values.forEach { it.cancel() }
             taskJobs.clear()
+            releaseWakeLockLocked()
+            resumable
+        }
+        if (activeResumable.isNotEmpty()) {
+            savePendingResumeTasks(applicationContext, activeResumable)
+            IndexingResumeWorker.enqueue(applicationContext, activeResumable)
         }
         val activeKeys = _taskStates.value.values.filter { it.running }.map { it.task }
         for (taskKey in activeKeys) {
@@ -1896,7 +2031,31 @@ class IndexingForegroundService : Service() {
         }
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
+        private const val KEY_UNFINISHED_TASKS = "unfinished_active_tasks"
         private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_KNOWLEDGE)
+
+        fun markTaskUnfinished(context: Context, task: String, unfinished: Boolean) {
+            if (task !in RESUMABLE_TASKS) return
+            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val cur = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet()).orEmpty()
+            val next = if (unfinished) cur + task else cur - task
+            if (next != cur) sp.edit().putStringSet(KEY_UNFINISHED_TASKS, next).apply()
+        }
+
+        fun removePendingResumeTask(context: Context, task: String) {
+            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val cur = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty()
+            if (task in cur) {
+                sp.edit().putStringSet(KEY_PENDING_RESUME_TASKS, cur - task).apply()
+            }
+        }
+
+        fun getUnfinishedAndPendingTasks(context: Context): List<String> {
+            val sp = context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+            val pending = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet()).orEmpty()
+            val unfinished = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet()).orEmpty()
+            return (pending + unfinished).filter { it in RESUMABLE_TASKS }.distinct()
+        }
 
         fun savePendingResumeTasks(context: Context, tasks: List<String>) {
             val valid = tasks.filter { it in RESUMABLE_TASKS }.toSet()
@@ -1949,9 +2108,14 @@ class IndexingForegroundService : Service() {
             val timedOut = sp.getStringSet(KEY_PENDING_RESUME_TASKS, emptySet())
                 ?.filter { it in RESUMABLE_TASKS }
                 .orEmpty()
+            val unfinished = sp.getStringSet(KEY_UNFINISHED_TASKS, emptySet())
+                ?.filter { it in RESUMABLE_TASKS }
+                .orEmpty()
             if (timedOut.isNotEmpty()) sp.edit().remove(KEY_PENDING_RESUME_TASKS).apply()
-            // Also catch up indexers the user enabled earlier (new photos, process death).
-            val pending = (timedOut + autoTasksDue(appCtx)).distinct()
+            // Immediately resume timed-out or unexpectedly killed unfinished runs (bypassing cooldown),
+            // and also catch up indexers the user enabled earlier for new photos.
+            val immediate = (timedOut + unfinished).distinct().filter { canAutoRun(appCtx, it) }
+            val pending = (immediate + autoTasksDue(appCtx)).distinct()
             if (pending.isEmpty()) return
 
             val prefs = PreferencesRepository.getInstance(appCtx)

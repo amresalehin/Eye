@@ -56,6 +56,12 @@ class PreferencesRepository(context: Context) {
 
     val sortOrder: Flow<String> get() = uiPrefs.sortOrder
     suspend fun setSortOrder(value: String) = uiPrefs.setSortOrder(value)
+    val photoStacksEnabled: Flow<Boolean> get() = uiPrefs.photoStacksEnabled
+    suspend fun setPhotoStacksEnabled(enabled: Boolean) = uiPrefs.setPhotoStacksEnabled(enabled)
+    val unstackedStackIds: Flow<Set<String>> get() = uiPrefs.unstackedStackIds
+    suspend fun unstackPhotoStack(stackId: String) = uiPrefs.unstackPhotoStack(stackId)
+    val stackTopPicks: Flow<Map<String, String>> get() = uiPrefs.stackTopPicks
+    suspend fun setPhotoStackTopPick(stackId: String, mediaUri: String) = uiPrefs.setPhotoStackTopPick(stackId, mediaUri)
 
     val groupBy: Flow<String> get() = uiPrefs.groupBy
     suspend fun setGroupBy(value: String) = uiPrefs.setGroupBy(value)

@@ -64,6 +64,8 @@ enum class SearchOperatorKey(
     FOCAL("focal", "Focal", setOf("focal", "fl")),
     FLASH("flash", "Flash", setOf("flash")),
     SOFTWARE("software", "Software", setOf("software", "editor", "app"), supportsUnquotedMultiWordInCommaSegment = true),
+    COLOR("color", "Color", setOf("color", "colour", "colors", "colours")),
+    NOTE("note", "Note", setOf("note", "notes"), supportsUnquotedMultiWordInCommaSegment = true),
     SORT("sort", "Sort", setOf("sort", "order")),
     LIMIT("limit", "Limit", setOf("limit", "top"));
 

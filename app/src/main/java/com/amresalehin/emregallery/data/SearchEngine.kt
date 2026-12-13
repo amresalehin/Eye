@@ -139,6 +139,17 @@ enum class SearchViewMode(val label: String) {
     LIST("List")
 }
 
+enum class SearchMatchCategory(val label: String) {
+    FILENAME_FOLDER("Filename & Folder"),
+    TEXT_OCR("Text / OCR"),
+    AI_TAGS("AI & Tags"),
+    VISUAL_SEMANTIC("Visual & Knowledge"),
+    PEOPLE("People"),
+    LOCATION("Places"),
+    NOTES("Notes"),
+    COLOR("Color")
+}
+
 data class SearchFilterState(
     val mediaType: MediaTypeFilter = MediaTypeFilter.ALL,
     val timeRange: TimeRangeFilter = TimeRangeFilter.AllTime,
@@ -151,7 +162,8 @@ data class SearchFilterState(
     val ocrTextFilter: OcrTextFilter = OcrTextFilter.ALL,
     val faceFilter: FaceFilter = FaceFilter.ALL,
     val aiFilter: AiFilter = AiFilter.ALL,
-    val selectedAiCollection: String? = null
+    val selectedAiCollection: String? = null,
+    val selectedColor: String? = null
 ) {
     val isDefault: Boolean
         get() = mediaType == MediaTypeFilter.ALL &&
@@ -165,7 +177,8 @@ data class SearchFilterState(
                 ocrTextFilter == OcrTextFilter.ALL &&
                 faceFilter == FaceFilter.ALL &&
                 aiFilter == AiFilter.ALL &&
-                selectedAiCollection == null
+                selectedAiCollection == null &&
+                selectedColor == null
 
     val activeFilterCount: Int
         get() {
@@ -182,6 +195,7 @@ data class SearchFilterState(
             if (faceFilter != FaceFilter.ALL) count++
             if (aiFilter != AiFilter.ALL) count++
             if (selectedAiCollection != null) count++
+            if (selectedColor != null) count++
             return count
         }
 }
@@ -1284,6 +1298,76 @@ class SearchEngine(private val context: Context) {
                 }
             }
         }
+        val noteMatchUris: Set<String> = if (freeText.isBlank()) {
+            emptySet()
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatchingNonCancellation {
+                    MediaNoteStore.getInstance(context).searchUris(freeText)
+                }.getOrDefault(emptySet())
+            }
+        }
+        val freeTextColorKey: String? = if (freeText.isBlank()) null else {
+            MediaColorPaletteStore.normalizeColorKey(freeText)
+        }
+        val colorMatchUris: Set<String> = if (freeTextColorKey == null) {
+            emptySet()
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatchingNonCancellation {
+                    val store = MediaColorPaletteStore.getInstance(context)
+                    var hits = store.getUrisForColor(freeTextColorKey)
+                    if (hits.isEmpty()) {
+                        // Lazily extract palettes for a bounded recent slice so color search works out of the box.
+                        for (item in media.asSequence().filterNot { it.isTrashed }.take(120)) {
+                            if (store.getCachedPalette(item.uri) == null) {
+                                store.getOrExtractPalette(context, item)
+                            }
+                        }
+                        hits = store.getUrisForColor(freeTextColorKey)
+                    }
+                    hits
+                }.getOrDefault(emptySet())
+            }
+        }
+        val customPlaceMatchUris: Set<String> = if (freeText.isBlank()) {
+            emptySet()
+        } else {
+            val matchedCustomPlaces = CustomPlaceStore.getInstance(context).searchByName(freeText)
+            if (matchedCustomPlaces.isEmpty()) {
+                emptySet()
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatchingNonCancellation {
+                        val allLocs = locationCache.loadAll()
+                        val out = HashSet<String>()
+                        for ((uri, cached) in allLocs) {
+                            val pt = cached.point ?: continue
+                            if (matchedCustomPlaces.any { it.contains(pt.latitude, pt.longitude) }) {
+                                out.add(uri)
+                            }
+                        }
+                        out
+                    }.getOrDefault(emptySet())
+                }
+            }
+        }
+        val cachedPlaceMatchUris: Set<String> = if (freeText.isBlank()) {
+            emptySet()
+        } else {
+            val out = HashSet<String>()
+            PlaceLocationResolver.searchCachedPlaces(freeText).values.forEach { out.addAll(it) }
+            out
+        }
+        val customAlbumMatchUris: Set<String> = if (freeText.isBlank()) {
+            emptySet()
+        } else {
+            val out = HashSet<String>()
+            customAlbums.asSequence()
+                .filter { FuzzySearchMatcher.matches(it.name, freeText) }
+                .forEach { out.addAll(it.mediaUris) }
+            out
+        }
         val nonTrashSource = if (freeText.isBlank()) {
             media
         } else {
@@ -1295,10 +1379,11 @@ class SearchEngine(private val context: Context) {
             matchingUris.addAll(facePersonMatchUris)
             matchingUris.addAll(semanticScoresByUri.keys)
             matchingUris.addAll(knowledgeScoresByUri.keys)
-            customAlbums.asSequence()
-                .filter { FuzzySearchMatcher.matches(it.name, freeText) }
-                .forEach { matchingUris.addAll(it.mediaUris) }
-            PlaceLocationResolver.searchCachedPlaces(freeText).values.forEach { matchingUris.addAll(it) }
+            matchingUris.addAll(noteMatchUris)
+            matchingUris.addAll(colorMatchUris)
+            matchingUris.addAll(customPlaceMatchUris)
+            matchingUris.addAll(customAlbumMatchUris)
+            matchingUris.addAll(cachedPlaceMatchUris)
             matchingUris.mapNotNull(mediaLookup::get)
         }
         val nonTrash = nonTrashSource.filterNot { it.isTrashed }
@@ -1378,10 +1463,46 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Filter by Place
+        // Filter by Place (geocoded place name OR user-defined CustomMapPlace)
         if (filter.selectedPlace != null) {
+            val customPlacesMatching = CustomPlaceStore.getInstance(context).getPlaces()
+                .filter { it.name.equals(filter.selectedPlace, ignoreCase = true) }
+            val customPlaceUris = if (customPlacesMatching.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    runCatchingNonCancellation {
+                        locationCache.loadAll().mapNotNull { (uri, cached) ->
+                            val pt = cached.point ?: return@mapNotNull null
+                            if (customPlacesMatching.any { it.contains(pt.latitude, pt.longitude) }) uri else null
+                        }.toSet()
+                    }.getOrDefault(emptySet())
+                }
+            } else emptySet()
             candidateList = candidateList.filter { item ->
-                PlaceLocationResolver.getCachedPlace(item.uri)?.equals(filter.selectedPlace, ignoreCase = true) == true
+                item.uri in customPlaceUris ||
+                    PlaceLocationResolver.getCachedPlace(item.uri)?.equals(filter.selectedPlace, ignoreCase = true) == true
+            }
+        }
+
+        // Filter by Major Color
+        if (filter.selectedColor != null) {
+            val targetColorKey = MediaColorPaletteStore.normalizeColorKey(filter.selectedColor)
+            if (targetColorKey != null) {
+                val matchingColorUris = withContext(Dispatchers.IO) {
+                    runCatchingNonCancellation {
+                        val store = MediaColorPaletteStore.getInstance(context)
+                        var uris = store.getUrisForColor(targetColorKey)
+                        if (uris.isEmpty()) {
+                            for (item in candidateList.take(160)) {
+                                if (store.getCachedPalette(item.uri) == null) {
+                                    store.getOrExtractPalette(context, item)
+                                }
+                            }
+                            uris = store.getUrisForColor(targetColorKey)
+                        }
+                        uris
+                    }.getOrDefault(emptySet())
+                }
+                candidateList = candidateList.filter { it.uri in matchingColorUris }
             }
         }
 
@@ -1514,7 +1635,11 @@ class SearchEngine(private val context: Context) {
                     val base = (activeSemanticProfile.knowledgeMinSimilarity - 0.03f).coerceAtLeast(0f)
                     ((knowledgeSim - base).coerceAtLeast(0.01f) * 320f).toInt().coerceAtLeast(20)
                 } else 0
-                val score = coreScore + enrichmentScore + semanticScore + knowledgeScore
+                val noteScore = if (item.uri in noteMatchUris) 85 else 0
+                val colorScore = if (item.uri in colorMatchUris) 55 else 0
+                val customPlaceScore = if (item.uri in customPlaceMatchUris) 80 else 0
+                val score = coreScore + enrichmentScore + semanticScore + knowledgeScore +
+                    noteScore + colorScore + customPlaceScore
                 if (score > 0) item to score else null
             }
             scoredItems.sortedByDescending { it.second }.map { it.first }
@@ -1548,6 +1673,8 @@ class SearchEngine(private val context: Context) {
                     matchedList.sortedWith(compareBy<MediaItem>({ it.dateAddedSeconds }, { it.id }))
                 "modified", "modified_desc" ->
                     matchedList.sortedWith(compareByDescending<MediaItem> { it.dateModifiedSeconds }.thenBy { it.id })
+                "random", "shuffle" ->
+                    RandomSortOrder.sortMedia(matchedList)
                 else -> matchedList
             }
         } else if (sortMode != null) {
@@ -1573,6 +1700,8 @@ class SearchEngine(private val context: Context) {
                     matchedList.sortedWith(compareBy<MediaItem>({ it.sizeBytes }, { it.id }))
                 "size_desc" ->
                     matchedList.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+                RandomSortOrder.SORT_KEY ->
+                    RandomSortOrder.sortMedia(matchedList)
                 else ->
                     matchedList.sortedWith(compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id })
             }
@@ -1688,6 +1817,77 @@ class SearchEngine(private val context: Context) {
             }
         }.takeIf { it.isNotBlank() }
 
+        // Categorize every search result based on how it was matched.
+        val hasTextClause = parsedQuery.filterClauses.any { !it.negated && it.key == SearchOperatorKey.TEXT }
+        val hasAiClause = parsedQuery.filterClauses.any {
+            !it.negated && it.key in setOf(
+                SearchOperatorKey.AI,
+                SearchOperatorKey.TAG,
+                SearchOperatorKey.TITLE,
+                SearchOperatorKey.DESC,
+                SearchOperatorKey.COLLECTION
+            )
+        }
+        val hasPersonClause = parsedQuery.filterClauses.any {
+            !it.negated && (it.key == SearchOperatorKey.PERSON || it.key == SearchOperatorKey.FACES)
+        }
+        val hasPlaceClause = parsedQuery.filterClauses.any { !it.negated && it.key == SearchOperatorKey.PLACE }
+        val hasNoteClause = parsedQuery.filterClauses.any { !it.negated && it.key == SearchOperatorKey.NOTE }
+        val hasColorClause = parsedQuery.filterClauses.any { !it.negated && it.key == SearchOperatorKey.COLOR }
+        val hasNameOrFolderClause = parsedQuery.filterClauses.any {
+            !it.negated && it.key in setOf(SearchOperatorKey.NAME, SearchOperatorKey.FOLDER, SearchOperatorKey.ALBUM)
+        }
+        val matchCategoriesByUri = HashMap<String, Set<SearchMatchCategory>>(rankedFinalList.size)
+        for (item in rankedFinalList) {
+            val uri = item.uri
+            val cats = LinkedHashSet<SearchMatchCategory>()
+            if (hasNameOrFolderClause || (coreMatchScores[uri] ?: 0) > 0 || uri in customAlbumMatchUris) {
+                cats.add(SearchMatchCategory.FILENAME_FOLDER)
+            }
+            if (hasTextClause || filter.ocrTextFilter == OcrTextFilter.HAS_TEXT || uri in ocrMatchUris) {
+                cats.add(SearchMatchCategory.TEXT_OCR)
+            }
+            if (
+                hasAiClause ||
+                filter.selectedTag != null ||
+                filter.selectedAiCollection != null ||
+                filter.aiFilter == AiFilter.AI_ANALYZED ||
+                uri in aiQueryMatches ||
+                (freeText.isNotBlank() && customTagsMap[uri]?.any { FuzzySearchMatcher.matches(it, freeText) } == true)
+            ) {
+                cats.add(SearchMatchCategory.AI_TAGS)
+            }
+            if (uri in semanticScoresByUri || uri in knowledgeScoresByUri) {
+                cats.add(SearchMatchCategory.VISUAL_SEMANTIC)
+            }
+            if (
+                hasPersonClause ||
+                filter.selectedPersonId != null ||
+                filter.faceFilter == FaceFilter.HAS_FACE ||
+                uri in facePersonMatchUris ||
+                (freeText.isNotBlank() && customPeopleMap[uri]?.any { FuzzySearchMatcher.matches(it, freeText) } == true)
+            ) {
+                cats.add(SearchMatchCategory.PEOPLE)
+            }
+            if (
+                hasPlaceClause ||
+                filter.selectedPlace != null ||
+                uri in cachedPlaceMatchUris ||
+                uri in customPlaceMatchUris
+            ) {
+                cats.add(SearchMatchCategory.LOCATION)
+            }
+            if (hasNoteClause || uri in noteMatchUris) {
+                cats.add(SearchMatchCategory.NOTES)
+            }
+            if (hasColorClause || filter.selectedColor != null || uri in colorMatchUris) {
+                cats.add(SearchMatchCategory.COLOR)
+            }
+            if (cats.isNotEmpty()) {
+                matchCategoriesByUri[uri] = cats
+            }
+        }
+
         SearchResultData(
             query = q,
             items = rankedFinalList,
@@ -1695,7 +1895,8 @@ class SearchEngine(private val context: Context) {
             totalPhotosCount = rankedFinalList.count { !it.isVideo },
             totalVideosCount = rankedFinalList.count { it.isVideo },
             parsedSummary = summaryText,
-            aiKnowledgeAnswer = groundedKnowledgeAnswer
+            aiKnowledgeAnswer = groundedKnowledgeAnswer,
+            matchCategoriesByUri = matchCategoriesByUri
         )
     }
 
@@ -2028,6 +2229,68 @@ class SearchEngine(private val context: Context) {
             }
         }
 
+        // Pre-resolve `note:` and `has:note` clauses in IO once.
+        val needsNotes = clauses.any { clause ->
+            clause.key == SearchOperatorKey.NOTE ||
+                (clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                    val v = it.lowercase(Locale.ROOT)
+                    v == "note" || v == "notes"
+                })
+        }
+        val allNotesByUri: Map<String, String> = if (needsNotes) {
+            withContext(Dispatchers.IO) {
+                runCatchingNonCancellation {
+                    MediaNoteStore.getInstance(context).getAllNotes()
+                }.getOrDefault(emptyMap())
+            }
+        } else {
+            emptyMap()
+        }
+
+        // Pre-resolve `color:` clauses in IO once.
+        val colorQueryHitMap = HashMap<String, Set<String>>()
+        val colorTermsToQuery = clauses
+            .filter { it.key == SearchOperatorKey.COLOR }
+            .flatMap { it.alternatives }
+            .distinct()
+        if (colorTermsToQuery.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                val store = MediaColorPaletteStore.getInstance(context)
+                for (term in colorTermsToQuery) {
+                    val key = MediaColorPaletteStore.normalizeColorKey(term)
+                    if (key != null) {
+                        var uris = store.getUrisForColor(key)
+                        if (uris.isEmpty()) {
+                            for (item in candidates.take(160)) {
+                                if (store.getCachedPalette(item.uri) == null) {
+                                    store.getOrExtractPalette(context, item)
+                                }
+                            }
+                            uris = store.getUrisForColor(key)
+                        }
+                        colorQueryHitMap[term] = uris
+                    } else {
+                        colorQueryHitMap[term] = emptySet()
+                    }
+                }
+            }
+        }
+
+        // Pre-resolve CustomMapPlaces when `place:` is used.
+        val customPlaceLocationsForClause: Map<String, PhotoMapLocationCache.CachedLocation> = if (
+            clauses.any { it.key == SearchOperatorKey.PLACE } &&
+            CustomPlaceStore.getInstance(context).getPlaces().isNotEmpty()
+        ) {
+            cachedLocations.ifEmpty {
+                withContext(Dispatchers.IO) {
+                    runCatchingNonCancellation { locationCache.loadAll() }.getOrDefault(emptyMap())
+                }
+            }
+        } else {
+            emptyMap()
+        }
+        val allCustomPlaces = CustomPlaceStore.getInstance(context).getPlaces()
+
         // Pre-compile any `regex:` clauses safely once.
         val compiledRegexMap = HashMap<String, Regex?>()
         clauses.filter { it.key == SearchOperatorKey.REGEX }.forEach { clause ->
@@ -2187,7 +2450,11 @@ class SearchEngine(private val context: Context) {
                         parsedBeforeCutoffs = parsedBeforeCutoffs,
                         parsedAfterCutoffs = parsedAfterCutoffs,
                         parsedWeekdays = parsedWeekdays,
-                        parsedQuarters = parsedQuarters
+                        parsedQuarters = parsedQuarters,
+                        allNotesByUri = allNotesByUri,
+                        colorQueryHitMap = colorQueryHitMap,
+                        customPlaceLocations = customPlaceLocationsForClause,
+                        allCustomPlaces = allCustomPlaces
                     )
                 }
                 if (if (clause.negated) matched else !matched) {
@@ -2250,7 +2517,11 @@ class SearchEngine(private val context: Context) {
         parsedBeforeCutoffs: Map<String, Long?> = emptyMap(),
         parsedAfterCutoffs: Map<String, Long?> = emptyMap(),
         parsedWeekdays: Map<String, Set<Int>?> = emptyMap(),
-        parsedQuarters: Map<String, Int?> = emptyMap()
+        parsedQuarters: Map<String, Int?> = emptyMap(),
+        allNotesByUri: Map<String, String> = emptyMap(),
+        colorQueryHitMap: Map<String, Set<String>> = emptyMap(),
+        customPlaceLocations: Map<String, PhotoMapLocationCache.CachedLocation> = emptyMap(),
+        allCustomPlaces: List<CustomMapPlace> = emptyList()
     ): Boolean {
         val v = alt.trim()
         if (v.isEmpty()) return true
@@ -2402,8 +2673,21 @@ class SearchEngine(private val context: Context) {
             }
 
             SearchOperatorKey.PLACE -> {
-                val place = PlaceLocationResolver.getCachedPlace(item.uri) ?: return false
-                FuzzySearchMatcher.matches(place, v)
+                val place = PlaceLocationResolver.getCachedPlace(item.uri)
+                if (place != null && FuzzySearchMatcher.matches(place, v)) return true
+                val pt = customPlaceLocations[item.uri]?.point ?: return false
+                allCustomPlaces.any { cp ->
+                    FuzzySearchMatcher.matches(cp.name, v) && cp.contains(pt.latitude, pt.longitude)
+                }
+            }
+
+            SearchOperatorKey.NOTE -> {
+                val note = allNotesByUri[item.uri] ?: return false
+                note.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(note, v)
+            }
+
+            SearchOperatorKey.COLOR -> {
+                colorQueryHitMap[v]?.contains(item.uri) == true
             }
 
             SearchOperatorKey.COLLECTION -> {
@@ -2483,6 +2767,7 @@ class SearchEngine(private val context: Context) {
                 "lens" -> !exifByUri[item.uri]?.lens.isNullOrBlank()
                 "flash" -> exifByUri[item.uri]?.flashFired == true
                 "duration", "audio" -> item.isVideo && item.durationMillis > 0L
+                "note", "notes" -> !allNotesByUri[item.uri].isNullOrBlank()
                 else -> false
             }
 
@@ -3274,5 +3559,6 @@ data class SearchResultData(
     val totalPhotosCount: Int,
     val totalVideosCount: Int,
     val parsedSummary: String? = null,
-    val aiKnowledgeAnswer: String? = null
+    val aiKnowledgeAnswer: String? = null,
+    val matchCategoriesByUri: Map<String, Set<SearchMatchCategory>> = emptyMap()
 )

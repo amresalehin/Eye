@@ -194,6 +194,9 @@ private fun fastScrollSortLabel(
     sortOrder: String,
     dateFormat: SimpleDateFormat
 ): String = when {
+    com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder) ->
+        "Random"
+
     sortOrder.startsWith("name_") ->
         item.name.ifBlank { "Unnamed file" }
 
@@ -475,6 +478,8 @@ fun groupMediaByFolder(media: List<MediaItem>, sortOrder: String = "name_asc"): 
             "oldest" -> left.oldestTimestamp.compareTo(right.oldestTimestamp)
             "most_items" -> right.items.size.compareTo(left.items.size)
             "fewest_items" -> left.items.size.compareTo(right.items.size)
+            "random" -> com.amresalehin.emregallery.data.RandomSortOrder.hashKey(left.path)
+                .compareTo(com.amresalehin.emregallery.data.RandomSortOrder.hashKey(right.path))
             else -> labelCompare
         }
         if (primary != 0) primary else left.path.compareTo(right.path)

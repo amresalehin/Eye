@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.ui
 
+val LocalPhotoStackCounts = androidx.compose.runtime.compositionLocalOf<Map<String, Int>> { emptyMap() }
+
 import android.net.Uri
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -2646,6 +2648,35 @@ fun MosaicMediaItem(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f))
             ) {
                 Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.padding(4.dp))
+            }
+        }
+        val stackCount = LocalPhotoStackCounts.current[item.uri] ?: 0
+        if (stackCount > 1 && !selected) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.62f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Layers,
+                        contentDescription = "Photo stack",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = stackCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
         }
         if (item.isVideo) {

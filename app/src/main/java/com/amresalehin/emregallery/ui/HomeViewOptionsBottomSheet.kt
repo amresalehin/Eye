@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +66,7 @@ fun HomeViewOptionsBottomSheet(
     var tempListView by remember(listViewSelected) { mutableStateOf(listViewSelected) }
 
     val initialField = when {
+        com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder) -> "random"
         sortOrder.startsWith("date_added") -> "date_added"
         sortOrder.startsWith("name") -> "name"
         sortOrder.startsWith("size") -> "size"
@@ -91,6 +93,7 @@ fun HomeViewOptionsBottomSheet(
         onGridColumnsChange(tempGridColumns)
         if (showListOption) onListViewSelected(tempListView)
         val mappedSortOrder = when (tempSortField) {
+            "random" -> com.amresalehin.emregallery.data.RandomSortOrder.SORT_KEY
             "date_taken" -> if (tempSortDirection == "asc") "date_taken_asc" else "date_taken_desc"
             "date_added" -> if (tempSortDirection == "asc") "date_added_asc" else "date_added_desc"
             "name" -> if (tempSortDirection == "asc") "name_asc" else "name_desc"
@@ -347,6 +350,78 @@ fun HomeViewOptionsBottomSheet(
                     }
                 }
             }
+
+            // Random sort pill + instant reshuffle trigger
+            val isRandomSortSelected = tempSortField == "random"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        if (isRandomSortSelected) {
+                            com.amresalehin.emregallery.data.RandomSortOrder.reshuffle()
+                        } else {
+                            tempSortField = "random"
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isRandomSortSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        if (isRandomSortSelected) 1.5.dp else 1.dp,
+                        if (isRandomSortSelected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("sort_card_random")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapVert,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isRandomSortSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Random",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isRandomSortSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isRandomSortSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (isRandomSortSelected) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RestartAlt,
+                                    contentDescription = "Reshuffle",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Tap to reshuffle",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             }
 
             // 4. Group by section
@@ -427,6 +502,7 @@ fun HomeViewOptionsBottomSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 val folderSortField = when (tempFolderSortOrder) {
+                    "random" -> "random"
                     "name_asc", "name_desc" -> "name"
                     "newest", "oldest" -> "date"
                     else -> "count"
@@ -550,6 +626,116 @@ fun HomeViewOptionsBottomSheet(
                                 )
                             }
                         }
+                    }
+                }
+                val isFolderRandom = tempFolderSortOrder == "random"
+                Surface(
+                    onClick = {
+                        if (isFolderRandom) {
+                            com.amresalehin.emregallery.data.RandomSortOrder.reshuffle()
+                        } else {
+                            tempFolderSortOrder = "random"
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isFolderRandom) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        if (isFolderRandom) 1.5.dp else 1.dp,
+                        if (isFolderRandom) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .testTag("folder_sort_random")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapVert,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isFolderRandom) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Random",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isFolderRandom) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isFolderRandom) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (isFolderRandom) {
+                            Icon(
+                                imageVector = Icons.Default.RestartAlt,
+                                contentDescription = "Reshuffle",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!folderCatalogueMode) {
+                val sheetContext = androidx.compose.ui.platform.LocalContext.current
+                val sheetPrefsRepo = remember(sheetContext) {
+                    com.amresalehin.emregallery.data.PreferencesRepository.getInstance(sheetContext.applicationContext)
+                }
+                val photoStacksEnabled by sheetPrefsRepo.photoStacksEnabled.collectAsState(initial = false)
+                val stackScope = rememberCoroutineScope()
+                Surface(
+                    onClick = { stackScope.launch { sheetPrefsRepo.setPhotoStacksEnabled(!photoStacksEnabled) } },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Stack similar photos",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Group burst & near-in-time shots",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = photoStacksEnabled,
+                            onCheckedChange = { enabled ->
+                                stackScope.launch { sheetPrefsRepo.setPhotoStacksEnabled(enabled) }
+                            }
+                        )
                     }
                 }
             }

@@ -96,6 +96,7 @@ fun sortArchiveItems(items: List<MediaItem>, sortOrder: String): List<MediaItem>
     "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
     "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
     "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortMedia(items)
     else -> items.sortedWith(compareByDescending<MediaItem> { archiveItemTimestamp(it) }.thenBy { it.id })
 }
 

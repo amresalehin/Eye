@@ -25,6 +25,9 @@ class UiPreferencesManager(private val context: Context) {
 
     private val themeKey = stringPreferencesKey("theme")
     private val sortOrderKey = stringPreferencesKey("sort_order")
+    private val photoStacksEnabledKey = booleanPreferencesKey("photo_stacks_enabled")
+    private val unstackedStackIdsKey = androidx.datastore.preferences.core.stringSetPreferencesKey("unstacked_photo_stack_ids")
+    private val stackTopPicksKey = stringPreferencesKey("photo_stack_top_picks_json")
     private val groupByKey = stringPreferencesKey("group_by")
     private val folderSortOrderKey = stringPreferencesKey("folder_sort_order")
     private val gridColumnsKey = stringPreferencesKey("grid_columns")
@@ -177,6 +180,50 @@ class UiPreferencesManager(private val context: Context) {
         context.galleryDataStore.edit { it[sortOrderKey] = value }
     }
 
+    val photoStacksEnabled: Flow<Boolean> = context.galleryDataStore.data.map {
+        it[photoStacksEnabledKey] ?: false
+    }
+
+    suspend fun setPhotoStacksEnabled(enabled: Boolean) {
+        context.galleryDataStore.edit { it[photoStacksEnabledKey] = enabled }
+    }
+
+    val unstackedStackIds: Flow<Set<String>> = context.galleryDataStore.data.map {
+        it[unstackedStackIdsKey] ?: emptySet()
+    }
+
+    suspend fun unstackPhotoStack(stackId: String) {
+        if (stackId.isBlank()) return
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[unstackedStackIdsKey] ?: emptySet()
+            prefs[unstackedStackIdsKey] = current + stackId
+        }
+    }
+
+    val stackTopPicks: Flow<Map<String, String>> = context.galleryDataStore.data.map { prefs ->
+        val raw = prefs[stackTopPicksKey] ?: return@map emptyMap()
+        runCatching {
+            val obj = org.json.JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (v.isNotBlank()) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun setPhotoStackTopPick(stackId: String, mediaUri: String) {
+        if (stackId.isBlank() || mediaUri.isBlank()) return
+        context.galleryDataStore.edit { prefs ->
+            val obj = runCatching { org.json.JSONObject(prefs[stackTopPicksKey] ?: "{}") }.getOrElse { org.json.JSONObject() }
+            obj.put(stackId, mediaUri)
+            prefs[stackTopPicksKey] = obj.toString()
+        }
+    }
+
     val groupBy: Flow<String> = context.galleryDataStore.data.map {
         normalizeGroupByPreference(it[groupByKey])
     }.distinctUntilChanged()
@@ -190,7 +237,7 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun setFolderSortOrder(value: String) {
-        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items", "random")
         context.galleryDataStore.edit { it[folderSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc" }
     }
 
@@ -215,7 +262,7 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun setDeviceFoldersCatalogueSortOrder(value: String) {
-        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items", "random")
         context.galleryDataStore.edit {
             it[deviceFoldersCatalogueSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
         }
@@ -247,7 +294,7 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun setAlbumCatalogueSortOrder(value: String) {
-        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items", "random")
         context.galleryDataStore.edit {
             it[albumCatalogueSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
         }
@@ -320,7 +367,7 @@ class UiPreferencesManager(private val context: Context) {
     }.distinctUntilChanged()
 
     suspend fun setViewOptionsSortOrder(value: String) {
-        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items")
+        val allowed = setOf("name_asc", "name_desc", "newest", "oldest", "most_items", "fewest_items", "random")
         context.galleryDataStore.edit {
             it[viewOptionsSortOrderKey] = value.takeIf(allowed::contains) ?: "name_asc"
         }

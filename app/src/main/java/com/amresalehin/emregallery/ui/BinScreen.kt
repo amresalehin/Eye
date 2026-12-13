@@ -109,6 +109,7 @@ fun sortBinItems(items: List<MediaItem>, sortOrder: String): List<MediaItem> = w
     "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
     "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
     "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortMedia(items)
     "date_added_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds }.thenBy { it.id })
     else -> items.sortedWith(compareByDescending<MediaItem> { binItemTimestamp(it) }.thenBy { it.id })
 }

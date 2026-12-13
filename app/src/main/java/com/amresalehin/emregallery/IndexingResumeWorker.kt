@@ -27,7 +27,9 @@ class IndexingResumeWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val tasks = inputData.getStringArray(KEY_TASKS)?.toList().orEmpty()
+        val inputTasks = inputData.getStringArray(KEY_TASKS)?.toList().orEmpty()
+        val persistedTasks = IndexingForegroundService.getUnfinishedAndPendingTasks(applicationContext)
+        val tasks = (inputTasks + persistedTasks).distinct()
         if (tasks.isEmpty()) return Result.success()
 
         val remaining = tasks.toMutableList()
@@ -102,8 +104,10 @@ class IndexingResumeWorker(
 
         fun enqueue(context: Context, tasks: List<String>) {
             if (tasks.isEmpty()) return
+            IndexingForegroundService.savePendingResumeTasks(context, tasks)
+            val merged = (tasks + IndexingForegroundService.getUnfinishedAndPendingTasks(context)).distinct()
             val data = Data.Builder()
-                .putStringArray(KEY_TASKS, tasks.distinct().toTypedArray())
+                .putStringArray(KEY_TASKS, merged.toTypedArray())
                 .build()
             val request = OneTimeWorkRequestBuilder<IndexingResumeWorker>()
                 .setInputData(data)

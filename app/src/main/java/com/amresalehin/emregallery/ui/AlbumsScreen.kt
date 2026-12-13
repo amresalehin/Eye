@@ -114,6 +114,14 @@ fun AlbumsScreen(
     var renameText by remember { mutableStateOf("") }
     var albumToDelete by remember { mutableStateOf<CustomAlbum?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
+    val prefsRepo = remember(context) { com.amresalehin.emregallery.data.PreferencesRepository.getInstance(context.applicationContext) }
+    val pinnedFolders by prefsRepo.pinnedFolders.collectAsStateWithLifecycle(initialValue = emptySet())
+    val pinnedAlbums by prefsRepo.pinnedAlbums.collectAsStateWithLifecycle(initialValue = emptySet())
+    val pinScope = rememberCoroutineScope()
+    val orderedCustomAlbums = remember(customAlbums, pinnedAlbums) {
+        if (pinnedAlbums.isEmpty()) customAlbums
+        else customAlbums.sortedByDescending { it.id in pinnedAlbums }
+    }
 
     // Face database reads and update subscriptions are needed only while Albums is visible.
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
@@ -731,13 +739,16 @@ fun AlbumsScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            itemsIndexed(customAlbums, key = { _, album -> album.id }) { albumIndex, album ->
+                            itemsIndexed(orderedCustomAlbums, key = { _, album -> album.id }) { albumIndex, album ->
                                 val palette = AlbumPalettes[albumIndex % AlbumPalettes.size]
+                                val isPinned = album.id in pinnedAlbums
                                 AlbumCardItem(
                                     album = album,
                                     palette = palette,
                                     previewItems = albumMediaData.albumPreviews[album.id].orEmpty(),
                                     itemCount = albumMediaData.albumCounts[album.id] ?: 0,
+                                    isPinned = isPinned,
+                                    onTogglePin = { pinScope.launch { prefsRepo.togglePinnedAlbum(album.id) } },
                                     onClick = { onOpenAlbum?.invoke(album) ?: onFilter(album.id) },
                                     onRename = {
                                         albumToRename = album
@@ -841,13 +852,17 @@ fun AlbumsScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            itemsIndexed(folders, key = { _, folder -> folder.key }) { folderIndex, folder ->
+                            val orderedFolders = if (pinnedFolders.isEmpty()) folders else folders.sortedByDescending { it.key in pinnedFolders }
+                            itemsIndexed(orderedFolders, key = { _, folder -> folder.key }) { folderIndex, folder ->
                                 val palette = FolderPalettes[folderIndex % FolderPalettes.size]
+                                val isPinned = folder.key in pinnedFolders
                                 FolderCardItem(
                                     folderKey = folder.key,
                                     items = folder.previewItems,
                                     itemCount = folder.count,
                                     palette = palette,
+                                    isPinned = isPinned,
+                                    onTogglePin = { pinScope.launch { prefsRepo.togglePinnedFolder(folder.key) } },
                                     onClick = { onOpenFolder(folder.key) }
                                 )
                             }
@@ -1011,6 +1026,8 @@ private fun FolderCardItem(
     items: List<MediaItem>,
     itemCount: Int,
     palette: CardPalette,
+    isPinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1067,15 +1084,28 @@ private fun FolderCardItem(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = folderTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isPinned) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = "Pinned",
+                                tint = palette.textColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = folderTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Box {
                         IconButton(
                             onClick = { menuOpen = true },
@@ -1093,6 +1123,16 @@ private fun FolderCardItem(
                             expanded = true,
                             onDismissRequest = { menuOpen = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "Unpin" else "Pin") },
+                                onClick = {
+                                    menuOpen = false
+                                    onTogglePin()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.PushPin, contentDescription = null)
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Open folder") },
                                 onClick = {
@@ -1118,6 +1158,8 @@ private fun AlbumCardItem(
     palette: CardPalette,
     previewItems: List<MediaItem>,
     itemCount: Int,
+    isPinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -1190,14 +1232,27 @@ private fun AlbumCardItem(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = album.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isPinned) {
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = "Pinned",
+                                    tint = palette.textColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = album.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (album.parentPath.isNotBlank()) {
                             Text(
                                 text = album.parentPath,
@@ -1225,6 +1280,16 @@ private fun AlbumCardItem(
                             expanded = true,
                             onDismissRequest = { menuOpen = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "Unpin" else "Pin") },
+                                onClick = {
+                                    menuOpen = false
+                                    onTogglePin()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.PushPin, contentDescription = null)
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Open album") },
                                 onClick = {

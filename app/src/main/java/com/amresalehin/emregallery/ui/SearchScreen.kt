@@ -228,6 +228,11 @@ fun SearchScreen(
     var aiUpdateTick by remember { mutableIntStateOf(0) }
     var semanticUpdateTick by remember { mutableIntStateOf(0) }
     var ocrIndexTick by remember { mutableIntStateOf(0) }
+    val noteDataVersion by MediaNoteEvents.dataVersion.collectAsState()
+    val colorDataVersion by MediaColorEvents.dataVersion.collectAsState()
+    val customPlaces by remember(context) { CustomPlaceStore.getInstance(context).places }.collectAsState()
+    val randomSortSeed by RandomSortOrder.seed.collectAsState()
+    val effectiveRandomSeed = if (RandomSortOrder.isRandom(sortOrder)) randomSortSeed else 0L
 
     // A request key changes immediately when any search input changes, so stale empty
     // results are never rendered during the frame before the new search coroutine starts.
@@ -236,6 +241,7 @@ fun SearchScreen(
         query,
         filterState,
         sortOrder,
+        effectiveRandomSeed,
         allMedia,
         customAlbums,
         customTagsMap,
@@ -244,6 +250,9 @@ fun SearchScreen(
         aiUpdateTick,
         semanticUpdateTick,
         ocrIndexTick,
+        noteDataVersion,
+        colorDataVersion,
+        customPlaces,
         faceEngineId,
         faceStoreUpdateTick,
         aiNaturalSearchEnabled
@@ -581,6 +590,34 @@ fun SearchScreen(
             Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                 when {
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
+                        var selectedMatchCategory by remember(searchResultsData.query, filterState) {
+                            mutableStateOf<SearchMatchCategory?>(null)
+                        }
+                        val matchCategoryCounts = remember(searchResultsData.items, searchResultsData.matchCategoriesByUri) {
+                            val counts = LinkedHashMap<SearchMatchCategory, Int>()
+                            for (item in searchResultsData.items) {
+                                val cats = searchResultsData.matchCategoriesByUri[item.uri] ?: continue
+                                for (cat in cats) {
+                                    counts[cat] = (counts[cat] ?: 0) + 1
+                                }
+                            }
+                            counts.entries.sortedByDescending { it.value }
+                        }
+                        val displayedResultsData = remember(searchResultsData, selectedMatchCategory) {
+                            val cat = selectedMatchCategory
+                            if (cat == null) {
+                                searchResultsData
+                            } else {
+                                val filtered = searchResultsData.items.filter { item ->
+                                    searchResultsData.matchCategoriesByUri[item.uri]?.contains(cat) == true
+                                }
+                                searchResultsData.copy(
+                                    items = filtered,
+                                    totalPhotosCount = filtered.count { !it.isVideo },
+                                    totalVideosCount = filtered.count { it.isVideo }
+                                )
+                            }
+                        }
                         Column(modifier = Modifier.fillMaxSize()) {
                             val kbAnswer = searchResultsData.aiKnowledgeAnswer
                             if (!kbAnswer.isNullOrBlank() && !isSearchRunning) {
@@ -615,10 +652,73 @@ fun SearchScreen(
                                     }
                                 }
                             }
+                            // Found-by match category filter pills (categorizes results by how they were matched)
+                            if (!isSearchRunning && matchCategoryCounts.isNotEmpty() && searchResultsData.items.isNotEmpty()) {
+                                LazyRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    item(key = "match_cat_all") {
+                                        val isSelected = selectedMatchCategory == null
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else cardSurface,
+                                            border = if (isSelected) null else BorderStroke(1.dp, dividerColor),
+                                            modifier = Modifier
+                                                .height(32.dp)
+                                                .clip(CircleShape)
+                                                .clickable { selectedMatchCategory = null }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "All (${searchResultsData.items.size})",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                    ),
+                                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else textColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                    items(matchCategoryCounts, key = { it.key.name }) { (category, count) ->
+                                        val isSelected = selectedMatchCategory == category
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else cardSurface,
+                                            border = if (isSelected) null else BorderStroke(1.dp, dividerColor),
+                                            modifier = Modifier
+                                                .height(32.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    selectedMatchCategory = if (isSelected) null else category
+                                                }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${category.label} ($count)",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                    ),
+                                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else textColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         SubmittedResultsContent(
                             query = query,
-                            resultsData = searchResultsData,
+                            resultsData = displayedResultsData,
                             isSearching = isSearchRunning,
                             gridColumns = gridColumns,
                             sortOrder = sortOrder,
@@ -628,6 +728,10 @@ fun SearchScreen(
                             listView = listView,
                             hasActiveFilters = !filterState.isDefault,
                             activeFilterTitle = when {
+                                filterState.selectedColor != null ->
+                                    MediaColorPaletteStore.NAMED_COLORS.firstOrNull {
+                                        it.key.equals(filterState.selectedColor, ignoreCase = true)
+                                    }?.label ?: filterState.selectedColor
                                 filterState.selectedPlace != null -> filterState.selectedPlace
                                 filterState.selectedTag != null -> "#${filterState.selectedTag}"
                                 filterState.selectedAiCollection != null -> filterState.selectedAiCollection
@@ -645,7 +749,7 @@ fun SearchScreen(
                                 collapsedGroups[key] = !(collapsedGroups[key] ?: false)
                             },
                             onOpenMedia = { item ->
-                                onOpenMedia(item, searchResultsData.items)
+                                onOpenMedia(item, displayedResultsData.items)
                             },
                             onShareSelected = onShareSelected,
                             onMoveSelectedToLocked = onMoveSelectedToLocked,
@@ -780,6 +884,13 @@ fun SearchScreen(
                                 keyboardController?.hide()
                                 onSubmitSearch(q)
                             },
+                            onSelectColor = { colorFilter ->
+                                filterState = filterState.copy(selectedColor = colorFilter.key)
+                                onQueryChange("")
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                onSubmitSearch("")
+                            },
                             isDark = isDark
                         )
                     }
@@ -835,6 +946,7 @@ private fun DiscoveryContent(
     onClearRecent: () -> Unit,
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onSelectEntity: (DiscoveryEntityItem) -> Unit,
+    onSelectColor: (NamedColorFilter) -> Unit = {},
     isDark: Boolean = false
 ) {
     val textColor = searchPrimaryTextColor(isDark)
@@ -1014,6 +1126,56 @@ private fun DiscoveryContent(
                             }
                             if (rowCategories.size == 1) {
                                 Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Search by Colour (Horizontal strip of major colour swatches)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Search by colour",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    ),
+                    color = textColor
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(MediaColorPaletteStore.NAMED_COLORS, key = { it.key }) { colorFilter ->
+                        Surface(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .clickable { onSelectColor(colorFilter) }
+                                .testTag("discovery_color_${colorFilter.key}"),
+                            shape = CircleShape,
+                            color = cardSurface,
+                            border = BorderStroke(1.dp, dividerCol)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 8.dp, end = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(colorFilter.sampleArgb))
+                                        .border(0.75.dp, dividerCol, CircleShape)
+                                )
+                                Text(
+                                    text = colorFilter.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = textColor
+                                )
                             }
                         }
                     }
@@ -1567,9 +1729,10 @@ private fun SubmittedResultsContent(
     // Search used to regroup and chunk its results synchronously during composition.
     // Prepare the exact same grouped-row structure as Home off the UI thread instead.
     var preparedGrid by remember { mutableStateOf<PreparedSearchGridData?>(null) }
-    LaunchedEffect(results, homeGridColumns, isTrueMosaic, groupBy, folderSortOrder, listView) {
+    val effectiveGroupBy = if (RandomSortOrder.isRandom(sortOrder)) "none" else groupBy
+    LaunchedEffect(results, homeGridColumns, isTrueMosaic, effectiveGroupBy, folderSortOrder, listView) {
         val nextGrid = withContext(Dispatchers.Default) {
-            val groups = groupMediaBy(results, groupBy, folderSortOrder)
+            val groups = groupMediaBy(results, effectiveGroupBy, folderSortOrder)
             val rows = if (listView) {
                 groups.map { group -> group to emptyList<List<MediaItem>>() }
             } else {
@@ -1579,7 +1742,7 @@ private fun SubmittedResultsContent(
                 sourceItems = results,
                 columnCount = homeGridColumns,
                 isTrueMosaic = isTrueMosaic,
-                groupBy = groupBy,
+                groupBy = effectiveGroupBy,
                 folderSortOrder = folderSortOrder,
                 listMode = listView,
                 groupedRows = rows
@@ -1593,7 +1756,7 @@ private fun SubmittedResultsContent(
         currentGrid.sourceItems !== results ||
         currentGrid.columnCount != homeGridColumns ||
         currentGrid.isTrueMosaic != isTrueMosaic ||
-        currentGrid.groupBy != groupBy ||
+        currentGrid.groupBy != effectiveGroupBy ||
         currentGrid.folderSortOrder != folderSortOrder ||
         currentGrid.listMode != listView
     ) return

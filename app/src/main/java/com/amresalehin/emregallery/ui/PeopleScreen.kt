@@ -349,18 +349,34 @@ fun PeopleScreen(
             val sig = mediaSignature
             // Map keySet is a read-only view; avoid allocating another full URI list on the UI thread.
             val availableUris = photoByUri.keys
+            val indexingActive = FaceProcessingCoordinator.isBusy(context)
             val loaded = withContext(Dispatchers.IO) {
-                val snap = store.loadPeopleScreenSnapshotCached(
-                    engineId = engineId,
-                    availableUris = availableUris,
-                    mediaSignature = sig
-                )
-                val unknownCount = store.countUnknownFaces(engineId = engineId, availableUris = availableUris)
-                val duplicates = store.findDuplicatePersonSuggestions(engineId = engineId)
-                Triple(snap, unknownCount, duplicates)
-            }
+                runCatching {
+                    val snap = store.loadPeopleScreenSnapshotCached(
+                        engineId = engineId,
+                        availableUris = availableUris,
+                        mediaSignature = sig
+                    )
+                    val unknownCount = runCatching {
+                        store.countUnknownFaces(engineId = engineId, availableUris = availableUris)
+                    }.getOrDefault(unknownFaceCount)
+                    // Defer O(N^2) duplicate centroid comparison while face indexing is actively writing.
+                    val duplicates = if (indexingActive) {
+                        duplicateSuggestions
+                    } else {
+                        runCatching {
+                            store.findDuplicatePersonSuggestions(engineId = engineId)
+                        }.getOrDefault(duplicateSuggestions)
+                    }
+                    Triple(snap, unknownCount, duplicates)
+                }.getOrNull()
+            } ?: return@launch
             if (request == reloadGeneration.get() && engineId == selectedEngineId) {
                 val (snapshot, loadedUnknownCount, loadedDuplicates) = loaded
+                val changed = snapshot.people != allPeople ||
+                    snapshot.hiddenPeople != hiddenPeople ||
+                    loadedUnknownCount != unknownFaceCount ||
+                    snapshot.mediaIndex.size != personMediaIndex.size
                 allPeople = snapshot.people
                 hiddenPeople = snapshot.hiddenPeople
                 pendingSuggestions = snapshot.suggestions
@@ -368,7 +384,7 @@ fun PeopleScreen(
                 unknownFaceCount = loadedUnknownCount
                 duplicateSuggestions = loadedDuplicates
                 hasLoadedSecondaryData = true
-                dataRefreshTick++
+                if (changed) dataRefreshTick++
             }
         }
         // Cancel obsolete snapshots before starting another read. The generation check
@@ -430,7 +446,7 @@ fun PeopleScreen(
         personClusters = clusters
     }
 
-    LaunchedEffect(isVisible, photoByUri, personMediaIndex) {
+    LaunchedEffect(isVisible, photoByUri, personMediaIndex.size) {
         if (!isVisible) return@LaunchedEffect
         val indexedUris = buildSet {
             personMediaIndex.values.forEach { addAll(it.mediaUris) }
@@ -503,8 +519,19 @@ fun PeopleScreen(
                 merge(
                     FaceStoreEvents.peopleUpdates.map { Unit },
                     FaceStoreEvents.mediaUpdates.map { Unit }
-                ).debounce(180L).collectLatest {
+                ).debounce {
+                    if (FaceProcessingCoordinator.isBusy(context)) 1_500L else 180L
+                }.collectLatest {
                     reload()
+                }
+            }
+            launch {
+                var wasBusy = FaceProcessingCoordinator.isProcessingActive.value
+                FaceProcessingCoordinator.isProcessingActive.collect { active ->
+                    if (wasBusy && !active) {
+                        reload()
+                    }
+                    wasBusy = active
                 }
             }
             if (!store.isPeopleScreenSnapshotFresh(selectedEngineId, mediaSignature) || !hasLoadedSecondaryData) {
@@ -850,6 +877,7 @@ fun PeopleScreen(
                 "name_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
                 "size_asc" -> detailMedia.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
                 "size_desc" -> detailMedia.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+                "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortMedia(detailMedia)
                 else -> detailMedia.sortedWith(
                     compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id }
                 )

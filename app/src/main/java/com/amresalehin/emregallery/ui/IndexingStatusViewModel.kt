@@ -694,14 +694,14 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     countsReady = true,
                     totalPhotos = totalPhotos,
                     ocr = state.ocr.copy(
-                        processed = result.ocrProcessed.coerceIn(0, ocrPhotos.size),
+                        processed = if (state.ocr.isRunning) state.ocr.processed else result.ocrProcessed.coerceIn(0, ocrPhotos.size),
                         cachedCount = result.ocrCached,
                         isAllFolders = ocrIsAllFolders,
                         selectedFolders = ocrSelectedFolders,
                         scopedTotalPhotos = ocrPhotos.size
                     ),
                     ai = state.ai.copy(
-                        processed = result.aiProcessed.coerceIn(0, aiPhotos.size),
+                        processed = if (state.ai.isRunning) state.ai.processed else result.aiProcessed.coerceIn(0, aiPhotos.size),
                         failedCount = result.aiFailedCount,
                         failedItems = result.aiFailedItems,
                         hasApiKey = result.aiConfigured,
@@ -712,7 +712,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         scopedTotalPhotos = aiPhotos.size
                     ),
                     semantic = state.semantic.copy(
-                        processed = result.semanticProcessed.coerceIn(0, semanticMedia.size),
+                        processed = if (state.semantic.isRunning) state.semantic.processed else result.semanticProcessed.coerceIn(0, semanticMedia.size),
                         isModelInstalled = result.semanticInstalled,
                         isAllFolders = semanticIsAllFolders,
                         selectedFolders = semanticSelectedFolders,
@@ -734,7 +734,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         scopedTotalMedia = result.knowledgeMultimodalEligible
                     ),
                     faceFinding = state.faceFinding.copy(
-                        processed = result.buffaloProcessed.coerceIn(0, scopedFaceTotal),
+                        processed = if (state.faceFinding.isRunning) state.faceFinding.processed else result.buffaloProcessed.coerceIn(0, scopedFaceTotal),
                         successfulCount = result.buffaloWithFaces.coerceIn(0, scopedFaceTotal),
                         totalDetected = result.buffaloDetected,
                         failedCount = result.buffaloFailures,
@@ -747,7 +747,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         summaries = result.buffaloSummaries
                     ),
                     enteFaceFinding = state.enteFaceFinding.copy(
-                        processed = result.enteProcessed.coerceIn(0, scopedFaceTotal),
+                        processed = if (state.enteFaceFinding.isRunning) state.enteFaceFinding.processed else result.enteProcessed.coerceIn(0, scopedFaceTotal),
                         successfulCount = result.enteWithFaces.coerceIn(0, scopedFaceTotal),
                         totalDetected = result.enteDetected,
                         failedCount = result.enteFailures,
@@ -760,8 +760,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         summaries = result.enteSummaries
                     ),
                     location = state.location.copy(
-                        processed = result.locProcessed.coerceIn(0, totalPhotos),
-                        locatedCount = result.locLocated
+                        processed = if (state.location.isRunning) state.location.processed else result.locProcessed.coerceIn(0, totalPhotos),
+                        locatedCount = if (state.location.isRunning) state.location.locatedCount else result.locLocated
                     )
                 )
             }
@@ -1553,7 +1553,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         if (state.location.isRunning) {
             val paused = !state.location.isPaused
             _uiState.update { it.copy(location = it.location.copy(isPaused = paused)) }
-            if (paused) IndexingForegroundService.pause(context) else IndexingForegroundService.resume(context)
+            if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_LOCATION) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_LOCATION)
             return
         }
         if (state.ocr.isRunning || state.ai.isRunning || state.faceFinding.isRunning ||

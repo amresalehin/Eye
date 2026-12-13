@@ -820,6 +820,21 @@ fun OverviewTabContent(
         }
 
         // 1. Albums Section
+        item(key = "overview_note") {
+            ViewerNoteCard(item = item)
+        }
+
+        item(key = "overview_colors") {
+            ViewerMajorColorsCard(item = item)
+        }
+
+        item(key = "overview_similar") {
+            ViewerSimilarImagesCard(
+                item = item,
+                onOpenRelatedMedia = onOpenRelatedMedia
+            )
+        }
+
         item(key = "overview_albums") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(

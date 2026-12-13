@@ -5,8 +5,20 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -245,6 +257,34 @@ fun PhotoMapScreen(
     }
 
     var mapRef by remember { mutableStateOf<MapView?>(null) }
+    var showCreatePlaceDialog by remember { mutableStateOf(false) }
+    var editingPlace by remember { mutableStateOf<com.amresalehin.emregallery.data.CustomMapPlace?>(null) }
+    var pendingPlaceCenter by remember { mutableStateOf<GeoPoint?>(null) }
+    var activePlacePolygon by remember { mutableStateOf<org.osmdroid.views.overlay.Polygon?>(null) }
+
+    // Draw radius circle overlay on osmdroid MapView for the selected custom place
+    LaunchedEffect(mapRef, uiState.selectedCustomPlace) {
+        val map = mapRef ?: return@LaunchedEffect
+        activePlacePolygon?.let { map.overlays.remove(it) }
+        activePlacePolygon = null
+        val place = uiState.selectedCustomPlace
+        if (place != null) {
+            val center = GeoPoint(place.latitude, place.longitude)
+            val polygon = org.osmdroid.views.overlay.Polygon(map).apply {
+                points = org.osmdroid.views.overlay.Polygon.pointsAsCircle(center, place.radiusMeters)
+                fillPaint.color = android.graphics.Color.argb(46, 33, 150, 243)
+                outlinePaint.color = android.graphics.Color.argb(210, 33, 150, 243)
+                outlinePaint.strokeWidth = 4f
+                title = place.name
+            }
+            map.overlays.add(polygon)
+            activePlacePolygon = polygon
+            map.controller.animateTo(center, 14.5, 450L)
+            map.invalidate()
+        } else {
+            map.invalidate()
+        }
+    }
     var lastFocusedUri by remember { mutableStateOf<String?>(null) }
 
 // Map GPS indexing continues in the background via PhotoMapBackgroundIndexer.
@@ -352,16 +392,108 @@ fun PhotoMapScreen(
                     onFitAllPhotos = onFitAllPhotos
                 )
 
-                PhotoMapViewContainer(
-                    locatedMedia = uiState.filteredLocatedMedia,
-                    mapLayer = uiState.mapLayer,
-                    loading = uiState.loading,
-                    scanProgress = uiState.scanProgress,
-                    scanTotal = uiState.scanTotal,
-                    onMapReady = { map -> mapRef = map },
-                    onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
-                    modifier = Modifier.weight(1f)
-                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    PhotoMapViewContainer(
+                        locatedMedia = uiState.filteredLocatedMedia,
+                        mapLayer = uiState.mapLayer,
+                        loading = uiState.loading,
+                        scanProgress = uiState.scanProgress,
+                        scanTotal = uiState.scanTotal,
+                        onMapReady = { map -> mapRef = map },
+                        onBoundsChanged = { bounds -> viewModel.updateVisibleMapBounds(bounds) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Ente-style Custom Places pills & Add Place button
+                    androidx.compose.foundation.lazy.LazyRow(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item(key = "add_custom_place_pill") {
+                            Surface(
+                                onClick = {
+                                    val center = mapRef?.mapCenter
+                                    pendingPlaceCenter = if (center != null) {
+                                        GeoPoint(center.latitude, center.longitude)
+                                    } else {
+                                        uiState.locatedMedia.firstOrNull()?.second ?: GeoPoint(22.5726, 88.3639)
+                                    }
+                                    editingPlace = null
+                                    showCreatePlaceDialog = true
+                                },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
+                                tonalElevation = 3.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AddLocationAlt,
+                                        contentDescription = "Add custom place",
+                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Add place",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        items(uiState.customPlaces.size, key = { idx -> uiState.customPlaces[idx].id }) { idx ->
+                            val place = uiState.customPlaces[idx]
+                            val selected = uiState.selectedCustomPlaceId == place.id
+                            val countInPlace = remember(uiState.locatedMedia, place) {
+                                uiState.locatedMedia.count { (_, pt) -> place.contains(pt.latitude, pt.longitude) }
+                            }
+                            Surface(
+                                onClick = { viewModel.selectCustomPlace(place.id) },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                tonalElevation = 3.dp,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${place.name} ($countInPlace)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit place",
+                                        tint = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clickable {
+                                                editingPlace = place
+                                                pendingPlaceCenter = GeoPoint(place.latitude, place.longitude)
+                                                showCreatePlaceDialog = true
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(
                     modifier = Modifier
@@ -402,6 +534,95 @@ fun PhotoMapScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(drawerHeight)
+            )
+        }
+
+        if (showCreatePlaceDialog) {
+            val targetCenter = pendingPlaceCenter ?: GeoPoint(22.5726, 88.3639)
+            var placeName by remember(editingPlace, targetCenter) { mutableStateOf(editingPlace?.name.orEmpty()) }
+            var radiusMeters by remember(editingPlace) { mutableFloatStateOf((editingPlace?.radiusMeters ?: 500.0).toFloat()) }
+            val radiusLabel = if (radiusMeters >= 1000f) {
+                String.format(java.util.Locale.US, "%.1f km", radiusMeters / 1000f)
+            } else {
+                "${radiusMeters.toInt()} m"
+            }
+
+            AlertDialog(
+                onDismissRequest = { showCreatePlaceDialog = false },
+                title = { Text(if (editingPlace == null) "Set custom place" else "Edit custom place") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = placeName,
+                            onValueChange = { placeName = it },
+                            label = { Text("Place name (e.g. Home, Office)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Center: ${String.format(java.util.Locale.US, "%.4f, %.4f", targetCenter.latitude, targetCenter.longitude)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Radius", style = MaterialTheme.typography.labelMedium)
+                                Text(radiusLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = radiusMeters,
+                                onValueChange = { radiusMeters = it },
+                                valueRange = 100f..10000f
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = placeName.isNotBlank(),
+                        onClick = {
+                            val existing = editingPlace
+                            if (existing != null) {
+                                viewModel.updateCustomPlace(
+                                    existing.copy(
+                                        name = placeName.trim(),
+                                        radiusMeters = radiusMeters.toDouble()
+                                    )
+                                )
+                            } else {
+                                viewModel.addCustomPlace(
+                                    name = placeName.trim(),
+                                    latitude = targetCenter.latitude,
+                                    longitude = targetCenter.longitude,
+                                    radiusMeters = radiusMeters.toDouble()
+                                )
+                            }
+                            showCreatePlaceDialog = false
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        editingPlace?.let { existing ->
+                            TextButton(
+                                onClick = {
+                                    viewModel.deleteCustomPlace(existing.id)
+                                    showCreatePlaceDialog = false
+                                }
+                            ) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        TextButton(onClick = { showCreatePlaceDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
             )
         }
 

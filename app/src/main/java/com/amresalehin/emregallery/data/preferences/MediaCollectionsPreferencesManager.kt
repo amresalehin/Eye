@@ -118,6 +118,8 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
     private val hiddenKey = stringSetPreferencesKey("hidden")
     private val binKey = stringSetPreferencesKey("bin")
     private val archiveKey = stringSetPreferencesKey("archive")
+    private val pinnedFoldersKey = stringSetPreferencesKey("pinned_folders")
+    private val pinnedAlbumsKey = stringSetPreferencesKey("pinned_albums")
     private val legacySearchesKey = stringSetPreferencesKey("recent_searches")
     private val searchesKey = stringPreferencesKey("recent_searches_v2")
     private val customAlbumsKey = stringPreferencesKey("custom_albums")
@@ -139,6 +141,32 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
     val archive: Flow<Set<String>> = context.galleryDataStore.data.map {
         it[archiveKey] ?: emptySet()
     }.distinctUntilChanged()
+
+    val pinnedFolders: Flow<Set<String>> = context.galleryDataStore.data.map {
+        it[pinnedFoldersKey] ?: emptySet()
+    }.distinctUntilChanged()
+
+    val pinnedAlbums: Flow<Set<String>> = context.galleryDataStore.data.map {
+        it[pinnedAlbumsKey] ?: emptySet()
+    }.distinctUntilChanged()
+
+    suspend fun togglePinnedFolder(folderPath: String) {
+        val normalized = folderPath.trim()
+        if (normalized.isEmpty()) return
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[pinnedFoldersKey] ?: emptySet()
+            prefs[pinnedFoldersKey] = if (normalized in current) current - normalized else current + normalized
+        }
+    }
+
+    suspend fun togglePinnedAlbum(albumId: String) {
+        val normalized = albumId.trim()
+        if (normalized.isEmpty()) return
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[pinnedAlbumsKey] ?: emptySet()
+            prefs[pinnedAlbumsKey] = if (normalized in current) current - normalized else current + normalized
+        }
+    }
 
     val recentSearches: Flow<List<String>> = context.galleryDataStore.data.map { prefs ->
         val rawV2 = prefs[searchesKey]

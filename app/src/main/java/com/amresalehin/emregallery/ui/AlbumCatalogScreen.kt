@@ -446,6 +446,7 @@ internal fun sortAlbumCatalogItems(
             compareBy<CustomAlbum> { albumCounts[it.id] ?: 0 }
                 .then(byNameAscending)
         )
+        "random" -> com.amresalehin.emregallery.data.RandomSortOrder.sortByKey(albums) { it.id }
         else -> albums.sortedWith(byNameAscending)
     }
 }

@@ -20,10 +20,15 @@ data class PhotoMapUiState(
     val showMapLayerMenu: Boolean = false,
     val visibleBounds: BoundingBox? = null,
     val mediaTypeFilter: String = "all",
-    val selectedYear: Int? = null
+    val selectedYear: Int? = null,
+    val customPlaces: List<com.amresalehin.emregallery.data.CustomMapPlace> = emptyList(),
+    val selectedCustomPlaceId: String? = null
 ) {
+    val selectedCustomPlace: com.amresalehin.emregallery.data.CustomMapPlace?
+        get() = selectedCustomPlaceId?.let { id -> customPlaces.firstOrNull { it.id == id } }
+
     val hasActiveFilters: Boolean
-        get() = mediaTypeFilter != "all" || selectedYear != null
+        get() = mediaTypeFilter != "all" || selectedYear != null || selectedCustomPlaceId != null
 
     val availableYears: List<Int> by lazy {
         if (locatedMedia.isEmpty()) return@lazy emptyList()
@@ -41,8 +46,12 @@ data class PhotoMapUiState(
 
     val filteredLocatedMedia: List<Pair<MediaItem, GeoPoint>> by lazy {
         if (!hasActiveFilters) return@lazy locatedMedia
+        val activePlace = selectedCustomPlace
         val cal = Calendar.getInstance()
-        locatedMedia.filter { (item, _) ->
+        locatedMedia.filter { (item, point) ->
+            if (activePlace != null && !activePlace.contains(point.latitude, point.longitude)) {
+                return@filter false
+            }
             val typeOk = when (mediaTypeFilter) {
                 "photos" -> !item.isVideo
                 "videos" -> item.isVideo

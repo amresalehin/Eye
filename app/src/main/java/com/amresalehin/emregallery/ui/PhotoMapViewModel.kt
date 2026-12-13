@@ -148,10 +148,19 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     private var observeJob: Job? = null
     private var currentMedia: List<MediaItem> = emptyList()
 
-    private val _uiState = MutableStateFlow(PhotoMapUiState())
+    private val customPlaceStore = com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(appContext)
+    private val _uiState = MutableStateFlow(PhotoMapUiState(customPlaces = customPlaceStore.getPlaces()))
     val uiState: StateFlow<PhotoMapUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            customPlaceStore.places.collect { places ->
+                _uiState.update { state ->
+                    val stillValid = state.selectedCustomPlaceId?.takeIf { id -> places.any { it.id == id } }
+                    state.copy(customPlaces = places, selectedCustomPlaceId = stillValid)
+                }
+            }
+        }
         viewModelScope.launch {
             com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
                 placeNameCache.clear()
@@ -250,7 +259,27 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(selectedYear = if (it.selectedYear == year) null else year) }
     }
 
+    fun selectCustomPlace(placeId: String?) {
+        _uiState.update {
+            it.copy(selectedCustomPlaceId = if (it.selectedCustomPlaceId == placeId) null else placeId)
+        }
+    }
+
+    fun addCustomPlace(name: String, latitude: Double, longitude: Double, radiusMeters: Double): com.amresalehin.emregallery.data.CustomMapPlace {
+        val created = customPlaceStore.addPlace(name, latitude, longitude, radiusMeters)
+        _uiState.update { it.copy(selectedCustomPlaceId = created.id) }
+        return created
+    }
+
+    fun updateCustomPlace(place: com.amresalehin.emregallery.data.CustomMapPlace) {
+        customPlaceStore.updatePlace(place)
+    }
+
+    fun deleteCustomPlace(placeId: String) {
+        customPlaceStore.deletePlace(placeId)
+    }
+
     fun clearFilters() {
-        _uiState.update { it.copy(mediaTypeFilter = "all", selectedYear = null) }
+        _uiState.update { it.copy(mediaTypeFilter = "all", selectedYear = null, selectedCustomPlaceId = null) }
     }
 }

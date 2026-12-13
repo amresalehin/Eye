@@ -424,7 +424,7 @@ class FaceClusterStore(context: Context) :
         db.enableWriteAheadLogging()
         db.setForeignKeyConstraintsEnabled(true)
         runCatching {
-            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+            db.rawQuery("PRAGMA busy_timeout = 15000", null).use { it.moveToFirst() }
             db.execSQL("PRAGMA synchronous = NORMAL")
             db.execSQL("PRAGMA temp_store = MEMORY")
         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -159,19 +160,23 @@ private fun buildHomeGroupedData(
     media: List<MediaItem>,
     sortOrder: String,
     groupBy: String,
-    folderSortOrder: String
+    folderSortOrder: String,
+    randomSeed: Long = com.amresalehin.emregallery.data.RandomSortOrder.currentSeed()
 ): HomeGroupedData {
-    val sortedMedia = when (sortOrder) {
-        "date_asc", "date_taken_asc" -> media.sortedWith(compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id }))
-        "date_added_asc" -> media.sortedWith(compareBy({ it.dateAddedSeconds * 1000L }, { it.id }))
-        "date_added_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds * 1000L }.thenBy { it.id })
-        "name_asc" -> media.sortedWith(compareBy({ it.name.lowercase(Locale.getDefault()) }, { it.id }))
-        "name_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
-        "size_asc" -> media.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
-        "size_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+    val isRandom = com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder)
+    val sortedMedia = when {
+        isRandom -> com.amresalehin.emregallery.data.RandomSortOrder.sortMedia(media, randomSeed)
+        sortOrder == "date_asc" || sortOrder == "date_taken_asc" -> media.sortedWith(compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id }))
+        sortOrder == "date_added_asc" -> media.sortedWith(compareBy({ it.dateAddedSeconds * 1000L }, { it.id }))
+        sortOrder == "date_added_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds * 1000L }.thenBy { it.id })
+        sortOrder == "name_asc" -> media.sortedWith(compareBy({ it.name.lowercase(Locale.getDefault()) }, { it.id }))
+        sortOrder == "name_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id })
+        sortOrder == "size_asc" -> media.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
+        sortOrder == "size_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
         else -> media.sortedWith(compareByDescending<MediaItem> { if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }.thenBy { it.id })
     }
-    val groups = groupMediaBy(sortedMedia, groupBy, folderSortOrder)
+    val effectiveGroupBy = if (isRandom) "none" else groupBy
+    val groups = groupMediaBy(sortedMedia, effectiveGroupBy, folderSortOrder)
     return HomeGroupedData(sortedMedia = sortedMedia, groups = groups)
 }
 
@@ -246,8 +251,37 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val homeScope = rememberCoroutineScope()
+    val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val homePrefsRepo = remember(context) { com.amresalehin.emregallery.data.PreferencesRepository.getInstance(context.applicationContext) }
+    val randomSeed by com.amresalehin.emregallery.data.RandomSortOrder.seed.collectAsStateWithLifecycle()
+    val photoStacksEnabled by homePrefsRepo.photoStacksEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val unstackedStackIds by homePrefsRepo.unstackedStackIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val stackTopPicks by homePrefsRepo.stackTopPicks.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val favouritesSet by homePrefsRepo.favourites.collectAsStateWithLifecycle(initialValue = emptySet())
+    var activePhotoStack by remember { mutableStateOf<com.amresalehin.emregallery.data.PhotoStack?>(null) }
+
     var pinchGridColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
-    var pinchZoomRemainder by remember { mutableFloatStateOf(1f) }
+    var pinchLiveScale by remember { mutableFloatStateOf(1f) }
+    var pinchPivotY by remember { mutableFloatStateOf(0.5f) }
+    var isPinching by remember { mutableStateOf(false) }
+    var showPinchColumnBadge by remember { mutableStateOf(false) }
+    var pendingAnchorUri by remember { mutableStateOf<String?>(null) }
+    val animatedPinchScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isPinching) pinchLiveScale else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        ),
+        label = "home_pinch_scale"
+    )
+    LaunchedEffect(pinchGridColumns, isPinching) {
+        if (isPinching) {
+            showPinchColumnBadge = true
+        } else if (showPinchColumnBadge) {
+            kotlinx.coroutines.delay(750L)
+            showPinchColumnBadge = false
+        }
+    }
     val selectionMode = selectedUris.isNotEmpty()
     val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
     val slideSelectionController = remember(enableSlideSelection) {
@@ -332,6 +366,29 @@ fun HomeScreen(
     // outside that composition prevents the hidden Home list from being reconstructed
     // as an empty LazyColumn (which would clamp its retained scroll index to zero).
     val persistentGridState = gridState ?: remember(listState) { HomeScreenGridState() }
+    val stackProjection = remember(
+        collectionDisplayMedia,
+        photoStacksEnabled,
+        unstackedStackIds,
+        stackTopPicks,
+        favouritesSet,
+        sortOrder
+    ) {
+        if (!photoStacksEnabled || com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder)) {
+            com.amresalehin.emregallery.data.StackedMediaProjection(collectionDisplayMedia, emptyMap(), emptyMap())
+        } else {
+            com.amresalehin.emregallery.data.PhotoStackEngine.project(
+                sortedMedia = collectionDisplayMedia,
+                unstackedIds = unstackedStackIds,
+                customTopPicks = stackTopPicks,
+                favourites = favouritesSet
+            )
+        }
+    }
+    val effectiveDisplayMedia = stackProjection.displayMedia
+    val stackCountsByUri = remember(stackProjection) {
+        stackProjection.stackByTopUri.mapValues { it.value.count }
+    }
     val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
     val isTrueMosaic = normalizedGridStyle == "mosaic"
     remember(
@@ -350,7 +407,7 @@ fun HomeScreen(
             collectionDisplayMedia.isNotEmpty() &&
             collectionDisplayMedia.size <= 300
         ) {
-            val grouped = buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy, folderSortOrder)
+            val grouped = buildHomeGroupedData(effectiveDisplayMedia, sortOrder, groupBy, folderSortOrder, randomSeed)
             val useListView = collectionListView
             val viewerOrdered = grouped.groups.flatMap { it.items }
             val cols = pinchGridColumns.coerceIn(1, 6)
@@ -370,7 +427,7 @@ fun HomeScreen(
             )
             persistentGridState.hasPreviouslyPublishedMedia.value = true
             persistentGridState.completedGridInputs.value = HomeGridBuildInputs(
-                mediaItems = collectionDisplayMedia,
+                mediaItems = effectiveDisplayMedia,
                 sortOrder = sortOrder,
                 groupBy = groupBy,
                 folderSortOrder = folderSortOrder,
@@ -396,8 +453,9 @@ fun HomeScreen(
     // grid rather than rebuilding it and temporarily shrinking the LazyColumn.
     LaunchedEffect(
         isVisible,
-        collectionDisplayMedia,
+        effectiveDisplayMedia,
         sortOrder,
+        randomSeed,
         groupBy,
         folderSortOrder,
         pinchGridColumns,
@@ -413,7 +471,7 @@ fun HomeScreen(
         // position before the original media rows are restored.
         if (loading && hasPreviouslyPublishedMedia) return@LaunchedEffect
         if (completedGridInputs?.matches(
-                mediaItems = collectionDisplayMedia,
+                mediaItems = effectiveDisplayMedia,
                 sortOrder = sortOrder,
                 groupBy = groupBy,
                 folderSortOrder = folderSortOrder,
@@ -431,7 +489,7 @@ fun HomeScreen(
         // complete replacement is ready so LazyListState cannot clamp its saved index.
         val preservePublishedGrid = hasPreviouslyPublishedMedia
         val grouped = withContext(Dispatchers.Default) {
-            buildHomeGroupedData(collectionDisplayMedia, sortOrder, groupBy, folderSortOrder)
+            buildHomeGroupedData(effectiveDisplayMedia, sortOrder, groupBy, folderSortOrder, randomSeed)
         }
         val useListView = isCollectionMediaView && collectionListView
         // Viewer navigation already needs this exact grouped order. Compute it once and reuse
@@ -571,7 +629,11 @@ fun HomeScreen(
     }
 
     LaunchedEffect(isCollectionMediaView, pinchGridColumns) {
-        if (isCollectionMediaView) onCollectionGridColumnsChange(pinchGridColumns)
+        if (isCollectionMediaView) {
+            onCollectionGridColumnsChange(pinchGridColumns)
+        } else if (pinchGridColumns != gridColumns) {
+            homePrefsRepo.setGridColumns(pinchGridColumns)
+        }
     }
     val sortedMedia = gridData.sortedMedia
     val viewerOrderedMedia = gridData.viewerOrderedMedia
@@ -685,6 +747,27 @@ fun HomeScreen(
     LaunchedEffect(isVisible, context) {
         ThumbnailPrewarmManager.setActive(context.applicationContext, isVisible)
     }
+    LaunchedEffect(gridData, pendingAnchorUri) {
+        val anchor = pendingAnchorUri ?: return@LaunchedEffect
+        var itemIndex = 0
+        var targetIndex = -1
+        for ((group, rows) in gridData.groupedRows) {
+            if (group.dayLabel.isNotBlank()) itemIndex++
+            for (row in rows) {
+                if (row.any { it.uri == anchor }) {
+                    targetIndex = itemIndex
+                    break
+                }
+                itemIndex++
+            }
+            if (targetIndex >= 0) break
+        }
+        if (targetIndex >= 0) {
+            runCatching { listState.scrollToItem(targetIndex) }
+        }
+        pendingAnchorUri = null
+    }
+
     LaunchedEffect(isVisible, listState) {
         if (!isVisible) {
             UiResponsivenessCoordinator.setUiBusy("home_scroll", false)
@@ -1006,29 +1089,69 @@ fun HomeScreen(
                         }
                     }
                 }
+                .graphicsLayer {
+                    scaleX = animatedPinchScale
+                    scaleY = animatedPinchScale
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pinchPivotY)
+                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val event = awaitPointerEvent()
-                            // Pinch-to-zoom requires 2 or more touches. Single-finger vertical scrolls
-                            // are NEVER consumed or intercepted, preserving native Android system scroll physics,
-                            // fling decay, touch slop, and overscroll on LazyColumn.
-                            if (event.changes.size >= 2) {
-                                val zoomChange = event.calculateZoom()
-                                if (zoomChange != 1f) {
-                                    pinchZoomRemainder *= zoomChange
-                                    if (pinchZoomRemainder < 0.82f) {
-                                        pinchGridColumns = (pinchGridColumns + 1).coerceAtMost(6)
-                                        pinchZoomRemainder = 1f
-                                    } else if (pinchZoomRemainder > 1.22f) {
-                                        pinchGridColumns = (pinchGridColumns - 1).coerceAtLeast(1)
-                                        pinchZoomRemainder = 1f
+                        var accumulatedZoom = 1f
+                        var pinchEngaged = false
+                        try {
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    if (!pinchEngaged) {
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        if (centroid != androidx.compose.ui.geometry.Offset.Unspecified && size.height > 0) {
+                                            pinchPivotY = (centroid.y / size.height.toFloat()).coerceIn(0.15f, 0.85f)
+                                        }
+                                        pinchEngaged = true
+                                        isPinching = true
                                     }
                                     event.changes.forEach { it.consume() }
+                                    if (zoomChange.isFinite() && zoomChange > 0f && zoomChange != 1f) {
+                                        accumulatedZoom = (accumulatedZoom * zoomChange).coerceIn(0.55f, 1.80f)
+                                        pinchLiveScale = (1f + (accumulatedZoom - 1f) * 0.45f).coerceIn(0.86f, 1.16f)
+
+                                        val stepOutThreshold = 0.78f
+                                        val stepInThreshold = 1.28f
+                                        if (accumulatedZoom < stepOutThreshold && pinchGridColumns < 6) {
+                                            val firstIdx = listState.firstVisibleItemIndex
+                                            pendingAnchorUri = gridData.groupedRows
+                                                .asSequence()
+                                                .flatMap { it.second.asSequence() }
+                                                .elementAtOrNull((firstIdx - 1).coerceAtLeast(0))
+                                                ?.firstOrNull()?.uri
+                                            pinchGridColumns = (pinchGridColumns + 1).coerceAtMost(6)
+                                            hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                            accumulatedZoom = 1f
+                                            pinchLiveScale = 1.04f
+                                        } else if (accumulatedZoom > stepInThreshold && pinchGridColumns > 1) {
+                                            val firstIdx = listState.firstVisibleItemIndex
+                                            pendingAnchorUri = gridData.groupedRows
+                                                .asSequence()
+                                                .flatMap { it.second.asSequence() }
+                                                .elementAtOrNull((firstIdx - 1).coerceAtLeast(0))
+                                                ?.firstOrNull()?.uri
+                                            pinchGridColumns = (pinchGridColumns - 1).coerceAtLeast(1)
+                                            hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                            accumulatedZoom = 1f
+                                            pinchLiveScale = 0.96f
+                                        }
+                                    }
+                                } else if (pinchEngaged) {
+                                    event.changes.forEach { it.consume() }
                                 }
-                            }
-                        } while (event.changes.any { it.pressed })
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            isPinching = false
+                            pinchLiveScale = 1f
+                        }
                     }
                 },
             contentPadding = PaddingValues(
@@ -1212,6 +1335,7 @@ fun HomeScreen(
                             key = { rIdx -> "day_${group.dayKey}_row_${rowChunks[rIdx].first().uri}" },
                             contentType = { if (isTrueMosaic) "mosaic_quilt" else "photo_row" }
                         ) { rowIndex ->
+                            androidx.compose.runtime.CompositionLocalProvider(LocalPhotoStackCounts provides stackCountsByUri) {
                             if (isTrueMosaic) {
                                 TrueMosaicRow(
                                     items = rowChunks[rowIndex],
@@ -1223,7 +1347,18 @@ fun HomeScreen(
                                     dragSelectionController = slideSelectionController,
                                     onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
                                     onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                    onOpen = { item ->
+                                        if (selectionMode) {
+                                            onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
+                                        } else {
+                                            val stack = stackProjection.stackByTopUri[item.uri]
+                                            if (stack != null && stack.count > 1) {
+                                                activePhotoStack = stack
+                                            } else {
+                                                onOpen(item, viewerOrderedMedia)
+                                            }
+                                        }
+                                    }
                                 )
                             } else {
                                 JustifiedMosaicRow(
@@ -1235,8 +1370,20 @@ fun HomeScreen(
                                     dragSelectionController = slideSelectionController,
                                     onLongPress = { item -> onSelectionChange(selectedUris + item.uri) },
                                     onToggleSelection = { item -> onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) },
-                                    onOpen = { item -> if (selectionMode) { onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri) } else onOpen(item, viewerOrderedMedia) }
+                                    onOpen = { item ->
+                                        if (selectionMode) {
+                                            onSelectionChange(if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri)
+                                        } else {
+                                            val stack = stackProjection.stackByTopUri[item.uri]
+                                            if (stack != null && stack.count > 1) {
+                                                activePhotoStack = stack
+                                            } else {
+                                                onOpen(item, viewerOrderedMedia)
+                                            }
+                                        }
+                                    }
                                 )
+                            }
                             }
                         }
                     }
@@ -1331,6 +1478,45 @@ fun HomeScreen(
             }
         }
     }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showPinchColumnBadge,
+            enter = androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topContentPadding + 14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                tonalElevation = 4.dp
+            ) {
+                Text(
+                    text = if (pinchGridColumns == 1) "1 column" else "$pinchGridColumns columns",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+
+    activePhotoStack?.let { currentStack ->
+        val liveStack = stackProjection.stackByTopUri.values.firstOrNull { it.id == currentStack.id } ?: currentStack
+        PhotoStackSheet(
+            stack = liveStack,
+            onDismiss = { activePhotoStack = null },
+            onOpenInViewer = { item, stackItems -> onOpen(item, stackItems) },
+            onSetTopPick = { stackId, mediaUri ->
+                homeScope.launch { homePrefsRepo.setPhotoStackTopPick(stackId, mediaUri) }
+            },
+            onKeepOnlyTopPick = { urisToBin -> onMoveToBin(urisToBin) },
+            onUnstack = { stackId ->
+                homeScope.launch { homePrefsRepo.unstackPhotoStack(stackId) }
+            }
+        )
     }
 
     if (isCollectionMediaView && showCollectionViewOptions) {

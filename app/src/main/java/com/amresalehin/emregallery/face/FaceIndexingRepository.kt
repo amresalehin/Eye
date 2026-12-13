@@ -233,6 +233,16 @@ class FaceIndexingRepository(
                             total = totalPending,
                             percentage = if (totalPending > 0) ((index + 1) * 100 / totalPending) else 100
                         )
+                        store.markMediaIndexed(
+                            uri = item.uri,
+                            detectedFaces = videoTracks.size,
+                            engineId = engineId,
+                            captureTimeMillis = captureTimeMs,
+                            latitude = cachedPoint?.latitude,
+                            longitude = cachedPoint?.longitude,
+                            isVideo = true
+                        )
+                        store.pruneStaleFacesForMedia(item.uri, engineId, videoTracks.map { it.trackIndex })
                         if (videoTracks.isNotEmpty()) {
                             facesFound += videoTracks.size
                             photosWithFaces++
@@ -364,8 +374,9 @@ class FaceIndexingRepository(
                         photosWithFacesSincePublish++
                         lastItemStatus = "Indexed ${detections.size} face${if (detections.size > 1) "s" else ""}"
 
-                        // Publish live PeopleScreen updates while the scan is running instead of
-                        // waiting until 100% of photos finish indexing.
+                        // Publish live PeopleScreen updates for incremental (non-batch) engines.
+                        // Batch clustering strategies run once after all pending media embeddings complete
+                        // to avoid repeating full-database reclustering every N photos.
                         val liveStrategy = engineFactory.clusteringStrategy
                         if (liveStrategy == null) {
                             if (photosWithFaces == 1 || photosWithFacesSincePublish >= 4) {
@@ -373,21 +384,6 @@ class FaceIndexingRepository(
                                 runCatching { store.ensurePersonCovers(engineId) }
                                 FaceStoreEvents.notifyAllUpdated()
                             }
-                        } else if (photosWithFaces == 3 || photosWithFacesSincePublish >= 12) {
-                            photosWithFacesSincePublish = 0
-                            runCatching {
-                                liveStrategy.clusterFaces(
-                                    store = store,
-                                    mediaUris = pending.take(index + 1).map { it.uri },
-                                    engineId = engineId,
-                                    modelVersion = engineFactory.modelVersion,
-                                    embeddingDimension = actualDimension,
-                                    maxDistance = recognitionDistance,
-                                    onProgress = { _, _ -> }
-                                )
-                                store.ensurePersonCovers(engineId)
-                            }
-                            FaceStoreEvents.notifyAllUpdated()
                         }
                     }
                     } // end photo vs video branch
@@ -521,12 +517,13 @@ class FaceIndexingRepository(
 
             // Automatic pet recognition: run on-device animal detection + species-partitioned pet clustering
             // independently of manual profile categorisation (is_pet).
-            if (autoPetRecognitionEnabled && media.isNotEmpty()) {
+            val petCandidateUris = pending.filterNot { it.isVideo }.map { it.uri }
+            if (autoPetRecognitionEnabled && petCandidateUris.isNotEmpty()) {
                 runCatching {
                     val petResult = PetRecognitionEngine.detectAndClusterPets(
                         context = context,
                         store = store,
-                        candidateUris = media.filterNot { it.isVideo }.map { it.uri },
+                        candidateUris = petCandidateUris,
                         engineId = engineId
                     )
                     if (petResult.detectedPetCount > 0) {

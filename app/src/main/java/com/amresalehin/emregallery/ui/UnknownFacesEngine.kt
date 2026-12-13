@@ -198,8 +198,9 @@ object UnknownFacesEngine {
     }
 
     /**
-     * Groups duplicate / same-person observations among unknown faces using connected-component
-     * clustering over cosine distance (with clusterId fallback when embeddings are empty).
+     * Groups duplicate / same-person observations among unknown faces using quality-ordered
+     * greedy centroid clustering over cosine distance (with clusterId fallback when embeddings
+     * are empty). Runs in O(N * G) instead of O(N^2) and avoids single-linkage chaining.
      * Larger groups and higher-quality groups are ordered first.
      */
     fun groupDuplicateUnknownFaces(
@@ -209,70 +210,116 @@ object UnknownFacesEngine {
     ): List<UnknownFaceGroup> {
         if (faces.isEmpty()) return emptyList()
 
-        val n = faces.size
-        val normalized = Array(n) { i ->
-            val emb = faces[i].embedding
-            if (emb.isNotEmpty()) FaceVectorMath.normalize(emb) else FloatArray(0)
-        }
+        // Sort highest-quality faces first so clean faces anchor group centroids.
+        val ordered = faces.sortedWith(
+            compareByDescending<StoredFace> { it.quality }
+                .thenByDescending { it.confidence }
+                .thenBy { it.mediaUri }
+                .thenBy { it.faceIndex }
+        )
 
-        // Union-Find over indices
-        val parent = IntArray(n) { it }
-        fun find(x: Int): Int {
-            var cur = x
-            while (parent[cur] != cur) {
-                parent[cur] = parent[parent[cur]]
-                cur = parent[cur]
+        class CentroidBucket(
+            val members: MutableList<StoredFace>,
+            val centroidSum: FloatArray,
+            var centroid: FloatArray
+        )
+
+        val embBuckets = mutableListOf<CentroidBucket>()
+        val emptyClusterBuckets = LinkedHashMap<String, MutableList<StoredFace>>()
+        val emptySingletonBuckets = mutableListOf<MutableList<StoredFace>>()
+
+        for (face in ordered) {
+            val emb = face.embedding
+            if (emb.isEmpty()) {
+                if (face.clusterId.isNotBlank()) {
+                    emptyClusterBuckets.getOrPut(face.clusterId) { mutableListOf() }.add(face)
+                } else {
+                    emptySingletonBuckets.add(mutableListOf(face))
+                }
+                continue
             }
-            return cur
-        }
-        fun union(a: Int, b: Int) {
-            val ra = find(a)
-            val rb = find(b)
-            if (ra != rb) parent[rb] = ra
-        }
 
-        for (i in 0 until n) {
-            for (j in i + 1 until n) {
-                val vecI = normalized[i]
-                val vecJ = normalized[j]
-                val sameClusterFallback = faces[i].clusterId.isNotBlank() &&
-                    faces[i].clusterId == faces[j].clusterId
-                val similarByEmbedding = vecI.isNotEmpty() && vecI.size == vecJ.size &&
-                    FaceVectorMath.cosineDistance(vecI, vecJ) <= maxCosineDistance
-                if (similarByEmbedding || (vecI.isEmpty() && vecJ.isEmpty() && sameClusterFallback)) {
-                    union(i, j)
+            val norm = FaceVectorMath.normalize(emb)
+            var bestBucket: CentroidBucket? = null
+            var bestDist = Float.POSITIVE_INFINITY
+            for (bucket in embBuckets) {
+                if (bucket.centroid.size != norm.size) continue
+                val dist = FaceVectorMath.cosineDistance(norm, bucket.centroid)
+                if (dist <= maxCosineDistance && dist < bestDist) {
+                    bestDist = dist
+                    bestBucket = bucket
                 }
             }
+
+            if (bestBucket != null) {
+                bestBucket.members.add(face)
+                for (i in norm.indices) bestBucket.centroidSum[i] += norm[i]
+                bestBucket.centroid = FaceVectorMath.normalize(bestBucket.centroidSum)
+            } else {
+                embBuckets.add(
+                    CentroidBucket(
+                        members = mutableListOf(face),
+                        centroidSum = norm.copyOf(),
+                        centroid = norm
+                    )
+                )
+            }
         }
 
-        val buckets = LinkedHashMap<Int, MutableList<StoredFace>>()
-        for (i in 0 until n) {
-            buckets.getOrPut(find(i)) { mutableListOf() }.add(faces[i])
+        val groups = ArrayList<UnknownFaceGroup>(embBuckets.size + emptyClusterBuckets.size + emptySingletonBuckets.size)
+        for (bucket in embBuckets) {
+            val members = bucket.members
+            val avgQuality = members.map { it.quality.coerceIn(0f, 1f) }.average().toFloat()
+            val avgConfidence = members.map { it.confidence.coerceIn(0f, 1f) }.average().toFloat()
+            val suggestions = if (namedPrototypes.isNotEmpty() && bucket.centroid.isNotEmpty()) {
+                suggestIdentitiesForVector(
+                    normalizedVector = bucket.centroid,
+                    namedPrototypes = namedPrototypes,
+                    maxSuggestions = 3,
+                    maxCosineDistance = DEFAULT_SUGGESTION_MAX_DISTANCE
+                )
+            } else emptyList()
+            val groupId = "${members.first().mediaUri}#${members.first().faceIndex}"
+            groups.add(
+                UnknownFaceGroup(
+                    id = groupId,
+                    faces = members,
+                    averageQuality = avgQuality,
+                    averageConfidence = avgConfidence,
+                    suggestions = suggestions
+                )
+            )
+        }
+        for (members in emptyClusterBuckets.values) {
+            val avgQuality = members.map { it.quality.coerceIn(0f, 1f) }.average().toFloat()
+            val avgConfidence = members.map { it.confidence.coerceIn(0f, 1f) }.average().toFloat()
+            val groupId = "${members.first().mediaUri}#${members.first().faceIndex}"
+            groups.add(
+                UnknownFaceGroup(
+                    id = groupId,
+                    faces = members,
+                    averageQuality = avgQuality,
+                    averageConfidence = avgConfidence,
+                    suggestions = emptyList()
+                )
+            )
+        }
+        for (members in emptySingletonBuckets) {
+            val avgQuality = members.map { it.quality.coerceIn(0f, 1f) }.average().toFloat()
+            val avgConfidence = members.map { it.confidence.coerceIn(0f, 1f) }.average().toFloat()
+            val groupId = "${members.first().mediaUri}#${members.first().faceIndex}"
+            groups.add(
+                UnknownFaceGroup(
+                    id = groupId,
+                    faces = members,
+                    averageQuality = avgQuality,
+                    averageConfidence = avgConfidence,
+                    suggestions = emptyList()
+                )
+            )
         }
 
-        return buckets.values.map { members ->
-            val sortedMembers = members.sortedWith(
-                compareByDescending<StoredFace> { it.quality }
-                    .thenByDescending { it.confidence }
-                    .thenBy { it.mediaUri }
-                    .thenBy { it.faceIndex }
-            )
-            val avgQuality = sortedMembers.map { it.quality.coerceIn(0f, 1f) }.average().toFloat()
-            val avgConfidence = sortedMembers.map { it.confidence.coerceIn(0f, 1f) }.average().toFloat()
-            val suggestions = suggestIdentitiesForGroup(
-                faces = sortedMembers,
-                namedPrototypes = namedPrototypes,
-                maxSuggestions = 3
-            )
-            val groupId = "${sortedMembers.first().mediaUri}#${sortedMembers.first().faceIndex}"
-            UnknownFaceGroup(
-                id = groupId,
-                faces = sortedMembers,
-                averageQuality = avgQuality,
-                averageConfidence = avgConfidence,
-                suggestions = suggestions
-            )
-        }.sortedWith(
+        return groups.sortedWith(
             compareByDescending<UnknownFaceGroup> { it.size }
                 .thenByDescending { it.averageQuality }
                 .thenBy { it.id }

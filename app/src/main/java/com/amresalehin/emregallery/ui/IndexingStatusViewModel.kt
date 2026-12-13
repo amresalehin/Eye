@@ -342,14 +342,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     state.faceFinding.copy(
                         isRunning = faceSnap.running,
                         isPaused = if (faceSnap.running) faceSnap.paused else false,
-                        processed = if (faceSnap.total > 0) faceSnap.processed else state.faceFinding.processed
+                        processed = if (faceSnap.total > 0) faceSnap.processed else state.faceFinding.processed,
+                        scopedTotalPhotos = if (faceSnap.total > 0) faceSnap.total else state.faceFinding.scopedTotalPhotos
                     )
                 } else state.faceFinding,
                 enteFaceFinding = if (faceSnap != null && faceSnap.engineId == EnteFaceConstants.ENGINE_ID) {
                     state.enteFaceFinding.copy(
                         isRunning = faceSnap.running,
                         isPaused = if (faceSnap.running) faceSnap.paused else false,
-                        processed = if (faceSnap.total > 0) faceSnap.processed else state.enteFaceFinding.processed
+                        processed = if (faceSnap.total > 0) faceSnap.processed else state.enteFaceFinding.processed,
+                        scopedTotalPhotos = if (faceSnap.total > 0) faceSnap.total else state.enteFaceFinding.scopedTotalPhotos
                     )
                 } else state.enteFaceFinding,
                 location = if (locSnap != null) {
@@ -545,7 +547,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, photos) { it.relativePath }
             val isAll = FaceRecognitionSettings.isIndexAllFolders(context)
             val selectedFolders = FaceRecognitionSettings.getSelectedFolders(context)
-            val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, photos) { it.relativePath }
+            val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
+                currentAllMedia.ifEmpty { photos }
+            } else {
+                photos
+            }
+            val facePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, faceCandidateMedia) { it.relativePath }
             val facePhotoUris = facePhotos.map { it.uri }
 
             val aiIsAllFolders = AiIndexingSettings.isIndexAllFolders(context)
@@ -712,7 +719,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         scopedTotalMedia = result.knowledgeMultimodalEligible
                     ),
                     faceFinding = state.faceFinding.copy(
-                        processed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
+                        processed = result.buffaloProcessed.coerceIn(0, scopedFaceTotal),
                         successfulCount = result.buffaloWithFaces.coerceIn(0, scopedFaceTotal),
                         totalDetected = result.buffaloDetected,
                         failedCount = result.buffaloFailures,
@@ -725,7 +732,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         summaries = result.buffaloSummaries
                     ),
                     enteFaceFinding = state.enteFaceFinding.copy(
-                        processed = (result.enteProcessed + result.enteFailures).coerceIn(0, scopedFaceTotal),
+                        processed = result.enteProcessed.coerceIn(0, scopedFaceTotal),
                         successfulCount = result.enteWithFaces.coerceIn(0, scopedFaceTotal),
                         totalDetected = result.enteDetected,
                         failedCount = result.enteFailures,
@@ -759,12 +766,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     semanticProcessed = result.semanticProcessed.coerceIn(0, semanticMedia.size),
                     semanticScopedTotal = semanticMedia.size,
                     semanticInstalled = result.semanticInstalled,
-                    buffaloProcessed = (result.buffaloProcessed + result.buffaloFailures).coerceIn(0, scopedFaceTotal),
+                    buffaloProcessed = result.buffaloProcessed.coerceIn(0, scopedFaceTotal),
                     buffaloWithFaces = result.buffaloWithFaces.coerceIn(0, scopedFaceTotal),
                     buffaloDetected = result.buffaloDetected,
                     buffaloFailedCount = result.buffaloFailures,
                     faceScopedTotal = scopedFaceTotal,
-                    enteProcessed = (result.enteProcessed + result.enteFailures).coerceIn(0, scopedFaceTotal),
+                    enteProcessed = result.enteProcessed.coerceIn(0, scopedFaceTotal),
                     enteWithFaces = result.enteWithFaces.coerceIn(0, scopedFaceTotal),
                     enteDetected = result.enteDetected,
                     enteFailedCount = result.enteFailures,
@@ -905,6 +912,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                     isRunning = snap.running,
                                     isPaused = if (snap.running) snap.paused else false,
                                     processed = if (snap.total > 0) snap.processed else newEnteFace.processed,
+                                    scopedTotalPhotos = if (snap.total > 0) snap.total else newEnteFace.scopedTotalPhotos,
                                     successfulCount = if (snap.photosWithFaces >= 0) snap.photosWithFaces else newEnteFace.successfulCount,
                                     totalDetected = if (snap.faces >= 0) snap.faces else newEnteFace.totalDetected,
                                     failedCount = if (snap.failed >= 0) snap.failed else newEnteFace.failedCount,
@@ -924,6 +932,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                     isRunning = snap.running,
                                     isPaused = if (snap.running) snap.paused else false,
                                     processed = if (snap.total > 0) snap.processed else newFace.processed,
+                                    scopedTotalPhotos = if (snap.total > 0) snap.total else newFace.scopedTotalPhotos,
                                     successfulCount = if (snap.photosWithFaces >= 0) snap.photosWithFaces else newFace.successfulCount,
                                     totalDetected = if (snap.faces >= 0) snap.faces else newFace.totalDetected,
                                     failedCount = if (snap.failed >= 0) snap.failed else newFace.failedCount,
@@ -1067,7 +1076,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
     ) {
         val state = _uiState.value
-        if (currentPhotos.isEmpty()) return
+        val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        if (faceCandidateMedia.isEmpty()) return
 
         val targetState = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteFaceFinding else state.faceFinding
         val isInstalled = if (engineId == EnteFaceConstants.ENGINE_ID) state.engine.isEnteInstalled else state.engine.isBuffaloLInstalled
@@ -1088,7 +1102,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             state.faceFinding.isRunning || state.enteFaceFinding.isRunning
         ) return
 
-        val scopedFacePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, currentPhotos) { it.relativePath }
+        val scopedFacePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, faceCandidateMedia) { it.relativePath }
         val effectiveFaceTotal = scopedFacePhotos.size
 
         if (targetState.processed >= effectiveFaceTotal && effectiveFaceTotal > 0) {

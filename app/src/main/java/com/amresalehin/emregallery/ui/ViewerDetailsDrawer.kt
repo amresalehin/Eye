@@ -430,7 +430,27 @@ fun ViewerDetailsDrawer(
                 val error = strategy?.let {
                     faceStore.groupingFailure(selectedDrawerEngineId, factory.modelVersion, it.strategyVersion)
                 }
-                val visibleFaces = allFaces
+                val visibleFaces = if (item.isVideo) {
+                    val bestByPerson = LinkedHashMap<String, DetectedMediaFace>()
+                    val unassigned = mutableListOf<DetectedMediaFace>()
+                    for (face in allFaces) {
+                        val pid = face.personId?.takeIf { it.isNotBlank() }
+                        if (pid == null) {
+                            unassigned += face
+                        } else {
+                            val prev = bestByPerson[pid]
+                            if (prev == null ||
+                                (prev.displayName.isBlank() && face.displayName.isNotBlank()) ||
+                                (prev.portraitMediaUri.isNullOrBlank() && !face.portraitMediaUri.isNullOrBlank())
+                            ) {
+                                bestByPerson[pid] = face
+                            }
+                        }
+                    }
+                    bestByPerson.values.toList() + unassigned
+                } else {
+                    allFaces
+                }
                 FaceStateSnapshot(allFaces, visibleFaces, info, needsGrouping, error)
             }
             if (request == faceRefreshGeneration.get()) {

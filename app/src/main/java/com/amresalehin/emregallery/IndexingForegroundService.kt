@@ -499,7 +499,10 @@ class IndexingForegroundService : Service() {
             val relevantPhotos = if (targetUris != null) photos.filter { it.uri in targetUris } else photos
             val relevantUris = relevantPhotos.map { it.uri }
             val alreadyDone = if (retryFailedOnly) 0 else store.indexedMediaCount(relevantUris, engineId = engineId)
+            val initialFaces = store.indexedFaceCount(engineId)
+            val initialFailed = if (retryFailedOnly) 0 else store.failedMediaCount(relevantUris, engineId)
             val initialPaused = pauseSignalFor(TASK_FACE).value
+            var lastReportedClusteringState = "PENDING"
 
             updateState(
                 task = TASK_FACE,
@@ -507,8 +510,8 @@ class IndexingForegroundService : Service() {
                 paused = initialPaused,
                 processed = alreadyDone,
                 total = relevantPhotos.size,
-                faces = store.indexedFaceCount(engineId),
-                failed = store.failedMediaCount(relevantUris, engineId),
+                faces = initialFaces,
+                failed = initialFailed,
                 photosWithFaces = store.mediaWithFacesCount(relevantUris, engineId),
             engineId = engineId,
             currentItemName = "Initializing ${factory.displayName}…",
@@ -537,14 +540,17 @@ class IndexingForegroundService : Service() {
             awaitIfResumed = { awaitResume(TASK_FACE); currentCoroutineContext().ensureActive() },
             onProgress = { p ->
                 val done = (alreadyDone + p.processed).coerceAtMost(relevantPhotos.size)
-                if (done == 1 || done % 3 == 0 || done == relevantPhotos.size) {
-                    val faceCount = store.indexedFaceCount(engineId)
+                val cluStateName = p.clusteringStage.state.name
+                val clusteringChanged = cluStateName != lastReportedClusteringState || cluStateName == "RUNNING"
+                if (done == 1 || done % 3 == 0 || done == relevantPhotos.size || clusteringChanged) {
+                    lastReportedClusteringState = cluStateName
+                    val faceCount = initialFaces + p.facesFound
                     updateState(
                         task = TASK_FACE,
                         processed = done,
                         total = relevantPhotos.size,
                         faces = faceCount,
-                        failed = store.failedMediaCount(relevantUris, engineId),
+                        failed = if (retryFailedOnly) p.failed else (initialFailed + p.failed),
                         photosWithFaces = p.photosWithFaces,
                         engineId = engineId,
                         currentItemName = p.currentItemName,

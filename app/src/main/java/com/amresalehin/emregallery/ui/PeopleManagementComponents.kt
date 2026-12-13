@@ -177,30 +177,59 @@ internal fun UnknownFacesCollectionView(
         )
     }
 
-    val suggestionsByFaceKey = remember(filteredFaces, namedPrototypes) {
-        if (namedPrototypes.isEmpty()) emptyMap()
-        else filteredFaces.associate { face ->
-            face.toFaceKey() to UnknownFacesEngine.suggestIdentitiesForFace(
-                face = face,
-                namedPrototypes = namedPrototypes,
-                maxSuggestions = 2
-            )
+    val suggestionsByFaceKey by produceState<Map<FaceKey, List<IdentitySuggestion>>>(
+        initialValue = emptyMap(),
+        key1 = filteredFaces,
+        key2 = namedPrototypes
+    ) {
+        value = if (namedPrototypes.isEmpty() || filteredFaces.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.Default) {
+                filteredFaces.associate { face ->
+                    face.toFaceKey() to UnknownFacesEngine.suggestIdentitiesForFace(
+                        face = face,
+                        namedPrototypes = namedPrototypes,
+                        maxSuggestions = 2
+                    )
+                }
+            }
         }
     }
 
-    val duplicateGroups = remember(filteredFaces, namedPrototypes, groupDuplicates) {
-        if (!groupDuplicates) emptyList()
-        else UnknownFacesEngine.groupDuplicateUnknownFaces(
-            faces = filteredFaces,
-            namedPrototypes = namedPrototypes
-        )
+    val duplicateGroups by produceState<List<UnknownFaceGroup>>(
+        initialValue = emptyList(),
+        key1 = filteredFaces,
+        key2 = namedPrototypes,
+        key3 = groupDuplicates
+    ) {
+        value = if (!groupDuplicates || filteredFaces.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                UnknownFacesEngine.groupDuplicateUnknownFaces(
+                    faces = filteredFaces,
+                    namedPrototypes = namedPrototypes
+                )
+            }
+        }
     }
 
-    val ambiguousMatches = remember(unknownFaces, namedPrototypes) {
-        UnknownFacesEngine.findAmbiguousIdentityMatches(
-            unknownFaces = unknownFaces,
-            namedPrototypes = namedPrototypes
-        )
+    val ambiguousMatches by produceState<List<AmbiguousFaceMatch>>(
+        initialValue = emptyList(),
+        key1 = unknownFaces,
+        key2 = namedPrototypes
+    ) {
+        value = if (unknownFaces.isEmpty() || namedPrototypes.size < 2) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                UnknownFacesEngine.findAmbiguousIdentityMatches(
+                    unknownFaces = unknownFaces,
+                    namedPrototypes = namedPrototypes
+                )
+            }
+        }
     }
 
     val hasActiveFilters = qualityFilter != FaceQualityFilter.ALL || confidenceFilter != FaceConfidenceFilter.ALL

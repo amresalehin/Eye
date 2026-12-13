@@ -126,10 +126,14 @@ fun FaceRecognitionCard(
     } else totalPhotos
 
     val scanProgress = if (effectiveTotalPhotos > 0) (currentFindingState.processed.toFloat() / effectiveTotalPhotos).coerceIn(0f, 1f) else 0f
-    val scanPercent = (scanProgress * 100f).roundToInt()
+    val scanPercent = when {
+        effectiveTotalPhotos <= 0 -> 0
+        currentFindingState.processed >= effectiveTotalPhotos && currentFindingState.failedCount == 0 -> 100
+        else -> (scanProgress * 100f).toInt().coerceIn(0, 99)
+    }
     val animatedScanProgress by animateFloatAsState(targetValue = scanProgress, label = "face_scan_progress")
 
-    val isCompleted = isModelInstalled && !currentFindingState.isRunning && !isClusteringActive && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos
+    val isCompleted = isModelInstalled && !currentFindingState.isRunning && !isClusteringActive && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos && currentFindingState.failedCount == 0
 
     var showActionMenu by remember { mutableStateOf(false) }
     var showTuningDialog by remember { mutableStateOf(false) }

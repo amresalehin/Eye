@@ -31,8 +31,25 @@ data class DecodedOrientedImage(
  */
 object FaceImageDecoder {
     private const val TAG = "FaceImageDecoder"
+    private const val MAX_FALLBACK_STREAM_BYTES = 32 * 1024 * 1024
+
+    internal fun isVideoUri(context: Context, uri: Uri): Boolean {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (mime != null && mime.startsWith("video/", ignoreCase = true)) return true
+        val uriStr = uri.toString()
+        if (uriStr.contains("/video/", ignoreCase = true)) return true
+        val lowerPath = (uri.path ?: uriStr).lowercase()
+        return lowerPath.endsWith(".mp4") || lowerPath.endsWith(".mkv") ||
+            lowerPath.endsWith(".mov") || lowerPath.endsWith(".webm") ||
+            lowerPath.endsWith(".3gp") || lowerPath.endsWith(".avi")
+    }
 
     fun decodeOrientedImage(context: Context, uri: Uri, maxDimension: Int = 1600): DecodedOrientedImage? {
+        // Never attempt bitmap/stream decoding on video URIs (would read the entire video into RAM).
+        if (isVideoUri(context, uri)) {
+            return null
+        }
+
         val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == ContentResolver.SCHEME_CONTENT) {
             runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
         } else {
@@ -119,9 +136,22 @@ object FaceImageDecoder {
                 ?: runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
                 ?: openFileStream(uri)
             stream?.use { input ->
-                val bytes = input.readBytes()
-                if (bytes.isNotEmpty()) {
-                    decodeFromByteArray(bytes, maxDimension)
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                var total = 0
+                var overflow = false
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_FALLBACK_STREAM_BYTES) {
+                        overflow = true
+                        break
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                if (!overflow && total > 0) {
+                    decodeFromByteArray(buffer.toByteArray(), maxDimension)
                 } else null
             }
         }.onFailure { err ->

@@ -61,9 +61,13 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
         var clusterId: String,
         var personId: String,
         var representativeEmbedding: FloatArray,
+        var centroidSum: FloatArray,
         var centroid: FloatArray,
         var maxFaceQuality: Float,
-        val faces: MutableList<FaceObservation>
+        val faces: MutableList<FaceObservation>,
+        val mediaUris: HashSet<String> = HashSet(),
+        val captureTimesMillis: MutableList<Long> = mutableListOf(),
+        val locations: MutableList<Pair<Double, Double>> = mutableListOf()
     )
 
     @Synchronized
@@ -270,26 +274,41 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                 explicitlyAssignedFaceToPerson[obs.faceId] ?: obs.personId ?: "unknown_${obs.faceId}"
             }
 
+            val mediaContexts = store.loadMediaRecognitionContexts(db, engineId)
+
+            fun addContextToCluster(cluster: WorkingCluster, mediaUri: String) {
+                if (cluster.mediaUris.add(mediaUri)) {
+                    val ctx = mediaContexts[mediaUri] ?: return
+                    if (ctx.captureTimeMillis > 0L) cluster.captureTimesMillis.add(ctx.captureTimeMillis)
+                    if (ctx.hasValidLocation) cluster.locations.add(ctx.latitude!! to ctx.longitude!!)
+                }
+            }
+
             for ((pId, faces) in lockedByPerson) {
                 val clusterId = UUID.randomUUID().toString()
                 val dim = faces.first().embedding.size
-                val centroid = computeMeanNormalized(faces.map { it.embedding }, dim)
+                val centroidSum = FloatArray(dim)
+                for (f in faces) {
+                    val norm = FaceClusterStore.normalize(f.embedding)
+                    for (i in 0 until dim) centroidSum[i] += norm[i]
+                }
+                val centroid = FaceClusterStore.normalize(centroidSum)
                 val highestQualFace = faces.maxByOrNull { it.quality } ?: faces.first()
-                workingClusters.add(
-                    WorkingCluster(
-                        clusterId = clusterId,
-                        personId = pId,
-                        representativeEmbedding = FaceClusterStore.normalize(highestQualFace.embedding),
-                        centroid = centroid,
-                        maxFaceQuality = highestQualFace.quality,
-                        faces = faces.toMutableList()
-                    )
+                val wc = WorkingCluster(
+                    clusterId = clusterId,
+                    personId = pId,
+                    representativeEmbedding = FaceClusterStore.normalize(highestQualFace.embedding),
+                    centroidSum = centroidSum,
+                    centroid = centroid,
+                    maxFaceQuality = highestQualFace.quality,
+                    faces = faces.toMutableList()
                 )
+                for (f in faces) addContextToCluster(wc, f.mediaUri)
+                workingClusters.add(wc)
             }
 
             // 5. Linear Incremental Pass on remaining faces in chronological order
             val suggestionsToInsert = mutableListOf<ContentValues>()
-            val mediaContexts = store.loadMediaRecognitionContexts(db, engineId)
 
             onProgress(lockedObs.size, observations.size)
             for ((facePosition, face) in fluidObs.withIndex()) {
@@ -301,6 +320,7 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                 // Lower quality faces require stricter proximity to prevent noise pollution.
                 val qualityScale = (0.75f + 0.25f * face.quality.coerceIn(0f, 1f))
                 val effectiveThresh = maxDistance * qualityScale
+                val visualCeiling = effectiveThresh + RecognitionContextScorer.MAX_VISUAL_SLACK
 
                 var bestCluster: WorkingCluster? = null
                 var bestDistance = Float.POSITIVE_INFINITY
@@ -310,23 +330,24 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                     if (c.personId in excludedForFace) continue
                     if (c.personId in recognitionDisabledOrPetPeople) continue
 
+                    // Fast same-photo conflict reject before vector math when context is present
+                    if (faceContext != null && !faceContext.isVideo && faceContext.mediaUri in c.mediaUris) {
+                        continue
+                    }
+
                     // In Ente pipeline, compare with cluster representative & centroid
                     val distRep = FaceClusterStore.cosineDistance(normEmb, c.representativeEmbedding)
                     val distCentroid = FaceClusterStore.cosineDistance(normEmb, c.centroid)
                     val visualDist = minOf(distRep, distCentroid)
 
                     // Contextual intelligence: time & location act ONLY as bounded supporting evidence,
-                    // never as proof of identity, and enforce same-photo mutual exclusion.
-                    val effectiveDist = if (faceContext != null) {
-                        val clusterUris = c.faces.mapTo(HashSet(c.faces.size)) { it.mediaUri }
-                        val clusterMediaCtxs = clusterUris.mapNotNull { mediaContexts[it] }
+                    // never as proof of identity, and only evaluated inside the visual gate.
+                    val effectiveDist = if (faceContext != null && visualDist <= visualCeiling) {
                         val candidateCtx = CandidateClusterContext(
                             personId = c.personId,
-                            captureTimesMillis = clusterMediaCtxs.mapNotNull { ctx -> ctx.captureTimeMillis.takeIf { it > 0L } },
-                            locations = clusterMediaCtxs.mapNotNull { ctx ->
-                                if (ctx.hasValidLocation) ctx.latitude!! to ctx.longitude!! else null
-                            },
-                            mediaUris = clusterUris
+                            captureTimesMillis = c.captureTimesMillis,
+                            locations = c.locations,
+                            mediaUris = c.mediaUris
                         )
                         val eval = RecognitionContextScorer.evaluate(
                             rawEmbeddingDistance = visualDist,
@@ -355,8 +376,12 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                 if (bestCluster != null && isMatch && !isAmbiguous) {
                     val cluster = bestCluster
                     cluster.faces.add(face)
-                    // Update cluster centroid and representative if new face has higher quality
-                    cluster.centroid = computeMeanNormalized(cluster.faces.map { it.embedding }, normEmb.size)
+                    addContextToCluster(cluster, face.mediaUri)
+                    // Update cluster centroid incrementally in O(D) instead of O(|cluster|*D)
+                    if (cluster.centroidSum.size == normEmb.size) {
+                        for (i in normEmb.indices) cluster.centroidSum[i] += normEmb[i]
+                        cluster.centroid = FaceClusterStore.normalize(cluster.centroidSum)
+                    }
                     if (face.quality > cluster.maxFaceQuality) {
                         cluster.representativeEmbedding = normEmb
                         cluster.maxFaceQuality = face.quality
@@ -386,10 +411,12 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                         clusterId = newClusterId,
                         personId = newPersonId,
                         representativeEmbedding = normEmb.copyOf(),
+                        centroidSum = normEmb.copyOf(),
                         centroid = normEmb.copyOf(),
                         maxFaceQuality = face.quality,
                         faces = mutableListOf(face)
                     )
+                    addContextToCluster(newCluster, face.mediaUri)
                     workingClusters.add(newCluster)
 
                     // If borderline or ambiguous, generate a review suggestion for the best match
@@ -506,6 +533,21 @@ object EnteFaceClusteringStrategy : FaceClusteringStrategy {
                     )
                 }
             }
+
+            // Sync video_face_tracks with updated person_id / cluster_id from faces
+            db.execSQL(
+                """UPDATE video_face_tracks
+                   SET person_id = (SELECT f.person_id FROM faces f
+                                    WHERE f.media_uri = video_face_tracks.media_uri
+                                      AND f.face_index = video_face_tracks.track_index
+                                      AND f.engine_id = video_face_tracks.engine_id),
+                       cluster_id = (SELECT f.cluster_id FROM faces f
+                                     WHERE f.media_uri = video_face_tracks.media_uri
+                                       AND f.face_index = video_face_tracks.track_index
+                                       AND f.engine_id = video_face_tracks.engine_id)
+                   WHERE engine_id = ?""".trimIndent(),
+                arrayOf(engineId)
+            )
 
             // Clean up old pending suggestions for this engine and insert new ones
             db.delete("review_suggestions", "engine_id=? AND status='pending'", arrayOf(engineId))

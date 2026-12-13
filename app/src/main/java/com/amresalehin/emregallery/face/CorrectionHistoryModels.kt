@@ -93,7 +93,7 @@ object CorrectionHistoryCodec {
             snapshot.removedPeople.forEach { put(encodePerson(it)) }
         })
         root.put("movedFaces", JSONArray().apply {
-            snapshot.movedFaces.forEach { put(encodeFace(it)) }
+            snapshot.movedFaces.forEach { put(encodeFace(it, includeEmbedding = false)) }
         })
         return root.toString()
     }
@@ -139,7 +139,7 @@ object CorrectionHistoryCodec {
         put("targetPersonId", payload.targetPersonId)
         put("engineId", payload.engineId)
         put("previousFaces", JSONArray().apply {
-            payload.previousFaces.forEach { put(encodeFace(it)) }
+            payload.previousFaces.forEach { put(encodeFace(it, includeEmbedding = false)) }
         })
     }.toString()
 
@@ -160,7 +160,7 @@ object CorrectionHistoryCodec {
         put("createdPersonId", payload.createdPersonId)
         put("engineId", payload.engineId)
         put("previousFaces", JSONArray().apply {
-            payload.previousFaces.forEach { put(encodeFace(it)) }
+            payload.previousFaces.forEach { put(encodeFace(it, includeEmbedding = false)) }
         })
     }.toString()
 
@@ -290,12 +290,14 @@ object CorrectionHistoryCodec {
         createdAt = obj.optLong("createdAt", System.currentTimeMillis())
     )
 
-    private fun encodeFace(f: StoredFace): JSONObject = JSONObject().apply {
+    private fun encodeFace(f: StoredFace, includeEmbedding: Boolean = true): JSONObject = JSONObject().apply {
         put("mediaUri", f.mediaUri)
         put("faceIndex", f.faceIndex)
         put("clusterId", f.clusterId)
         put("personId", f.personId ?: JSONObject.NULL)
-        put("embeddingB64", Base64.getEncoder().encodeToString(FaceClusterStore.floatsToBytes(f.embedding)))
+        if (includeEmbedding && f.embedding.isNotEmpty()) {
+            put("embeddingB64", Base64.getEncoder().encodeToString(FaceClusterStore.floatsToBytes(f.embedding)))
+        }
         put("boxLeft", f.boxLeft.toDouble())
         put("boxTop", f.boxTop.toDouble())
         put("boxRight", f.boxRight.toDouble())

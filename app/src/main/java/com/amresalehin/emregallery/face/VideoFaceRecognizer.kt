@@ -399,11 +399,16 @@ object VideoFaceRecognizer {
     ): List<VideoFaceTrack> {
         val tracks = VideoFaceTracker.buildTracks(
             mediaUri = mediaUri,
-            frames = frames
+            frames = frames,
+            reIdEmbeddingDistance = maxOf(
+                VideoFaceTracker.DEFAULT_SAME_VIDEO_REID_DISTANCE,
+                maxDistance * 0.85f
+            )
         )
         if (tracks.isEmpty()) return emptyList()
 
         val associatedTracks = mutableListOf<VideoFaceTrack>()
+        val seenPersonTrackIndex = HashMap<String, Int>()
         for (track in tracks) {
             if (store.isFaceBoxDismissed(mediaUri, track.bestBounds, provenance.engineId)) {
                 continue
@@ -438,10 +443,34 @@ object VideoFaceRecognizer {
                     .firstOrNull { it.faceIndex == track.trackIndex }
                     ?.personId
             }
-            associatedTracks += track.copy(
+            val resolvedTrack = track.copy(
                 associatedPersonId = personId,
                 associatedClusterId = clusterId
             )
+            if (personId != null && personId in seenPersonTrackIndex) {
+                // Same person was already identified in an earlier track of this video:
+                // keep the higher-quality representative track and skip leaving duplicate face skeletons.
+                val existingPos = seenPersonTrackIndex[personId]!!
+                val existing = associatedTracks[existingPos]
+                if (resolvedTrack.bestQuality > existing.bestQuality) {
+                    associatedTracks[existingPos] = resolvedTrack.copy(
+                        startTimeMs = min(existing.startTimeMs, resolvedTrack.startTimeMs),
+                        endTimeMs = max(existing.endTimeMs, resolvedTrack.endTimeMs),
+                        frameCount = existing.frameCount + resolvedTrack.frameCount
+                    )
+                } else {
+                    associatedTracks[existingPos] = existing.copy(
+                        startTimeMs = min(existing.startTimeMs, resolvedTrack.startTimeMs),
+                        endTimeMs = max(existing.endTimeMs, resolvedTrack.endTimeMs),
+                        frameCount = existing.frameCount + resolvedTrack.frameCount
+                    )
+                }
+            } else {
+                if (personId != null) {
+                    seenPersonTrackIndex[personId] = associatedTracks.size
+                }
+                associatedTracks += resolvedTrack
+            }
         }
 
         store.saveVideoFaceTracks(mediaUri, provenance.engineId, associatedTracks)

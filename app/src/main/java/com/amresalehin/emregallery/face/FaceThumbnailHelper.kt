@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RectF
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -182,7 +184,13 @@ object FaceThumbnailHelper {
 
     /** Invalidates both decoded and persisted crops associated with a source media URI. */
     fun invalidate(uri: String, context: Context? = null) {
-        synchronized(baseImageCache) { baseImageCache.remove(uri) }
+        synchronized(baseImageCache) {
+            baseImageCache.remove(uri)
+            val prefix = "$uri#t="
+            baseImageCache.snapshot().keys
+                .filter { it.startsWith(prefix) }
+                .forEach(baseImageCache::remove)
+        }
         synchronized(memoryCache) {
             memoryCache.snapshot().keys
                 .filter { it.contains(uri) }
@@ -405,7 +413,7 @@ object FaceThumbnailHelper {
                     return@synchronized null
                 }
 
-                val cachedBase = getOrDecodeBaseImage(context, uri) ?: return@synchronized null
+                val cachedBase = getOrDecodeBaseImage(context, uri, faceIndex, engineId) ?: return@synchronized null
                 val baseBitmap = cachedBase.bitmap
                 val scaleX = baseBitmap.width.toFloat() /
                     cachedBase.originalWidth.toFloat().coerceAtLeast(1f)
@@ -448,34 +456,87 @@ object FaceThumbnailHelper {
         }
     }
 
-    private fun getOrDecodeBaseImage(context: Context, uri: Uri): CachedBaseImage? {
-        val uriKey = uri.toString()
+    private fun getOrDecodeBaseImage(
+        context: Context,
+        uri: Uri,
+        faceIndex: Int = 0,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+    ): CachedBaseImage? {
+        val uriStr = uri.toString()
+        val isVideo = FaceImageDecoder.isVideoUri(context, uri)
+        val bestFrameTimeMs = if (isVideo) {
+            runCatching {
+                FaceClusterStore.getInstance(context)
+                    .getVideoFaceTracks(uriStr, engineId)
+                    .firstOrNull { it.trackIndex == faceIndex }
+                    ?.bestFrameTimeMs
+            }.getOrNull() ?: 500L
+        } else {
+            -1L
+        }
+        val cacheKey = if (isVideo) "$uriStr#t=$bestFrameTimeMs" else uriStr
         synchronized(baseImageCache) {
-            baseImageCache.get(uriKey)?.let { return it }
+            baseImageCache.get(cacheKey)?.let { return it }
         }
 
-        val lock = baseImageLocks.computeIfAbsent(uriKey) { Any() }
+        val lock = baseImageLocks.computeIfAbsent(cacheKey) { Any() }
         return try {
             synchronized(lock) {
-                val cached = synchronized(baseImageCache) { baseImageCache.get(uriKey) }
+                val cached = synchronized(baseImageCache) { baseImageCache.get(cacheKey) }
                 if (cached != null) return@synchronized cached
 
-                val decoded = FaceImageDecoder.decodeOrientedImage(
-                    context,
-                    uri,
-                    maxDimension = BASE_DECODE_MAX_DIMENSION
-                ) ?: return@synchronized null
+                val result = if (isVideo) {
+                    decodeVideoFrameBaseImage(context, uri, bestFrameTimeMs)
+                } else {
+                    FaceImageDecoder.decodeOrientedImage(
+                        context,
+                        uri,
+                        maxDimension = BASE_DECODE_MAX_DIMENSION
+                    )?.let { decoded ->
+                        CachedBaseImage(
+                            bitmap = decoded.bitmap,
+                            originalWidth = decoded.originalWidth,
+                            originalHeight = decoded.originalHeight
+                        )
+                    }
+                } ?: return@synchronized null
 
-                val result = CachedBaseImage(
-                    bitmap = decoded.bitmap,
-                    originalWidth = decoded.originalWidth,
-                    originalHeight = decoded.originalHeight
-                )
-                synchronized(baseImageCache) { baseImageCache.put(uriKey, result) }
+                synchronized(baseImageCache) { baseImageCache.put(cacheKey, result) }
                 result
             }
         } finally {
-            baseImageLocks.remove(uriKey, lock)
+            baseImageLocks.remove(cacheKey, lock)
+        }
+    }
+
+    private fun decodeVideoFrameBaseImage(
+        context: Context,
+        uri: Uri,
+        bestFrameTimeMs: Long
+    ): CachedBaseImage? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val timeUs = bestFrameTimeMs.coerceAtLeast(0L) * 1000L
+            val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    VideoFrameSamplingPolicy.MAX_FRAME_DIMENSION,
+                    VideoFrameSamplingPolicy.MAX_FRAME_DIMENSION
+                )
+            } else {
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } ?: return null
+            CachedBaseImage(
+                bitmap = frame,
+                originalWidth = frame.width,
+                originalHeight = frame.height
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 

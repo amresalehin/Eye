@@ -235,6 +235,11 @@ class PreferencesRepository(context: Context) {
     suspend fun removeMediaBatchFromCustomAlbum(albumId: String, uris: Collection<String>) =
         mediaPrefs.removeMediaBatchFromCustomAlbum(albumId, uris)
 
+    val pinnedFolders: Flow<Set<String>> get() = mediaPrefs.pinnedFolders
+    val pinnedAlbums: Flow<Set<String>> get() = mediaPrefs.pinnedAlbums
+    suspend fun togglePinnedFolder(folderKey: String) = mediaPrefs.togglePinnedFolder(folderKey)
+    suspend fun togglePinnedAlbum(albumId: String) = mediaPrefs.togglePinnedAlbum(albumId)
+
     suspend fun toggleFavourite(uri: String) = mediaPrefs.toggleFavourite(uri)
     suspend fun setHidden(uri: String, hiddenVal: Boolean) = mediaPrefs.setHidden(uri, hiddenVal)
     suspend fun setHiddenBatch(uris: Collection<String>, hiddenVal: Boolean) = mediaPrefs.setHiddenBatch(uris, hiddenVal)

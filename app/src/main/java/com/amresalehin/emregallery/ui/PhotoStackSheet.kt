@@ -100,7 +100,7 @@ fun PhotoStackSheet(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = ThumbnailUtils.buildViewerRequest(context, selectedItem),
+                    model = ThumbnailUtils.buildViewerRequest(context, selectedItem.uri, selectedItem.isVideo),
                     contentDescription = selectedItem.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
@@ -164,7 +164,7 @@ fun PhotoStackSheet(
                             .clickable { selectedItem = item }
                     ) {
                         AsyncImage(
-                            model = ThumbnailUtils.buildThumbnailRequest(context, item, 160),
+                            model = ThumbnailUtils.buildThumbnailRequest(context, item.uri, 160, 160),
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

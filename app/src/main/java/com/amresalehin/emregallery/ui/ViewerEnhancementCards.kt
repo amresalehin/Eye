@@ -301,7 +301,7 @@ fun ViewerMajorColorsCard(
 @Composable
 fun ViewerSimilarImagesCard(
     item: MediaItem,
-    onOpenRelatedMedia: ((MediaItem) -> Unit)?,
+    onOpenRelatedMedia: ((String) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     if (item.isVideo) return
@@ -397,10 +397,10 @@ fun ViewerSimilarImagesCard(
                             modifier = Modifier
                                 .size(82.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenRelatedMedia?.invoke(match.item) }
+                                .clickable { onOpenRelatedMedia?.invoke(match.item.uri) }
                         ) {
                             AsyncImage(
-                                model = ThumbnailUtils.buildThumbnailRequest(context, match.item, 180),
+                                model = ThumbnailUtils.buildThumbnailRequest(context, match.item.uri, 180, 180),
                                 contentDescription = match.item.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()

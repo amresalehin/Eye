@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 data class GalleryDlStatus(
     val available: Boolean,
@@ -406,6 +407,8 @@ object GalleryDlEngine {
                 pageTitle = pageTitle,
                 items = itemsList
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "$methodName execution failed", e)
             GalleryDlExtractResult(
@@ -464,6 +467,8 @@ object GalleryDlEngine {
                 errorMessage = json.optString("error").takeIf { it.isNotBlank() && it != "null" },
                 engineUsed = json.optString("engine", "")
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "fetchPageHtml failed for $url", e)
             PythonPageResponse(

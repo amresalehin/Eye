@@ -580,6 +580,8 @@ class FaceIndexingRepository(
                 engineFactory.downloadModel(context, force, onProgress, onStage, awaitIfResumed, onDetailedProgress)
                 lastEngineFailures.remove(engineId)
                 activeEngineDescription = engineFactory.displayName
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastEngineFailures[engineId] = e.localizedMessage ?: "Download failed"
                 throw e

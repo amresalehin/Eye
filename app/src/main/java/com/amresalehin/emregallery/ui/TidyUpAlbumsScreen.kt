@@ -25,6 +25,15 @@ import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
 import java.util.Locale
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 
 data class DuplicateAlbumPair(
     val primary: CustomAlbum,
@@ -141,16 +150,38 @@ fun TidyUpAlbumsScreen(
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
-    val cardBackground = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    val pageBackground = MaterialTheme.colorScheme.background
+    val cardBackground = MaterialTheme.colorScheme.surfaceContainer
     val cardBorder = BorderStroke(
         1.dp,
-        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
+    var searchQuery by remember { mutableStateOf("") }
     val report = remember(albums, media, hidden, inBin, archive) {
         analyzeAlbumsForTidyUp(albums, media, hidden, inBin, archive)
+    }
+    val trimmedQuery = searchQuery.trim().lowercase(Locale.ROOT)
+    val filteredEmptyAlbums = remember(report.emptyAlbums, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) report.emptyAlbums
+        else report.emptyAlbums.filter { it.name.lowercase(Locale.ROOT).contains(trimmedQuery) }
+    }
+    val filteredDuplicatePairs = remember(report.duplicatePairs, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) report.duplicatePairs
+        else report.duplicatePairs.filter {
+            it.primary.name.lowercase(Locale.ROOT).contains(trimmedQuery) ||
+                it.secondary.name.lowercase(Locale.ROOT).contains(trimmedQuery)
+        }
+    }
+    val filteredTinyAlbums = remember(report.tinyAlbums, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) report.tinyAlbums
+        else report.tinyAlbums.filter { it.first.name.lowercase(Locale.ROOT).contains(trimmedQuery) }
+    }
+    val filteredSuggestedClusters = remember(report.suggestedClusters, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) report.suggestedClusters
+        else report.suggestedClusters.filter { it.title.lowercase(Locale.ROOT).contains(trimmedQuery) }
     }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
@@ -246,7 +277,7 @@ fun TidyUpAlbumsScreen(
             }
 
             // 1. Empty Albums
-            if (report.emptyAlbums.isNotEmpty()) {
+            if (filteredEmptyAlbums.isNotEmpty()) {
                 item(key = "tidy_empty_section") {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -264,7 +295,7 @@ fun TidyUpAlbumsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Empty albums (${report.emptyAlbums.size})",
+                                    text = "Empty albums (${filteredEmptyAlbums.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -278,7 +309,7 @@ fun TidyUpAlbumsScreen(
                                     Text("Delete all", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                            report.emptyAlbums.forEach { album ->
+                            filteredEmptyAlbums.forEach { album ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
@@ -319,7 +350,7 @@ fun TidyUpAlbumsScreen(
             }
 
             // 2. Duplicate / Similar Albums
-            if (report.duplicatePairs.isNotEmpty()) {
+            if (filteredDuplicatePairs.isNotEmpty()) {
                 item(key = "tidy_duplicates_section") {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -332,11 +363,11 @@ fun TidyUpAlbumsScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Similar album names (${report.duplicatePairs.size})",
+                                text = "Similar album names (${filteredDuplicatePairs.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            report.duplicatePairs.forEach { pair ->
+                            filteredDuplicatePairs.forEach { pair ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -380,7 +411,7 @@ fun TidyUpAlbumsScreen(
             }
 
             // 3. Tiny Albums (1–2 items)
-            if (report.tinyAlbums.isNotEmpty()) {
+            if (filteredTinyAlbums.isNotEmpty()) {
                 item(key = "tidy_tiny_section") {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -393,11 +424,11 @@ fun TidyUpAlbumsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Small albums (${report.tinyAlbums.size})",
+                                text = "Small albums (${filteredTinyAlbums.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            report.tinyAlbums.forEach { (album, count) ->
+                            filteredTinyAlbums.forEach { (album, count) ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -442,7 +473,7 @@ fun TidyUpAlbumsScreen(
             }
 
             // 4. Suggested New Albums from Unorganized Folders
-            if (report.suggestedClusters.isNotEmpty()) {
+            if (filteredSuggestedClusters.isNotEmpty()) {
                 item(key = "tidy_suggested_header") {
                     Text(
                         text = "Quick organize",
@@ -452,7 +483,7 @@ fun TidyUpAlbumsScreen(
                         modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                     )
                 }
-                items(report.suggestedClusters, key = { it.title }) { cluster ->
+                items(filteredSuggestedClusters, key = { it.title }) { cluster ->
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = cardBackground,
@@ -510,52 +541,98 @@ fun TidyUpAlbumsScreen(
             }
         }
 
-        // Floating Top Bar matching app screens
-        Row(
+        // Wide floating top search bar matching KnowledgeScreen, DeviceFoldersScreen, and SettingsScreen
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Surface(
-                onClick = onBack,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 4.dp,
                 shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.size(44.dp)
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search tidy up albums…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                }
+                            ),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(12.dp))
+                    }
                 }
             }
-
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Text(
-                    text = "Tidy up Albums",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            }
-
-            Spacer(Modifier.size(44.dp))
         }
     }
 }

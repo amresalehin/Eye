@@ -231,12 +231,11 @@ fun StorageAndDataScreen(
 
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val pageBackground = if (lightAppearance) Color(0xFFF7F7F7) else MaterialTheme.colorScheme.background
-    val cardBackground = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    val pageBackground = MaterialTheme.colorScheme.background
+    val cardBackground = MaterialTheme.colorScheme.surfaceContainer
     val cardBorder = BorderStroke(
         1.dp,
-        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
 
     Box(
@@ -923,11 +922,10 @@ private fun StorageCleanupItemCard(
     isDestructive: Boolean = false,
     onClear: () -> Unit
 ) {
-    val lightAppearance = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val cardBg = if (lightAppearance) Color.White else MaterialTheme.colorScheme.surfaceContainer
+    val cardBg = MaterialTheme.colorScheme.surfaceContainer
     val cardBorder = BorderStroke(
         1.dp,
-        if (lightAppearance) Color(0xFFE5E7EB) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
     Surface(
         modifier = Modifier.fillMaxWidth(),

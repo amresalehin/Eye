@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import kotlinx.coroutines.CancellationException
 
 /**
  * Persistent background downloader worker powered by Android Jetpack WorkManager.
@@ -131,6 +132,8 @@ class MediaDownloadWorker(
         try {
             setForeground(createForegroundInfo(itemId, title, notificationId, -1, "Starting…"))
             isForegroundActive = true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Could not set silent foreground service notification: ${e.message}")
         }

@@ -148,7 +148,11 @@ android {
             // Restart test workers regularly so Robolectric/Android static state and
             // background threads from one batch cannot contaminate later test classes.
             it.forkEvery = 10L
-            it.maxParallelForks = 1
+            it.maxParallelForks = providers.gradleProperty("testMaxParallelForks")
+                .map { v -> v.trim().toIntOrNull() ?: 1 }
+                .orNull
+                ?.coerceAtLeast(1)
+                ?: 1
             it.testLogging {
                 events(
                     org.gradle.api.tasks.testing.logging.TestLogEvent.STARTED,

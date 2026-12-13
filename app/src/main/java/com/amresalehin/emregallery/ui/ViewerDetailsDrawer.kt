@@ -397,6 +397,10 @@ fun ViewerDetailsDrawer(
     }
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
+    var explorerMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.metadata.UnifiedMediaMetadata?>(null) }
+    var editorMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.metadata.UnifiedMediaMetadata?>(null) }
+    var showMetadataUndoHistory by remember { mutableStateOf(false) }
+    val mediaByUri = remember(items) { items.associateBy { it.uri } }
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsState()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
@@ -850,6 +854,20 @@ fun ViewerDetailsDrawer(
                             } else {
                                 null
                             },
+                            allMediaByUri = mediaByUri,
+                            onOpenMetadataExplorer = { meta -> explorerMetadata = meta },
+                            onOpenMetadataEditor = { meta -> editorMetadata = meta },
+                            onOpenMetadataUndoHistory = { showMetadataUndoHistory = true },
+                            onPrivacyShare = {
+                                coroutineScope.launch {
+                                    val scrubbed = withContext(Dispatchers.IO) {
+                                        val scrubbedUri = com.amresalehin.emregallery.metadata.MetadataPrivacyScrubber
+                                            .createScrubbedShareUri(context, item)
+                                        if (scrubbedUri != null) item.copy(uri = scrubbedUri.toString()) else item
+                                    }
+                                    shareMultipleMediaItems(context, listOf(scrubbed))
+                                }
+                            },
                             listState = actionsListState
                         )
                     }
@@ -1237,6 +1255,45 @@ fun ViewerDetailsDrawer(
                         faceReloadKey++
                     }
                 }
+            }
+        )
+    }
+
+    explorerMetadata?.let { meta ->
+        MetadataExplorerBottomSheet(
+            item = item,
+            initialMetadata = meta,
+            onDismiss = { explorerMetadata = null },
+            onEditClick = {
+                explorerMetadata = null
+                editorMetadata = meta
+            }
+        )
+    }
+
+    editorMetadata?.let { meta ->
+        MetadataEditorBottomSheet(
+            items = listOf(item),
+            initialMetadata = meta,
+            onDismiss = { editorMetadata = null },
+            onApplied = { _, summary ->
+                coroutineScope.launch {
+                    detailsState.loadData()
+                }
+                android.widget.Toast.makeText(context, "Applied: $summary", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    if (showMetadataUndoHistory) {
+        MetadataUndoHistoryDialog(
+            allMediaByUri = mediaByUri,
+            onDismiss = { showMetadataUndoHistory = false },
+            onReverted = { count ->
+                coroutineScope.launch {
+                    detailsState.loadData()
+                }
+                android.widget.Toast.makeText(context, "Reverted $count item(s)", android.widget.Toast.LENGTH_SHORT).show()
             }
         )
     }

@@ -466,6 +466,7 @@ object AppStorageCleanupManager {
         runCatching { MediaCaptureDateResolver.clearCache(context) }
         runCatching { MediaCatalogDatabase.clearPersistedCatalog(context) }
         runCatching { ExifMetadataCache.clearIfPresent(context) }
+        runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.clearIfPresent(context) }
         runCatching { PhotoMapLocationCache.clearIfPresent(context) }
         runCatching { PhotoMapBackgroundIndexer.resetForRestore() }
 
@@ -652,7 +653,7 @@ object AppStorageCleanupManager {
             MediaSnapshotCache.snapshotFile(context),
             MediaCaptureDateResolver.cacheFile(context)
         )
-        listOf(MEDIA_CATALOG_DB, EXIF_CACHE_DB, PHOTO_MAP_LOCATION_DB).forEach { dbName ->
+        listOf(MEDIA_CATALOG_DB, EXIF_CACHE_DB, PHOTO_MAP_LOCATION_DB, com.amresalehin.emregallery.metadata.UnifiedMetadataStore.DB_NAME).forEach { dbName ->
             val dbFile = context.getDatabasePath(dbName)
             targets += dbFile
             targets += File("${dbFile.path}-wal")

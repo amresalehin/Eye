@@ -400,6 +400,7 @@ fun HomeSelectionToolbar(
     onMoveToBin: () -> Unit,
     onAddToAlbum: () -> Unit,
     onRemoveFromAlbum: (() -> Unit)? = null,
+    onEditMetadata: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -461,6 +462,19 @@ fun HomeSelectionToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (onEditMetadata != null) {
+                    IconButton(
+                        onClick = onEditMetadata,
+                        modifier = Modifier.size(40.dp).testTag("selection_edit_metadata_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Bulk edit metadata",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onShare,
                     modifier = Modifier.size(40.dp).testTag("selection_share_button")

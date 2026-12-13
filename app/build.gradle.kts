@@ -197,6 +197,7 @@ dependencies {
     implementation("io.coil-kt:coil-svg:2.7.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("com.drewnoakes:metadata-extractor:2.19.0")
     // On-device InsightFace buffalo_l SCRFD detector and ArcFace inference.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     // Native Tesseract engine and its JNI libraries are packaged in the APK.

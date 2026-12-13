@@ -111,3 +111,8 @@
 -keep class * extends androidx.work.InputMerger {
     <init>();
 }
+
+# Drew Noakes metadata-extractor (EXIF, MakerNotes, IPTC, XMP, ICC)
+-keep class com.drew.** { *; }
+-dontwarn com.drew.**
+-dontwarn com.adobe.internal.xmp.**

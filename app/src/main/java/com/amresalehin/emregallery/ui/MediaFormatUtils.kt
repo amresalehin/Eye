@@ -165,141 +165,69 @@ fun getPlaceDisplayName(context: Context, latitude: Double, longitude: Double): 
 }
 
 fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
-    val values = mutableMapOf<String, String>()
-    val uri = Uri.parse(item.uri)
-
-    // First, reliably extract coordinates using unredacted location reader
-    val locationPoint = com.amresalehin.emregallery.data.PhotoMapLocationCache.extractLocation(context, item.uri, isVideo = item.isVideo)
-    if (locationPoint != null) {
-        values["latitude"] = locationPoint.latitude.toString()
-        values["longitude"] = locationPoint.longitude.toString()
-        reverseGeocodeLocation(context, locationPoint.latitude, locationPoint.longitude)?.let {
-            values["location"] = it
-        }
+    val unified = com.amresalehin.emregallery.metadata.UnifiedMetadataExtractor.extract(
+        context = context,
+        item = item,
+        includeAllTags = false
+    )
+    val values = LinkedHashMap<String, String>()
+    if (unified.make.isNotBlank()) values["make"] = unified.make
+    if (unified.model.isNotBlank()) values["model"] = unified.model
+    if (unified.lens.isNotBlank()) values["lens"] = unified.lens
+    if (unified.software.isNotBlank()) values["software"] = unified.software
+    unified.aperture?.let { values["aperture"] = it.toString() }
+    unified.shutterSeconds?.let { values["shutter"] = it.toString() }
+    unified.iso?.let { values["iso"] = it.toString() }
+    unified.focalLengthMm?.let { values["focal"] = it.toString() }
+    unified.flashFired?.let { values["flash"] = if (it) "1" else "0" }
+    if (unified.colorSpace.isNotBlank()) values["color"] = unified.colorSpace
+    if (unified.title.isNotBlank()) values["title"] = unified.title
+    if (unified.description.isNotBlank()) values["description"] = unified.description
+    if (unified.author.isNotBlank()) values["creator"] = unified.author
+    if (unified.copyright.isNotBlank()) values["copyright"] = unified.copyright
+    if (unified.keywords.isNotEmpty()) values["keywords"] = unified.keywords.joinToString(", ")
+    unified.rating?.let { values["rating"] = it.toString() }
+    if (unified.label.isNotBlank()) values["label"] = unified.label
+    unified.captureDateMillis?.let {
+        values["capture_date"] = com.amresalehin.emregallery.metadata.UnifiedMetadataExtractor.formatIsoUtc(it)
+        values["capture_date_source"] = unified.captureDateSource.displayName
     }
 
-    // Video container metadata is separate from image EXIF. Read it explicitly so
-    // technical fields are available to the details sheet as well as MediaStore fields.
-    if (item.isVideo) {
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, uri)
-
-                fun extract(key: Int): String? =
-                    runCatching { retriever.extractMetadata(key) }
-                        .getOrNull()
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-
-                fun putIfMissing(name: String, key: Int) {
-                    if (values[name].isNullOrBlank()) {
-                        extract(key)?.let { values[name] = it }
-                    }
-                }
-
-                putIfMissing("video_duration_ms", MediaMetadataRetriever.METADATA_KEY_DURATION)
-                putIfMissing("video_width", MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                putIfMissing("video_height", MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                putIfMissing("video_bitrate_bps", MediaMetadataRetriever.METADATA_KEY_BITRATE)
-                putIfMissing("video_capture_framerate", MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
-                putIfMissing("video_rotation_degrees", MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                putIfMissing("video_track_count", MediaMetadataRetriever.METADATA_KEY_NUM_TRACKS)
-                putIfMissing("mime_type", MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
-                putIfMissing("title", MediaMetadataRetriever.METADATA_KEY_TITLE)
-                putIfMissing("album", MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                putIfMissing("genre", MediaMetadataRetriever.METADATA_KEY_GENRE)
-                putIfMissing("year", MediaMetadataRetriever.METADATA_KEY_YEAR)
-                putIfMissing("capture_date", MediaMetadataRetriever.METADATA_KEY_DATE)
-
-                if (values["creator"].isNullOrBlank()) {
-                    (extract(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?: extract(MediaMetadataRetriever.METADATA_KEY_AUTHOR))
-                        ?.let { values["creator"] = it }
-                }
-                extract(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)?.let {
-                    values["video_has_audio"] = it
-                }
-            } finally {
-                retriever.release()
-            }
-        }
+    if (unified.latitude != null && unified.longitude != null) {
+        values["latitude"] = unified.latitude.toString()
+        values["longitude"] = unified.longitude.toString()
+        val placeFromMeta = listOf(unified.city, unified.state, unified.country)
+            .filter { it.isNotBlank() }.distinct().joinToString(", ")
+        values["location"] = reverseGeocodeLocation(context, unified.latitude, unified.longitude)
+            ?: placeFromMeta.takeIf { it.isNotBlank() }
+            ?: ""
+        if (values["location"].isNullOrBlank()) values.remove("location")
+    } else {
+        val placeFromMeta = listOf(unified.city, unified.state, unified.country)
+            .filter { it.isNotBlank() }.distinct().joinToString(", ")
+        if (placeFromMeta.isNotBlank()) values["location"] = placeFromMeta
     }
 
-    if (!item.isVideo) {
-        runCatching {
-            val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == android.content.ContentResolver.SCHEME_CONTENT) {
-                runCatching { android.provider.MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
-            } else {
-                uri
-            }
-            (context.contentResolver.openInputStream(targetUri) ?: context.contentResolver.openInputStream(uri))?.use { stream ->
-                val exif = ExifInterface(stream)
-                exif.getAttribute(ExifInterface.TAG_MAKE)?.takeIf { it.isNotBlank() }?.let { values["make"] = it }
-                exif.getAttribute(ExifInterface.TAG_MODEL)?.takeIf { it.isNotBlank() }?.let { values["model"] = it }
-                if (!values.containsKey("latitude")) {
-                    exif.latLong?.let { coordinates ->
-                        values["latitude"] = coordinates[0].toString()
-                        values["longitude"] = coordinates[1].toString()
-                        reverseGeocodeLocation(context, coordinates[0], coordinates[1])?.let { values["location"] = it }
-                    }
-                }
-                fun put(key: String, vararg tags: String) {
-                    tags.firstNotNullOfOrNull { tag -> exif.getAttribute(tag)?.takeIf { it.isNotBlank() } }?.let { values[key] = it }
-                }
-                put("aperture", ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_APERTURE_VALUE)
-                put("shutter", ExifInterface.TAG_EXPOSURE_TIME)
-                put("iso", ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, ExifInterface.TAG_ISO_SPEED_RATINGS)
-                put("focal", ExifInterface.TAG_FOCAL_LENGTH)
-                put("flash", ExifInterface.TAG_FLASH)
-                put("color", ExifInterface.TAG_COLOR_SPACE)
-                put("capture_date", ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_DATETIME)
-                put("description", ExifInterface.TAG_IMAGE_DESCRIPTION)
-                put("copyright", ExifInterface.TAG_COPYRIGHT)
-                put("creator", ExifInterface.TAG_ARTIST)
-                put("title", "DocumentName")
-            }
-        }
+    unified.video?.let { v ->
+        v.durationMs?.let { values["video_duration_ms"] = it.toString() }
+        if (v.width > 0) values["video_width"] = v.width.toString()
+        if (v.height > 0) values["video_height"] = v.height.toString()
+        v.bitrateBps?.let { values["video_bitrate_bps"] = it.toString() }
+        v.captureFrameRate?.let { values["video_capture_framerate"] = it.toString() }
+        v.frameRate?.let { values["video_fps"] = String.format(Locale.US, "%.2f", it) }
+        v.rotationDegrees?.let { values["video_rotation_degrees"] = it.toString() }
+        v.trackCount?.let { values["video_track_count"] = it.toString() }
+        if (v.videoCodec.isNotBlank()) values["video_codec"] = v.videoCodec
+        if (v.audioCodec.isNotBlank()) values["audio_codec"] = v.audioCodec
+        if (v.hdrFormat.isNotBlank()) values["hdr_format"] = v.hdrFormat
+        if (v.containerFormat.isNotBlank()) values["mime_type"] = v.containerFormat
     }
-    // XMP is often embedded near the beginning of the file. Read a bounded amount only.
-    runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            var total = 0
-            while (total < 1024 * 1024) {
-                val count = stream.read(buffer, 0, minOf(buffer.size, 1024 * 1024 - total))
-                if (count <= 0) break
-                out.write(buffer, 0, count)
-                total += count
-            }
-            val xmp = out.toString("ISO-8859-1")
-            fun readXmp(key: String, regex: Regex) {
-                regex.find(xmp)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { values[key] = it }
-            }
-            readXmp("title", Regex("""(?:xmp:Title|dc:title)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("description", Regex("""(?:dc:description|photoshop:Caption)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("creator", Regex("""(?:dc:creator|xmp:Creator)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("copyright", Regex("""(?:dc:rights|xmpRights:UsageTerms)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("subject", Regex("""(?:dc:subject|Subject)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("keywords", Regex("""(?:MicrosoftPhoto:LastKeywordXMP|Keywords)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("rating", Regex("""xmp:Rating="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("label", Regex("""xmp:Label="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("capture_date", Regex("""(?:photoshop:DateCreated|xmp:CreateDate|xmp:DateCreated)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("aperture", Regex("""(?:exif:FNumber|FNumber)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("shutter", Regex("""(?:exif:ExposureTime|ExposureTime)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("iso", Regex("""(?:exif:ISOSpeedRatings|exif:PhotographicSensitivity|PhotographicSensitivity)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("focal", Regex("""(?:exif:FocalLength|FocalLength)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("flash", Regex("""(?:exif:Flash|Flash)="([^"]+)""", RegexOption.IGNORE_CASE))
-            readXmp("color", Regex("""(?:exif:ColorSpace|ColorSpace)="([^"]+)""", RegexOption.IGNORE_CASE))
-            if (values["location"].isNullOrBlank()) {
-                val city = Regex("""photoshop:City="([^"]+)""", RegexOption.IGNORE_CASE).find(xmp)?.groupValues?.getOrNull(1)
-                val state = Regex("""photoshop:State="([^"]+)""", RegexOption.IGNORE_CASE).find(xmp)?.groupValues?.getOrNull(1)
-                val country = Regex("""photoshop:Country="([^"]+)""", RegexOption.IGNORE_CASE).find(xmp)?.groupValues?.getOrNull(1)
-                listOfNotNull(city, state, country).map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(", ").takeIf { it.isNotBlank() }?.let { values["location"] = it }
-            }
-        }
+    if (unified.c2pa.present) {
+        values["c2pa_status"] = unified.c2pa.verificationStatus.label
+        if (unified.c2pa.claimGenerator.isNotBlank()) values["c2pa_generator"] = unified.c2pa.claimGenerator
     }
+    if (unified.hasSidecarXmp) values["sidecar_xmp"] = unified.sidecarXmpPath.ifBlank { "Present" }
+    if (unified.hasConflict) values["conflicts_count"] = unified.conflicts.size.toString()
     return values
 }
 

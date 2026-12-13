@@ -2180,6 +2180,19 @@ class SearchEngine(private val context: Context) {
             emptyMap()
         }
 
+        val unifiedMetaByUri: Map<String, com.amresalehin.emregallery.metadata.UnifiedMediaMetadata> =
+            if (parsed.requiresUnifiedMetadata) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val store = com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context)
+                        store.scanMissing(context, candidates)
+                        store.loadAll()
+                    }.getOrDefault(emptyMap())
+                }
+            } else {
+                emptyMap()
+            }
+
         // Pre-resolve named face clusters when `person:` is used.
         val personClusterUrisByName: List<Pair<String, Set<String>>> = if (
             clauses.any { it.key == SearchOperatorKey.PERSON }
@@ -2439,6 +2452,7 @@ class SearchEngine(private val context: Context) {
                         cachedLocations = cachedLocations,
                         hasLocationPermission = hasLocationPermission,
                         exifByUri = exifByUri,
+                        unifiedMetaByUri = unifiedMetaByUri,
                         personClusterUrisByName = personClusterUrisByName,
                         ocrQueryHitMap = ocrQueryHitMap,
                         aiQueryHitMap = aiQueryHitMap,
@@ -2506,6 +2520,7 @@ class SearchEngine(private val context: Context) {
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
         hasLocationPermission: Boolean,
         exifByUri: Map<String, ExifMetadataCache.CachedExif>,
+        unifiedMetaByUri: Map<String, com.amresalehin.emregallery.metadata.UnifiedMediaMetadata> = emptyMap(),
         personClusterUrisByName: List<Pair<String, Set<String>>>,
         ocrQueryHitMap: Map<String, Set<String>>,
         aiQueryHitMap: Map<String, Set<String>>,
@@ -2768,6 +2783,16 @@ class SearchEngine(private val context: Context) {
                 "flash" -> exifByUri[item.uri]?.flashFired == true
                 "duration", "audio" -> item.isVideo && item.durationMillis > 0L
                 "note", "notes" -> !allNotesByUri[item.uri].isNullOrBlank()
+                "xmp" -> unifiedMetaByUri[item.uri]?.hasXmp == true
+                "iptc" -> unifiedMetaByUri[item.uri]?.hasIptc == true
+                "sidecar", "xmp-sidecar" -> unifiedMetaByUri[item.uri]?.hasSidecarXmp == true
+                "takeout" -> unifiedMetaByUri[item.uri]?.hasTakeoutJson == true
+                "c2pa", "credentials" -> unifiedMetaByUri[item.uri]?.c2pa?.present == true
+                "hdr" -> unifiedMetaByUri[item.uri]?.video?.isHdr == true || unifiedMetaByUri[item.uri]?.computational?.isUltraHdr == true
+                "makernote", "makernotes" -> unifiedMetaByUri[item.uri]?.hasMakerNotes == true
+                "conflict", "conflicts" -> unifiedMetaByUri[item.uri]?.hasConflict == true
+                "motion", "motionphoto" -> unifiedMetaByUri[item.uri]?.computational?.isMotionPhoto == true
+                "ultrahdr" -> unifiedMetaByUri[item.uri]?.computational?.isUltraHdr == true
                 else -> false
             }
 
@@ -2950,6 +2975,111 @@ class SearchEngine(private val context: Context) {
                 sw.isNotBlank() && (sw.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(sw, v))
             }
 
+            SearchOperatorKey.AUTHOR -> {
+                val a = unifiedMetaByUri[item.uri]?.author.orEmpty()
+                a.isNotBlank() && (a.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(a, v))
+            }
+
+            SearchOperatorKey.COPYRIGHT -> {
+                val c = unifiedMetaByUri[item.uri]?.copyright.orEmpty()
+                c.isNotBlank() && (c.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(c, v))
+            }
+
+            SearchOperatorKey.RATING -> {
+                val r = unifiedMetaByUri[item.uri]?.rating ?: return false
+                val range = SearchQueryParser.parseNumericRange(v, allowHyphenRange = true) { it.toLongOrNull() }
+                    ?: return false
+                range.matches(r.toLong())
+            }
+
+            SearchOperatorKey.LABEL -> {
+                val lbl = unifiedMetaByUri[item.uri]?.label.orEmpty()
+                lbl.isNotBlank() && lbl.contains(v, ignoreCase = true)
+            }
+
+            SearchOperatorKey.KEYWORD -> {
+                val kws = unifiedMetaByUri[item.uri]?.keywords ?: return false
+                kws.any { it.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(it, v) }
+            }
+
+            SearchOperatorKey.CITY -> {
+                val c = unifiedMetaByUri[item.uri]?.city.orEmpty()
+                c.isNotBlank() && (c.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(c, v))
+            }
+
+            SearchOperatorKey.COUNTRY -> {
+                val c = unifiedMetaByUri[item.uri]?.country.orEmpty()
+                c.isNotBlank() && (c.contains(v, ignoreCase = true) || FuzzySearchMatcher.matches(c, v))
+            }
+
+            SearchOperatorKey.CODEC -> {
+                val vc = unifiedMetaByUri[item.uri]?.video?.videoCodec.orEmpty()
+                vc.isNotBlank() && vc.contains(v, ignoreCase = true)
+            }
+
+            SearchOperatorKey.FPS -> {
+                val fps = unifiedMetaByUri[item.uri]?.video?.frameRate
+                    ?: unifiedMetaByUri[item.uri]?.video?.captureFrameRate
+                    ?: return false
+                val range = SearchQueryParser.parseDoubleRange(v) { it.removeSuffix("fps").toDoubleOrNull() }
+                    ?: return false
+                range.matches(fps)
+            }
+
+            SearchOperatorKey.HDR -> {
+                val hdrFmt = unifiedMetaByUri[item.uri]?.video?.hdrFormat.orEmpty()
+                val ultra = unifiedMetaByUri[item.uri]?.computational?.isUltraHdr == true
+                when (lower) {
+                    "yes", "true", "any" -> (hdrFmt.isNotBlank() && !hdrFmt.equals("SDR", ignoreCase = true)) || ultra
+                    "no", "false", "sdr" -> (hdrFmt.isBlank() || hdrFmt.equals("SDR", ignoreCase = true)) && !ultra
+                    "dovi", "dolby", "dolbyvision" -> hdrFmt.contains("dolby", ignoreCase = true)
+                    else -> hdrFmt.contains(v, ignoreCase = true)
+                }
+            }
+
+            SearchOperatorKey.BITRATE -> {
+                val bps = unifiedMetaByUri[item.uri]?.video?.bitrateBps ?: return false
+                val mbps = bps / 1_000_000.0
+                val range = SearchQueryParser.parseDoubleRange(v) {
+                    it.lowercase(Locale.ROOT).removeSuffix("mbps").removeSuffix("m").toDoubleOrNull()
+                } ?: return false
+                range.matches(mbps)
+            }
+
+            SearchOperatorKey.AUDIOCODEC -> {
+                val ac = unifiedMetaByUri[item.uri]?.video?.audioCodec.orEmpty()
+                ac.isNotBlank() && ac.contains(v, ignoreCase = true)
+            }
+
+            SearchOperatorKey.ALTITUDE -> {
+                val alt = unifiedMetaByUri[item.uri]?.altitudeMeters ?: return false
+                val range = SearchQueryParser.parseDoubleRange(v) {
+                    it.lowercase(Locale.ROOT).removeSuffix("m").toDoubleOrNull()
+                } ?: return false
+                range.matches(alt)
+            }
+
+            SearchOperatorKey.DATESOURCE -> {
+                val src = unifiedMetaByUri[item.uri]?.captureDateSource ?: return false
+                src.name.contains(v, ignoreCase = true) || src.displayName.contains(v, ignoreCase = true)
+            }
+
+            SearchOperatorKey.METADATA -> {
+                val m = unifiedMetaByUri[item.uri] ?: return false
+                when (lower) {
+                    "conflict", "conflicts" -> m.hasConflict
+                    "c2pa" -> m.c2pa.present
+                    "ai", "c2pa-ai" -> m.c2pa.aiGenerated
+                    "sidecar", "xmp" -> m.hasSidecarXmp
+                    "takeout" -> m.hasTakeoutJson
+                    "hdr" -> m.video?.isHdr == true || m.computational.isUltraHdr
+                    "motion" -> m.computational.isMotionPhoto
+                    "ultrahdr" -> m.computational.isUltraHdr
+                    "rawpair" -> m.computational.hasRawCompanion
+                    else -> false
+                }
+            }
+
             SearchOperatorKey.SORT, SearchOperatorKey.LIMIT -> true
         }
     }
@@ -3004,6 +3134,17 @@ class SearchEngine(private val context: Context) {
             Triple(SearchOperatorKey.FOCAL, "focal:", "EXIF focal length (e.g. focal:>=50mm)"),
             Triple(SearchOperatorKey.FLASH, "flash:", "Flash fired (flash:on or flash:off)"),
             Triple(SearchOperatorKey.SOFTWARE, "software:", "Editing app (lightroom, snapseed)"),
+            Triple(SearchOperatorKey.AUTHOR, "author:", "Creator / photographer (IPTC/XMP)"),
+            Triple(SearchOperatorKey.COPYRIGHT, "copyright:", "Copyright notice (EXIF/IPTC/XMP)"),
+            Triple(SearchOperatorKey.RATING, "rating:", "Star rating (e.g. rating:>=4)"),
+            Triple(SearchOperatorKey.LABEL, "label:", "XMP color label (red, green, approved)"),
+            Triple(SearchOperatorKey.KEYWORD, "keyword:", "IPTC/XMP keyword"),
+            Triple(SearchOperatorKey.CODEC, "codec:", "Video codec (hevc, av1, h264, vp9)"),
+            Triple(SearchOperatorKey.FPS, "fps:", "Video frame rate (e.g. fps:>=60)"),
+            Triple(SearchOperatorKey.HDR, "hdr:", "HDR format (hdr10, hlg, dovi, yes)"),
+            Triple(SearchOperatorKey.ALTITUDE, "altitude:", "GPS altitude in meters (e.g. altitude:>1000m)"),
+            Triple(SearchOperatorKey.DATESOURCE, "datesource:", "Date provenance (exif, xmp, takeout, mediastore)"),
+            Triple(SearchOperatorKey.METADATA, "metadata:", "conflict, c2pa, sidecar, hdr, motion, ultrahdr"),
             Triple(SearchOperatorKey.IS, "is:", "favorite, screenshot, edited, hdr, solo, group"),
             Triple(SearchOperatorKey.HAS, "has:", "text, face, location, ai, exif, flash"),
             Triple(SearchOperatorKey.TEXT, "text:", "Search text inside images (OCR)"),

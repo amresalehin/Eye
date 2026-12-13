@@ -66,6 +66,21 @@ enum class SearchOperatorKey(
     SOFTWARE("software", "Software", setOf("software", "editor", "app"), supportsUnquotedMultiWordInCommaSegment = true),
     COLOR("color", "Color", setOf("color", "colour", "colors", "colours")),
     NOTE("note", "Note", setOf("note", "notes"), supportsUnquotedMultiWordInCommaSegment = true),
+    AUTHOR("author", "Author", setOf("author", "creator", "artist", "byline"), supportsUnquotedMultiWordInCommaSegment = true),
+    COPYRIGHT("copyright", "Copyright", setOf("copyright", "rights"), supportsUnquotedMultiWordInCommaSegment = true),
+    RATING("rating", "Rating", setOf("rating", "stars")),
+    LABEL("label", "Label", setOf("label", "colorlabel"), supportsUnquotedMultiWordInCommaSegment = true),
+    KEYWORD("keyword", "Keyword", setOf("keyword", "keywords", "iptc", "subject"), supportsUnquotedMultiWordInCommaSegment = true),
+    CITY("city", "City", setOf("city"), supportsUnquotedMultiWordInCommaSegment = true),
+    COUNTRY("country", "Country", setOf("country"), supportsUnquotedMultiWordInCommaSegment = true),
+    CODEC("codec", "Video Codec", setOf("codec", "vcodec")),
+    FPS("fps", "Frame Rate", setOf("fps", "framerate")),
+    HDR("hdr", "HDR", setOf("hdr", "dynamicrange")),
+    BITRATE("bitrate", "Bitrate", setOf("bitrate", "vbitrate")),
+    AUDIOCODEC("audiocodec", "Audio Codec", setOf("audiocodec", "acodec")),
+    ALTITUDE("altitude", "Altitude", setOf("altitude", "alt", "elevation")),
+    DATESOURCE("datesource", "Date Source", setOf("datesource", "provenance")),
+    METADATA("metadata", "Metadata", setOf("metadata", "meta")),
     SORT("sort", "Sort", setOf("sort", "order")),
     LIMIT("limit", "Limit", setOf("limit", "top"));
 
@@ -127,7 +142,33 @@ data class ParsedSearchQuery(
                 })
         }
 
+    val requiresUnifiedMetadata: Boolean
+        get() = clauses.any { clause ->
+            clause.key in UNIFIED_METADATA_OPERATOR_KEYS ||
+                (clause.key == SearchOperatorKey.HAS && clause.alternatives.any {
+                    val v = it.lowercase(Locale.ROOT)
+                    v in setOf("xmp", "iptc", "sidecar", "c2pa", "hdr", "makernote", "makernotes", "conflict", "motion", "ultrahdr")
+                })
+        }
+
     companion object {
+        private val UNIFIED_METADATA_OPERATOR_KEYS = setOf(
+            SearchOperatorKey.AUTHOR,
+            SearchOperatorKey.COPYRIGHT,
+            SearchOperatorKey.RATING,
+            SearchOperatorKey.LABEL,
+            SearchOperatorKey.KEYWORD,
+            SearchOperatorKey.CITY,
+            SearchOperatorKey.COUNTRY,
+            SearchOperatorKey.CODEC,
+            SearchOperatorKey.FPS,
+            SearchOperatorKey.HDR,
+            SearchOperatorKey.BITRATE,
+            SearchOperatorKey.AUDIOCODEC,
+            SearchOperatorKey.ALTITUDE,
+            SearchOperatorKey.DATESOURCE,
+            SearchOperatorKey.METADATA
+        )
         private val EXIF_OPERATOR_KEYS = setOf(
             SearchOperatorKey.CAMERA,
             SearchOperatorKey.MAKE,

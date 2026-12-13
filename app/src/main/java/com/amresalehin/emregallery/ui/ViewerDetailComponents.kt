@@ -1602,6 +1602,11 @@ fun ActionsTabContent(
     onRescanPhoto: (() -> Unit)? = null,
     onTagFace: (() -> Unit)? = null,
     onAddPersonClick: (() -> Unit)? = null,
+    allMediaByUri: Map<String, MediaItem> = emptyMap(),
+    onOpenMetadataExplorer: ((com.amresalehin.emregallery.metadata.UnifiedMediaMetadata) -> Unit)? = null,
+    onOpenMetadataEditor: ((com.amresalehin.emregallery.metadata.UnifiedMediaMetadata) -> Unit)? = null,
+    onOpenMetadataUndoHistory: (() -> Unit)? = null,
+    onPrivacyShare: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
@@ -1663,6 +1668,20 @@ fun ActionsTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
+        // 0. Unified Metadata Management, Explorer, Editor, Sidecar Sync & Undo
+        if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
+            item(key = "actions_metadata_management") {
+                MetadataManagementDrawerCard(
+                    item = item,
+                    allMediaByUri = allMediaByUri,
+                    onOpenExplorer = onOpenMetadataExplorer,
+                    onOpenEditor = onOpenMetadataEditor,
+                    onOpenUndoHistory = { onOpenMetadataUndoHistory?.invoke() },
+                    onPrivacyShare = { onPrivacyShare?.invoke() }
+                )
+            }
+        }
+
         // 1. People (detected faces + Tag face action inside Actions tab)
         if (hasPeople || onTagFace != null) {
             item(key = "actions_people") {

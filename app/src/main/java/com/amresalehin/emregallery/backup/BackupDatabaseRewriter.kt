@@ -52,6 +52,12 @@ internal object BackupDatabaseRewriter {
         "exif_metadata_cache.db" to listOf(
             UriColumnSpec("exif_metadata", "media_uri", isPrimaryKeyColumn = true)
         ),
+        "emre_metadata.db" to listOf(
+            UriColumnSpec("unified_metadata", "media_uri", isPrimaryKeyColumn = true)
+        ),
+        "emre_metadata_undo.db" to listOf(
+            UriColumnSpec("metadata_undo_journal", "media_uri", isPrimaryKeyColumn = false)
+        ),
         "photo_map_locations.db" to listOf(
             UriColumnSpec("photo_locations", "uri", isPrimaryKeyColumn = true)
         )

@@ -67,6 +67,8 @@ fun BoxScope.GalleryChromeAndOverlays(
     onRemoveSelectedFromAlbum: ((Set<String>) -> Unit)? = null
 ) {
     val destination = navState.destination
+    var bulkMetadataEditItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val overlayContext = androidx.compose.ui.platform.LocalContext.current
     val baseDestination = navState.baseDestination
 
     val showEdgeBlurs by remember(destination) {
@@ -212,6 +214,12 @@ fun BoxScope.GalleryChromeAndOverlays(
                             }
                             onSelectionChange(updated)
                         },
+                        onEditMetadata = {
+                            val selected = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris }
+                            if (selected.isNotEmpty()) {
+                                bulkMetadataEditItems = selected
+                            }
+                        },
                         onShare = {
                             onShareSelected(visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris })
                         },
@@ -287,6 +295,18 @@ fun BoxScope.GalleryChromeAndOverlays(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomContentPadding)
+        )
+    }
+
+    if (bulkMetadataEditItems.isNotEmpty()) {
+        MetadataEditorBottomSheet(
+            items = bulkMetadataEditItems,
+            onDismiss = { bulkMetadataEditItems = emptyList() },
+            onApplied = { _, summary ->
+                onSelectionChange(emptySet())
+                bulkMetadataEditItems = emptyList()
+                android.widget.Toast.makeText(overlayContext, "Applied: $summary", android.widget.Toast.LENGTH_SHORT).show()
+            }
         )
     }
 }

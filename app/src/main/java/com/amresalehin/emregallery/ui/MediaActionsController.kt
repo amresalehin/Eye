@@ -473,8 +473,21 @@ class MediaActionsController(
         }
     }
 
-    fun shareItems(items: List<MediaItem>) {
-        shareMultipleMediaItems(context, items)
+    fun shareItems(items: List<MediaItem>, stripSensitiveMetadata: Boolean = com.amresalehin.emregallery.metadata.SidecarSyncManager.isScrubOnShareDefault(context)) {
+        if (!stripSensitiveMetadata) {
+            shareMultipleMediaItems(context, items)
+            return
+        }
+        scope.launch {
+            val scrubbed = withContext(Dispatchers.IO) {
+                items.map { item ->
+                    val scrubbedUri = com.amresalehin.emregallery.metadata.MetadataPrivacyScrubber
+                        .createScrubbedShareUri(context, item)
+                    if (scrubbedUri != null) item.copy(uri = scrubbedUri.toString()) else item
+                }
+            }
+            shareMultipleMediaItems(context, scrubbed)
+        }
     }
 
     fun showMessage(message: String) {
@@ -488,6 +501,7 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     if (uris.isEmpty()) return
     runCatching { FaceClusterStore.getInstance(context).deleteMediaCompletely(uris) }
     runCatching { AiMetadataStore.getInstance(context).deleteBatch(uris) }
+    runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context).deleteBatch(uris) }
     runCatching { OcrResultStore.get(context).deleteBatch(uris) }
     runCatching {
         OcrSearchIndex.get(context).deleteBatch(uris)

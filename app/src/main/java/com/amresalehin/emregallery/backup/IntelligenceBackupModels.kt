@@ -49,7 +49,7 @@ enum class BackupCategory(
         id = "exif_and_map",
         title = "EXIF & Map Cache",
         subtitle = "Cached camera metadata & photo map coordinates",
-        dbFileNames = listOf("exif_metadata_cache.db", "photo_map_locations.db")
+        dbFileNames = listOf("exif_metadata_cache.db", "photo_map_locations.db", "emre_metadata.db", "emre_metadata_undo.db")
     );
 
     companion object {

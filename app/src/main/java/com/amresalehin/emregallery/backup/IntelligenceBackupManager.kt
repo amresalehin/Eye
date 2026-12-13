@@ -588,6 +588,8 @@ object IntelligenceBackupManager {
         runCatching { KnowledgeGraphStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.metadata.MetadataUndoStore.resetInstanceForRestore() }
     }
 
     private fun checkpointDatabase(dbFile: File) {

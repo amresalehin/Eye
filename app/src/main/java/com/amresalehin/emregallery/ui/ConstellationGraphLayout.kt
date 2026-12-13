@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.ui.geometry.Offset
+import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.KnowledgeNode
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -15,6 +16,73 @@ internal data class ConstellationRenderItem(
 ) {
     val isCluster: Boolean get() = members.size > 1
     val representative: KnowledgeNode get() = members.first()
+}
+
+internal data class ConstellationDrawerMediaEntry(
+    val uri: String,
+    val mediaItem: MediaItem?
+)
+
+internal data class ConstellationDrawerNodeSection(
+    val node: KnowledgeNode,
+    val entries: List<ConstellationDrawerMediaEntry>
+)
+
+/**
+ * Selects the best thumbnail URI for a constellation node or cluster marker.
+ * For clusters, prefers the highest-salience member that has a linked thumbnail URI.
+ * When [mediaByUri] is non-empty, URIs backed by a live gallery [MediaItem] are preferred.
+ */
+internal fun constellationRenderItemThumbnailUri(
+    item: ConstellationRenderItem,
+    nodeMediaUris: Map<String, List<String>>,
+    nodeSalience: Map<String, Float> = emptyMap(),
+    mediaByUri: Map<String, MediaItem> = emptyMap()
+): String? {
+    val orderedMembers = if (item.members.size <= 1) {
+        item.members
+    } else {
+        item.members.sortedByDescending { nodeSalience[it.id] ?: 0f }
+    }
+    var fallbackUri: String? = null
+    for (member in orderedMembers) {
+        val uris = nodeMediaUris[member.id].orEmpty()
+        for (uri in uris) {
+            if (uri.isBlank()) continue
+            if (mediaByUri.isEmpty() || mediaByUri.containsKey(uri)) {
+                return uri
+            }
+            if (fallbackUri == null) {
+                fallbackUri = uri
+            }
+        }
+    }
+    return fallbackUri
+}
+
+/**
+ * Builds per-node media sections for the constellation bottom drawer so every node displays
+ * all images it contains (deduplicated per node, preserving graph relevance order).
+ */
+internal fun buildConstellationDrawerSections(
+    nodes: List<KnowledgeNode>,
+    nodeMediaUris: Map<String, List<String>>,
+    mediaByUri: Map<String, MediaItem>
+): List<ConstellationDrawerNodeSection> {
+    if (nodes.isEmpty()) return emptyList()
+    return nodes.map { node ->
+        val rawUris = nodeMediaUris[node.id].orEmpty()
+        val seen = LinkedHashSet<String>(rawUris.size)
+        val entries = ArrayList<ConstellationDrawerMediaEntry>(rawUris.size)
+        for (uri in rawUris) {
+            if (uri.isBlank() || !seen.add(uri)) continue
+            val item = mediaByUri[uri]
+            // When the gallery inventory is loaded, drop stale URIs no longer in MediaStore
+            if (mediaByUri.isNotEmpty() && item == null) continue
+            entries.add(ConstellationDrawerMediaEntry(uri = uri, mediaItem = item))
+        }
+        ConstellationDrawerNodeSection(node = node, entries = entries)
+    }
 }
 
 /**

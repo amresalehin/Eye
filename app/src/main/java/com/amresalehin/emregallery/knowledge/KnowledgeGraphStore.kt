@@ -1637,13 +1637,14 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
         val distinct = nodeIds.distinct()
         if (distinct.isEmpty()) return emptyMap()
         val mutedUris = getMutedMediaUris()
-        val result = LinkedHashMap<String, MutableList<String>>(distinct.size)
-        distinct.forEach { result[it] = ArrayList(maxPerNode) }
+        val initialCap = maxPerNode.coerceIn(1, 32)
+        val result = LinkedHashMap<String, LinkedHashSet<String>>(distinct.size)
+        distinct.forEach { result[it] = LinkedHashSet(initialCap) }
 
         fun addUri(nodeId: String, uri: String?) {
             if (uri.isNullOrBlank() || uri in mutedUris) return
             val bucket = result[nodeId] ?: return
-            if (bucket.size < maxPerNode && uri !in bucket) {
+            if (bucket.size < maxPerNode) {
                 bucket.add(uri)
             }
         }
@@ -1729,7 +1730,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 }
             }
             if (allNeighborIds.isNotEmpty()) {
-                val neighborMedia = HashMap<String, MutableList<String>>()
+                val neighborMedia = HashMap<String, LinkedHashSet<String>>()
                 allNeighborIds.toList().chunked(400).forEach { nChunk ->
                     val nPh = nChunk.joinToString(",") { "?" }
                     val nArgs = (nChunk + nChunk).toTypedArray()
@@ -1752,8 +1753,8 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                             val nid = c.getString(0) ?: continue
                             val uri = c.getString(1) ?: continue
                             if (uri in mutedUris) continue
-                            val list = neighborMedia.getOrPut(nid) { ArrayList(maxPerNode) }
-                            if (list.size < maxPerNode && uri !in list) list.add(uri)
+                            val list = neighborMedia.getOrPut(nid) { LinkedHashSet(initialCap) }
+                            if (list.size < maxPerNode) list.add(uri)
                         }
                     }
                 }
@@ -1767,7 +1768,7 @@ class KnowledgeGraphStore(context: Context) : SQLiteOpenHelper(
                 }
             }
         }
-        return result
+        return result.mapValues { it.value.toList() }
     }
 
     /**

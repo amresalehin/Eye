@@ -511,8 +511,9 @@ fun KnowledgeScreen(
             cardBorder = cardBorder,
             onNodeTap = { viewModel.inspectNode(it.id) },
             onBack = { showConstellationScreen = false },
-            nodePreviewUris = uiState.nodePreviewUris,
-            mediaByUri = mediaByUri
+            nodePreviewUris = uiState.constellationNodeMediaUris.ifEmpty { uiState.nodePreviewUris },
+            mediaByUri = mediaByUri,
+            onOpenMedia = onOpenMedia
         )
     }
 

@@ -129,6 +129,7 @@ data class KnowledgeUiState(
     val insights: List<KnowledgeInsight> = emptyList(),
     val insightPreviewUris: Map<String, List<String>> = emptyMap(),
     val nodePreviewUris: Map<String, List<String>> = emptyMap(),
+    val constellationNodeMediaUris: Map<String, List<String>> = emptyMap(),
     val evolutionEvents: List<KnowledgeEvolutionEvent> = emptyList(),
     val inspectedNode: InspectedNodeState? = null,
     val isExtracting: Boolean = false,
@@ -339,7 +340,14 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     ins.relatedNodeIds.forEach { allPreviewNodeIds.add(it) }
                 }
             }
-            val batchedMediaByNode = store.getPreviewMediaUrisForNodes(allPreviewNodeIds, maxPerNode = 6)
+            val constellationMediaByNode = store.getPreviewMediaUrisForNodes(
+                topNodeIds,
+                maxPerNode = Int.MAX_VALUE
+            )
+            val nonConstellationPreviewIds = allPreviewNodeIds.filterNot { it in topNodeIds }
+            val otherMediaByNode = store.getPreviewMediaUrisForNodes(nonConstellationPreviewIds, maxPerNode = 6)
+            fun previewMediaForNode(nodeId: String): List<String> =
+                constellationMediaByNode[nodeId]?.take(6) ?: otherMediaByNode[nodeId].orEmpty()
 
             val insightPreviewUris = insights.associate { insight ->
                 val uris = LinkedHashSet<String>()
@@ -347,7 +355,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 if (uris.size < 6) {
                     for (nodeId in insight.relatedNodeIds) {
                         if (uris.size >= 6) break
-                        val nodeMedia = batchedMediaByNode[nodeId].orEmpty()
+                        val nodeMedia = previewMediaForNode(nodeId)
                         for (uri in nodeMedia) {
                             if (uris.size >= 6) break
                             uris.add(uri)
@@ -357,7 +365,10 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                 insight.id to uris.toList()
             }
             val nodePreviewUris = allCollectionNodes.associate { node ->
-                node.id to batchedMediaByNode[node.id].orEmpty()
+                node.id to previewMediaForNode(node.id)
+            }
+            val constellationNodeMediaUris = topNodes.associate { node ->
+                node.id to constellationMediaByNode[node.id].orEmpty()
             }
             val events = store.getRecentEvolutionEvents(limit = 25)
 
@@ -392,6 +403,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     insights = insights,
                     insightPreviewUris = insightPreviewUris,
                     nodePreviewUris = nodePreviewUris,
+                    constellationNodeMediaUris = constellationNodeMediaUris,
                     evolutionEvents = events,
                     hasLoadedInitialSnapshot = true,
                     cachedOverview = overview

@@ -13,8 +13,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,7 +43,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +72,8 @@ import com.amresalehin.emregallery.knowledge.KnowledgeRelationType
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -91,7 +96,8 @@ internal fun ConstellationScreen(
     onNodeTap: (KnowledgeNode) -> Unit,
     onBack: () -> Unit,
     nodePreviewUris: Map<String, List<String>> = emptyMap(),
-    mediaByUri: Map<String, MediaItem> = emptyMap()
+    mediaByUri: Map<String, MediaItem> = emptyMap(),
+    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit = { _, _ -> }
 ) {
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
@@ -361,6 +367,8 @@ internal fun ConstellationScreen(
                 visibleEdges = visibleEdges,
                 positions = positions,
                 nodeSalience = nodeSalience,
+                nodePreviewUris = nodePreviewUris,
+                mediaByUri = mediaByUri,
                 renderItems = renderItems,
                 focusedNodeId = focusedNodeId,
                 isExpanded = graphExpanded,
@@ -437,8 +445,6 @@ internal fun ConstellationScreen(
                 totalNodes = nodes.size,
                 filteredTotal = visibleNodes.size,
                 viewportNodes = viewportNodes,
-                visibleEdgeCount = visibleEdges.size,
-                selectedTypeFilter = selectedTypeFilter,
                 focusedNode = focusedNode,
                 subBranchNodes = subBranchNodes,
                 searchQuery = trimmedQuery,
@@ -458,6 +464,7 @@ internal fun ConstellationScreen(
                     fitToContainer()
                 },
                 onNodeTap = onNodeTap,
+                onOpenMedia = onOpenMedia,
                 isExpanded = drawerExpanded,
                 onToggleExpanded = {
                     if (drawerExpanded) drawerExpanded = false
@@ -581,12 +588,29 @@ private fun ConstellationTopBar(
     }
 }
 
+private fun constellationItemRadiusPx(
+    item: ConstellationRenderItem,
+    salience: Float,
+    scale: Float,
+    isFocused: Boolean,
+    densityPxPerDp: Float
+): Float {
+    val radiusDp = if (item.isCluster) {
+        (20f + min(item.members.size, 14) * 0.65f).coerceIn(20f, 29f)
+    } else {
+        (16f + salience * 7f) * scale.coerceIn(0.72f, 1.55f) * (if (isFocused) 1.16f else 1f)
+    }
+    return radiusDp * densityPxPerDp
+}
+
 @Composable
 private fun ConstellationGraphContainer(
     visibleNodes: List<KnowledgeNode>,
     visibleEdges: List<KnowledgeEdge>,
     positions: Map<String, Offset>,
     nodeSalience: Map<String, Float>,
+    nodePreviewUris: Map<String, List<String>>,
+    mediaByUri: Map<String, MediaItem>,
     renderItems: List<ConstellationRenderItem>,
     focusedNodeId: String?,
     isExpanded: Boolean,
@@ -607,10 +631,11 @@ private fun ConstellationGraphContainer(
     onTapEmpty: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
+    val densityPxPerDp = density.density
     val tapRadiusPx = with(density) { 32.dp.toPx() }
     val labelTextSizePx = with(density) { 11.sp.toPx() }
-    val initialTextSizePx = with(density) { 12.sp.toPx() }
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
@@ -634,14 +659,7 @@ private fun ConstellationGraphContainer(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
-    val initialPaint = remember(initialTextSizePx) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textSize = initialTextSizePx
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-    }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -702,6 +720,7 @@ private fun ConstellationGraphContainer(
                             }
                         }
                 ) {
+                    // Layer 1: Edges, soft focus halos, and collision-free node labels
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = size.width / 2f
                         val cy = size.height / 2f
@@ -717,9 +736,6 @@ private fun ConstellationGraphContainer(
                             else -> 1f
                         }
 
-                        // Edges are rendered only when the current semantic zoom level can display them.
-
-                        // Render semantic nodes or temporary clusters at the current zoom level.
                         val occupiedLabelRects = ArrayList<RectF>()
                         val screenCenters = renderItems.associate { item -> item to toScreen(item.center) }
                         val showEdges = scale >= 0.82f && renderItems.none { it.isCluster }
@@ -755,13 +771,21 @@ private fun ConstellationGraphContainer(
                         for (item in renderItems) {
                             val node = item.representative
                             val center = screenCenters[item] ?: continue
-                            if (center.x < -80f || center.x > size.width + 80f ||
-                                center.y < -80f || center.y > size.height + 80f
+                            val salience = item.members.maxOfOrNull { nodeSalience[it.id] ?: 0.5f } ?: 0.5f
+                            val isFocused = !item.isCluster && node.id == focusedNodeId
+                            val radius = constellationItemRadiusPx(
+                                item = item,
+                                salience = salience,
+                                scale = scale,
+                                isFocused = isFocused,
+                                densityPxPerDp = densityPxPerDp
+                            )
+                            if (center.x < -radius * 2f || center.x > size.width + radius * 2f ||
+                                center.y < -radius * 2f || center.y > size.height + radius * 2f
                             ) continue
+
                             val alpha = if (item.isCluster && searchQueryActive &&
                                 item.members.any { it.id in searchMatchIds }) 1f else nodeAlpha(node.id)
-                            val isFocused = !item.isCluster && node.id == focusedNodeId
-                            val salience = item.members.maxOfOrNull { nodeSalience[it.id] ?: 0.5f } ?: 0.5f
                             val nodeColor = constellationNodeColor(
                                 type = node.type,
                                 primaryColor = primaryColor,
@@ -770,55 +794,19 @@ private fun ConstellationGraphContainer(
                             )
 
                             if (item.isCluster) {
-                                val radius = (17f + kotlin.math.min(item.members.size, 16) * 1.05f)
-                                    .coerceIn(20f, 31f)
-                                drawCircle(nodeColor.copy(alpha = 0.16f * alpha), radius + 5f, center)
-                                drawCircle(nodeColor.copy(alpha = alpha), radius, center)
                                 drawCircle(
-                                    surfaceColor.copy(alpha = 0.92f),
-                                    radius,
-                                    center,
-                                    style = Stroke(width = 1.5f)
-                                )
-                                initialPaint.textSize = initialTextSizePx * 0.95f
-                                initialPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-                                val yOffset = (initialPaint.descent() + initialPaint.ascent()) / 2f
-                                drawContext.canvas.nativeCanvas.drawText(
-                                    item.members.size.toString(),
-                                    center.x,
-                                    center.y - yOffset,
-                                    initialPaint
+                                    nodeColor.copy(alpha = 0.16f * alpha),
+                                    radius + 5f * densityPxPerDp,
+                                    center
                                 )
                                 continue
                             }
 
-                            val radius = (14f + salience * 12f) * scale.coerceIn(0.70f, 1.75f) *
-                                (if (isFocused) 1.18f else 1f)
                             if (isFocused || alpha > 0.5f) {
                                 drawCircle(
                                     nodeColor.copy(alpha = if (isFocused) 0.30f else 0.12f * alpha),
-                                    radius + (if (isFocused) 8f else 4f),
+                                    radius + (if (isFocused) 7f else 3.5f) * densityPxPerDp,
                                     center
-                                )
-                            }
-                            drawCircle(nodeColor.copy(alpha = alpha), radius, center)
-                            drawCircle(
-                                surfaceColor.copy(alpha = alpha),
-                                radius,
-                                center,
-                                style = Stroke(width = if (isFocused) 3f else 1.5f)
-                            )
-
-                            val initial = node.label.firstOrNull()?.uppercaseChar()?.toString().orEmpty()
-                            if (initial.isNotEmpty() && radius >= 12f) {
-                                initialPaint.textSize = initialTextSizePx
-                                initialPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-                                val yOffset = (initialPaint.descent() + initialPaint.ascent()) / 2f
-                                drawContext.canvas.nativeCanvas.drawText(
-                                    initial,
-                                    center.x,
-                                    center.y - yOffset,
-                                    initialPaint
                                 )
                             }
 
@@ -834,7 +822,7 @@ private fun ConstellationGraphContainer(
                                 val paint = if (isFocused) focusedLabelPaint else labelPaint
                                 val label = if (node.label.length > 18) node.label.take(17) + "…" else node.label
                                 val textWidth = paint.measureText(label)
-                                val baseline = center.y + radius + labelTextSizePx + 5f
+                                val baseline = center.y + radius + labelTextSizePx + 5f * densityPxPerDp
                                 val labelRect = RectF(
                                     center.x - textWidth / 2f - 4f,
                                     baseline - paint.textSize - 2f,
@@ -843,11 +831,20 @@ private fun ConstellationGraphContainer(
                                 )
                                 val overlapsLabel = occupiedLabelRects.any { RectF.intersects(it, labelRect) }
                                 val overlapsAnotherNode = renderItems.any { other ->
-                                    if (other === item || other.isCluster) return@any false
+                                    if (other === item) return@any false
                                     val otherCenter = screenCenters[other] ?: return@any false
-                                    val closestX = labelRect.left.coerceIn(otherCenter.x - 25f, otherCenter.x + 25f)
-                                    val closestY = labelRect.top.coerceIn(otherCenter.y - 25f, otherCenter.y + 25f)
-                                    hypot(closestX - otherCenter.x, closestY - otherCenter.y) < 25f
+                                    val otherSalience = other.members.maxOfOrNull { nodeSalience[it.id] ?: 0.5f } ?: 0.5f
+                                    val otherFocused = !other.isCluster && other.representative.id == focusedNodeId
+                                    val otherRadius = constellationItemRadiusPx(
+                                        item = other,
+                                        salience = otherSalience,
+                                        scale = scale,
+                                        isFocused = otherFocused,
+                                        densityPxPerDp = densityPxPerDp
+                                    )
+                                    val closestX = otherCenter.x.coerceIn(labelRect.left, labelRect.right)
+                                    val closestY = otherCenter.y.coerceIn(labelRect.top, labelRect.bottom)
+                                    hypot(closestX - otherCenter.x, closestY - otherCenter.y) < otherRadius + 3f
                                 }
                                 if (!overlapsLabel && !overlapsAnotherNode &&
                                     labelRect.left >= 2f && labelRect.right <= size.width - 2f
@@ -855,6 +852,132 @@ private fun ConstellationGraphContainer(
                                     paint.alpha = (labelAlpha * 255f).toInt().coerceIn(0, 255)
                                     drawContext.canvas.nativeCanvas.drawText(label, center.x, baseline, paint)
                                     occupiedLabelRects.add(labelRect)
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer 2: Circular thumbnail markers (shares Coil cache with Gallery; no initials)
+                    if (canvasSize.width > 0 && canvasSize.height > 0) {
+                        val cx = canvasSize.width / 2f
+                        val cy = canvasSize.height / 2f
+                        val hasFocus = focusedNodeId != null
+
+                        for (item in renderItems) {
+                            val node = item.representative
+                            val centerX = (item.center.x - cx) * scale + cx + panOffset.x
+                            val centerY = (item.center.y - cy) * scale + cy + panOffset.y
+                            val salience = item.members.maxOfOrNull { nodeSalience[it.id] ?: 0.5f } ?: 0.5f
+                            val isFocused = !item.isCluster && node.id == focusedNodeId
+                            val radiusPx = constellationItemRadiusPx(
+                                item = item,
+                                salience = salience,
+                                scale = scale,
+                                isFocused = isFocused,
+                                densityPxPerDp = densityPxPerDp
+                            )
+                            if (centerX < -radiusPx * 2f || centerX > canvasSize.width + radiusPx * 2f ||
+                                centerY < -radiusPx * 2f || centerY > canvasSize.height + radiusPx * 2f
+                            ) continue
+
+                            val alpha = when {
+                                item.isCluster && searchQueryActive &&
+                                    item.members.any { it.id in searchMatchIds } -> 1f
+                                hasFocus -> if (node.id in subBranchNodeIds) 1f else 0.16f
+                                searchQueryActive -> if (node.id in searchMatchIds) 1f else 0.16f
+                                else -> 1f
+                            }
+                            val nodeColor = constellationNodeColor(
+                                type = node.type,
+                                primaryColor = primaryColor,
+                                secondaryColor = secondaryColor,
+                                tertiaryColor = tertiaryColor
+                            )
+                            val diameterDp = with(density) { (radiusPx * 2f).toDp() }
+                            val itemKey = if (item.isCluster) {
+                                "cluster_${item.members.joinToString("_") { it.id }}"
+                            } else {
+                                "node_${node.id}"
+                            }
+
+                            key(itemKey) {
+                                val thumbUri = remember(item, nodePreviewUris, nodeSalience, mediaByUri) {
+                                    constellationRenderItemThumbnailUri(
+                                        item = item,
+                                        nodeMediaUris = nodePreviewUris,
+                                        nodeSalience = nodeSalience,
+                                        mediaByUri = mediaByUri
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                x = (centerX - radiusPx).roundToInt(),
+                                                y = (centerY - radiusPx).roundToInt()
+                                            )
+                                        }
+                                        .size(diameterDp)
+                                        .graphicsLayer { this.alpha = alpha }
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (thumbUri != null) surfaceColor else nodeColor,
+                                        border = BorderStroke(
+                                            width = if (isFocused) 2.5.dp else 1.5.dp,
+                                            color = if (isFocused) nodeColor else surfaceColor
+                                        ),
+                                        shadowElevation = if (isFocused) 4.dp else 1.5.dp,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        if (thumbUri != null) {
+                                            AsyncImage(
+                                                model = remember(thumbUri, context) {
+                                                    ThumbnailUtils.buildThumbnailRequest(context, thumbUri)
+                                                },
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else if (item.isCluster) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = item.members.size.toString(),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        } else {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = iconForNodeType(node.type),
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size((diameterDp * 0.48f).coerceIn(14.dp, 24.dp))
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (item.isCluster && thumbUri != null) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.inverseSurface,
+                                            border = BorderStroke(1.dp, surfaceColor),
+                                            modifier = Modifier.align(Alignment.TopEnd)
+                                        ) {
+                                            Text(
+                                                text = item.members.size.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -871,7 +994,7 @@ private fun ConstellationGraphContainer(
                         modifier = Modifier.size(36.dp).testTag("constellation_graph_expand_button")
                     ) {
                         Icon(
-                            imageVector = if (isExpanded) Icons.Default.ChevronRight else Icons.Default.ChevronRight,
+                            imageVector = Icons.Default.ChevronRight,
                             contentDescription = if (isExpanded) "Restore graph panel" else "Expand graph panel",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(21.dp).rotate(if (isExpanded) -90f else 90f)
@@ -899,15 +1022,13 @@ private fun ConstellationGraphContainer(
 
 /**
  * Bottom drawer sheet card matching [PhotoMapDetailsCard].
- * Shows either the tapped node's sub-branch (with Open & Clear controls) or all nodes in the visible viewport.
+ * Displays all images contained by the focused node or by the nodes in the visible constellation area.
  */
 @Composable
 private fun ConstellationDetailsCard(
     totalNodes: Int,
     filteredTotal: Int,
     viewportNodes: List<KnowledgeNode>,
-    visibleEdgeCount: Int,
-    selectedTypeFilter: KnowledgeNodeType?,
     focusedNode: KnowledgeNode?,
     subBranchNodes: List<KnowledgeNode>,
     searchQuery: String,
@@ -919,6 +1040,7 @@ private fun ConstellationDetailsCard(
     onSelectSubBranchNode: (KnowledgeNode) -> Unit,
     onClearFocus: () -> Unit,
     onNodeTap: (KnowledgeNode) -> Unit,
+    onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -926,25 +1048,28 @@ private fun ConstellationDetailsCard(
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
 
-    val displayNodes = if (focusedNode != null) subBranchNodes else viewportNodes
-    val groupedNodes = remember(displayNodes, selectedTypeFilter, focusedNode) {
-        if (selectedTypeFilter != null || focusedNode != null) {
-            listOf(null to displayNodes)
-        } else {
-            val typeOrder = listOf(
-                KnowledgeNodeType.PERSON,
-                KnowledgeNodeType.PLACE,
-                KnowledgeNodeType.CONCEPT,
-                KnowledgeNodeType.EPISODE,
-                KnowledgeNodeType.NOTE,
-                KnowledgeNodeType.ALBUM
-            )
-            val byType = displayNodes.groupBy { it.type }
-            typeOrder.mapNotNull { type ->
-                val list = byType[type]
-                if (list.isNullOrEmpty()) null else (type to list)
-            }
-        }
+    val targetNodes = remember(focusedNode, viewportNodes) {
+        if (focusedNode != null) listOf(focusedNode) else viewportNodes
+    }
+    val drawerSections = remember(targetNodes, nodePreviewUris, mediaByUri) {
+        buildConstellationDrawerSections(
+            nodes = targetNodes,
+            nodeMediaUris = nodePreviewUris,
+            mediaByUri = mediaByUri
+        )
+    }
+    val mediaSections = remember(drawerSections) {
+        drawerSections.filter { it.entries.isNotEmpty() }
+    }
+    val emptyMediaNodes = remember(drawerSections) {
+        drawerSections.filter { it.entries.isEmpty() }.map { it.node }
+    }
+    val totalUniqueMediaCount = remember(mediaSections) {
+        mediaSections.asSequence()
+            .flatMap { it.entries.asSequence() }
+            .map { it.uri }
+            .distinct()
+            .count()
     }
 
     Card(
@@ -975,8 +1100,9 @@ private fun ConstellationDetailsCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val itemWord = if (totalUniqueMediaCount == 1) "item" else "items"
                         Text(
-                            text = "${subBranchNodes.size} connected · ${focusedNode.evidenceCount} ${if (focusedNode.evidenceCount == 1) "memory" else "memories"}",
+                            text = "$totalUniqueMediaCount $itemWord · ${subBranchNodes.size} connected",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1002,7 +1128,7 @@ private fun ConstellationDetailsCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "Close sub-branch",
+                            contentDescription = "Close focus",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1012,6 +1138,16 @@ private fun ConstellationDetailsCard(
                         text = when {
                             totalNodes == 0 -> "No knowledge nodes"
                             filteredTotal == 0 -> "No matching nodes"
+                            totalUniqueMediaCount > 0 && searchQuery.isNotEmpty() -> "%,d %s found".format(
+                                Locale.getDefault(),
+                                totalUniqueMediaCount,
+                                if (totalUniqueMediaCount == 1) "item" else "items"
+                            )
+                            totalUniqueMediaCount > 0 -> "%,d %s in this area".format(
+                                Locale.getDefault(),
+                                totalUniqueMediaCount,
+                                if (totalUniqueMediaCount == 1) "item" else "items"
+                            )
                             searchQuery.isNotEmpty() -> "%,d %s found".format(
                                 Locale.getDefault(),
                                 viewportNodes.size,
@@ -1029,19 +1165,17 @@ private fun ConstellationDetailsCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (filteredTotal > 0) {
-                        val secondaryText = when {
-                            viewportNodes.size != filteredTotal -> "of $filteredTotal shown"
-                            visibleEdgeCount > 0 -> "$visibleEdgeCount ${if (visibleEdgeCount == 1) "link" else "links"}"
-                            else -> null
+                    if (filteredTotal > 0 && viewportNodes.isNotEmpty()) {
+                        val secondaryText = if (viewportNodes.size != filteredTotal) {
+                            "${viewportNodes.size} of $filteredTotal nodes"
+                        } else {
+                            "${viewportNodes.size} ${if (viewportNodes.size == 1) "node" else "nodes"}"
                         }
-                        if (secondaryText != null) {
-                            Text(
-                                text = secondaryText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = secondaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 IconButton(
@@ -1056,6 +1190,62 @@ private fun ConstellationDetailsCard(
                     )
                 }
             }
+
+            // Connected sub-branch quick-hop chips when a node is focused
+            if (focusedNode != null && subBranchNodes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    subBranchNodes.forEach { neighbor ->
+                        val chipThumbUri = remember(neighbor.id, nodePreviewUris, mediaByUri) {
+                            val uris = nodePreviewUris[neighbor.id].orEmpty()
+                            uris.firstOrNull { it.isNotBlank() && (mediaByUri.isEmpty() || mediaByUri.containsKey(it)) }
+                                ?: uris.firstOrNull { it.isNotBlank() }
+                        }
+                        Surface(
+                            onClick = { onSelectSubBranchNode(neighbor) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (chipThumbUri != null) {
+                                    AsyncImage(
+                                        model = remember(chipThumbUri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, chipThumbUri)
+                                        },
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                    )
+                                }
+                                Text(
+                                    text = neighbor.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             when {
@@ -1075,15 +1265,7 @@ private fun ConstellationDetailsCard(
                     )
                 }
 
-                focusedNode != null && subBranchNodes.isEmpty() -> {
-                    ConstellationEmptySheetState(
-                        icon = Icons.Default.Explore,
-                        title = "No direct connections",
-                        subtitle = "Tap Open above to inspect this node's memories."
-                    )
-                }
-
-                displayNodes.isEmpty() -> {
+                targetNodes.isEmpty() -> {
                     ConstellationEmptySheetState(
                         icon = Icons.Default.Explore,
                         title = if (searchQuery.isNotEmpty()) "No matching nodes" else "No nodes in this area",
@@ -1091,40 +1273,155 @@ private fun ConstellationDetailsCard(
                     )
                 }
 
+                focusedNode != null && mediaSections.isEmpty() -> {
+                    ConstellationEmptySheetState(
+                        icon = Icons.Default.Explore,
+                        title = "No media linked",
+                        subtitle = "Tap Open above to inspect this node's details."
+                    )
+                }
+
                 else -> {
-                    LazyColumn(
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 104.dp),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        groupedNodes.forEach { (groupType, entries) ->
-                            if (groupType != null) {
-                                item(key = "group_${groupType.id}") {
+                        mediaSections.forEach { section ->
+                            val node = section.node
+                            val sectionMediaList = section.entries.mapNotNull { it.mediaItem }
+
+                            if (focusedNode == null) {
+                                item(
+                                    key = "section_header_${node.id}",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelectSubBranchNode(node) }
+                                            .padding(start = 4.dp, end = 2.dp, top = 4.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = node.label,
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${section.entries.size}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        IconButton(
+                                            onClick = { onNodeTap(node) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ChevronRight,
+                                                contentDescription = "Inspect ${node.label}",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            items(
+                                items = section.entries,
+                                key = { entry -> "media_${node.id}_${entry.uri}" }
+                            ) { entry ->
+                                val isVideo = entry.mediaItem?.isVideo == true ||
+                                    entry.uri.contains("/video/", ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            val item = entry.mediaItem
+                                            if (item != null) {
+                                                onOpenMedia(
+                                                    item,
+                                                    sectionMediaList.ifEmpty { listOf(item) }
+                                                )
+                                            } else {
+                                                onNodeTap(node)
+                                            }
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = remember(entry.uri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, entry.uri)
+                                        },
+                                        contentDescription = entry.mediaItem?.name ?: node.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isVideo) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(32.dp),
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.58f)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PlayArrow,
+                                                    contentDescription = "Video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Nodes with no linked media (e.g., text-only Notes) remain accessible below the photo grid
+                        if (focusedNode == null && emptyMediaNodes.isNotEmpty()) {
+                            if (mediaSections.isNotEmpty()) {
+                                item(
+                                    key = "header_without_media",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = groupLabelForNodeType(groupType),
+                                            text = "Other nodes",
                                             modifier = Modifier.weight(1f),
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = "${entries.size}",
+                                            text = "${emptyMediaNodes.size}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
                             }
-                            items(entries, key = { it.id }) { node ->
-                                val previewUri = nodePreviewUris[node.id]?.firstOrNull { it.isNotBlank() }
-                                val previewItem = previewUri?.let { mediaByUri[it] }
-                                val isVideo = previewItem?.isVideo == true ||
-                                    (previewUri?.contains("/video/", ignoreCase = true) == true)
+                            items(
+                                items = emptyMediaNodes,
+                                key = { "empty_node_${it.id}" },
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) { node ->
                                 val nodeColor = constellationNodeColor(
                                     type = node.type,
                                     primaryColor = primaryColor,
@@ -1133,7 +1430,7 @@ private fun ConstellationDetailsCard(
                                 )
                                 val degree = nodeDegrees[node.id] ?: 0
                                 val subtitle = buildString {
-                                    append("${node.evidenceCount} ${if (node.evidenceCount == 1) "memory" else "memories"}")
+                                    append(node.type.displayLabel)
                                     if (degree > 0) {
                                         append(" · $degree ${if (degree == 1) "link" else "links"}")
                                     }
@@ -1141,73 +1438,29 @@ private fun ConstellationDetailsCard(
                                         append(" · ${node.summary}")
                                     }
                                 }
-
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            if (focusedNode != null) {
-                                                onSelectSubBranchNode(node)
-                                            } else {
-                                                onSelectSubBranchNode(node)
-                                            }
-                                        }
+                                        .clickable { onSelectSubBranchNode(node) }
                                         .padding(horizontal = 6.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (previewUri != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(CircleShape)
-                                        ) {
-                                            AsyncImage(
-                                                model = remember(previewUri, context) {
-                                                    ThumbnailUtils.buildThumbnailRequest(context, previewUri)
-                                                },
-                                                contentDescription = node.label,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = nodeColor.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = iconForNodeType(node.type),
+                                                contentDescription = null,
+                                                tint = nodeColor,
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                            if (isVideo) {
-                                                Surface(
-                                                    modifier = Modifier
-                                                        .align(Alignment.Center)
-                                                        .size(20.dp),
-                                                    shape = CircleShape,
-                                                    color = Color.Black.copy(alpha = 0.58f)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.PlayArrow,
-                                                            contentDescription = "Video",
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = nodeColor.copy(alpha = 0.14f),
-                                            modifier = Modifier.size(42.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = iconForNodeType(node.type),
-                                                    contentDescription = null,
-                                                    tint = nodeColor,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
                                         }
                                     }
-
                                     Spacer(Modifier.width(12.dp))
-
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = node.label,
@@ -1225,7 +1478,6 @@ private fun ConstellationDetailsCard(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-
                                     IconButton(
                                         onClick = { onNodeTap(node) },
                                         modifier = Modifier.size(32.dp)
@@ -1293,11 +1545,6 @@ private fun constellationNodeColor(
     KnowledgeNodeType.EPISODE -> secondaryColor
     KnowledgeNodeType.NOTE -> Color(0xFFD97706)
     else -> primaryColor.copy(alpha = 0.80f)
-}
-
-private fun groupLabelForNodeType(type: KnowledgeNodeType): String = when (type) {
-    KnowledgeNodeType.EPISODE -> "Chapters"
-    else -> type.displayLabel
 }
 
 /**

@@ -1328,7 +1328,7 @@ fun PeopleScreen(
                     )
                     CollectionBackToTopButton(
                         visible = showMainSearchBackToTop,
-                        onClick = { scope.launch { mainSearchListState.animateScrollToItem(0) } },
+                        onClick = { reloadScope.launch { mainSearchListState.animateScrollToItem(0) } },
                         bottomPadding = 20.dp
                     )
                 }
@@ -1433,7 +1433,7 @@ fun PeopleScreen(
                     )
                     CollectionBackToTopButton(
                         visible = showPeopleBackToTop,
-                        onClick = { scope.launch { peopleGridState.animateScrollToItem(0) } },
+                        onClick = { reloadScope.launch { peopleGridState.animateScrollToItem(0) } },
                         bottomPadding = 20.dp
                     )
                 }

@@ -484,7 +484,7 @@ fun PhotoMapDetailsCard(
                     var cursor = 0
                     buildList {
                         dayGroups.forEach { (day, entries) ->
-                            add(ScrollbarSectionAnchor(itemIndex = cursor, label = day))
+                            add(FastScrollSection(itemIndex = cursor, label = day))
                             cursor += 1 + entries.size
                         }
                     }

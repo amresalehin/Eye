@@ -2196,7 +2196,7 @@ private fun EmbeddingGraphCanvasCard(
                 }
 
                 // Bottom-Center: Auto-fading 3D Gesture Hint Pill
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = is3DMode && show3DHint && !isCompact,
                     enter = fadeIn(animationSpec = tween(220)),
                     exit = fadeOut(animationSpec = tween(320)),

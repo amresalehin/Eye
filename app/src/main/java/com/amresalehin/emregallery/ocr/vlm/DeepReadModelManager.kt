@@ -196,20 +196,22 @@ object DeepReadModelManager {
         destination: File,
         stageLabel: String,
         onProgress: ((Long, Long, String) -> Unit)?
-    ) = synchronized(downloadLock) {
-        if (isValidGgufFile(destination)) return
-        val candidates = ModelDownloadHttpClient.expandWithMirrorFallbacks(urlString)
-        var lastError: Throwable? = null
-        for (candidateUrl in candidates) {
-            val result = runCatching {
-                downloadFileFromUrl(candidateUrl, destination, stageLabel, onProgress)
+    ) {
+        synchronized(downloadLock) {
+            if (isValidGgufFile(destination)) return
+            val candidates = ModelDownloadHttpClient.expandWithMirrorFallbacks(urlString)
+            var lastError: Throwable? = null
+            for (candidateUrl in candidates) {
+                val result = runCatching {
+                    downloadFileFromUrl(candidateUrl, destination, stageLabel, onProgress)
+                }
+                if (result.isSuccess) return
+                val err = result.exceptionOrNull()
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                lastError = err
             }
-            if (result.isSuccess) return
-            val err = result.exceptionOrNull()
-            if (err is kotlinx.coroutines.CancellationException) throw err
-            lastError = err
+            throw (lastError ?: IllegalStateException("Deep Read download failed for $urlString"))
         }
-        throw (lastError ?: IllegalStateException("Deep Read download failed for $urlString"))
     }
 
     private fun downloadFileFromUrl(

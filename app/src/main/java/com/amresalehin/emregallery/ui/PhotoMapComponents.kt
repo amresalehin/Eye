@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -786,7 +787,12 @@ fun PhotoMapPlacesTabContent(
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
     var searchQuery by remember { mutableStateOf("") }
-    val trimmedQuery = searchQuery.trim()
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded && searchQuery.isNotEmpty()) {
+            searchQuery = ""
+        }
+    }
+    val trimmedQuery = if (isExpanded) searchQuery.trim() else ""
 
     val filteredCustom = remember(customPlaceItems, trimmedQuery) {
         if (trimmedQuery.isEmpty()) customPlaceItems
@@ -856,8 +862,8 @@ fun PhotoMapPlacesTabContent(
                 )
             }
 
-            // Ente-style inline search bar across both custom places and reverse-geocoded places
-            if (hasAnyPlaces) {
+            // Ente-style inline search bar across both custom places and reverse-geocoded places (expanded screen only)
+            androidx.compose.animation.AnimatedVisibility(visible = isExpanded && hasAnyPlaces) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },

@@ -16,11 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Expand
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.UnfoldLess
-import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -216,28 +213,32 @@ private fun MediaSimilarityConstellation(
     val graphWeight = if (graphExpanded) 4.0f else if (drawerExpanded) 0.9f else 1.55f
     val drawerWeight = if (drawerExpanded) 4.0f else if (graphExpanded) 0.75f else 1.0f
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    val nodeOutlineColor = MaterialTheme.colorScheme.onSurface
+    val nodeOutlineArgb = nodeOutlineColor.toArgb()
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            "\${graph.totalMediaCount} media · \${graph.indexedMediaCount} embedded",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onClick = { scale = (scale / 1.25f).coerceAtLeast(0.35f) }) {
-                Icon(Icons.Default.UnfoldLess, contentDescription = "Zoom out")
-            }
-            IconButton(onClick = { scale = (scale * 1.25f).coerceAtMost(5f) }) {
-                Icon(Icons.Default.UnfoldMore, contentDescription = "Zoom in")
-            }
-            IconButton(onClick = { graphExpanded = !graphExpanded; if (graphExpanded) drawerExpanded = false }) {
-                Icon(Icons.Default.Expand, contentDescription = "Expand graph")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${graph.totalMediaCount} media · ${graph.indexedMediaCount} embedded${if (isRefreshing) " · Updating" else ""}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { scale = (scale / 1.25f).coerceAtLeast(0.35f) }) { Text("−") }
+                TextButton(onClick = { scale = (scale * 1.25f).coerceAtMost(5f) }) { Text("+") }
+                TextButton(onClick = {
+                    graphExpanded = !graphExpanded
+                    if (graphExpanded) drawerExpanded = false
+                }) { Text(if (graphExpanded) "Restore graph" else "Expand graph") }
             }
         }
-    }
 
     Canvas(
         modifier = Modifier
@@ -307,7 +308,7 @@ private fun MediaSimilarityConstellation(
                     c.x + 10f,
                     c.y - 8f,
                     android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        color = MaterialTheme.colorScheme.onSurface.toArgb()
+                        color = nodeOutlineArgb
                         textSize = 11.sp.toPx()
                         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                     }
@@ -347,7 +348,7 @@ private fun MediaSimilarityConstellation(
                     center = p
                 )
                 if (selected) drawCircle(
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = nodeOutlineColor,
                     radius = nodeRadius + 5f,
                     center = p,
                     style = Stroke(width = 2f)
@@ -376,8 +377,11 @@ private fun MediaSimilarityConstellation(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = { drawerExpanded = !drawerExpanded; if (drawerExpanded) graphExpanded = false }) {
-                    Icon(if (drawerExpanded) Icons.Default.Close else Icons.Default.UnfoldMore, contentDescription = "Expand media drawer")
+                TextButton(onClick = {
+                    drawerExpanded = !drawerExpanded
+                    if (drawerExpanded) graphExpanded = false
+                }) {
+                    Text(if (drawerExpanded) "Collapse drawer" else "Expand drawer")
                 }
             }
             if (selectedCluster != null) {
@@ -428,6 +432,7 @@ private fun MediaSimilarityConstellation(
                 Text("Your indexed media will appear here, grouped by embedding similarity.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
     }
 }
 

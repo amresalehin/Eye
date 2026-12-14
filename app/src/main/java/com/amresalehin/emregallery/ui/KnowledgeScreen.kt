@@ -38,13 +38,17 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.knowledge.MediaSimilarityGraph
 import com.amresalehin.emregallery.knowledge.MediaSimilarityGraphEngine
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEvents
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticStoreEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +58,21 @@ import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.roundToInt
+
+private data class KnowledgeClusterPreview(
+    val clusterId: Int,
+    val centerX: Float,
+    val centerY: Float,
+    val itemCount: Int,
+    val label: String,
+    val coverItems: List<MediaItem>
+)
+
+private data class PositionedKnowledgeClusterPreview(
+    val preview: KnowledgeClusterPreview,
+    val topLeft: IntOffset
+)
 
 @Composable
 fun KnowledgeScreen(
@@ -378,6 +397,7 @@ private fun MediaSimilarityConstellation(
     onToggleDrawerExpanded: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit
 ) {
+    val context = LocalContext.current.applicationContext
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
@@ -437,6 +457,74 @@ private fun MediaSimilarityConstellation(
             .toList()
     }
 
+    val representativeMediaByCluster = remember(graph, mediaByUri) {
+        graph.clusters.associate { cluster ->
+            val uris = cluster.mediaUris
+            val sampleIndices = if (uris.size <= 3) {
+                uris.indices.toList()
+            } else {
+                listOf(0, uris.size / 2, uris.lastIndex).distinct()
+            }
+            cluster.id to sampleIndices.mapNotNull { index ->
+                mediaByUri[uris[index]]?.takeUnless { it.isTrashed }
+            }
+        }
+    }
+    var clusterLabels by remember(graph) { mutableStateOf(emptyMap<Int, String>()) }
+
+    LaunchedEffect(graph, visibleClusters, representativeMediaByCluster) {
+        val targets = visibleClusters
+            .sortedByDescending { it.size }
+            .filter { it.id !in clusterLabels }
+            .take(24)
+        if (targets.isEmpty()) return@LaunchedEffect
+
+        // Fallback labels are available immediately; document-backed labels replace
+        // them after a short idle delay so panning does not cause repeated DB reads.
+        val fallbacks = targets.associate { cluster ->
+            cluster.id to fallbackKnowledgeClusterLabel(
+                representativeMediaByCluster[cluster.id].orEmpty()
+            )
+        }
+        clusterLabels = clusterLabels + fallbacks
+
+        delay(180L)
+        val sampleUris = targets.flatMap { cluster ->
+            representativeMediaByCluster[cluster.id].orEmpty().map { it.uri }
+        }.distinct()
+        val documents = withContext(Dispatchers.IO) {
+            runCatching {
+                MediaKnowledgeStore.getInstance(context).getDocumentTexts(sampleUris)
+            }.getOrDefault(emptyMap())
+        }
+        if (documents.isNotEmpty()) {
+            val enriched = targets.associate { cluster ->
+                val sampleTexts = representativeMediaByCluster[cluster.id].orEmpty()
+                    .mapNotNull { documents[it.uri] }
+                cluster.id to (
+                    extractKnowledgeClusterLabel(sampleTexts)
+                        ?: fallbacks[cluster.id]
+                        ?: "Media"
+                    )
+            }
+            clusterLabels = clusterLabels + enriched
+        }
+    }
+
+    val clusterPreviews = remember(visibleClusters, representativeMediaByCluster, clusterLabels) {
+        visibleClusters.map { cluster ->
+            KnowledgeClusterPreview(
+                clusterId = cluster.id,
+                centerX = cluster.centerX,
+                centerY = cluster.centerY,
+                itemCount = cluster.size,
+                label = clusterLabels[cluster.id]
+                    ?: fallbackKnowledgeClusterLabel(representativeMediaByCluster[cluster.id].orEmpty()),
+                coverItems = representativeMediaByCluster[cluster.id].orEmpty()
+            )
+        }
+    }
+
     val colors = MaterialTheme.colorScheme
     val clusterColors = remember(colors) {
         listOf(
@@ -468,6 +556,64 @@ private fun MediaSimilarityConstellation(
         val drawerTopPadding = androidx.compose.ui.unit.lerp(6.dp, 0.dp, expansionFraction)
         val drawerBottomPadding = androidx.compose.ui.unit.lerp(12.dp, 0.dp, expansionFraction)
         val drawerCornerRadius = androidx.compose.ui.unit.lerp(20.dp, 0.dp, expansionFraction)
+        val positionedClusterPreviews = remember(
+            clusterPreviews, canvasSize, scale, pan, density
+        ) {
+            if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+                emptyList()
+            } else {
+                val markerWidth = with(density) { 92.dp.toPx() }
+                val markerHeight = with(density) { 80.dp.toPx() }
+                val minimumSpacing = with(density) { 98.dp.toPx() }
+                val canvasInset = with(density) { 8.dp.toPx() }
+                val controlAvoidance = with(density) { 58.dp.toPx() }
+                val graphRadius = min(canvasSize.width.toFloat(), canvasSize.height.toFloat()) * 0.43f * scale
+                val centerX = canvasSize.width / 2f + pan.x
+                val centerY = canvasSize.height / 2f + pan.y
+                val maxMarkers = when {
+                    scale < 0.85f -> 8
+                    scale < 1.35f -> 11
+                    scale < 2.2f -> 13
+                    else -> 8
+                }
+                val placedCenters = ArrayList<Offset>(maxMarkers)
+                val markers = ArrayList<PositionedKnowledgeClusterPreview>(maxMarkers)
+
+                clusterPreviews.sortedByDescending { it.itemCount }.forEach { preview ->
+                    if (markers.size >= maxMarkers) return@forEach
+                    val x = canvasInset + centerX + preview.centerX * graphRadius
+                    val y = canvasInset + centerY + preview.centerY * graphRadius
+                    val left = x - markerWidth / 2f
+                    val top = y - markerHeight / 2f
+                    val right = left + markerWidth
+                    val bottom = top + markerHeight
+                    if (left < canvasInset || top < canvasInset ||
+                        right > canvasInset + canvasSize.width ||
+                        bottom > canvasInset + canvasSize.height
+                    ) return@forEach
+
+                    // Keep the zoom/fullscreen control stack visually clear.
+                    if (right > canvasInset + canvasSize.width - controlAvoidance &&
+                        top < canvasInset + markerHeight
+                    ) return@forEach
+
+                    if (placedCenters.any { hypot(it.x - x, it.y - y) < minimumSpacing }) {
+                        return@forEach
+                    }
+                    placedCenters.add(Offset(x, y))
+                    markers.add(
+                        PositionedKnowledgeClusterPreview(
+                            preview = preview,
+                            topLeft = IntOffset(
+                                (x - markerWidth / 2f).roundToInt(),
+                                (y - markerHeight / 2f).roundToInt()
+                            )
+                        )
+                    )
+                }
+                markers
+            }
+        }
 
         Box(Modifier.fillMaxSize()) {
             Card(
@@ -601,6 +747,30 @@ private fun MediaSimilarityConstellation(
                                     }
                                 }
                             }
+                        }
+
+                        positionedClusterPreviews.forEach { positioned ->
+                            KnowledgeClusterMarker(
+                                preview = positioned.preview,
+                                selected = positioned.preview.clusterId == selectedClusterId,
+                                modifier = Modifier.offset {
+                                    positioned.topLeft
+                                },
+                                onClick = {
+                                    val targetScale = scale.coerceAtLeast(1.2f)
+                                    val targetRadius = min(
+                                        canvasSize.width.toFloat(),
+                                        canvasSize.height.toFloat()
+                                    ) * 0.43f * targetScale
+                                    selectedClusterId = positioned.preview.clusterId
+                                    selectedUri = null
+                                    scale = targetScale
+                                    pan = Offset(
+                                        -positioned.preview.centerX * targetRadius,
+                                        -positioned.preview.centerY * targetRadius
+                                    )
+                                }
+                            )
                         }
 
                         Surface(
@@ -809,6 +979,165 @@ private fun MediaSimilarityConstellation(
             }
         }
     }
+}
+
+private fun fallbackKnowledgeClusterLabel(items: List<MediaItem>): String {
+    if (items.isEmpty()) return "Media"
+
+    val screenshotCount = items.count {
+        it.name.contains("screenshot", ignoreCase = true) ||
+            it.relativePath.contains("screenshot", ignoreCase = true)
+    }
+    if (screenshotCount >= maxOf(1, (items.size + 1) / 2)) return "Screenshots"
+
+    val genericFolders = setOf(
+        "dcim", "camera", "pictures", "picture", "photos", "photo", "images", "image",
+        "videos", "video", "movies", "media", "download", "downloads", "screenshots",
+        "whatsapp", "whatsapp images", "whatsapp video", "telegram", "instagram"
+    )
+    val folderLabels = items.mapNotNull { item ->
+        item.relativePath.trim().trim('/')
+            .split('/')
+            .asReversed()
+            .firstOrNull { segment ->
+                segment.isNotBlank() && segment.lowercase() !in genericFolders
+            }
+            ?.replace('_', ' ')
+            ?.replace('-', ' ')
+            ?.trim()
+            ?.takeIf { it.length >= 3 }
+    }
+    val commonFolder = folderLabels.groupingBy { it.lowercase() }
+        .eachCount()
+        .maxByOrNull { it.value }
+    if (commonFolder != null && commonFolder.value >= maxOf(2, (items.size * 0.34f).toInt())) {
+        return folderLabels.first { it.equals(commonFolder.key, ignoreCase = true) }
+            .split(' ')
+            .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+            .take(28)
+    }
+
+    val videoCount = items.count { it.isVideo }
+    return when {
+        videoCount == items.size -> "Videos"
+        videoCount > 0 -> "Photos + videos"
+        else -> "Photos"
+    }
+}
+
+private fun extractKnowledgeClusterLabel(documents: List<String>): String? {
+    val fieldPriority = listOf("Title", "Collections", "Location", "People", "Tags", "Description")
+    val extracted = documents.mapNotNull { document ->
+        fieldPriority.firstNotNullOfOrNull { field ->
+            val match = Regex(
+                "(?i)\\b$field:\\s*([^\\n]{3,120})"
+            ).find(document) ?: return@firstNotNullOfOrNull null
+            val value = match.groupValues[1]
+                .substringBefore(". ")
+                .substringBefore("\\n")
+                .trim()
+                .trim(',', '.', ';', ':')
+            value.takeIf {
+                it.length >= 3 &&
+                    !it.startsWith("IMG_", ignoreCase = true) &&
+                    !it.startsWith("VID_", ignoreCase = true) &&
+                    !it.startsWith("DSC", ignoreCase = true)
+            }?.take(32)
+        }
+    }
+    if (extracted.isEmpty()) return null
+    val counts = extracted.groupingBy { it.lowercase() }.eachCount()
+    val mostCommon = counts.maxByOrNull { it.value } ?: return extracted.first()
+    return extracted.first { it.equals(mostCommon.key, ignoreCase = true) }
+}
+
+@Composable
+private fun KnowledgeClusterMarker(
+    preview: KnowledgeClusterPreview,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(
+            if (selected) 1.75.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+        ),
+        shadowElevation = if (selected) 7.dp else 4.dp,
+        modifier = modifier.size(width = 92.dp, height = 80.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (preview.coverItems.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Photo,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    preview.coverItems.take(3).forEach { item ->
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(7.dp))
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = preview.label,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = compactKnowledgeCount(preview.itemCount),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun compactKnowledgeCount(count: Int): String = when {
+    count >= 10_000 -> "${count / 1_000}k"
+    count >= 1_000 -> "${count / 1_000}.${(count % 1_000) / 100}k"
+    else -> count.toString()
 }
 
 @Composable

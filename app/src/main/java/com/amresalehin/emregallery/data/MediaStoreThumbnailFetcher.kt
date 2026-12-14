@@ -27,7 +27,7 @@ import kotlinx.coroutines.Dispatchers
  *
  * Routes both still images and video previews through [PreparedThumbnailCache] (using
  * asynchronous WebP persistence on first miss) so thumbnails survive Coil RAM eviction,
- * Constellation 3D/2D viewport churn, and app restarts without repeatedly hitting
+ * Constellation 3D viewport churn, and app restarts without repeatedly hitting
  * ContentResolver.loadThumbnail IPC or full image re-decodes.
  */
 class MediaStoreThumbnailFetcher(

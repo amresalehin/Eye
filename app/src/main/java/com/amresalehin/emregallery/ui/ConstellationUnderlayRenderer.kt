@@ -3,22 +3,17 @@ package com.amresalehin.emregallery.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import com.amresalehin.emregallery.semantic.EmbeddingCluster
 import com.amresalehin.emregallery.semantic.EmbeddingGraphEngine
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Zero-allocation procedural spatial underlay renderer for the Constellation screen:
- * - **2D Mode (Semantic Atlas)**: Zoom-adaptive coordinate grid, polar rings, and cluster contours.
- * - **3D 360° Mode (Celestial Dome)**: Dome vignette, clipped celestial graticule, starfield, and cluster nebulae.
+ * Zero-allocation procedural spatial underlay renderer for the 3D 360° Constellation screen
+ * (Celestial Dome): dome vignette, clipped celestial graticule, starfield, and cluster nebulae.
  */
 internal object ConstellationUnderlayRenderer {
 
@@ -40,9 +35,6 @@ internal object ConstellationUnderlayRenderer {
     private val starSize = FloatArray(STAR_COUNT)
     private val starAlpha = FloatArray(STAR_COUNT)
     private val graticuleLoops: List<PolylineLoop3D>
-
-    private val territoryDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-    private val polarRingDash = PathEffect.dashPathEffect(floatArrayOf(6f, 10f), 0f)
 
     init {
         val goldenAngle = 2.3999632f
@@ -108,86 +100,6 @@ internal object ConstellationUnderlayRenderer {
             ay = cy + ((y2 + t * (y1 - y2)) / near) * focal
         }
         onSegment(ax, ay, bx, by)
-    }
-
-    private fun DrawScope.drawGridLines(
-        step: Float,
-        minX: Float, maxX: Float,
-        minY: Float, maxY: Float,
-        unitPx: Float, cx: Float, cy: Float, pan: Offset,
-        color: Color, strokeWidth: Float
-    ) {
-        if (step <= 0f || !step.isFinite()) return
-        var gx = floor(minX / step) * step
-        var count = 0
-        while (gx <= maxX && count++ < 96) {
-            val sx = gx * unitPx + cx + pan.x
-            drawLine(color, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = strokeWidth)
-            gx += step
-        }
-        var gy = floor(minY / step) * step
-        count = 0
-        while (gy <= maxY && count++ < 96) {
-            val sy = gy * unitPx + cy + pan.y
-            drawLine(color, Offset(0f, sy), Offset(size.width, sy), strokeWidth = strokeWidth)
-            gy += step
-        }
-    }
-
-    fun DrawScope.drawSemanticAtlas2D(
-        scale: Float,
-        panOffset: Offset,
-        clusters: List<EmbeddingCluster>,
-        outlineColor: Color,
-        onSurfaceVariant: Color,
-        clusterAccent: (Int) -> Color
-    ) {
-        val w = size.width; val h = size.height
-        if (w <= 0f || h <= 0f) return
-        val cx = w * 0.5f; val cy = h * 0.5f
-        val unitPx = min(w, h) * 0.41f * scale
-        if (unitPx <= 1f) return
-
-        val minNormX = (-cx - panOffset.x) / unitPx
-        val maxNormX = (w - cx - panOffset.x) / unitPx
-        val minNormY = (-cy - panOffset.y) / unitPx
-        val maxNormY = (h - cy - panOffset.y) / unitPx
-
-        // Power-of-2 adaptive grid spacing so uncapped zoom stays crisp at any magnification
-        val rawStep = 120f / unitPx
-        val exp = floor(kotlin.math.ln(rawStep.coerceAtLeast(1e-6f)) / kotlin.math.ln(2f)).toInt()
-        val majorStep = Math.pow(2.0, exp.toDouble()).toFloat()
-        val minorStep = majorStep * 0.5f
-        val minorPx = minorStep * unitPx
-        val minorAlpha = ((minorPx - 28f) / 48f).coerceIn(0f, 1f) * 0.085f
-        if (minorAlpha > 0.01f) {
-            drawGridLines(minorStep, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = minorAlpha), 0.75f)
-        }
-        drawGridLines(majorStep, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = 0.16f), 1f)
-
-        val originX = cx + panOffset.x; val originY = cy + panOffset.y
-        val polarColor = onSurfaceVariant.copy(alpha = 0.13f)
-        val polarStroke = Stroke(width = 1f, pathEffect = polarRingDash)
-        for (rNorm in floatArrayOf(0.38f, 0.76f, 1.14f)) {
-            val rPx = rNorm * unitPx
-            if (rPx in 24f..(maxOf(w, h) * 2.5f)) {
-                drawCircle(polarColor, rPx, Offset(originX, originY), style = polarStroke)
-            }
-        }
-        val axisColor = onSurfaceVariant.copy(alpha = 0.24f)
-        drawLine(axisColor, Offset(originX - 9f, originY), Offset(originX + 9f, originY), strokeWidth = 1.2f)
-        drawLine(axisColor, Offset(originX, originY - 9f), Offset(originX, originY + 9f), strokeWidth = 1.2f)
-
-        val contourFade = (1.15f - (scale - 0.9f) * 0.35f).coerceIn(0.18f, 0.75f)
-        val contourStroke = Stroke(width = 1.2f, pathEffect = territoryDash)
-        for (cluster in clusters) {
-            if (cluster.memberUris.size < 3) continue
-            val sx = cluster.centerX * unitPx + cx + panOffset.x
-            val sy = cluster.centerY * unitPx + cy + panOffset.y
-            val rPx = (0.09f + sqrt(cluster.memberUris.size.toFloat()) * 0.022f).coerceIn(0.11f, 0.28f) * unitPx
-            if (sx + rPx < -24f || sx - rPx > w + 24f || sy + rPx < -24f || sy - rPx > h + 24f) continue
-            drawCircle(clusterAccent(cluster.id).copy(alpha = 0.24f * contourFade), rPx, Offset(sx, sy), style = contourStroke)
-        }
     }
 
     fun DrawScope.drawCelestialDome3D(

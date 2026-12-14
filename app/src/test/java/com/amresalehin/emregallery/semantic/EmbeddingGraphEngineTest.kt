@@ -127,19 +127,6 @@ class EmbeddingGraphEngineTest {
     }
 
     @Test
-    fun spatialGrid2D_queriesOnlyNodesInViewport() {
-        val nodes = listOf(
-            EmbeddingGraphNode("a", -0.9f, -0.9f, 0f, 0, 5),
-            EmbeddingGraphNode("b", 0.0f, 0.0f, 0f, 1, 3),
-            EmbeddingGraphNode("c", 0.9f, 0.9f, 0f, 2, 4)
-        )
-        val grid = EmbeddingSpatialGrid2D(nodes)
-        val topLeft = grid.queryIndices(-1f, -0.5f, -1f, -0.5f, maxResults = 10)
-        assertEquals(1, topLeft.size)
-        assertEquals("a", nodes[topLeft[0]].uri)
-    }
-
-    @Test
     fun project3DBatch_matchesSingleProject3DAndCullsBehindCamera() {
         val xs = floatArrayOf(0f, 0f, 0f)
         val ys = floatArrayOf(0f, 0f, 0f)

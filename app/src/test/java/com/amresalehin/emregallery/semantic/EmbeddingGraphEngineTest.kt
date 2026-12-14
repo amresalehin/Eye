@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.semantic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -157,5 +159,54 @@ class EmbeddingGraphEngineTest {
         assertEquals(singleFront.depth, dp[0], 0.01f)
         assertTrue(dp[0] > dp[1])
         assertTrue(sc[0] > sc[1])
+    }
+
+    @Test
+    fun filterSnapshotToUris_filtersNodesEdgesAndClusterCoversWithoutRebuilding() {
+        val vectors = makeClusterVectors(clusterCount = 2, perCluster = 8, dim = 64)
+        val snapshot = EmbeddingGraphEngine.buildGraph(vectors, modelId = "siglip2")
+        val hiddenCover = snapshot.clusters.first().coverUri
+        val visible = snapshot.nodes.map { it.uri }.filterTo(HashSet()) { it != hiddenCover }
+
+        val filtered = EmbeddingGraphEngine.filterSnapshotToUris(snapshot, visible)
+        assertEquals(snapshot.nodes.size - 1, filtered.nodes.size)
+        assertTrue(filtered.nodes.none { it.uri == hiddenCover })
+        assertTrue(filtered.edges.none { it.sourceUri == hiddenCover || it.targetUri == hiddenCover })
+        assertTrue(filtered.clusters.all { it.coverUri in visible && it.memberUris.all { m -> m in visible } })
+    }
+
+    @Test
+    fun tryPruneCachedSnapshot_prunesMinorDeletionsAndRejectsAdditionsOrLargeDrops() {
+        val vectors = makeClusterVectors(clusterCount = 2, perCluster = 10, dim = 64)
+        val snapshot = EmbeddingGraphEngine.buildGraph(vectors, modelId = "siglip2")
+        val allUris = snapshot.nodes.map { it.uri }
+
+        // Removing 1 of 20 (5% drop) should prune cleanly in-place
+        val minorSubset = allUris.drop(1).toSet()
+        val newSig = EmbeddingGraphEngine.computeSignature("siglip2", minorSubset)
+        val pruned = EmbeddingGraphEngine.tryPruneCachedSnapshot(snapshot, minorSubset, newSig)
+        assertNotNull(pruned)
+        assertEquals(19, pruned!!.nodes.size)
+        assertEquals(newSig, pruned.signatureHash)
+
+        // Adding a new unseen URI must return null (requires rebuild)
+        val withAddition = (allUris.drop(2) + "content://media/new_photo").toSet()
+        assertNull(
+            EmbeddingGraphEngine.tryPruneCachedSnapshot(
+                snapshot,
+                withAddition,
+                EmbeddingGraphEngine.computeSignature("siglip2", withAddition)
+            )
+        )
+
+        // Removing > 10% (e.g. 5 of 20 = 25% drop) must return null (requires rebuild)
+        val largeDrop = allUris.drop(5).toSet()
+        assertNull(
+            EmbeddingGraphEngine.tryPruneCachedSnapshot(
+                snapshot,
+                largeDrop,
+                EmbeddingGraphEngine.computeSignature("siglip2", largeDrop)
+            )
+        )
     }
 }

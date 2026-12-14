@@ -166,6 +166,11 @@ fun KnowledgeScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    DisposableEffect(viewModel) {
+        viewModel.setScreenActive(true)
+        onDispose { viewModel.setScreenActive(false) }
+    }
+
     LaunchedEffect(media) {
         viewModel.syncVisibleMedia(media)
     }

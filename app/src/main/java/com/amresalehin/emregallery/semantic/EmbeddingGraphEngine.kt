@@ -166,6 +166,71 @@ object EmbeddingGraphEngine {
         return "v2:$modelId:${sorted.size}:${java.lang.Long.toHexString(h1)}:${java.lang.Long.toHexString(h2)}"
     }
 
+    /**
+     * Filters a canonical [EmbeddingGraphSnapshot] to only the currently visible gallery URIs
+     * without recomputing PCA, k-NN, force layout, or clustering.
+     */
+    fun filterSnapshotToUris(
+        snapshot: EmbeddingGraphSnapshot,
+        visibleUris: Set<String>
+    ): EmbeddingGraphSnapshot {
+        if (visibleUris.isEmpty() || snapshot.nodes.isEmpty()) return snapshot
+        val filteredNodes = snapshot.nodes.filter { it.uri in visibleUris }
+        if (filteredNodes.size == snapshot.nodes.size) return snapshot
+        if (filteredNodes.isEmpty()) {
+            return snapshot.copy(
+                nodes = emptyList(),
+                edges = emptyList(),
+                clusters = emptyList()
+            )
+        }
+        val filteredEdges = snapshot.edges.filter {
+            it.sourceUri in visibleUris && it.targetUri in visibleUris
+        }
+        val filteredClusters = ArrayList<EmbeddingCluster>(snapshot.clusters.size)
+        for (cluster in snapshot.clusters) {
+            val members = cluster.memberUris.filter { it in visibleUris }
+            if (members.isEmpty()) continue
+            val cover = if (cluster.coverUri in visibleUris) cluster.coverUri else members.first()
+            filteredClusters.add(cluster.copy(memberUris = members, coverUri = cover))
+        }
+        return snapshot.copy(
+            nodes = filteredNodes,
+            edges = filteredEdges,
+            clusters = filteredClusters
+        )
+    }
+
+    /**
+     * Fast incremental pruning for minor deletions: if no new embeddings were added
+     * (`currentValidUris` is a strict subset of `cached.nodes`) and at least [minRetainedRatio]
+     * of nodes remain, prunes removed nodes/edges/clusters in O(N) without a full rebuild.
+     */
+    fun tryPruneCachedSnapshot(
+        cached: EmbeddingGraphSnapshot,
+        currentValidUris: Set<String>,
+        targetSignature: String,
+        minRetainedRatio: Float = 0.90f,
+        minBaseNodes: Int = 10
+    ): EmbeddingGraphSnapshot? {
+        val baseCount = cached.nodes.size
+        if (baseCount < minBaseNodes || currentValidUris.isEmpty()) return null
+        if (currentValidUris.size >= baseCount) return null
+        val minAllowed = (baseCount * minRetainedRatio).toInt()
+        if (currentValidUris.size < minAllowed) return null
+
+        val cachedUris = HashSet<String>(baseCount * 2)
+        for (node in cached.nodes) cachedUris.add(node.uri)
+        for (uri in currentValidUris) {
+            if (uri !in cachedUris) return null
+        }
+
+        return filterSnapshotToUris(cached, currentValidUris).copy(
+            signatureHash = targetSignature,
+            computedAtMillis = System.currentTimeMillis()
+        )
+    }
+
     /** Convenience entry point for Float32 vectors (used by tests and callers with FloatArrays). */
     fun buildGraph(
         vectors: Map<String, FloatArray>,

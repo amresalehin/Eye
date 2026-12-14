@@ -99,7 +99,32 @@ class EmbeddingGraphCacheStore(context: Context) : SQLiteOpenHelper(
             }
         }
         if (!matches) return null
+        return loadSnapshotInternal(db, modelId, expectedSignature, computedAt)
+    }
 
+    fun loadLatest(modelId: String): EmbeddingGraphSnapshot? {
+        val db = readableDatabase
+        var signatureHash: String? = null
+        var computedAt = 0L
+        db.rawQuery(
+            "SELECT signature_hash, computed_at_millis FROM $TABLE_META WHERE model_id = ?",
+            arrayOf(modelId)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                signatureHash = cursor.getString(0)
+                computedAt = cursor.getLong(1)
+            }
+        }
+        val sig = signatureHash ?: return null
+        return loadSnapshotInternal(db, modelId, sig, computedAt)
+    }
+
+    private fun loadSnapshotInternal(
+        db: SQLiteDatabase,
+        modelId: String,
+        signatureHash: String,
+        computedAt: Long
+    ): EmbeddingGraphSnapshot {
         val nodes = ArrayList<EmbeddingGraphNode>()
         val clusterMembers = LinkedHashMap<Int, MutableList<String>>()
         db.rawQuery(
@@ -162,7 +187,7 @@ class EmbeddingGraphCacheStore(context: Context) : SQLiteOpenHelper(
             nodes = nodes,
             edges = edges,
             clusters = clusters,
-            signatureHash = expectedSignature,
+            signatureHash = signatureHash,
             computedAtMillis = computedAt
         )
     }

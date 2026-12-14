@@ -116,15 +116,28 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<KnowledgeUiState> = _uiState.asStateFlow()
 
-    private var refreshJob: Job? = null
+    private var resolveJob: Job? = null
+    private var computeJob: Job? = null
     private var searchJob: Job? = null
     private var debouncedUpdateJob: Job? = null
     @Volatile
+    private var inFlightComputeKey: String? = null
+    @Volatile
     private var latestVisibleUris: Set<String> = emptySet()
+    @Volatile
+    private var isScreenActive: Boolean = false
+    @Volatile
+    private var pendingRefreshOnResume: Boolean = false
+
+    private fun isSemanticIndexingOrDownloading(): Boolean {
+        val states = IndexingForegroundService.taskStates.value
+        return states[IndexingForegroundService.TASK_SEMANTIC]?.running == true ||
+            states[IndexingForegroundService.TASK_SEMANTIC_MODEL]?.running == true
+    }
 
     init {
         viewModelScope.launch {
-            var wasRunning = false
+            var wasRunning = isSemanticIndexingOrDownloading()
             IndexingForegroundService.taskStates.collect { states ->
                 val sem = states[IndexingForegroundService.TASK_SEMANTIC]
                 val dl = states[IndexingForegroundService.TASK_SEMANTIC_MODEL]
@@ -142,7 +155,12 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 if (wasRunning && !semRunning && !dlRunning) {
-                    refreshEmbeddingGraph(latestVisibleUris, forceRecompute = false)
+                    if (isScreenActive) {
+                        pendingRefreshOnResume = false
+                        refreshEmbeddingGraph(latestVisibleUris, forceRecompute = false)
+                    } else {
+                        pendingRefreshOnResume = true
+                    }
                 }
                 wasRunning = semRunning || dlRunning
             }
@@ -150,12 +168,38 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             SemanticStoreEvents.updates.collect {
+                // Never rebuild the full embedding graph mid-indexing or while KnowledgeScreen
+                // is closed (KnowledgeViewModel is Activity-scoped). Defer until indexing finishes
+                // or the user returns to KnowledgeScreen.
+                if (isSemanticIndexingOrDownloading() || !isScreenActive) {
+                    pendingRefreshOnResume = true
+                    debouncedUpdateJob?.cancel()
+                    return@collect
+                }
                 debouncedUpdateJob?.cancel()
                 debouncedUpdateJob = viewModelScope.launch {
-                    delay(800L)
-                    refreshEmbeddingGraph(latestVisibleUris, forceRecompute = false)
+                    delay(1500L)
+                    if (isScreenActive && !isSemanticIndexingOrDownloading()) {
+                        refreshEmbeddingGraph(latestVisibleUris, forceRecompute = false)
+                    } else {
+                        pendingRefreshOnResume = true
+                    }
                 }
             }
+        }
+    }
+
+    fun setScreenActive(active: Boolean) {
+        isScreenActive = active
+        if (!active) {
+            debouncedUpdateJob?.cancel()
+            return
+        }
+        val selectedProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val profileChanged = lastLoadedProfile != null && lastLoadedProfile != selectedProfile
+        if (pendingRefreshOnResume || profileChanged || _uiState.value.isLoading || lastLoadedSnapshot == null) {
+            pendingRefreshOnResume = false
+            refreshEmbeddingGraph(latestVisibleUris, forceRecompute = false)
         }
     }
 
@@ -163,7 +207,24 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         val uriSet = media.mapTo(HashSet(media.size)) { it.uri }
         val changed = uriSet != latestVisibleUris
         latestVisibleUris = uriSet
-        if (changed || _uiState.value.isLoading) {
+
+        val cached = lastLoadedSnapshot
+        if (!pendingRefreshOnResume && !_uiState.value.isLoading && cached != null) {
+            if (changed) {
+                val filtered = EmbeddingGraphEngine.filterSnapshotToUris(cached, uriSet)
+                _uiState.update {
+                    it.copy(
+                        nodes = filtered.nodes,
+                        edges = filtered.edges,
+                        clusters = filtered.clusters
+                    )
+                }
+            }
+            return
+        }
+
+        if (changed || _uiState.value.isLoading || pendingRefreshOnResume) {
+            pendingRefreshOnResume = false
             refreshEmbeddingGraph(uriSet, forceRecompute = false)
         }
     }
@@ -172,15 +233,16 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         visibleUris: Set<String> = latestVisibleUris,
         forceRecompute: Boolean = false
     ) {
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
+        latestVisibleUris = visibleUris
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
             try {
                 val selectedProfile = SemanticIndexingSettings.getSelectedProfile(appCtx)
                 val installed = SemanticModelManager.isInstalled(appCtx, selectedProfile)
 
-                val (resolvedProfile, rawVectors) = withContext(Dispatchers.IO) {
+                val (resolvedProfile, validVectors) = withContext(Dispatchers.IO) {
                     val primary = embeddingStore.getAllQuantizedVectors(selectedProfile.visionModelId)
-                    if (primary.isNotEmpty()) {
+                    val (prof, raw) = if (primary.isNotEmpty()) {
                         selectedProfile to primary
                     } else {
                         // Fall back to any other profile that already has indexed embeddings
@@ -194,17 +256,16 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                             selectedProfile to emptyMap()
                         }
                     }
-                }
-
-                // Filter to live gallery URIs when the gallery inventory is available
-                val filteredVectors = if (visibleUris.isEmpty()) {
-                    rawVectors
-                } else {
-                    rawVectors.filterKeys { it in visibleUris }
+                    // Filter with the exact same predicate as EmbeddingGraphEngine.buildGraphQuantized
+                    // so the cache signature always matches the computed snapshot signature.
+                    val valid = raw.filter { it.key.isNotBlank() && it.value.dim > 0 }
+                    prof to valid
                 }
 
                 val modelId = resolvedProfile.visionModelId
-                if (filteredVectors.isEmpty()) {
+                if (validVectors.isEmpty()) {
+                    computeJob?.cancel()
+                    inFlightComputeKey = null
                     lastLoadedSnapshot = null
                     lastLoadedProfile = resolvedProfile
                     _uiState.update {
@@ -222,23 +283,21 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
-                val signature = EmbeddingGraphEngine.computeSignature(modelId, filteredVectors.keys)
+                // Compute the canonical signature over the embedding store's valid vectors
+                // (independent of transient visibleUris / folder visibility / archive filters)
+                // so hiding/archiving photos or toggling folders never invalidates the cached layout.
+                val signature = EmbeddingGraphEngine.computeSignature(modelId, validVectors.keys)
+                val targetKey = "$modelId|$signature"
 
-                // 1. Fast path: in-memory snapshot matches
+                // 0. If we are already computing this exact canonical graph, do not cancel and restart it.
+                if (!forceRecompute && computeJob?.isActive == true && inFlightComputeKey == targetKey) {
+                    return@launch
+                }
+
+                // 1. Fast path: in-memory canonical snapshot matches
                 val inMem = lastLoadedSnapshot
                 if (!forceRecompute && inMem != null && inMem.signatureHash == signature) {
-                    _uiState.update {
-                        it.copy(
-                            nodes = inMem.nodes,
-                            edges = inMem.edges,
-                            clusters = inMem.clusters,
-                            activeProfile = resolvedProfile,
-                            activeModelId = modelId,
-                            modelInstalled = installed,
-                            isLoading = false,
-                            isComputingLayout = false
-                        )
-                    }
+                    publishCanonicalSnapshot(inMem, resolvedProfile, modelId, installed)
                     return@launch
                 }
 
@@ -250,23 +309,37 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     if (cached != null) {
                         lastLoadedSnapshot = cached
                         lastLoadedProfile = resolvedProfile
-                        _uiState.update {
-                            it.copy(
-                                nodes = cached.nodes,
-                                edges = cached.edges,
-                                clusters = cached.clusters,
-                                activeProfile = resolvedProfile,
-                                activeModelId = modelId,
-                                modelInstalled = installed,
-                                isLoading = false,
-                                isComputingLayout = false
-                            )
-                        }
+                        publishCanonicalSnapshot(cached, resolvedProfile, modelId, installed)
                         return@launch
+                    }
+
+                    // 3. Fast path for minor deletions: prune cached layout in memory (< 2 ms)
+                    // when no new embeddings were added and at least 90% of nodes remain.
+                    val baseCandidate = inMem?.takeIf { it.modelId == modelId }
+                        ?: withContext(Dispatchers.IO) {
+                            runCatching { layoutCacheStore.loadLatest(modelId) }.getOrNull()
+                        }
+                    if (baseCandidate != null) {
+                        val pruned = EmbeddingGraphEngine.tryPruneCachedSnapshot(
+                            cached = baseCandidate,
+                            currentValidUris = validVectors.keys,
+                            targetSignature = signature
+                        )
+                        if (pruned != null) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { layoutCacheStore.saveSnapshot(pruned) }
+                            }
+                            lastLoadedSnapshot = pruned
+                            lastLoadedProfile = resolvedProfile
+                            publishCanonicalSnapshot(pruned, resolvedProfile, modelId, installed)
+                            return@launch
+                        }
                     }
                 }
 
-                // 3. Compute 3D PCA + k-NN similarity graph + force layout + clusters off-thread
+                // 4. Compute 3D PCA + k-NN similarity graph + force layout + clusters off-thread
+                computeJob?.cancel()
+                inFlightComputeKey = targetKey
                 _uiState.update {
                     it.copy(
                         activeProfile = resolvedProfile,
@@ -276,36 +349,58 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
 
-                val snapshot = withContext(Dispatchers.Default) {
-                    EmbeddingGraphEngine.buildGraphQuantized(
-                        vectors = filteredVectors,
-                        modelId = modelId
-                    )
-                }
+                computeJob = viewModelScope.launch {
+                    try {
+                        val snapshot = withContext(Dispatchers.Default) {
+                            EmbeddingGraphEngine.buildGraphQuantized(
+                                vectors = validVectors,
+                                modelId = modelId
+                            )
+                        }
 
-                withContext(Dispatchers.IO) {
-                    runCatching { layoutCacheStore.saveSnapshot(snapshot) }
-                }
+                        withContext(Dispatchers.IO) {
+                            runCatching { layoutCacheStore.saveSnapshot(snapshot) }
+                        }
 
-                lastLoadedSnapshot = snapshot
-                lastLoadedProfile = resolvedProfile
-                _uiState.update {
-                    it.copy(
-                        nodes = snapshot.nodes,
-                        edges = snapshot.edges,
-                        clusters = snapshot.clusters,
-                        activeProfile = resolvedProfile,
-                        activeModelId = modelId,
-                        modelInstalled = installed,
-                        isLoading = false,
-                        isComputingLayout = false
-                    )
+                        lastLoadedSnapshot = snapshot
+                        lastLoadedProfile = resolvedProfile
+                        publishCanonicalSnapshot(snapshot, resolvedProfile, modelId, installed)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        _uiState.update { it.copy(isLoading = false, isComputingLayout = false) }
+                    } finally {
+                        if (inFlightComputeKey == targetKey) {
+                            inFlightComputeKey = null
+                        }
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
                 _uiState.update { it.copy(isLoading = false, isComputingLayout = false) }
             }
+        }
+    }
+
+    private fun publishCanonicalSnapshot(
+        canonical: EmbeddingGraphSnapshot,
+        resolvedProfile: SemanticModelProfile,
+        modelId: String,
+        installed: Boolean
+    ) {
+        val displayed = EmbeddingGraphEngine.filterSnapshotToUris(canonical, latestVisibleUris)
+        _uiState.update {
+            it.copy(
+                nodes = displayed.nodes,
+                edges = displayed.edges,
+                clusters = displayed.clusters,
+                activeProfile = resolvedProfile,
+                activeModelId = modelId,
+                modelInstalled = installed,
+                isLoading = false,
+                isComputingLayout = false
+            )
         }
     }
 

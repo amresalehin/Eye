@@ -630,7 +630,7 @@ private fun MediaSimilarityConstellation(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    "\${graph.indexedMediaCount} / \${graph.totalMediaCount} indexed · \${graph.clusters.size} clusters",
+                                    "${graph.indexedMediaCount} / ${graph.totalMediaCount} indexed · ${graph.clusters.size} clusters",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.SemiBold,
@@ -713,7 +713,7 @@ private fun MediaSimilarityConstellation(
                         ) {
                             Text(
                                 text = selectedCluster?.let {
-                                    "Cluster \${it.id + 1} · \${it.size} items"
+                                    "Cluster ${it.id + 1} · ${it.size} items"
                                 } ?: "Select a cluster to explore",
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 style = MaterialTheme.typography.labelSmall,
@@ -792,7 +792,7 @@ private fun MediaSimilarityConstellation(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    selectedCluster?.let { "Cluster \${it.id + 1}" } ?: "Media",
+                                    selectedCluster?.let { "Cluster ${it.id + 1}" } ?: "Media",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -801,8 +801,8 @@ private fun MediaSimilarityConstellation(
                                 )
                                 Text(
                                     when {
-                                        selectedUri != null -> "Selected item · \${clusterMedia.size} items in this cluster"
-                                        selectedCluster != null -> "\${clusterMedia.size} items · Select a thumbnail to preview"
+                                        selectedUri != null -> "Selected item · ${clusterMedia.size} items in this cluster"
+                                        selectedCluster != null -> "${clusterMedia.size} items · Select a thumbnail to preview"
                                         else -> "Select a cluster on the map to explore its media"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -939,7 +939,7 @@ private fun MediaSimilarityConstellation(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (searchQuery.isBlank()) "\${clusterMedia.size} media" else "\${clusterMedia.size} matches",
+                                    if (searchQuery.isBlank()) "${clusterMedia.size} media" else "${clusterMedia.size} matches",
                                     modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

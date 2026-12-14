@@ -479,15 +479,8 @@ private fun MediaSimilarityConstellation(
             .take(24)
         if (targets.isEmpty()) return@LaunchedEffect
 
-        // Fallback labels are available immediately; document-backed labels replace
-        // them after a short idle delay so panning does not cause repeated DB reads.
-        val fallbacks = targets.associate { cluster ->
-            cluster.id to fallbackKnowledgeClusterLabel(
-                representativeMediaByCluster[cluster.id].orEmpty()
-            )
-        }
-        clusterLabels = clusterLabels + fallbacks
-
+        // Delay until the viewport settles. Do not mark fallback labels as loaded
+        // before the database read completes: a pan can cancel this effect mid-flight.
         delay(180L)
         val sampleUris = targets.flatMap { cluster ->
             representativeMediaByCluster[cluster.id].orEmpty().map { it.uri }
@@ -497,18 +490,15 @@ private fun MediaSimilarityConstellation(
                 MediaKnowledgeStore.getInstance(context).getDocumentTexts(sampleUris)
             }.getOrDefault(emptyMap())
         }
-        if (documents.isNotEmpty()) {
-            val enriched = targets.associate { cluster ->
-                val sampleTexts = representativeMediaByCluster[cluster.id].orEmpty()
-                    .mapNotNull { documents[it.uri] }
-                cluster.id to (
-                    extractKnowledgeClusterLabel(sampleTexts)
-                        ?: fallbacks[cluster.id]
-                        ?: "Media"
-                    )
-            }
-            clusterLabels = clusterLabels + enriched
+        val enriched = targets.associate { cluster ->
+            val sampleTexts = representativeMediaByCluster[cluster.id].orEmpty()
+                .mapNotNull { documents[it.uri] }
+            cluster.id to (
+                extractKnowledgeClusterLabel(sampleTexts)
+                    ?: fallbackKnowledgeClusterLabel(representativeMediaByCluster[cluster.id].orEmpty())
+                )
         }
+        clusterLabels = clusterLabels + enriched
     }
 
     val clusterPreviews = remember(visibleClusters, representativeMediaByCluster, clusterLabels) {

@@ -404,7 +404,7 @@ fun TagTreeScreen(
             }
         }
 
-        // Wide floating top search bar matching KnowledgeScreen, DeviceFoldersScreen, and SettingsScreen
+        // Wide floating top search bar matching ConstellationScreen, DeviceFoldersScreen, and SettingsScreen
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)

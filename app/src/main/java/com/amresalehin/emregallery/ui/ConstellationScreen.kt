@@ -1,7 +1,14 @@
 package com.amresalehin.emregallery.ui
 
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
 import android.os.SystemClock
+import android.view.Surface
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,8 +42,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,15 +56,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterCenterFocus
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -107,9 +123,11 @@ import com.amresalehin.emregallery.semantic.EmbeddingGraphEdge
 import com.amresalehin.emregallery.semantic.EmbeddingGraphEngine
 import com.amresalehin.emregallery.semantic.EmbeddingGraphNode
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -149,6 +167,40 @@ private fun saveConstellationView(context: Context, view: SavedConstellationView
             .apply()
     }
 }
+
+private val CONSTELLATION_GROUP_BY_OPTIONS = listOf(
+    "none" to "None",
+    "day" to "Day",
+    "month" to "Month",
+    "year" to "Year",
+    "folder" to "Folder",
+    "initial" to "A–Z"
+)
+
+private fun loadSavedConstellationGroupBy(context: Context): String = runCatching {
+    val prefs = context.applicationContext.getSharedPreferences(CONSTELLATION_CAMERA_PREFS, Context.MODE_PRIVATE)
+    val saved = prefs.getString("drawer_group_by", "none") ?: "none"
+    if (CONSTELLATION_GROUP_BY_OPTIONS.any { it.first == saved }) saved else "none"
+}.getOrDefault("none")
+
+private fun saveConstellationGroupBy(context: Context, groupBy: String) {
+    runCatching {
+        context.applicationContext.getSharedPreferences(CONSTELLATION_CAMERA_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("drawer_group_by", groupBy)
+            .apply()
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun getDisplayRotation(context: Context): Int = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        context.display?.rotation ?: Surface.ROTATION_0
+    } else {
+        (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
+            ?: Surface.ROTATION_0
+    }
+}.getOrDefault(Surface.ROTATION_0)
 
 private const val EMBEDDING_ZOOM_STEP = 1.35f
 private const val MAX_RENDERED_THUMBNAIL_NODES = 110
@@ -248,11 +300,11 @@ private inline fun <T> declutterScreenThumbnails(
  * stay locked at 60fps regardless of library size.
  */
 @Composable
-fun KnowledgeScreen(
+fun ConstellationScreen(
     media: List<MediaItem>,
     onBack: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
-    viewModel: KnowledgeViewModel = viewModel()
+    viewModel: ConstellationViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
@@ -302,6 +354,9 @@ fun KnowledgeScreen(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var graphExpanded by remember { mutableStateOf(false) }
     var drawerExpanded by remember { mutableStateOf(false) }
+    var gyroEnabled by remember { mutableStateOf(false) }
+    var isUserTouchingCanvas by remember { mutableStateOf(false) }
+    var drawerGroupBy by remember(context) { mutableStateOf(loadSavedConstellationGroupBy(context)) }
 
     fun cancelCameraAnimations() {
         cameraAnimJob?.cancel()
@@ -381,6 +436,92 @@ fun KnowledgeScreen(
         }
     }
 
+    // Functional gyroscope camera look-around when toggled on in the top bar
+    val currentIsUserTouching by rememberUpdatedState(isUserTouchingCanvas)
+    DisposableEffect(gyroEnabled, context, lifecycleOwner) {
+        if (!gyroEnabled) {
+            onDispose { }
+        } else {
+            val sensorManager = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+            if (sensorManager == null || gyroSensor == null) {
+                onDispose { }
+            } else {
+                var lastTimestampNs = 0L
+                var listenerActive = false
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        if (currentIsUserTouching) {
+                            lastTimestampNs = event.timestamp
+                            return
+                        }
+                        if (lastTimestampNs == 0L) {
+                            lastTimestampNs = event.timestamp
+                            return
+                        }
+                        val dt = ((event.timestamp - lastTimestampNs) * 1e-9f).coerceIn(0f, 0.05f)
+                        lastTimestampNs = event.timestamp
+                        if (dt <= 0f) return
+
+                        val rawX = event.values[0]
+                        val rawY = event.values[1]
+                        val (pitchRate, yawRate) = when (getDisplayRotation(context)) {
+                            Surface.ROTATION_90 -> -rawY to rawX
+                            Surface.ROTATION_180 -> -rawX to -rawY
+                            Surface.ROTATION_270 -> rawY to -rawX
+                            else -> rawX to rawY
+                        }
+                        val deadzone = 0.015f
+                        val effectiveYaw = if (abs(yawRate) > deadzone) yawRate else 0f
+                        val effectivePitch = if (abs(pitchRate) > deadzone) pitchRate else 0f
+                        if (effectiveYaw == 0f && effectivePitch == 0f) return
+
+                        val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scaleAnim.value)
+                        val gain = (1.15f / fovZoom).coerceIn(0.25f, 1.35f)
+                        val dYaw = -effectiveYaw * dt * gain
+                        val dPitch = -effectivePitch * dt * gain
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            yawAnim.snapTo(yawAnim.value + dYaw)
+                            pitchAnim.snapTo((pitchAnim.value + dPitch).coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD))
+                        }
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                }
+
+                fun startListening() {
+                    if (!listenerActive) {
+                        lastTimestampNs = 0L
+                        sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
+                        listenerActive = true
+                    }
+                }
+
+                fun stopListening() {
+                    if (listenerActive) {
+                        sensorManager.unregisterListener(listener)
+                        listenerActive = false
+                    }
+                }
+
+                val gyroLifecycleObserver = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> startListening()
+                        Lifecycle.Event.ON_PAUSE -> stopListening()
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(gyroLifecycleObserver)
+                startListening()
+
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(gyroLifecycleObserver)
+                    stopListening()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(focusedUri) {
         viewModel.loadSimilarNeighbors(focusedUri)
     }
@@ -453,32 +594,174 @@ fun KnowledgeScreen(
         }
     }
 
-    fun fitToNormalizedUris(targetUris: Set<String>?) {
-        val firstTarget = targetUris?.firstOrNull()?.let { uri ->
-            visibleIndexByUri[uri]?.let { visibleNodes[it] }
+    fun fitToNodes3D(
+        targetNodes: List<EmbeddingGraphNode>,
+        anchorNode: EmbeddingGraphNode? = null,
+        fitWholeGlobeIfAll: Boolean = false
+    ) {
+        if (targetNodes.isEmpty()) {
+            animateCamera3D(targetYaw = 0f, targetPitch = 0f, targetScale = 1f, durationMs = 380)
+            return
         }
-        if (firstTarget != null) {
-            slewToNode3D(firstTarget, targetScale = 1f)
+        if (targetNodes.size == 1) {
+            slewToNode3D(targetNodes.first(), targetScale = 1.65f)
+            return
+        }
+
+        val count = targetNodes.size
+        val xs = FloatArray(count)
+        val ys = FloatArray(count)
+        val zs = FloatArray(count)
+        var sumX = 0f
+        var sumY = 0f
+        var sumZ = 0f
+        for (i in 0 until count) {
+            val n = targetNodes[i]
+            EmbeddingGraphEngine.mapToInteriorShell(n.x, n.y, n.z, i, xs, ys, zs)
+            sumX += xs[i]
+            sumY += ys[i]
+            sumZ += zs[i]
+        }
+
+        val targetYaw: Float
+        val targetPitch: Float
+        if (fitWholeGlobeIfAll) {
+            targetYaw = yawAnim.value
+            targetPitch = 0f
         } else {
-            animateCamera3D(targetYaw = 0f, targetPitch = 0f, targetScale = 1f)
+            val dirLen = hypot(hypot(sumX, sumZ), sumY)
+            if (dirLen > 0.08f * count) {
+                targetYaw = atan2(sumX, sumZ)
+                targetPitch = atan2(sumY, hypot(sumX, sumZ))
+            } else if (anchorNode != null) {
+                val ax = FloatArray(1); val ay = FloatArray(1); val az = FloatArray(1)
+                EmbeddingGraphEngine.mapToInteriorShell(anchorNode.x, anchorNode.y, anchorNode.z, 0, ax, ay, az)
+                targetYaw = atan2(ax[0], az[0])
+                targetPitch = atan2(ay[0], hypot(ax[0], az[0]))
+            } else {
+                targetYaw = 0f
+                targetPitch = 0f
+            }
         }
+
+        val w = canvasSize.width.toFloat().takeIf { it > 1f } ?: 1000f
+        val h = canvasSize.height.toFloat().takeIf { it > 1f } ?: 1000f
+        val focal = min(w, h) * EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR
+        val maxHalfX = w * 0.5f * 0.80f
+        val maxHalfY = h * 0.5f * 0.80f
+
+        val cosY = cos(targetYaw)
+        val sinY = sin(targetYaw)
+        val cosP = cos(targetPitch)
+        val sinP = sin(targetPitch)
+
+        var requiredDolly = Float.NEGATIVE_INFINITY
+        for (i in 0 until count) {
+            val rx = xs[i] * cosY - zs[i] * sinY
+            val rz1 = xs[i] * sinY + zs[i] * cosY
+            val ry = ys[i] * cosP - rz1 * sinP
+            val rz = ys[i] * sinP + rz1 * cosP
+
+            val minNearDolly = (EmbeddingGraphEngine.INTERIOR_NEAR_PLANE + 0.24f) - rz
+            val minXDolly = (abs(rx) * focal / maxHalfX) - rz
+            val minYDolly = (abs(ry) * focal / maxHalfY) - rz
+            val nodeDolly = max(minNearDolly, max(minXDolly, minYDolly))
+            if (nodeDolly > requiredDolly) requiredDolly = nodeDolly
+        }
+
+        val clampedDolly = requiredDolly.coerceIn(-0.85f, 3.8f)
+        val targetScale = EmbeddingGraphEngine.scaleForDollyDistance(clampedDolly)
+        animateCamera3D(
+            targetYaw = targetYaw,
+            targetPitch = targetPitch,
+            targetScale = targetScale,
+            durationMs = 420
+        )
     }
 
     LaunchedEffect(selectedClusterId) {
         if (selectedClusterId != null) {
-            fitToNormalizedUris(null)
+            fitToNodes3D(visibleNodes)
         } else {
             animateScale3D(1f)
         }
     }
     LaunchedEffect(searchMatchUris) {
         if (searchActive && searchMatchUris.isNotEmpty()) {
-            fitToNormalizedUris(searchMatchUris)
+            val matchedNodes = visibleNodes.filter { it.uri in searchMatchUris }
+            fitToNodes3D(matchedNodes)
+        }
+    }
+
+    val visibleShellCoords = remember(visibleNodes) {
+        val n = visibleNodes.size
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+        val zs = FloatArray(n)
+        for (i in 0 until n) {
+            val node = visibleNodes[i]
+            EmbeddingGraphEngine.mapToInteriorShell(node.x, node.y, node.z, i, xs, ys, zs)
+        }
+        Triple(xs, ys, zs)
+    }
+
+    var viewportVisibleUris by remember(visibleNodes) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(visibleNodes, visibleShellCoords, yawRad, pitchRad, scale, canvasSize) {
+        if (visibleNodes.isEmpty() || canvasSize.width <= 0 || canvasSize.height <= 0) {
+            viewportVisibleUris = null
+            return@LaunchedEffect
+        }
+        if (viewportVisibleUris != null) {
+            delay(110L)
+        }
+        val (xs, ys, zs) = visibleShellCoords
+        val w = canvasSize.width.toFloat()
+        val h = canvasSize.height.toFloat()
+        val halfW = w * 0.5f
+        val halfH = h * 0.5f
+        val cosY = cos(yawRad)
+        val sinY = sin(yawRad)
+        val cosP = cos(pitchRad)
+        val sinP = sin(pitchRad)
+        val dollyDist = EmbeddingGraphEngine.dollyDistanceForScale(scale)
+        val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scale)
+        val focal = min(w, h) * EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * fovZoom
+        val near = EmbeddingGraphEngine.INTERIOR_NEAR_PLANE
+
+        viewportVisibleUris = withContext(Dispatchers.Default) {
+            val n = visibleNodes.size
+            val matched = ArrayList<Pair<Int, Float>>(min(n, 256))
+            var i = 0
+            while (i < n) {
+                val x = xs[i]
+                val y = ys[i]
+                val z = zs[i]
+                val rx = x * cosY - z * sinY
+                val rz1 = x * sinY + z * cosY
+                val ry = y * cosP - rz1 * sinP
+                val camZ = y * sinP + rz1 * cosP + dollyDist
+                if (camZ > near) {
+                    val invZ = 1f / camZ
+                    val sx = halfW + rx * focal * invZ
+                    val sy = halfH + ry * focal * invZ
+                    if (sx in 0f..w && sy in 0f..h) {
+                        matched.add(i to camZ)
+                    }
+                }
+                i++
+            }
+            matched.sortBy { it.second }
+            val result = ArrayList<String>(matched.size)
+            for (k in matched.indices) {
+                result.add(visibleNodes[matched[k].first].uri)
+            }
+            result
         }
     }
 
     val drawerItems = remember(
         visibleNodes,
+        viewportVisibleUris,
         focusedUri,
         uiState.focusedNeighbors,
         searchActive,
@@ -501,6 +784,7 @@ fun KnowledgeScreen(
                     .map { it.key }
                     .filter { it in visibleIndexByUri }
             }
+            viewportVisibleUris != null -> viewportVisibleUris!!
             else -> visibleNodes.map { it.uri }
         }
         uris.mapNotNull { mediaByUri[it] }
@@ -534,6 +818,11 @@ fun KnowledgeScreen(
             EmbeddingGraphTopBar(
                 query = uiState.searchQuery,
                 isSearching = uiState.isSearching,
+                gyroEnabled = gyroEnabled,
+                onToggleGyro = {
+                    gyroEnabled = !gyroEnabled
+                    if (gyroEnabled) cancelCameraAnimations()
+                },
                 onQueryChange = { viewModel.updateSearchQuery(it, mediaByUri) },
                 onClearQuery = {
                     viewModel.updateSearchQuery("", mediaByUri)
@@ -544,13 +833,25 @@ fun KnowledgeScreen(
                     focusManager.clearFocus()
                 },
                 onFitToContainer = {
-                    focusedUri = null
-                    fitToNormalizedUris(
-                        targetUris = when {
-                            searchActive && searchMatchUris.isNotEmpty() -> searchMatchUris
-                            else -> null
+                    when {
+                        focusedUri != null -> {
+                            val anchor = visibleIndexByUri[focusedUri]?.let { visibleNodes[it] }
+                            val connected = visibleNodes.filter { it.uri in focusedNeighborUriSet }
+                            fitToNodes3D(
+                                targetNodes = if (connected.isNotEmpty()) connected else listOfNotNull(anchor),
+                                anchorNode = anchor
+                            )
                         }
-                    )
+                        searchActive && searchMatchUris.isNotEmpty() -> {
+                            fitToNodes3D(visibleNodes.filter { it.uri in searchMatchUris })
+                        }
+                        selectedClusterId != null -> {
+                            fitToNodes3D(visibleNodes)
+                        }
+                        else -> {
+                            fitToNodes3D(visibleNodes, fitWholeGlobeIfAll = true)
+                        }
+                    }
                 },
                 onBack = onBack
             )
@@ -600,7 +901,11 @@ fun KnowledgeScreen(
                     isExpanded = graphExpanded,
                     isCompact = drawerExpanded,
                     onCanvasSizeChanged = { canvasSize = it },
-                    onTouchDown = { cancelCameraAnimations() },
+                    onTouchDown = {
+                        isUserTouchingCanvas = true
+                        cancelCameraAnimations()
+                    },
+                    onTouchUp = { isUserTouchingCanvas = false },
                     onOrbit3D = { dragX, dragY ->
                         val sensitivity = orbitSensitivity()
                         // Single consistent direct-manipulation direction across all zoom levels (no mid-zoom sign flip).
@@ -701,6 +1006,15 @@ fun KnowledgeScreen(
                     searchQuery = trimmedQuery,
                     similarityByUri = similarityBadgeByUri,
                     isExpanded = drawerExpanded,
+                    groupBy = drawerGroupBy,
+                    onGroupByChange = { next ->
+                        drawerGroupBy = next
+                        saveConstellationGroupBy(context, next)
+                    },
+                    onSetExpanded = { expand ->
+                        drawerExpanded = expand
+                        if (expand) graphExpanded = false
+                    },
                     onToggleExpanded = {
                         if (drawerExpanded) {
                             drawerExpanded = false
@@ -727,6 +1041,8 @@ fun KnowledgeScreen(
 private fun EmbeddingGraphTopBar(
     query: String,
     isSearching: Boolean,
+    gyroEnabled: Boolean,
+    onToggleGyro: () -> Unit,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
     onSearchSubmit: () -> Unit,
@@ -822,6 +1138,25 @@ private fun EmbeddingGraphTopBar(
                     }
                 }
                 IconButton(
+                    onClick = onToggleGyro,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (gyroEnabled) MaterialTheme.colorScheme.primaryContainer
+                            else Color.Transparent
+                        )
+                        .testTag("embedding_graph_gyro_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ScreenRotation,
+                        contentDescription = if (gyroEnabled) "Disable gyroscope" else "Enable gyroscope",
+                        modifier = Modifier.size(19.dp),
+                        tint = if (gyroEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
                     onClick = onFitToContainer,
                     modifier = Modifier
                         .size(38.dp)
@@ -829,7 +1164,7 @@ private fun EmbeddingGraphTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.FilterCenterFocus,
-                        contentDescription = "Reset view",
+                        contentDescription = "Fit view",
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
@@ -919,6 +1254,7 @@ private fun EmbeddingGraphCanvasCard(
     isCompact: Boolean,
     onCanvasSizeChanged: (IntSize) -> Unit,
     onTouchDown: () -> Unit,
+    onTouchUp: () -> Unit,
     onOrbit3D: (dragX: Float, dragY: Float) -> Unit,
     onFling3D: (velX: Float, velY: Float) -> Unit,
     onZoom3D: (zoom: Float) -> Unit,
@@ -1136,6 +1472,7 @@ private fun EmbeddingGraphCanvasCard(
                 val currentFocusedUri by rememberUpdatedState(focusedUri)
                 val currentCanvasSize by rememberUpdatedState(canvasSize)
                 val currentOnTouchDown by rememberUpdatedState(onTouchDown)
+                val currentOnTouchUp by rememberUpdatedState(onTouchUp)
                 val currentOnOrbit3D by rememberUpdatedState(onOrbit3D)
                 val currentOnFling3D by rememberUpdatedState(onFling3D)
                 val currentOnZoom3D by rememberUpdatedState(onZoom3D)
@@ -1224,6 +1561,8 @@ private fun EmbeddingGraphCanvasCard(
                                     }
                                     prevPressedCount = pressedCount
                                 } while (event.changes.any { it.pressed })
+
+                                currentOnTouchUp()
 
                                 if (pastTouchSlop && !hadMultiTouch) {
                                     val velocity = velocityTracker.calculateVelocity()
@@ -1510,12 +1849,47 @@ private fun EmbeddingMediaDrawerCard(
     searchQuery: String,
     similarityByUri: Map<String, Float>,
     isExpanded: Boolean,
+    groupBy: String,
+    onGroupByChange: (String) -> Unit,
+    onSetExpanded: (Boolean) -> Unit,
     onToggleExpanded: () -> Unit,
     onClearFocus: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val gridState = rememberLazyGridState()
+    val scrollScope = rememberCoroutineScope()
+    var groupMenuExpanded by remember { mutableStateOf(false) }
+
+    val groupedSections = remember(items, groupBy) {
+        groupMediaBy(items, groupBy)
+    }
+    val orderedItems = remember(groupedSections) {
+        groupedSections.flatMap { it.items }
+    }
+    val scrollbarSections = remember(groupedSections) {
+        buildGroupedFastScrollSections(
+            groupedSections.map { group -> group.dayLabel.ifBlank { null } to group.items.size }
+        )
+    }
+    val scrollbarPreviewSections = remember(groupedSections) {
+        buildGroupedGridSortPreviewSections(
+            groups = groupedSections.map { group -> group.dayLabel.ifBlank { null } to group.items },
+            sortOrder = "date_taken_desc"
+        )
+    }
+
+    LaunchedEffect(groupBy, focusedItem?.uri, selectedClusterId, searchQuery) {
+        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
+
+    val activeGroupLabel = remember(groupBy) {
+        if (groupBy == "none") "Group"
+        else CONSTELLATION_GROUP_BY_OPTIONS.firstOrNull { it.first == groupBy }?.second ?: "Group"
+    }
 
     Card(
         modifier = modifier
@@ -1528,10 +1902,47 @@ private fun EmbeddingMediaDrawerCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Compact drag handle bar (drag up/down or tap to expand/restore — replaces arrow icon)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        var totalDragY = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { totalDragY = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                totalDragY += dragAmount
+                            },
+                            onDragEnd = {
+                                if (totalDragY < -24f) {
+                                    onSetExpanded(true)
+                                } else if (totalDragY > 24f) {
+                                    onSetExpanded(false)
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { onToggleExpanded() })
+                    }
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .testTag("embedding_drawer_expand_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
+                )
+            }
+
+            // Compact header bar utilizing full width: focused item info or item count + Group-by selector
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = 14.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1545,7 +1956,7 @@ private fun EmbeddingMediaDrawerCard(
                         modifier = Modifier.weight(1f)
                     )
                     Surface(
-                        onClick = { onOpenMedia(focusedItem, items) },
+                        onClick = { onOpenMedia(focusedItem, orderedItems.ifEmpty { items }) },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.inverseSurface
                     ) {
@@ -1554,111 +1965,216 @@ private fun EmbeddingMediaDrawerCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                         )
                     }
                     IconButton(
                         onClick = onClearFocus,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear focus",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 } else {
-                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "${items.size} items",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
-                IconButton(
-                    onClick = onToggleExpanded,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("embedding_drawer_expand_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = if (isExpanded) "Restore drawer" else "Expand drawer",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .rotate(if (isExpanded) 90f else -90f)
-                    )
+                Box {
+                    Surface(
+                        onClick = { groupMenuExpanded = true },
+                        shape = CircleShape,
+                        color = if (groupBy != "none") MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.testTag("embedding_drawer_group_by_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = "Group by",
+                                tint = if (groupBy != "none") MaterialTheme.colorScheme.onSecondaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = activeGroupLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (groupBy != "none") MaterialTheme.colorScheme.onSecondaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = groupMenuExpanded,
+                        onDismissRequest = { groupMenuExpanded = false }
+                    ) {
+                        CONSTELLATION_GROUP_BY_OPTIONS.forEach { (key, label) ->
+                            val selected = groupBy == key
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    groupMenuExpanded = false
+                                    onGroupByChange(key)
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
             if (items.isEmpty()) {
                 Spacer(modifier = Modifier.fillMaxSize())
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxSize()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
-                    items(items = items, key = { it.uri }) { item ->
-                        val sim = similarityByUri[item.uri]
-                        val isFocusedCard = focusedItem?.uri == item.uri
-                        Box(
-                            modifier = Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .pointerInput(item.uri, items) {
-                                    detectTapGestures(
-                                        onTap = { onOpenMedia(item, items) }
-                                    )
-                                }
-                        ) {
-                            AsyncImage(
-                                model = remember(item.uri, context) {
-                                    ThumbnailUtils.buildThumbnailRequest(context, item.uri)
-                                },
-                                contentDescription = item.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (item.isVideo) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(18.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (sim != null && !isFocusedCard) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(4.dp)
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(4),
+                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        groupedSections.forEach { section ->
+                            if (section.dayLabel.isNotBlank()) {
+                                item(
+                                    key = "constellation_header_${section.dayKey}_${section.dayLabel}",
+                                    span = { GridItemSpan(maxLineSpan) }
                                 ) {
                                     Text(
-                                        text = "${(sim * 100f).roundToInt().coerceIn(1, 99)}%",
-                                        fontSize = 9.sp,
+                                        text = section.dayLabel,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp, bottom = 4.dp, start = 2.dp)
                                     )
+                                }
+                            }
+                            items(
+                                items = section.items,
+                                key = { "${section.dayKey}_${section.dayLabel}_${it.uri}" }
+                            ) { item ->
+                                val sim = similarityByUri[item.uri]
+                                val isFocusedCard = focusedItem?.uri == item.uri
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .pointerInput(item.uri, orderedItems) {
+                                            detectTapGestures(
+                                                onTap = { onOpenMedia(item, orderedItems) }
+                                            )
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = remember(item.uri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, item.uri)
+                                        },
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (item.isVideo) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.55f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(18.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (sim != null && !isFocusedCard) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Black.copy(alpha = 0.62f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "${(sim * 100f).roundToInt().coerceIn(1, 99)}%",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+
+                    HomeFastGridScrollbar(
+                        gridState = gridState,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = scrollbarSections,
+                        previewSections = scrollbarPreviewSections
+                    )
+
+                    val showBackToTop by remember(gridState) {
+                        derivedStateOf {
+                            gridState.firstVisibleItemIndex > 4 ||
+                                gridState.firstVisibleItemScrollOffset > 1200
+                        }
+                    }
+                    CollectionBackToTopButton(
+                        visible = showBackToTop,
+                        bottomPadding = 12.dp,
+                        onClick = {
+                            scrollScope.launch {
+                                gridState.animateScrollToItem(0)
+                            }
+                        }
+                    )
                 }
             }
         }

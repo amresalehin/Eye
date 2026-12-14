@@ -378,10 +378,10 @@ fun GalleryDestinationHost(
             )
         }
 
-        Destination.KNOWLEDGE -> {
-            val knowledgeMedia = visibleMediaState.homeVisibleMedia
-            KnowledgeScreen(
-                media = knowledgeMedia,
+        Destination.CONSTELLATION -> {
+            val constellationMedia = visibleMediaState.homeVisibleMedia
+            ConstellationScreen(
+                media = constellationMedia,
                 onBack = onBack,
                 onOpenMedia = { item, list -> onOpenInViewer(item, list) }
             )
@@ -795,7 +795,7 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Folders",
     "Albums",
     "Tag Tree",
-    "Knowledge",
+    "Constellation",
     "Favourites",
     "Bin",
     "Videos",

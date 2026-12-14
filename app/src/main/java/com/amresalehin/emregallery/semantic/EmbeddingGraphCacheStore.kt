@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 
 /**
  * WAL-mode SQLite cache for computed [EmbeddingGraphSnapshot] layouts so opening
- * KnowledgeScreen renders the visual embedding map instantaneously without recomputing
+ * ConstellationScreen renders the visual embedding map instantaneously without recomputing
  * PCA, k-NN, or force layout until embeddings actually change.
  */
 class EmbeddingGraphCacheStore(context: Context) : SQLiteOpenHelper(

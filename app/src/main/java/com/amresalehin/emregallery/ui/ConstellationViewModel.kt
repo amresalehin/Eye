@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
  * Preserved compatibility cache hook cleared during backup/restore by
  * [com.amresalehin.emregallery.backup.IntelligenceBackupManager].
  */
-internal object KnowledgeOverviewSnapshotCache {
+internal object ConstellationOverviewSnapshotCache {
     private const val PREFS_NAME = "knowledge_overview_snapshot_cache"
 
     fun clear(context: Context) {
@@ -55,7 +55,7 @@ data class SimilarPhotoNeighbor(
     val similarity: Float
 )
 
-data class KnowledgeUiState(
+data class ConstellationUiState(
     val nodes: List<EmbeddingGraphNode> = emptyList(),
     val edges: List<EmbeddingGraphEdge> = emptyList(),
     val clusters: List<EmbeddingCluster> = emptyList(),
@@ -74,7 +74,7 @@ data class KnowledgeUiState(
     val focusedNeighbors: List<SimilarPhotoNeighbor> = emptyList()
 )
 
-class KnowledgeViewModel(application: Application) : AndroidViewModel(application) {
+class ConstellationViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appCtx = application.applicationContext
     private val embeddingStore get() = SemanticEmbeddingStore.getInstance(appCtx)
@@ -93,12 +93,12 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun buildInitialState(): KnowledgeUiState {
+    private fun buildInitialState(): ConstellationUiState {
         val selected = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val snap = lastLoadedSnapshot
         val semTask = IndexingForegroundService.taskStates.value[IndexingForegroundService.TASK_SEMANTIC]
         val dlTask = IndexingForegroundService.taskStates.value[IndexingForegroundService.TASK_SEMANTIC_MODEL]
-        return KnowledgeUiState(
+        return ConstellationUiState(
             nodes = snap?.nodes.orEmpty(),
             edges = snap?.edges.orEmpty(),
             clusters = snap?.clusters.orEmpty(),
@@ -114,7 +114,7 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private val _uiState = MutableStateFlow(buildInitialState())
-    val uiState: StateFlow<KnowledgeUiState> = _uiState.asStateFlow()
+    val uiState: StateFlow<ConstellationUiState> = _uiState.asStateFlow()
 
     private var resolveJob: Job? = null
     private var computeJob: Job? = null
@@ -168,9 +168,9 @@ class KnowledgeViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             SemanticStoreEvents.updates.collect {
-                // Never rebuild the full embedding graph mid-indexing or while KnowledgeScreen
-                // is closed (KnowledgeViewModel is Activity-scoped). Defer until indexing finishes
-                // or the user returns to KnowledgeScreen.
+                // Never rebuild the full embedding graph mid-indexing or while ConstellationScreen
+                // is closed (ConstellationViewModel is Activity-scoped). Defer until indexing finishes
+                // or the user returns to ConstellationScreen.
                 if (isSemanticIndexingOrDownloading() || !isScreenActive) {
                     pendingRefreshOnResume = true
                     debouncedUpdateJob?.cancel()

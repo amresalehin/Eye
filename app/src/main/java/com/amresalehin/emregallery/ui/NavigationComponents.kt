@@ -330,7 +330,7 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Default.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
-                            Triple(Destination.KNOWLEDGE, "Knowledge", Icons.Default.AutoAwesome)
+                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Default.AutoAwesome)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Default.Lock),

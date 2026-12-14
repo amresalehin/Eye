@@ -11,7 +11,7 @@ enum class Destination {
     ARCHIVE,
     MAP,
     PEOPLE,
-    KNOWLEDGE,
+    CONSTELLATION,
     DEVICE_FOLDERS,
     ALBUM_CATALOG,
     TAG_TREE,

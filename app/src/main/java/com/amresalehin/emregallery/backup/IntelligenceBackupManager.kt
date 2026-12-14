@@ -428,8 +428,8 @@ object IntelligenceBackupManager {
                     // so all mounted ViewModels, SearchEngine, and UI screens resync immediately.
                     cachedLocalSummary = null
                     runCatching { com.amresalehin.emregallery.ui.IndexingStatusCountsCache.clear(appCtx) }
-                    runCatching { com.amresalehin.emregallery.ui.KnowledgeOverviewSnapshotCache.clear(appCtx) }
-                    runCatching { com.amresalehin.emregallery.ui.KnowledgeViewModel.clearCachedState() }
+                    runCatching { com.amresalehin.emregallery.ui.ConstellationOverviewSnapshotCache.clear(appCtx) }
+                    runCatching { com.amresalehin.emregallery.ui.ConstellationViewModel.clearCachedState() }
                     runCatching { com.amresalehin.emregallery.data.SearchEngine.clearDiscoveryCache() }
                     runCatching { com.amresalehin.emregallery.ui.PhotoMapBackgroundIndexer.resetForRestore() }
                     runCatching { com.amresalehin.emregallery.face.FaceThumbnailHelper.clearCache() }

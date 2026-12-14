@@ -176,6 +176,10 @@ class EmbeddingGraphEngineTest {
                 EmbeddingGraphEngine.dollyFovZoomForScale(scales[i]) >= EmbeddingGraphEngine.dollyFovZoomForScale(scales[i - 1])
             )
         }
+        for (s in floatArrayOf(0.25f, 0.5f, 1.0f, 1.65f, 2.2f, 4.0f)) {
+            val d = EmbeddingGraphEngine.dollyDistanceForScale(s)
+            assertEquals(s, EmbeddingGraphEngine.scaleForDollyDistance(d), 1e-3f)
+        }
     }
 
     @Test

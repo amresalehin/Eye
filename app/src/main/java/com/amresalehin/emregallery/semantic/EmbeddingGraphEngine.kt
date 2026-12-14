@@ -602,6 +602,14 @@ object EmbeddingGraphEngine {
         return 1f + 0.18f * d * d / (1f + 0.4f * d)
     }
 
+    /** Exact inverse of [dollyDistanceForScale] for computing fit-to-bounds camera scale. */
+    fun scaleForDollyDistance(dollyDist: Float): Float = if (dollyDist >= 0f) {
+        (1.15f / (dollyDist + 1.15f)).coerceAtLeast(1e-3f)
+    } else {
+        val t = (-dollyDist / 1.15f).coerceIn(0f, 0.96f)
+        sqrt((1f + t) / (1f - t))
+    }
+
     /**
      * Remaps normalized [-1, 1]^3 node coordinates into a hollow spherical shell
      * [INTERIOR_MIN_RADIUS..INTERIOR_MAX_RADIUS] around the origin so the user stands

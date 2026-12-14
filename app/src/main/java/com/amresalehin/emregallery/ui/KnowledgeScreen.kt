@@ -8,11 +8,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -884,10 +882,14 @@ private fun MediaSimilarityConstellation(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            } else if (drawerExpanded) {
+                            } else {
+                                // Match Photo Map: the drawer is a scrollable media grid at every height.
+                                // Expanding the drawer reveals more rows instead of switching to a thumbnail strip.
                                 LazyVerticalGrid(
                                     columns = GridCells.Adaptive(104.dp),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
                                     contentPadding = PaddingValues(
                                         start = 12.dp,
                                         end = 12.dp,
@@ -901,29 +903,6 @@ private fun MediaSimilarityConstellation(
                                         MediaDrawerTile(
                                             item = item,
                                             selected = item.uri == selectedUri,
-                                            expanded = true,
-                                            onClick = { selectedUri = item.uri }
-                                        )
-                                    }
-                                }
-                            } else {
-                                LazyRow(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(
-                                        start = 12.dp,
-                                        end = 12.dp,
-                                        top = 8.dp,
-                                        bottom = 4.dp
-                                    )
-                                ) {
-                                    items(clusterMedia, key = { it.uri }) { item ->
-                                        MediaDrawerTile(
-                                            item = item,
-                                            selected = item.uri == selectedUri,
-                                            expanded = false,
                                             onClick = { selectedUri = item.uri }
                                         )
                                     }
@@ -977,38 +956,70 @@ private fun MediaSimilarityConstellation(
 private fun MediaDrawerTile(
     item: MediaItem,
     selected: Boolean,
-    expanded: Boolean,
     onClick: () -> Unit
 ) {
-    val width = if (expanded) 104.dp else 92.dp
-    Column(
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            if (selected) 2.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
         modifier = Modifier
-            .width(width)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (selected) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh
-            )
-            .clickable(onClick = onClick)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .fillMaxWidth()
+            .aspectRatio(1f)
     ) {
-        AsyncImage(
-            model = item.uri,
-            contentDescription = item.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (expanded) 82.dp else 74.dp)
-                .clip(RoundedCornerShape(10.dp))
-        )
-        Text(
-            item.name,
-            modifier = Modifier.padding(horizontal = 3.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Box(Modifier.fillMaxSize()) {
+            AsyncImage(
+                model = item.uri,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+            )
+
+            if (item.isVideo) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Video",
+                            tint = Color.White,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
+            }
+
+            if (selected) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

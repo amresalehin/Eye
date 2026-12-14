@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -65,7 +66,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -105,6 +106,8 @@ import com.amresalehin.emregallery.semantic.EmbeddingCluster
 import com.amresalehin.emregallery.semantic.EmbeddingGraphEdge
 import com.amresalehin.emregallery.semantic.EmbeddingGraphEngine
 import com.amresalehin.emregallery.semantic.EmbeddingGraphNode
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -118,6 +121,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MIN_SAFE_SCALE = 1e-3f
+private const val MAX_PITCH_RAD = 1.48f
+private const val MAX_FLING_ANGULAR_VEL = 9.0f
 private const val CONSTELLATION_CAMERA_PREFS = "constellation_camera_state"
 
 private data class SavedConstellationView(
@@ -130,7 +135,7 @@ private fun loadSavedConstellationView(context: Context): SavedConstellationView
     val prefs = context.applicationContext.getSharedPreferences(CONSTELLATION_CAMERA_PREFS, Context.MODE_PRIVATE)
     val scale = prefs.getFloat("scale", 1f).takeIf { it.isFinite() && it >= MIN_SAFE_SCALE } ?: 1f
     val yaw = prefs.getFloat("yaw_rad", 0f).takeIf { it.isFinite() } ?: 0f
-    val pitch = (prefs.getFloat("pitch_rad", 0f).takeIf { it.isFinite() } ?: 0f).coerceIn(-1.42f, 1.42f)
+    val pitch = (prefs.getFloat("pitch_rad", 0f).takeIf { it.isFinite() } ?: 0f).coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD)
     SavedConstellationView(scale, yaw, pitch)
 }.getOrDefault(SavedConstellationView())
 
@@ -140,7 +145,7 @@ private fun saveConstellationView(context: Context, view: SavedConstellationView
             .edit()
             .putFloat("scale", if (view.scale.isFinite()) view.scale.coerceAtLeast(MIN_SAFE_SCALE) else 1f)
             .putFloat("yaw_rad", if (view.yawRad.isFinite()) view.yawRad else 0f)
-            .putFloat("pitch_rad", if (view.pitchRad.isFinite()) view.pitchRad.coerceIn(-1.42f, 1.42f) else 0f)
+            .putFloat("pitch_rad", if (view.pitchRad.isFinite()) view.pitchRad.coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD) else 0f)
             .apply()
     }
 }
@@ -283,43 +288,73 @@ fun KnowledgeScreen(
     val initialView = remember(context) { loadSavedConstellationView(context) }
     var selectedClusterId by remember { mutableStateOf<Int?>(null) }
     var focusedUri by remember { mutableStateOf<String?>(null) }
-    var scale by remember { mutableFloatStateOf(initialView.scale) }
+    val scaleAnim = remember { Animatable(initialView.scale) }
     val yawAnim = remember { Animatable(initialView.yawRad) }
-    val pitchAnim = remember { Animatable(initialView.pitchRad) }
+    val pitchAnim = remember {
+        Animatable(initialView.pitchRad.coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD)).apply {
+            updateBounds(lowerBound = -MAX_PITCH_RAD, upperBound = MAX_PITCH_RAD)
+        }
+    }
+    val scale = scaleAnim.value
     val yawRad = yawAnim.value
     val pitchRad = pitchAnim.value
+    var cameraAnimJob by remember { mutableStateOf<Job?>(null) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var graphExpanded by remember { mutableStateOf(false) }
     var drawerExpanded by remember { mutableStateOf(false) }
 
-    fun animateCamera3D(targetYaw: Float, targetPitch: Float, durationMs: Int = 360) {
-        val currentYaw = yawAnim.value
-        val shortestDelta = atan2(sin(targetYaw - currentYaw), cos(targetYaw - currentYaw))
-        val clampedPitch = targetPitch.coerceIn(-1.42f, 1.42f)
-        scope.launch {
-            launch {
-                yawAnim.animateTo(
-                    currentYaw + shortestDelta,
-                    animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
-                )
+    fun cancelCameraAnimations() {
+        cameraAnimJob?.cancel()
+        cameraAnimJob = null
+    }
+
+    fun orbitSensitivity(): Float {
+        val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scaleAnim.value)
+        return (0.0048f / fovZoom).coerceIn(0.0008f, 0.0062f)
+    }
+
+    fun animateCamera3D(
+        targetYaw: Float? = null,
+        targetPitch: Float? = null,
+        targetScale: Float? = null,
+        durationMs: Int = 360
+    ) {
+        cancelCameraAnimations()
+        val spec = tween<Float>(durationMs, easing = FastOutSlowInEasing)
+        cameraAnimJob = scope.launch {
+            if (targetYaw != null) {
+                val currentYaw = yawAnim.value
+                val shortestDelta = atan2(sin(targetYaw - currentYaw), cos(targetYaw - currentYaw))
+                launch { yawAnim.animateTo(currentYaw + shortestDelta, animationSpec = spec) }
             }
-            launch {
-                pitchAnim.animateTo(
-                    clampedPitch,
-                    animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
-                )
+            if (targetPitch != null) {
+                val clampedPitch = targetPitch.coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD)
+                launch { pitchAnim.animateTo(clampedPitch, animationSpec = spec) }
+            }
+            if (targetScale != null) {
+                val safeScale = targetScale.coerceAtLeast(MIN_SAFE_SCALE)
+                launch { scaleAnim.animateTo(safeScale, animationSpec = spec) }
             }
         }
     }
 
-    fun slewToNode3D(node: EmbeddingGraphNode) {
+    fun animateScale3D(targetScale: Float, durationMs: Int = 260) {
+        animateCamera3D(targetScale = targetScale, durationMs = durationMs)
+    }
+
+    fun slewToNode3D(node: EmbeddingGraphNode, targetScale: Float? = null) {
         val sx = FloatArray(1); val sy = FloatArray(1); val sz = FloatArray(1)
         EmbeddingGraphEngine.mapToInteriorShell(node.x, node.y, node.z, 0, sx, sy, sz)
-        animateCamera3D(atan2(sx[0], sz[0]), atan2(sy[0], hypot(sx[0], sz[0])))
+        animateCamera3D(
+            targetYaw = atan2(sx[0], sz[0]),
+            targetPitch = atan2(sy[0], hypot(sx[0], sz[0])),
+            targetScale = targetScale
+        )
     }
 
     fun stepZoom(factor: Float) {
-        scale = (scale * factor).coerceAtLeast(MIN_SAFE_SCALE)
+        val target = (scaleAnim.targetValue * factor).coerceAtLeast(MIN_SAFE_SCALE)
+        animateScale3D(target, durationMs = 220)
     }
 
     val latestCameraView by rememberUpdatedState(
@@ -355,11 +390,11 @@ fun KnowledgeScreen(
             focusedUri != null -> focusedUri = null
             selectedClusterId != null -> {
                 selectedClusterId = null
-                scale = 1f
+                animateScale3D(1f)
             }
             uiState.searchQuery.isNotEmpty() -> {
                 viewModel.updateSearchQuery("", mediaByUri)
-                scale = 1f
+                animateScale3D(1f)
             }
         }
     }
@@ -419,14 +454,13 @@ fun KnowledgeScreen(
     }
 
     fun fitToNormalizedUris(targetUris: Set<String>?) {
-        scale = 1f
         val firstTarget = targetUris?.firstOrNull()?.let { uri ->
             visibleIndexByUri[uri]?.let { visibleNodes[it] }
         }
         if (firstTarget != null) {
-            slewToNode3D(firstTarget)
+            slewToNode3D(firstTarget, targetScale = 1f)
         } else {
-            animateCamera3D(0f, 0f)
+            animateCamera3D(targetYaw = 0f, targetPitch = 0f, targetScale = 1f)
         }
     }
 
@@ -434,7 +468,7 @@ fun KnowledgeScreen(
         if (selectedClusterId != null) {
             fitToNormalizedUris(null)
         } else {
-            scale = 1f
+            animateScale3D(1f)
         }
     }
     LaunchedEffect(searchMatchUris) {
@@ -503,7 +537,7 @@ fun KnowledgeScreen(
                 onQueryChange = { viewModel.updateSearchQuery(it, mediaByUri) },
                 onClearQuery = {
                     viewModel.updateSearchQuery("", mediaByUri)
-                    scale = 1f
+                    animateScale3D(1f)
                 },
                 onSearchSubmit = {
                     keyboardController?.hide()
@@ -566,48 +600,66 @@ fun KnowledgeScreen(
                     isExpanded = graphExpanded,
                     isCompact = drawerExpanded,
                     onCanvasSizeChanged = { canvasSize = it },
+                    onTouchDown = { cancelCameraAnimations() },
                     onOrbit3D = { dragX, dragY ->
-                        val dollyDist = EmbeddingGraphEngine.dollyDistanceForScale(scale)
-                        val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scale)
-                        // Inside the globe: grab-the-sky look-around; pulled outside: natural globe orbit
-                        val sign = if (dollyDist >= 1.25f) 1f else -1f
-                        val sensitivity = (0.0052f / fovZoom).coerceAtMost(0.0065f)
-                        scope.launch {
-                            yawAnim.snapTo(yawAnim.value + sign * dragX * sensitivity)
-                            pitchAnim.snapTo((pitchAnim.value + sign * dragY * sensitivity).coerceIn(-1.42f, 1.42f))
+                        val sensitivity = orbitSensitivity()
+                        // Single consistent direct-manipulation direction across all zoom levels (no mid-zoom sign flip).
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            yawAnim.snapTo(yawAnim.value - dragX * sensitivity)
+                            pitchAnim.snapTo((pitchAnim.value - dragY * sensitivity).coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD))
+                        }
+                    },
+                    onFling3D = { velX, velY ->
+                        val sensitivity = orbitSensitivity()
+                        val yawVel = (-velX * sensitivity).coerceIn(-MAX_FLING_ANGULAR_VEL, MAX_FLING_ANGULAR_VEL)
+                        val pitchVel = (-velY * sensitivity).coerceIn(-MAX_FLING_ANGULAR_VEL, MAX_FLING_ANGULAR_VEL)
+                        if (abs(yawVel) > 0.08f || abs(pitchVel) > 0.08f) {
+                            cancelCameraAnimations()
+                            val decay = exponentialDecay<Float>(frictionMultiplier = 2.4f)
+                            cameraAnimJob = scope.launch {
+                                if (abs(yawVel) > 0.08f) {
+                                    launch { yawAnim.animateDecay(yawVel, decay) }
+                                }
+                                if (abs(pitchVel) > 0.08f) {
+                                    launch { pitchAnim.animateDecay(pitchVel, decay) }
+                                }
+                            }
                         }
                     },
                     onZoom3D = { zoom ->
-                        scale = (scale * zoom).coerceAtLeast(MIN_SAFE_SCALE)
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            scaleAnim.snapTo((scaleAnim.value * zoom).coerceAtLeast(MIN_SAFE_SCALE))
+                        }
                     },
                     onTwoFingerTap = {
                         stepZoom(1f / EMBEDDING_ZOOM_STEP)
                     },
                     onTwoFingerDoubleTap = {
-                        animateCamera3D(yawAnim.value + PI.toFloat(), 0f, durationMs = 460)
+                        animateCamera3D(targetYaw = yawAnim.value + PI.toFloat(), targetPitch = 0f, durationMs = 460)
                     },
                     onThreeFingerTap = {
                         focusedUri = null
                         selectedClusterId = null
-                        scale = 1f
-                        animateCamera3D(0f, 0f, durationMs = 380)
+                        animateCamera3D(targetYaw = 0f, targetPitch = 0f, targetScale = 1f, durationMs = 380)
                     },
                     onDoubleTap = { tap ->
-                        if (scale > 1.35f) {
-                            scale = 1f
+                        if (scaleAnim.value > 1.35f) {
+                            animateScale3D(1f, durationMs = 300)
                         } else {
                             val focal = min(canvasSize.width.toFloat(), canvasSize.height.toFloat()) *
-                                EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * EmbeddingGraphEngine.dollyFovZoomForScale(scale)
+                                EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * EmbeddingGraphEngine.dollyFovZoomForScale(scaleAnim.value)
                             if (focal > 1f) {
                                 val dx = tap.x - canvasSize.width * 0.5f
                                 val dy = tap.y - canvasSize.height * 0.5f
                                 animateCamera3D(
-                                    yawAnim.value + atan2(dx, focal),
-                                    pitchAnim.value + atan2(dy, focal),
-                                    durationMs = 280
+                                    targetYaw = yawAnim.value + atan2(dx, focal),
+                                    targetPitch = pitchAnim.value + atan2(dy, focal),
+                                    targetScale = 2.2f,
+                                    durationMs = 300
                                 )
+                            } else {
+                                animateScale3D(2.2f, durationMs = 300)
                             }
-                            scale = 2.2f
                         }
                     },
                     onZoomIn = { stepZoom(EMBEDDING_ZOOM_STEP) },
@@ -620,8 +672,8 @@ fun KnowledgeScreen(
                             }
                         } else {
                             focusedUri = uri
-                            visibleIndexByUri[uri]?.let { slewToNode3D(visibleNodes[it]) }
-                            if (scale < 1.35f) scale = 1.65f
+                            val targetScale = if (scaleAnim.value < 1.35f) 1.65f else null
+                            visibleIndexByUri[uri]?.let { slewToNode3D(visibleNodes[it], targetScale = targetScale) }
                         }
                     },
                     onTapEmpty = {
@@ -660,7 +712,7 @@ fun KnowledgeScreen(
                     onClearFocus = {
                         focusedUri = null
                         if (selectedClusterId == null && !searchActive) {
-                            scale = 1f
+                            animateScale3D(1f)
                         }
                     },
                     onOpenMedia = onOpenMedia,
@@ -866,7 +918,9 @@ private fun EmbeddingGraphCanvasCard(
     isExpanded: Boolean,
     isCompact: Boolean,
     onCanvasSizeChanged: (IntSize) -> Unit,
+    onTouchDown: () -> Unit,
     onOrbit3D: (dragX: Float, dragY: Float) -> Unit,
+    onFling3D: (velX: Float, velY: Float) -> Unit,
     onZoom3D: (zoom: Float) -> Unit,
     onTwoFingerTap: () -> Unit,
     onTwoFingerDoubleTap: () -> Unit,
@@ -1081,7 +1135,9 @@ private fun EmbeddingGraphCanvasCard(
                 val currentProjected3DReady by rememberUpdatedState(projected3DReady)
                 val currentFocusedUri by rememberUpdatedState(focusedUri)
                 val currentCanvasSize by rememberUpdatedState(canvasSize)
+                val currentOnTouchDown by rememberUpdatedState(onTouchDown)
                 val currentOnOrbit3D by rememberUpdatedState(onOrbit3D)
+                val currentOnFling3D by rememberUpdatedState(onFling3D)
                 val currentOnZoom3D by rememberUpdatedState(onZoom3D)
                 val currentOnTwoFingerTap by rememberUpdatedState(onTwoFingerTap)
                 val currentOnTwoFingerDoubleTap by rememberUpdatedState(onTwoFingerDoubleTap)
@@ -1099,11 +1155,18 @@ private fun EmbeddingGraphCanvasCard(
                         .pointerInput(Unit) {
                             var lastTwoFingerTapMs = 0L
                             awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
+                                val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                currentOnTouchDown()
                                 val downTimeMs = SystemClock.uptimeMillis()
                                 val touchSlop = viewConfiguration.touchSlop
+                                val velocityTracker = VelocityTracker()
+                                var syntheticPanPos = Offset.Zero
+                                velocityTracker.addPosition(firstDown.uptimeMillis, syntheticPanPos)
+
                                 var pastTouchSlop = false
                                 var maxPointerCount = 1
+                                var prevPressedCount = 1
+                                var hadMultiTouch = false
                                 var zoomAccum = 1f
                                 var panAccum = Offset.Zero
 
@@ -1114,24 +1177,44 @@ private fun EmbeddingGraphCanvasCard(
 
                                     val pressedCount = event.changes.count { it.pressed }
                                     if (pressedCount > maxPointerCount) maxPointerCount = pressedCount
+                                    if (pressedCount >= 2) hadMultiTouch = true
 
                                     val zoomChange = event.calculateZoom()
                                     val panChange = event.calculatePan()
 
+                                    var justBrokeSlop = false
                                     if (!pastTouchSlop) {
                                         zoomAccum *= zoomChange
                                         panAccum += panChange
                                         val isMultiTouchZoom = pressedCount >= 2 && abs(1f - zoomAccum) > 0.04f
                                         if (panAccum.getDistance() > touchSlop || isMultiTouchZoom) {
                                             pastTouchSlop = true
+                                            justBrokeSlop = true
                                         }
                                     }
 
                                     if (pastTouchSlop) {
-                                        if (pressedCount >= 2 && zoomChange != 1f) {
-                                            currentOnZoom3D(zoomChange)
-                                        } else if (pressedCount == 1 && panChange != Offset.Zero) {
-                                            currentOnOrbit3D(panChange.x, panChange.y)
+                                        val effectiveZoom = if (justBrokeSlop) zoomAccum else zoomChange
+                                        val effectivePan = if (justBrokeSlop) panAccum else panChange
+
+                                        if (pressedCount >= 2) {
+                                            if (effectiveZoom != 1f) {
+                                                currentOnZoom3D(effectiveZoom)
+                                            }
+                                            if (effectivePan != Offset.Zero) {
+                                                currentOnOrbit3D(effectivePan.x, effectivePan.y)
+                                            }
+                                        } else if (pressedCount == 1) {
+                                            if (prevPressedCount >= 2) {
+                                                // Avoid centroid-jump jolt when releasing one finger after a pinch
+                                                velocityTracker.resetTracking()
+                                            } else if (effectivePan != Offset.Zero) {
+                                                syntheticPanPos += effectivePan
+                                                val ts = event.changes.firstOrNull { it.pressed }?.uptimeMillis
+                                                    ?: SystemClock.uptimeMillis()
+                                                velocityTracker.addPosition(ts, syntheticPanPos)
+                                                currentOnOrbit3D(effectivePan.x, effectivePan.y)
+                                            }
                                         }
                                         event.changes.forEach { change ->
                                             if (change.pressed) change.consume()
@@ -1139,7 +1222,13 @@ private fun EmbeddingGraphCanvasCard(
                                     } else if (maxPointerCount >= 2 && pressedCount == 0) {
                                         event.changes.forEach { it.consume() }
                                     }
+                                    prevPressedCount = pressedCount
                                 } while (event.changes.any { it.pressed })
+
+                                if (pastTouchSlop && !hadMultiTouch) {
+                                    val velocity = velocityTracker.calculateVelocity()
+                                    currentOnFling3D(velocity.x, velocity.y)
+                                }
 
                                 val elapsedMs = SystemClock.uptimeMillis() - downTimeMs
                                 if (!pastTouchSlop && maxPointerCount >= 2 && elapsedMs <= 340L) {

@@ -576,19 +576,31 @@ object EmbeddingGraphEngine {
     const val INTERIOR_FOCAL_FACTOR = 0.68f
 
     /**
-     * Maps 3D scale to seamless uncapped dolly offset along the camera's forward axis:
+     * C1-continuous mapping from 3D scale to uncapped dolly offset along the camera's forward axis:
      * - `scale == 1.0f` -> `0.0f` (spawns right inside the center of the constellation globe)
-     * - `scale < 1.0f` -> pulls back smoothly without cap (`+3.1f` at `0.35f`, and arbitrarily further out)
-     * - `scale > 1.0f` -> flies forward up to `-1.12f` through the stars, then transitions into uncapped optical zoom
+     * - `scale < 1.0f` -> pulls back smoothly without cap
+     * - `scale > 1.0f` -> glides asymptotically forward toward `-1.15f` via `tanh(ln(scale))`
+     * Both branches share value `0f` and slope `-1.15f` at `scale == 1.0f` for kink-free zooming.
      */
-    fun dollyDistanceForScale(scale: Float): Float = when {
-        scale < 1f -> (1f / scale.coerceAtLeast(1e-4f) - 1f) * 1.67f
-        else -> -((scale - 1f) / 2.0f).coerceIn(0f, 1f) * 1.12f
+    fun dollyDistanceForScale(scale: Float): Float {
+        val s = scale.coerceAtLeast(1e-4f)
+        return if (s <= 1f) {
+            (1f / s - 1f) * 1.15f
+        } else {
+            val s2 = s * s
+            -1.15f * (s2 - 1f) / (s2 + 1f)
+        }
     }
 
-    /** Uncapped optical telescope zoom layered smoothly once the camera reaches max forward dolly. */
-    fun dollyFovZoomForScale(scale: Float): Float =
-        if (scale <= 3f) 1f else 1f + (scale - 3f) * 0.45f
+    /**
+     * C1-continuous uncapped optical telescope zoom that blends in smoothly for `scale > 1f`
+     * with zero derivative kink at `scale == 1f` so parallax never freezes abruptly.
+     */
+    fun dollyFovZoomForScale(scale: Float): Float {
+        if (scale <= 1f) return 1f
+        val d = scale - 1f
+        return 1f + 0.18f * d * d / (1f + 0.4f * d)
+    }
 
     /**
      * Remaps normalized [-1, 1]^3 node coordinates into a hollow spherical shell

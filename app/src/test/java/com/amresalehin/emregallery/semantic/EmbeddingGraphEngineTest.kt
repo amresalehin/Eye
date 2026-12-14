@@ -158,6 +158,27 @@ class EmbeddingGraphEngineTest {
     }
 
     @Test
+    fun dollyAndFovCurves_areC1ContinuousAndMonotonic() {
+        val eps = 1e-3f
+        assertEquals(0f, EmbeddingGraphEngine.dollyDistanceForScale(1f), 1e-6f)
+        val leftSlope = (EmbeddingGraphEngine.dollyDistanceForScale(1f) - EmbeddingGraphEngine.dollyDistanceForScale(1f - eps)) / eps
+        val rightSlope = (EmbeddingGraphEngine.dollyDistanceForScale(1f + eps) - EmbeddingGraphEngine.dollyDistanceForScale(1f)) / eps
+        assertEquals(leftSlope, rightSlope, 0.02f)
+
+        val scales = floatArrayOf(0.25f, 0.5f, 0.8f, 1.0f, 1.5f, 2.2f, 3.0f, 5.0f, 8.0f)
+        for (i in 1 until scales.size) {
+            assertTrue(
+                "dollyDistanceForScale should strictly decrease as scale increases",
+                EmbeddingGraphEngine.dollyDistanceForScale(scales[i]) < EmbeddingGraphEngine.dollyDistanceForScale(scales[i - 1])
+            )
+            assertTrue(
+                "dollyFovZoomForScale should be non-decreasing as scale increases",
+                EmbeddingGraphEngine.dollyFovZoomForScale(scales[i]) >= EmbeddingGraphEngine.dollyFovZoomForScale(scales[i - 1])
+            )
+        }
+    }
+
+    @Test
     fun filterSnapshotToUris_filtersNodesEdgesAndClusterCoversWithoutRebuilding() {
         val vectors = makeClusterVectors(clusterCount = 2, perCluster = 8, dim = 64)
         val snapshot = EmbeddingGraphEngine.buildGraph(vectors, modelId = "siglip2")

@@ -744,15 +744,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val aiEndpointLabel: String,
         val semanticProcessed: Int,
         val semanticInstalled: Boolean,
-        val knowledgeProcessed: Int,
-        val knowledgeMultimodal: Int,
-        val knowledgeMultimodalEligible: Int,
-        val knowledgeClaims: Int,
-        val knowledgeEvidence: Int,
-        val knowledgeFailed: Int,
-        val knowledgeAiConfigured: Boolean,
-        val knowledgeModelId: String,
-        val knowledgeProviderId: String
     )
 
     fun retryFailedFaces(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
@@ -1746,7 +1737,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    // --- Knowledge Extraction Actions ---
+    // --- Semantic Embedding Actions ---
 
 
 

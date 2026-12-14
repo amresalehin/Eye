@@ -670,7 +670,7 @@ fun ZipArchiveBrowserDialog(
         loading = true
         errorMessage = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { FileExplorerToolsEngine.listZipEntries(entry.path) }
+            FileExplorerToolsEngine.listZipEntries(entry.path)
         }
         result.onSuccess { list ->
             entries = list
@@ -1067,7 +1067,7 @@ fun HexBinaryViewerDialog(
         loading = true
         errorMessage = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { UniversalFilePreviewEngine.readHexChunk(entry.path, offset, HEX_PAGE_SIZE) }
+            UniversalFilePreviewEngine.readHexChunk(entry.path, offset, HEX_PAGE_SIZE)
         }
         result.onSuccess { loaded ->
             chunk = loaded

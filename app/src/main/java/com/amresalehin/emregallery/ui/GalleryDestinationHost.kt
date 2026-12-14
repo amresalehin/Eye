@@ -441,22 +441,6 @@ fun GalleryDestinationHost(
             )
         }
 
-        Destination.TIDY_UP_ALBUMS -> {
-            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
-            TidyUpAlbumsScreen(
-                albums = collections.customAlbums,
-                media = media,
-                hidden = collections.hidden,
-                inBin = collections.inBin,
-                archive = collections.archive,
-                onOpenAlbum = { album -> viewModel.openCollection(album.id, Destination.TIDY_UP_ALBUMS) },
-                onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
-                onMergeAlbums = { src, dst -> viewModel.mergeCustomAlbums(src, dst) },
-                onCreateAlbumWithMedia = { name, uris -> viewModel.createCustomAlbumWithMedia(name, uris) },
-                onBack = onBack
-            )
-        }
-
         Destination.SETTINGS,
         Destination.VIEW_OPTIONS,
         Destination.LIBRARY_OVERVIEW,
@@ -811,7 +795,7 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Folders",
     "Albums",
     "Tag Tree",
-    "Tidy up",
+    "Knowledge",
     "Favourites",
     "Bin",
     "Videos",

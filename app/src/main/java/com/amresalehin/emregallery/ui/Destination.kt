@@ -15,7 +15,6 @@ enum class Destination {
     DEVICE_FOLDERS,
     ALBUM_CATALOG,
     TAG_TREE,
-    TIDY_UP_ALBUMS,
     SETTINGS,
     VIEW_OPTIONS,
     LIBRARY_OVERVIEW,

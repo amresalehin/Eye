@@ -285,7 +285,7 @@ class GalleryNavigationController {
                 "Folders" -> applyNavigation(s, Destination.DEVICE_FOLDERS)
                 "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
                 "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
-                "Tidy up" -> applyNavigation(s, Destination.TIDY_UP_ALBUMS)
+                "Knowledge" -> applyNavigation(s, Destination.KNOWLEDGE)
                 "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)
                 "Bin" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BIN)
                 "Videos" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.VIDEOS)
@@ -469,7 +469,6 @@ class GalleryNavigationController {
             Destination.DEVICE_FOLDERS,
             Destination.ALBUM_CATALOG,
             Destination.TAG_TREE,
-            Destination.TIDY_UP_ALBUMS,
             Destination.FAVOURITES,
             Destination.BIN,
             Destination.VIDEOS,

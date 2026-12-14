@@ -400,13 +400,13 @@ fun AlbumsScreen(
                     modifier = Modifier.weight(1f).testTag("albums_tag_tree_tile")
                 )
                 CollectionTile(
-                    title = "Tidy up",
-                    count = "Clean albums",
+                    title = "Knowledge",
+                    count = "Visual graph",
                     icon = Icons.Default.AutoAwesome,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    onClick = { onFilter("Tidy up") },
-                    modifier = Modifier.weight(1f).testTag("albums_tidy_up_tile")
+                    onClick = { onFilter("Knowledge") },
+                    modifier = Modifier.weight(1f).testTag("albums_knowledge_tile")
                 )
             }
         }

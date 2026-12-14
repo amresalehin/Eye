@@ -199,4 +199,19 @@ class GalleryNavigationAndFilterTest {
 
         assertEquals(listOf(inHiddenFolder, regularPhoto), filtered)
     }
+
+    @Test
+    fun albumsKnowledgeShortcutNavigatesToKnowledgeAndIgnoresRemovedTidyUp() {
+        val controller = GalleryNavigationController()
+        controller.navigateTo(Destination.ALBUMS)
+
+        controller.openAlbumsFilterShortcut("Tidy up")
+        assertEquals(Destination.ALBUMS, controller.current.destination)
+
+        controller.openAlbumsFilterShortcut("Knowledge")
+        assertEquals(Destination.KNOWLEDGE, controller.current.destination)
+
+        controller.performBackNavigation()
+        assertEquals(Destination.ALBUMS, controller.current.destination)
+    }
 }

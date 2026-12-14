@@ -135,10 +135,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val EMBEDDING_MIN_SCALE = 0.35f
-private const val EMBEDDING_MAX_SCALE = 28.0f
-private const val INTERIOR_3D_MIN_SCALE = 0.48f
-private const val INTERIOR_3D_MAX_SCALE = 12.0f
+private const val MIN_SAFE_SCALE = 1e-3f
 private const val EMBEDDING_ZOOM_STEP = 1.35f
 private const val MAX_RENDERED_THUMBNAIL_NODES = 110
 private const val MAX_RENDERED_CLUSTER_BUBBLES = 40
@@ -334,10 +331,8 @@ fun KnowledgeScreen(
     }
 
     fun stepZoom(factor: Float) {
-        val minS = if (is3DMode) INTERIOR_3D_MIN_SCALE else EMBEDDING_MIN_SCALE
-        val maxS = if (is3DMode) INTERIOR_3D_MAX_SCALE else EMBEDDING_MAX_SCALE
         val oldScale = scale
-        val newScale = (oldScale * factor).coerceIn(minS, maxS)
+        val newScale = (oldScale * factor).coerceAtLeast(MIN_SAFE_SCALE)
         if (!is3DMode) {
             val ratio = newScale / oldScale
             panOffset = clampEmbeddingPan(Offset(panOffset.x * ratio, panOffset.y * ratio), newScale, canvasSize)
@@ -378,7 +373,7 @@ fun KnowledgeScreen(
                     val yawRate = if (abs(wy) > 0.015f) wy else 0f
                     if (pitchRate == 0f && yawRate == 0f) return
 
-                    val damp = 1f / currentScaleForGyro.coerceIn(0.65f, INTERIOR_3D_MAX_SCALE)
+                    val damp = 1f / currentScaleForGyro.coerceAtLeast(0.65f)
                     scope.launch {
                         if (yawRate != 0f) {
                             yawAnim.snapTo(yawAnim.value - yawRate * dt * damp)
@@ -555,7 +550,7 @@ fun KnowledgeScreen(
         val boxW = (maxX - minX).coerceAtLeast(36f)
         val boxH = (maxY - minY).coerceAtLeast(36f)
         val targetScale = min((w * 0.78f) / boxW, (h * 0.78f) / boxH)
-            .coerceIn(minScale, EMBEDDING_MAX_SCALE)
+            .coerceAtLeast(minScale)
         val midX = (minX + maxX) * 0.5f
         val midY = (minY + maxY) * 0.5f
         scale = targetScale
@@ -761,7 +756,7 @@ fun KnowledgeScreen(
                     onCanvasSizeChanged = { canvasSize = it },
                     onTransform2D = { centroid, pan, zoom ->
                         val oldScale = scale
-                        val newScale = (oldScale * zoom).coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
+                        val newScale = (oldScale * zoom).coerceAtLeast(MIN_SAFE_SCALE)
                         val cx = canvasSize.width * 0.5f
                         val cy = canvasSize.height * 0.5f
                         val ratio = newScale / oldScale
@@ -779,15 +774,19 @@ fun KnowledgeScreen(
                     },
                     onOrbit3D = { dragX, dragY ->
                         if (show3DHint) show3DHint = false
-                        val sensitivity = 0.0048f / scale.coerceIn(INTERIOR_3D_MIN_SCALE, INTERIOR_3D_MAX_SCALE)
+                        val dollyDist = EmbeddingGraphEngine.dollyDistanceForScale(scale)
+                        val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scale)
+                        // Inside the globe: grab-the-sky look-around; pulled outside: natural globe orbit
+                        val sign = if (dollyDist >= 1.25f) 1f else -1f
+                        val sensitivity = (0.0052f / fovZoom).coerceAtMost(0.0065f)
                         scope.launch {
-                            yawAnim.snapTo(yawAnim.value - dragX * sensitivity)
-                            pitchAnim.snapTo((pitchAnim.value - dragY * sensitivity).coerceIn(-1.42f, 1.42f))
+                            yawAnim.snapTo(yawAnim.value + sign * dragX * sensitivity)
+                            pitchAnim.snapTo((pitchAnim.value + sign * dragY * sensitivity).coerceIn(-1.42f, 1.42f))
                         }
                     },
                     onZoom3D = { zoom ->
                         if (show3DHint) show3DHint = false
-                        scale = (scale * zoom).coerceIn(INTERIOR_3D_MIN_SCALE, INTERIOR_3D_MAX_SCALE)
+                        scale = (scale * zoom).coerceAtLeast(MIN_SAFE_SCALE)
                     },
                     onTwoFingerTap = {
                         if (show3DHint) show3DHint = false
@@ -819,7 +818,7 @@ fun KnowledgeScreen(
                                 scale = 1f
                             } else {
                                 val focal = min(canvasSize.width.toFloat(), canvasSize.height.toFloat()) *
-                                    EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * scale
+                                    EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * EmbeddingGraphEngine.dollyFovZoomForScale(scale)
                                 if (focal > 1f) {
                                     val dx = tap.x - canvasSize.width * 0.5f
                                     val dy = tap.y - canvasSize.height * 0.5f
@@ -837,7 +836,7 @@ fun KnowledgeScreen(
                                 panOffset = Offset.Zero
                             } else {
                                 val oldScale = scale
-                                val newScale = 2.4f.coerceIn(EMBEDDING_MIN_SCALE, EMBEDDING_MAX_SCALE)
+                                val newScale = 2.4f
                                 val cx = canvasSize.width * 0.5f
                                 val cy = canvasSize.height * 0.5f
                                 val ratio = newScale / oldScale
@@ -868,6 +867,7 @@ fun KnowledgeScreen(
                             focusedUri = uri
                             if (is3DMode) {
                                 visibleIndexByUri[uri]?.let { slewToNode3D(visibleNodes[it]) }
+                                if (scale < 1.35f) scale = 1.65f
                             } else {
                                 val target = LinkedHashSet<String>().apply {
                                     add(uri)
@@ -1468,13 +1468,14 @@ private fun EmbeddingGraphCanvasCard(
             } else {
                 val w = canvasSize.width.toFloat()
                 val h = canvasSize.height.toFloat()
-                val margin = 56f
                 val candidates = ArrayList<Int>(min(nodes3D.size, 320))
                 for (i in nodes3D.indices) {
                     if (!buffers3D.visible[i]) continue
                     val sx = buffers3D.screenX[i]
                     val sy = buffers3D.screenY[i]
-                    if (sx in -margin..(w + margin) && sy in -margin..(h + margin)) {
+                    val baseDp = if (nodes3D[i].uri == focusedUri) 52f else 36f
+                    val rPx = (baseDp * buffers3D.scale[i]).coerceIn(4f, 420f) * 0.5f * densityPxPerDp + 16f
+                    if (sx in -rPx..(w + rPx) && sy in -rPx..(h + rPx)) {
                         candidates.add(i)
                     }
                 }
@@ -1488,14 +1489,14 @@ private fun EmbeddingGraphCanvasCard(
                 val (accepted, hiddenCounts) = declutterScreenThumbnails(
                     candidates = candidates,
                     maxCount = MAX_RENDERED_THUMBNAIL_NODES,
-                    spacingFactor = 0.72f,
+                    spacingFactor = 0.58f,
                     focusedUri = focusedUri,
                     uriOf = { nodes3D[it].uri },
                     screenXOf = { buffers3D.screenX[it] },
                     screenYOf = { buffers3D.screenY[it] },
                     radiusPxOf = { idx ->
-                        val baseDp = if (nodes3D[idx].uri == focusedUri) 44f else 28f
-                        (baseDp * buffers3D.scale[idx]).coerceIn(14f, 76f) * 0.5f * densityPxPerDp
+                        val baseDp = if (nodes3D[idx].uri == focusedUri) 52f else 36f
+                        (baseDp * buffers3D.scale[idx]).coerceIn(4f, 420f) * 0.5f * densityPxPerDp
                     }
                 )
                 // Painter's algorithm: draw farthest first (larger camZ), closest on top
@@ -1505,7 +1506,7 @@ private fun EmbeddingGraphCanvasCard(
             val cx = canvasSize.width * 0.5f
             val cy = canvasSize.height * 0.5f
             val span = min(canvasSize.width.toFloat(), canvasSize.height.toFloat()) * 0.41f
-            val zoomScale = scale.coerceIn(0.85f, 1.75f)
+            val zoomGrowth = kotlin.math.sqrt(scale.coerceAtLeast(0.05f))
             val candidates = ArrayList<EmbeddingGraphNode>(viewportIndices2D.size).apply {
                 for (idx in viewportIndices2D) add(nodes[idx])
                 sortWith(
@@ -1518,13 +1519,13 @@ private fun EmbeddingGraphCanvasCard(
             declutterScreenThumbnails(
                 candidates = candidates,
                 maxCount = MAX_RENDERED_THUMBNAIL_NODES,
-                spacingFactor = 0.74f,
+                spacingFactor = 0.72f,
                 focusedUri = focusedUri,
                 uriOf = { it.uri },
                 screenXOf = { it.x * span * scale + cx + panOffset.x },
                 screenYOf = { it.y * span * scale + cy + panOffset.y },
                 radiusPxOf = { node ->
-                    (if (node.uri == focusedUri) 46f else 30f) * (0.72f + 0.28f * zoomScale) * 0.5f * densityPxPerDp
+                    ((if (node.uri == focusedUri) 44f else 28f) * zoomGrowth).coerceIn(6f, 360f) * 0.5f * densityPxPerDp
                 }
             )
         }
@@ -1741,8 +1742,8 @@ private fun EmbeddingGraphCanvasCard(
                                             if (!buf.visible[i3]) continue
                                             val sx = buf.screenX[i3]
                                             val sy = buf.screenY[i3]
-                                            val baseDp = if (node.uri == focused) 44f else 28f
-                                            val cardHalfPx = (baseDp * buf.scale[i3]).coerceIn(14f, 76f) * 0.5f * densityPxPerDp
+                                            val baseDp = if (node.uri == focused) 52f else 36f
+                                            val cardHalfPx = (baseDp * buf.scale[i3]).coerceIn(4f, 420f) * 0.5f * densityPxPerDp
                                             val hitRadius = max(cardHalfPx + tapPadPx, tapRadiusPx * 0.85f)
                                             if (hypot(sx - tap.x, sy - tap.y) <= hitRadius) {
                                                 currentOnTapPhoto(node.uri)
@@ -1763,14 +1764,14 @@ private fun EmbeddingGraphCanvasCard(
                                         }
                                         if (bestDotUri != null) currentOnTapPhoto(bestDotUri) else currentOnTapEmpty()
                                     } else {
-                                        val zoomScale = sc.coerceIn(0.85f, 1.75f)
+                                        val zoomGrowth = kotlin.math.sqrt(sc.coerceAtLeast(0.05f))
                                         val focused = currentFocusedUri
                                         var bestUri: String? = null
                                         var bestDist = Float.MAX_VALUE
                                         for (node in currentRenderedPhotoNodes) {
                                             val sx = node.x * span * sc + cx + pan.x
                                             val sy = node.y * span * sc + cy + pan.y
-                                            val cardHalfPx = ((if (node.uri == focused) 46f else 30f) * (0.72f + 0.28f * zoomScale)) * 0.5f * densityPxPerDp
+                                            val cardHalfPx = ((if (node.uri == focused) 44f else 28f) * zoomGrowth).coerceIn(6f, 360f) * 0.5f * densityPxPerDp
                                             val hitRadius = max(cardHalfPx + tapPadPx, tapRadiusPx)
                                             val d = hypot(sx - tap.x, sy - tap.y)
                                             if (d <= hitRadius && d < bestDist) {
@@ -1877,7 +1878,8 @@ private fun EmbeddingGraphCanvasCard(
                                     val near = EmbeddingGraphEngine.INTERIOR_NEAR_PLANE
                                     var clipped = false
                                     var sx1 = 0f; var sy1 = 0f; var sx2 = 0f; var sy2 = 0f
-                                    val focal = min(size.width, size.height) * EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * scale
+                                    val focal = min(size.width, size.height) *
+                                        EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * EmbeddingGraphEngine.dollyFovZoomForScale(scale)
                                     ConstellationUnderlayRenderer.clipAndProjectSegment3D(
                                         buffers3D.camX[i1], buffers3D.camY[i1], z1,
                                         buffers3D.camX[i2], buffers3D.camY[i2], z2,
@@ -2037,19 +2039,23 @@ private fun EmbeddingGraphCanvasCard(
                                 if (!buffers3D.visible[i3]) continue
                                 sx = buffers3D.screenX[i3]
                                 sy = buffers3D.screenY[i3]
-                                val baseDp = if (isFocused) 44f else 28f
-                                diameterDpVal = (baseDp * buffers3D.scale[i3]).coerceIn(14f, 76f)
-                                val depthAlpha = (1.0f - (buffers3D.depth[i3] - 0.35f) * 0.40f).coerceIn(0.32f, 1f)
+                                val baseDp = if (isFocused) 52f else 36f
+                                diameterDpVal = (baseDp * buffers3D.scale[i3]).coerceIn(4f, 420f)
+                                val camZ = buffers3D.depth[i3]
+                                // Smoothly dissolve right before near-plane so flying past a planet never pops
+                                val nearFade = ((camZ - EmbeddingGraphEngine.INTERIOR_NEAR_PLANE) / 0.12f).coerceIn(0f, 1f)
+                                val farFade = (1.0f - (camZ - 0.45f) * 0.24f).coerceIn(0.30f, 1f)
+                                val depthAlpha = farFade * nearFade
                                 nodeAlpha = when {
-                                    hasFocus -> if (isHighlighted) 1f else 0.14f
-                                    searchActive -> if (isHighlighted) 1f else 0.14f
+                                    hasFocus -> (if (isHighlighted) 1f else 0.14f) * nearFade
+                                    searchActive -> (if (isHighlighted) 1f else 0.14f) * nearFade
                                     else -> depthAlpha
                                 }
                             } else {
                                 sx = node.x * span * scale + cx + panOffset.x
                                 sy = node.y * span * scale + cy + panOffset.y
-                                val zoomScale = scale.coerceIn(0.85f, 1.75f)
-                                diameterDpVal = (if (isFocused) 46f else 30f) * (0.72f + 0.28f * zoomScale)
+                                val zoomGrowth = kotlin.math.sqrt(scale.coerceAtLeast(0.05f))
+                                diameterDpVal = ((if (isFocused) 44f else 28f) * zoomGrowth).coerceIn(6f, 360f)
                                 nodeAlpha = when {
                                     hasFocus -> if (isHighlighted) 1f else 0.14f
                                     searchActive -> if (isHighlighted) 1f else 0.14f
@@ -2211,7 +2217,7 @@ private fun EmbeddingGraphCanvasCard(
                         modifier = Modifier.testTag("embedding_graph_3d_hint_pill")
                     ) {
                         Text(
-                            text = "Drag 360° • 2-finger tap zoom out • 2×2-finger 180° • 3-finger reset",
+                            text = "Drag to look • Pinch to fly in/out • 2×2-finger 180° • 3-finger center",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.inverseOnSurface,
                             maxLines = 1,

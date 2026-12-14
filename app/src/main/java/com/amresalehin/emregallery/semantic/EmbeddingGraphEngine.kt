@@ -659,6 +659,21 @@ object EmbeddingGraphEngine {
     const val INTERIOR_FOCAL_FACTOR = 0.68f
 
     /**
+     * Maps 3D scale to seamless uncapped dolly offset along the camera's forward axis:
+     * - `scale == 1.0f` -> `0.0f` (spawns right inside the center of the constellation globe)
+     * - `scale < 1.0f` -> pulls back smoothly without cap (`+3.1f` at `0.35f`, and arbitrarily further out)
+     * - `scale > 1.0f` -> flies forward up to `-1.12f` through the stars, then transitions into uncapped optical zoom
+     */
+    fun dollyDistanceForScale(scale: Float): Float = when {
+        scale < 1f -> (1f / scale.coerceAtLeast(1e-4f) - 1f) * 1.67f
+        else -> -((scale - 1f) / 2.0f).coerceIn(0f, 1f) * 1.12f
+    }
+
+    /** Uncapped optical telescope zoom layered smoothly once the camera reaches max forward dolly. */
+    fun dollyFovZoomForScale(scale: Float): Float =
+        if (scale <= 3f) 1f else 1f + (scale - 3f) * 0.45f
+
+    /**
      * Remaps normalized [-1, 1]^3 node coordinates into a hollow spherical shell
      * [INTERIOR_MIN_RADIUS..INTERIOR_MAX_RADIUS] around the origin so the user stands
      * inside the constellation globe while preserving exact semantic direction and depth order.
@@ -709,10 +724,12 @@ object EmbeddingGraphEngine {
         val cosP = cos(pitchRad)
         val sinP = sin(pitchRad)
 
+        val dollyDist = dollyDistanceForScale(scale)
+        val fovZoom = dollyFovZoomForScale(scale)
         val rx = x * cosY - z * sinY
         val rz1 = x * sinY + z * cosY
         val ry = y * cosP - rz1 * sinP
-        val camZ = y * sinP + rz1 * cosP
+        val camZ = y * sinP + rz1 * cosP + dollyDist
 
         if (camZ <= INTERIOR_NEAR_PLANE) {
             return ProjectedPoint3D(
@@ -724,12 +741,12 @@ object EmbeddingGraphEngine {
             )
         }
 
-        val focal = min(canvasWidth, canvasHeight) * INTERIOR_FOCAL_FACTOR * scale
+        val focal = min(canvasWidth, canvasHeight) * INTERIOR_FOCAL_FACTOR * fovZoom
         val invZ = 1f / camZ
         val sx = canvasWidth * 0.5f + rx * focal * invZ + panX
         val sy = canvasHeight * 0.5f + ry * focal * invZ + panY
-        val pScale = (0.82f * invZ * (0.72f + 0.28f * scale.coerceIn(0.65f, 3.0f)))
-            .coerceIn(0.28f, 2.75f)
+        // True 1/z pinhole angular scale: distant photos shrink to tiny stars, nearby ones loom like planets
+        val pScale = (fovZoom * invZ).coerceAtLeast(0.02f)
         return ProjectedPoint3D(
             screenX = sx,
             screenY = sy,
@@ -767,8 +784,9 @@ object EmbeddingGraphEngine {
         val sinP = sin(pitchRad)
         val halfW = canvasWidth * 0.5f
         val halfH = canvasHeight * 0.5f
-        val focal = min(canvasWidth, canvasHeight) * INTERIOR_FOCAL_FACTOR * scale
-        val zoomBoost = 0.72f + 0.28f * scale.coerceIn(0.65f, 3.0f)
+        val dollyDist = dollyDistanceForScale(scale)
+        val fovZoom = dollyFovZoomForScale(scale)
+        val focal = min(canvasWidth, canvasHeight) * INTERIOR_FOCAL_FACTOR * fovZoom
 
         var i = 0
         while (i < count) {
@@ -778,7 +796,7 @@ object EmbeddingGraphEngine {
             val rx = x * cosY - z * sinY
             val rz1 = x * sinY + z * cosY
             val ry = y * cosP - rz1 * sinP
-            val camZ = y * sinP + rz1 * cosP
+            val camZ = y * sinP + rz1 * cosP + dollyDist
 
             outDepth[i] = camZ
             outCamX?.set(i, rx)
@@ -794,7 +812,7 @@ object EmbeddingGraphEngine {
                 outVisible?.set(i, true)
                 outScreenX[i] = halfW + rx * focal * invZ
                 outScreenY[i] = halfH + ry * focal * invZ
-                outScale[i] = (0.82f * invZ * zoomBoost).coerceIn(0.28f, 2.75f)
+                outScale[i] = (fovZoom * invZ).coerceAtLeast(0.02f)
             }
             i++
         }

@@ -163,6 +163,11 @@ class EmbeddingGraphEngineTest {
         assertEquals(singleNear.depth, dp[0], 0.01f)
         assertTrue(dp[0] < dp[1])
         assertTrue(sc[0] > sc[1])
+
+        // Pulling scale out (< 1f) dollies camera outside the globe so even -Z nodes become visible
+        val pulledOut = EmbeddingGraphEngine.project3D(0f, 0f, -0.8f, 0f, 0f, 1000f, 1000f, 0.35f)
+        assertTrue(pulledOut.visible)
+        assertTrue(pulledOut.depth > EmbeddingGraphEngine.INTERIOR_NEAR_PLANE)
     }
 
     @Test

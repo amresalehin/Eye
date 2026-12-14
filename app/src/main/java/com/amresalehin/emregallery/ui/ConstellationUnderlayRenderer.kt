@@ -117,14 +117,17 @@ internal object ConstellationUnderlayRenderer {
         unitPx: Float, cx: Float, cy: Float, pan: Offset,
         color: Color, strokeWidth: Float
     ) {
+        if (step <= 0f || !step.isFinite()) return
         var gx = floor(minX / step) * step
-        while (gx <= maxX) {
+        var count = 0
+        while (gx <= maxX && count++ < 96) {
             val sx = gx * unitPx + cx + pan.x
             drawLine(color, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = strokeWidth)
             gx += step
         }
         var gy = floor(minY / step) * step
-        while (gy <= maxY) {
+        count = 0
+        while (gy <= maxY && count++ < 96) {
             val sy = gy * unitPx + cy + pan.y
             drawLine(color, Offset(0f, sy), Offset(size.width, sy), strokeWidth = strokeWidth)
             gy += step
@@ -150,15 +153,17 @@ internal object ConstellationUnderlayRenderer {
         val minNormY = (-cy - panOffset.y) / unitPx
         val maxNormY = (h - cy - panOffset.y) / unitPx
 
-        val fineAlpha = ((scale - 4.0f) / 3.0f).coerceIn(0f, 1f) * 0.065f
-        if (fineAlpha > 0.01f) {
-            drawGridLines(0.125f, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = fineAlpha), 0.7f)
-        }
-        val minorAlpha = ((scale - 1.25f) / 1.1f).coerceIn(0f, 1f) * 0.08f
+        // Power-of-2 adaptive grid spacing so uncapped zoom stays crisp at any magnification
+        val rawStep = 120f / unitPx
+        val exp = floor(kotlin.math.ln(rawStep.coerceAtLeast(1e-6f)) / kotlin.math.ln(2f)).toInt()
+        val majorStep = Math.pow(2.0, exp.toDouble()).toFloat()
+        val minorStep = majorStep * 0.5f
+        val minorPx = minorStep * unitPx
+        val minorAlpha = ((minorPx - 28f) / 48f).coerceIn(0f, 1f) * 0.085f
         if (minorAlpha > 0.01f) {
-            drawGridLines(0.25f, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = minorAlpha), 0.8f)
+            drawGridLines(minorStep, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = minorAlpha), 0.75f)
         }
-        drawGridLines(0.5f, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = 0.16f), 1f)
+        drawGridLines(majorStep, minNormX, maxNormX, minNormY, maxNormY, unitPx, cx, cy, panOffset, outlineColor.copy(alpha = 0.16f), 1f)
 
         val originX = cx + panOffset.x; val originY = cy + panOffset.y
         val polarColor = onSurfaceVariant.copy(alpha = 0.13f)
@@ -203,7 +208,9 @@ internal object ConstellationUnderlayRenderer {
         val w = size.width; val h = size.height
         if (w <= 0f || h <= 0f) return
         val cx = w * 0.5f; val cy = h * 0.5f
-        val focal = min(w, h) * EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * scale
+        val dollyDist = EmbeddingGraphEngine.dollyDistanceForScale(scale)
+        val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scale)
+        val focal = min(w, h) * EmbeddingGraphEngine.INTERIOR_FOCAL_FACTOR * fovZoom
         val near = EmbeddingGraphEngine.INTERIOR_NEAR_PLANE
 
         drawRect(
@@ -224,7 +231,7 @@ internal object ConstellationUnderlayRenderer {
             val rx = clusterCenters3DX[c] * cosY - clusterCenters3DZ[c] * sinY
             val rz1 = clusterCenters3DX[c] * sinY + clusterCenters3DZ[c] * cosY
             val ry = clusterCenters3DY[c] * cosP - rz1 * sinP
-            val camZ = clusterCenters3DY[c] * sinP + rz1 * cosP
+            val camZ = clusterCenters3DY[c] * sinP + rz1 * cosP + dollyDist
             if (camZ <= near) continue
 
             val invZ = 1f / camZ
@@ -261,7 +268,7 @@ internal object ConstellationUnderlayRenderer {
                 val rx = loop.xs[idx] * cosY - loop.zs[idx] * sinY
                 val rz1 = loop.xs[idx] * sinY + loop.zs[idx] * cosY
                 val ry = loop.ys[idx] * cosP - rz1 * sinP
-                val camZ = loop.ys[idx] * sinP + rz1 * cosP
+                val camZ = loop.ys[idx] * sinP + rz1 * cosP + dollyDist
                 if (s > 0) {
                     clipAndProjectSegment3D(prevRx, prevRy, prevZ, rx, ry, camZ, cx, cy, focal) { ax, ay, bx, by ->
                         if (!((ax < -80f && bx < -80f) || (ax > w + 80f && bx > w + 80f) ||
